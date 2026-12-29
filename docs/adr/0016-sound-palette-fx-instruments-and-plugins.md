@@ -47,6 +47,22 @@ Musicians tracking guitars, vocals, and beats—and mixing a full song to releas
   - When Low-Latency Record Mode strips `limiter` on the armed path to Master, render a dimmed `--sem-monitor` `LL` badge on the plugin card.
 - **CPU budget gate:** Add a benchmark test asserting `< 1.2 ms` p95 quantum time on a 32-track mix using all 5 new FX in WASM.
 
+### 2.1b External Sidechain Routing & Detector Filter (`daw://builtin/comp`, `daw://builtin/gate`, WebCLAP Aux)
+
+- **CRDT & Model (`daw-model`, `daw-crdt`, `daw-cli`):**
+  - Add optional sidechain fields on `PluginInstance` (`sidechain_track_id: Option<EntityId>`, `sidechain_pre_fader: bool`; defaults to `None` / `false` = internal detector) — zero new CRDT tables, coordinated with `PROTOCOL_VERSION` / `FORMAT_VERSION` bump.
+  - Projected in `daw-cli` `tracks/<track>.toml` as `sidechain = "<track_name>"` and `sidechain_tap = "pre" | "post"`.
+- **DAG Ordering, Cycle Breaking & Multi-Tap PDC (`daw-graph`):**
+  - Every active sidechain source adds a directed edge `source_track → target_track` into the existing topological sort and deterministic cycle breaker (mutual sidechains or `Master → track` break cleanly with `CompileDiagnostic::CycleBroken`).
+  - Allocate a `sidechain_pdc_slot` + `sidechain_pdc_delay` via the existing `CompiledPdcSlot` ring-buffer pool so the detector key stays sample-aligned with the plugin's main input even when lookahead limiters or upstream latency plugins sit on either path.
+  - **Ghost-trigger tracks:** A muted track feeding an active `pre_fader` sidechain is marked render-needed for sidechain detection without summing to Master (matching Ableton Live / Logic ghost-kick workflows).
+- **Zero-Alloc DSP & Detector Filter (`daw-dsp`):**
+  - Add defaulted `DspNode::process_stereo_sidechain(&mut self, left, right, sc_left, sc_right)` forwarding to `process_stereo` for non-sidechain nodes; `CompNode` and `GateNode` read `sc_left`/`sc_right` when `Some(...)` while applying gain reduction to `left`/`right`.
+  - Fixed per-track quantum scratch buffer pool (`64 tracks × 2 ch × 128 f32 = 64 KB`, zero heap allocs) retains source track audio until downstream sidechain consumers execute.
+  - **Detector Filter (`sc_hpf_hz` / optional `sc_lpf_hz`):** Lightweight 1-pole/biquad filter on the compressor/gate detector path prevents sub-bass from over-pumping bus compressors and lets users key off a kick inside a full stereo `Drums` track without multi-out drum routing.
+- **UI (`Compressor` & `Noise Gate` cards):**
+  - Compact `SC` source selector (`Int` / track list + `Pre`/`Post` toggle) and detector filter control inside the `DETECTOR` bay — zero modal dialogs, obeying ADR 0008 density and copy rules.
+
 ### 2.2 Factory Presets, Sampled Instruments & Left Pane Sound Browser (Split into Phase 2a & Phase 2b)
 
 - **Factory Preset Catalog & Collapsible Left Pane Preset Browser (Ableton Live Operator–Style):**
@@ -99,6 +115,7 @@ Musicians tracking guitars, vocals, and beats—and mixing a full song to releas
 | Sampled piano pack loaded on a song with 20 audio tracks | `i16` `SamplerPool` stays strictly within `MAX_SAMPLER_RAM_BYTES` (`<= 16 MiB`) and total WASM memory `<= 100 MiB`; background OPFS fetch shows subtle loading pill without blocking other tracks |
 | `.wclap` plugin fails to download or hits infinite loop on Safari | Download failure falls back to `UnavailablePlugin` 0-latency bypass with retry; infinite loop trips WASM fuel trap and auto-bypasses cleanly |
 | Preset saved for `synth`, `eq4`, or `drive` | Plain `Record<param_key, number>` map — readable and applicable by agents via `daw-cli` |
+| Mutual sidechain (`Kick → Bass` and `Bass → Kick`) or muted ghost kick (`pre_fader`) | Cycle breaker drops the conflicting sidechain edge deterministically (`CycleBroken`) and falls back to internal detection; muted `pre_fader` ghost kick still renders its buffer for the detector without summing to Master |
 
 ---
 
@@ -107,6 +124,7 @@ Musicians tracking guitars, vocals, and beats—and mixing a full song to releas
 | # | Phase | Result | Done when |
 | :-- | :--- | :--- | :--- |
 | 1 | `ParamUnit::Enum` + 5 studio built-in FX (`limiter`, `gate`, `drive`, `mod`, `utility`) + visual graphs + Left Pane Preset Browser & 24 factory synth presets (`FORMAT_VERSION = 3`) | Complete mixing, preset discovery & live guitar/vocal tracking toolkit | Zero heap allocs in `zero_alloc`; golden hashes match native ↔ WASM; `limiter` exercises real 64-sample PDC; 32-track WASM benchmark `< 1.2 ms` p95 |
+| 1b | External sidechain routing (`PluginInstance.sidechain_track_id`, `pre/post` tap, cycle-safe DAG + sample-accurate PDC, `DspNode::process_stereo_sidechain`, detector HPF/LPF, `SC` UI picker) | Kick-to-bass pumping, rhythmic gating & ghost-kick workflows in browser and `daw-cli` | Mutual sidechain breaks cleanly with `CycleBroken`; sidechain across a `64`-sample latency plugin stays sample-aligned; `zero_alloc` passes with `<= 64 KB` scratch RAM |
 | 2a | ADR 0009 Phase 5 (16-Pad Drum UI + CC0 Acoustic Kit in `i16` `SamplerPool`, after FLAC decode) | Realistic acoustic & electronic drums out of the box | `worklet_golden.mjs` stays `<= 100 MiB` WASM RAM; second collaborator hears full acoustic kit from R2 |
 | 2b | `daw://builtin/sampler` (Piano, EP, Bass) + CRDT pack binding + `GET /api/v1/packs/:hash` + sample packs in Left Browser | Sampled acoustic instruments for browser & `daw-cli` | `daw render` and browser produce bit-exact SHA-256 on a multisampled piano + drum song |
 | 3 | *(Gate on dedicated ADR)* WebCLAP (`.wclap`) fuel-instrumented isolated WASM host + `wasmtime` fuel in `daw-cli` | Permissively licensed third-party plugins run safely in Chrome/Firefox/Safari & CLI | Infinite-loop / `NaN` `.wclap` trips fuel trap/guard cleanly without crashing `AudioWorklet` |
