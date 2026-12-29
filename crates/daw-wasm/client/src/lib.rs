@@ -10,8 +10,10 @@ mod dto;
 mod engine;
 mod history;
 mod local_log;
+mod quantize;
 
 pub use engine::Engine;
+pub use quantize::OnsetAnalyzer;
 use wasm_bindgen::prelude::*;
 
 fn js<T>(result: Result<T, String>) -> Result<T, JsError> {
@@ -190,6 +192,16 @@ impl CrdtEngine {
     #[wasm_bindgen(js_name = sampleToTick)]
     pub fn sample_to_tick(&mut self, sample: f64) -> f64 {
         self.0.sample_to_tick(sample)
+    }
+
+    /// Plans the slices of `daw quantize --mode slice`: `AudioQuantizeRequest` JSON in,
+    /// `AudioQuantizePlan` JSON out. Changes nothing.
+    #[wasm_bindgen(js_name = planAudioQuantize)]
+    pub fn plan_audio_quantize(
+        &mut self,
+        #[wasm_bindgen(js_name = requestJson)] request_json: &str,
+    ) -> Result<String, JsError> {
+        js(self.0.plan_audio_quantize(request_json))
     }
 
     /// Compiles the song and returns the encoded graph for `applyCompiledGraph`.

@@ -1,9 +1,13 @@
 //! Deterministic spectral-flux onset detection and non-destructive slice-quantization
 //! planning at 48_000 Hz / 960 PPQ (ADR 0001 §2.2 & ADR 0005 §2.3.C).
+//!
+//! The browser and the CLI must cut a clip at the same samples. All the math here is therefore
+//! plain IEEE arithmetic and `libm`: `rustfft` uses SIMD, FMA and the system's sine tables, so
+//! its last bits differ between machines.
 
+use crate::fft1024::Fft1024;
 use daw_model::limits::{CANONICAL_SAMPLE_RATE_HZ, MAX_NAME_BYTES, MAX_SONG_SAMPLES, PPQ};
 use daw_model::{AudioAsset, Clip, ClipKind, TempoMap, Tick, TimelinePos, quantize_tick};
-use rustfft::{FftPlanner, num_complex::Complex};
 use std::collections::BTreeMap;
 use std::f64::consts::PI;
 use std::fmt;
@@ -31,6 +35,13 @@ const ONSET_SIGNAL_FLOOR: f64 = 1e-5;
 
 /// Minimum unnormalized spectral flux required to prevent noise-floor false positives.
 const MIN_RAW_FLUX_FLOOR: f64 = 1e-3;
+
+/// Lowest and highest usable [`OnsetConfig::threshold`].
+pub const MIN_ONSET_THRESHOLD: f32 = 0.01;
+pub const MAX_ONSET_THRESHOLD: f32 = 0.99;
+
+/// Quieter than this (-60 dBFS) before the first onset is treated as silence.
+pub const AUDIBLE_AMPLITUDE: f32 = 0.001;
 
 /// Configuration for deterministic spectral-flux onset detection.
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -211,13 +222,15 @@ pub fn grid_token_to_ticks(token: &str) -> Option<u64> {
 /// Mixes a stereo buffer into a deterministic mono sum `0.5 * (L + R)` for onset analysis.
 pub fn mix_stereo_to_mono(left: &[f32], right: &[f32]) -> Vec<f32> {
     let len = left.len().min(right.len());
-    let mut mono = Vec::with_capacity(len);
-    for i in 0..len {
-        let l = if left[i].is_finite() { left[i] } else { 0.0 };
-        let r = if right[i].is_finite() { right[i] } else { 0.0 };
-        mono.push(0.5 * (l + r));
-    }
-    mono
+    let pairs = left[..len].iter().zip(&right[..len]);
+    pairs.map(|(&l, &r)| mix_sample(l, r)).collect()
+}
+
+#[inline]
+fn mix_sample(left: f32, right: f32) -> f32 {
+    let l = if left.is_finite() { left } else { 0.0 };
+    let r = if right.is_finite() { right } else { 0.0 };
+    0.5 * (l + r)
 }
 
 /// Computes timing error in samples and milliseconds for a detected onset relative to a straight grid.
@@ -349,175 +362,295 @@ fn refine_onset_sample(signal: &[f32], frame_center: usize) -> usize {
     best_pos
 }
 
+/// Samples pushed into the frame buffer at a time, so that a long push stays small in memory.
+const PUSH_BLOCK_SAMPLES: usize = 4_096;
+
+/// What refining a frame reads before its center: half a window and one micro window.
+const REFINE_BEFORE_SAMPLES: usize = ONSET_FFT_SIZE / 2 + 32;
+
+/// Reads audio piece by piece and keeps only its spectral flux and attack positions. The
+/// result does not depend on how the audio was cut into pieces.
+///
+/// Normalization needs the loudest flux of the whole signal, so no onset is known before
+/// [`OnsetAnalyzer::finish`]. Attacks are refined on the way, while their samples are in
+/// memory, for every frame that could still turn out to be an onset.
+pub struct OnsetAnalyzer {
+    compression: f64,
+    fft: Fft1024,
+    window: Vec<f64>,
+    re: Vec<f64>,
+    im: Vec<f64>,
+    prev_log_mag: Vec<f64>,
+    /// The latest samples; `buffer[0]` is sample `buffer_start`.
+    buffer: Vec<f32>,
+    buffer_start: usize,
+    total_samples: usize,
+    signal_peak: f64,
+    first_audible_sample: Option<u64>,
+    flux: Vec<f64>,
+    max_flux: f64,
+    /// `(frame, refined sample)` of possible onsets, in frame order.
+    attacks: Vec<(usize, u64)>,
+}
+
+impl Default for OnsetAnalyzer {
+    fn default() -> Self {
+        Self::new(OnsetConfig::default().log_compression)
+    }
+}
+
+impl OnsetAnalyzer {
+    /// `log_compression` as in [`OnsetConfig`]; the other settings can wait until
+    /// [`OnsetAnalysis::detect`].
+    pub fn new(log_compression: f32) -> Self {
+        let compression = if log_compression.is_finite() && log_compression > 0.0 {
+            log_compression
+        } else {
+            1_000.0
+        };
+        let turn = |n: usize| 2.0 * PI * (n as f64) / (ONSET_FFT_SIZE as f64);
+        Self {
+            compression: f64::from(compression),
+            fft: Fft1024::new(),
+            window: (0..ONSET_FFT_SIZE)
+                .map(|n| 0.5 * (1.0 - libm::cos(turn(n))))
+                .collect(),
+            re: vec![0.0; ONSET_FFT_SIZE],
+            im: vec![0.0; ONSET_FFT_SIZE],
+            prev_log_mag: vec![0.0; ONSET_FFT_SIZE / 2 + 1],
+            buffer: Vec::with_capacity(PUSH_BLOCK_SAMPLES + 2 * ONSET_FFT_SIZE),
+            buffer_start: 0,
+            total_samples: 0,
+            signal_peak: 0.0,
+            first_audible_sample: None,
+            flux: Vec::new(),
+            max_flux: 0.0,
+            attacks: Vec::new(),
+        }
+    }
+
+    /// Adds the next samples of a mono (or mixed-down) signal.
+    pub fn push(&mut self, mono: &[f32]) {
+        for block in mono.chunks(PUSH_BLOCK_SAMPLES) {
+            self.push_block(block.iter().copied());
+        }
+    }
+
+    /// Adds the next frames of a stereo signal, mixed as by [`mix_stereo_to_mono`].
+    pub fn push_stereo(&mut self, left: &[f32], right: &[f32]) {
+        for (l, r) in left
+            .chunks(PUSH_BLOCK_SAMPLES)
+            .zip(right.chunks(PUSH_BLOCK_SAMPLES))
+        {
+            self.push_block(l.iter().zip(r).map(|(&l, &r)| mix_sample(l, r)));
+        }
+    }
+
+    fn push_block(&mut self, samples: impl Iterator<Item = f32>) {
+        for s in samples {
+            self.signal_peak = self.signal_peak.max(sanitize(s).abs());
+            if self.first_audible_sample.is_none() && s.abs() >= AUDIBLE_AMPLITUDE {
+                self.first_audible_sample = Some(self.total_samples as u64);
+            }
+            self.buffer.push(s);
+            self.total_samples += 1;
+        }
+        // Centered frames: frame `m` is centered at sample `m * ONSET_HOP_SIZE`.
+        while self.flux.len() * ONSET_HOP_SIZE + ONSET_FFT_SIZE / 2 <= self.total_samples {
+            self.add_frame();
+        }
+        let next_refined = self.flux.len().saturating_sub(1) * ONSET_HOP_SIZE;
+        let keep_from = next_refined.saturating_sub(REFINE_BEFORE_SAMPLES);
+        self.buffer.drain(..keep_from - self.buffer_start);
+        self.buffer_start = keep_from;
+    }
+
+    /// Adds the flux of the next frame. Samples outside the signal are zero.
+    fn add_frame(&mut self) {
+        let frame_start =
+            (self.flux.len() * ONSET_HOP_SIZE) as isize - (ONSET_FFT_SIZE / 2) as isize;
+        for n in 0..ONSET_FFT_SIZE {
+            let at = frame_start + n as isize - self.buffer_start as isize;
+            let sample = usize::try_from(at)
+                .ok()
+                .and_then(|at| self.buffer.get(at))
+                .map_or(0.0, |&s| sanitize(s));
+            self.re[n] = sample * self.window[n];
+        }
+        self.im.fill(0.0);
+        self.fft.forward(&mut self.re, &mut self.im);
+
+        let inv_fft_size = 1.0 / (ONSET_FFT_SIZE as f64);
+        let mut frame_flux = 0.0_f64;
+        for (k, prev) in self.prev_log_mag.iter_mut().enumerate() {
+            let (re, im) = (self.re[k], self.im[k]);
+            let mag = (re * re + im * im).sqrt() * inv_fft_size;
+            let log_mag = libm::log(1.0 + self.compression * mag);
+            let diff = log_mag - *prev;
+            if diff > 0.0 {
+                frame_flux += diff;
+            }
+            *prev = log_mag;
+        }
+        self.max_flux = self.max_flux.max(frame_flux);
+        self.flux.push(frame_flux);
+        if self.flux.len() >= 2 {
+            self.refine_if_possible_onset(self.flux.len() - 2);
+        }
+    }
+
+    /// Keeps the attack position of a frame unless no threshold could make it an onset. This
+    /// may keep too many: rounding can still make unequal neighbors equal in `detect`.
+    fn refine_if_possible_onset(&mut self, frame: usize) {
+        let flux = self.flux[frame];
+        let rises = frame == 0 || self.flux[frame - 1] < flux;
+        let falls = self
+            .flux
+            .get(frame + 1)
+            .is_none_or(|&next| next <= flux * (1.0 + 1e-9));
+        let lowest = 0.99 * f64::from(MIN_ONSET_THRESHOLD) * self.max_flux;
+        if flux > 0.0 && rises && falls && flux >= lowest {
+            let center = frame * ONSET_HOP_SIZE - self.buffer_start;
+            let sample = self.buffer_start + refine_onset_sample(&self.buffer, center);
+            self.attacks.push((frame, sample as u64));
+        }
+    }
+
+    pub fn finish(mut self) -> OnsetAnalysis {
+        let silent = self.signal_peak <= ONSET_SIGNAL_FLOOR;
+        if !silent {
+            while self.flux.len() < self.total_samples / ONSET_HOP_SIZE + 1 {
+                self.add_frame();
+            }
+            self.refine_if_possible_onset(self.flux.len() - 1);
+        }
+        if silent || self.max_flux <= MIN_RAW_FLUX_FLOOR || !self.max_flux.is_finite() {
+            self.flux.clear();
+            self.attacks.clear();
+        }
+        // Normalize flux into `[0.0, 1.0]` for gain-invariant adaptive peak picking.
+        for flux in &mut self.flux {
+            *flux /= self.max_flux;
+        }
+        OnsetAnalysis {
+            norm_flux: self.flux,
+            attacks: self.attacks,
+            first_audible_sample: self.first_audible_sample,
+        }
+    }
+}
+
+/// Everything [`detect_onsets`] needs to know about a signal, without its samples. Trying
+/// another threshold is cheap.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OnsetAnalysis {
+    /// One value per STFT frame; empty when the signal is silent or never changes.
+    norm_flux: Vec<f64>,
+    attacks: Vec<(usize, u64)>,
+    first_audible_sample: Option<u64>,
+}
+
+impl OnsetAnalysis {
+    /// First sample at or above [`AUDIBLE_AMPLITUDE`].
+    pub fn first_audible_sample(&self) -> Option<u64> {
+        self.first_audible_sample
+    }
+
+    /// Picks the onsets. `cfg.log_compression` was fixed by [`OnsetAnalyzer::new`].
+    pub fn detect(&self, cfg: OnsetConfig) -> Vec<DetectedOnset> {
+        let threshold = f64::from(if cfg.threshold.is_finite() {
+            cfg.threshold
+                .clamp(MIN_ONSET_THRESHOLD, MAX_ONSET_THRESHOLD)
+        } else {
+            0.15
+        });
+        let min_interval_ms = f64::from(if cfg.min_interval_ms.is_finite() {
+            cfg.min_interval_ms.max(0.0)
+        } else {
+            30.0
+        });
+        let min_interval_samples = libm::round(min_interval_ms * (SAMPLES_PER_MS as f64)) as u64;
+
+        let flux = &self.norm_flux;
+        let med_radius = cfg.median_window_frames;
+        let mut scratch_med = Vec::new();
+        let mut raw_candidates: Vec<(u64, f32)> = Vec::new();
+        for &(m, refined) in &self.attacks {
+            let val = flux[m];
+            // Strict leading-edge local maximum among the direct neighbors.
+            if (m > 0 && flux[m - 1] >= val) || flux.get(m + 1).is_some_and(|&next| next > val) {
+                continue;
+            }
+            // Local median baseline over `[m - med_radius ..= m + med_radius]`.
+            let lo_m = m.saturating_sub(med_radius);
+            let hi_m = m.saturating_add(med_radius).min(flux.len() - 1);
+            scratch_med.clear();
+            scratch_med.extend_from_slice(&flux[lo_m..=hi_m]);
+            if val >= median_of_slice(&mut scratch_med) + threshold {
+                raw_candidates.push((refined, val.clamp(0.0, 1.0) as f32));
+            }
+        }
+
+        // Sort by sample offset and enforce refractory interval (keeping the stronger peak on
+        // conflict).
+        raw_candidates.sort_by_key(|&(sample, _)| sample);
+
+        let mut accepted: Vec<DetectedOnset> = Vec::with_capacity(raw_candidates.len());
+        for (sample_offset, strength) in raw_candidates {
+            if let Some(last) = accepted.last_mut()
+                && sample_offset.saturating_sub(last.sample_offset) < min_interval_samples
+            {
+                if strength > last.strength {
+                    last.sample_offset = sample_offset;
+                    last.time_ms = (sample_offset as f64 / SAMPLES_PER_MS as f64) as f32;
+                    last.strength = strength;
+                }
+                continue;
+            }
+
+            accepted.push(DetectedOnset {
+                sample_offset,
+                time_ms: (sample_offset as f64 / SAMPLES_PER_MS as f64) as f32,
+                strength,
+            });
+        }
+
+        accepted
+    }
+}
+
 /// Detects transient onsets in a 48_000 Hz mono (or mixed-down) audio slice using
 /// deterministic Hann-windowed STFT (`1_024`-pt FFT, `256`-sample hop) half-wave
 /// rectified log spectral flux, adaptive local-median peak picking, refractory
 /// debouncing, and sub-frame sample-level attack refinement.
 pub fn detect_onsets(mono_or_mix: &[f32], cfg: OnsetConfig) -> Vec<DetectedOnset> {
-    let len = mono_or_mix.len();
-    if len == 0 {
-        return Vec::new();
+    let mut analyzer = OnsetAnalyzer::new(cfg.log_compression);
+    analyzer.push(mono_or_mix);
+    analyzer.finish().detect(cfg)
+}
+
+/// Where to cut for [`plan_quantized_slices`]: at every onset, and at the clip start if there
+/// is audible material before the first one, which would be lost otherwise. Not if both land on
+/// the same tick, where it would displace the onset.
+pub fn slice_offsets(
+    onset_offsets_samples: &[u64],
+    first_audible_sample: Option<u64>,
+    clip_start_sample: u64,
+    tempo_map: &TempoMap,
+    params: SliceQuantizeParams,
+) -> Vec<u64> {
+    let mut offsets = onset_offsets_samples.to_vec();
+    let snap = |offset: u64| {
+        let tick = tempo_map.sample_to_tick(clip_start_sample.saturating_add(offset));
+        quantize_tick(tick, params.grid_ticks, params.swing_bp, params.strength_bp)
+    };
+    if let (Some(&first), Some(audible)) = (offsets.first(), first_audible_sample)
+        && audible < first
+        && snap(0) != snap(first)
+    {
+        offsets.insert(0, 0);
     }
-
-    // Quick silence gate.
-    let mut signal_peak = 0.0_f64;
-    for &s in mono_or_mix {
-        let a = sanitize(s).abs();
-        if a > signal_peak {
-            signal_peak = a;
-        }
-    }
-    if signal_peak <= ONSET_SIGNAL_FLOOR {
-        return Vec::new();
-    }
-
-    let threshold = f64::from(if cfg.threshold.is_finite() {
-        cfg.threshold.clamp(0.01, 0.99)
-    } else {
-        0.15
-    });
-    let min_interval_ms = f64::from(if cfg.min_interval_ms.is_finite() {
-        cfg.min_interval_ms.max(0.0)
-    } else {
-        30.0
-    });
-    let min_interval_samples = libm::round(min_interval_ms * (SAMPLES_PER_MS as f64)) as u64;
-    let compression = f64::from(
-        if cfg.log_compression.is_finite() && cfg.log_compression > 0.0 {
-            cfg.log_compression
-        } else {
-            1_000.0
-        },
-    );
-
-    // Centered STFT frames: frame `m` is centered at sample `m * ONSET_HOP_SIZE`.
-    let num_frames = (len / ONSET_HOP_SIZE) + 1;
-    let bins = ONSET_FFT_SIZE / 2 + 1;
-    let half = ONSET_FFT_SIZE / 2;
-
-    let mut window = [0.0_f64; ONSET_FFT_SIZE];
-    for (n, w) in window.iter_mut().enumerate() {
-        *w = 0.5 * (1.0 - libm::cos(2.0 * PI * (n as f64) / (ONSET_FFT_SIZE as f64)));
-    }
-
-    let mut planner = FftPlanner::<f64>::new();
-    let fft = planner.plan_fft_forward(ONSET_FFT_SIZE);
-    let mut fft_buf = vec![Complex::new(0.0_f64, 0.0_f64); ONSET_FFT_SIZE];
-    let mut scratch = vec![Complex::new(0.0_f64, 0.0_f64); fft.get_inplace_scratch_len()];
-
-    let mut prev_log_mag = vec![0.0_f64; bins];
-    let mut flux = vec![0.0_f64; num_frames];
-    let inv_fft_size = 1.0 / (ONSET_FFT_SIZE as f64);
-    let mut max_flux = 0.0_f64;
-
-    for (m, flux_slot) in flux.iter_mut().enumerate() {
-        let center = (m * ONSET_HOP_SIZE) as isize;
-        let frame_start = center - (half as isize);
-
-        for (n, slot) in fft_buf.iter_mut().enumerate() {
-            let src_idx = frame_start + (n as isize);
-            let sample = if src_idx >= 0 && (src_idx as usize) < len {
-                sanitize(mono_or_mix[src_idx as usize])
-            } else {
-                0.0
-            };
-            *slot = Complex::new(sample * window[n], 0.0);
-        }
-
-        fft.process_with_scratch(&mut fft_buf, &mut scratch);
-
-        let mut frame_flux = 0.0_f64;
-        for k in 0..bins {
-            let mag = fft_buf[k].norm() * inv_fft_size;
-            let log_mag = libm::log(1.0 + compression * mag);
-            let diff = log_mag - prev_log_mag[k];
-            if diff > 0.0 {
-                frame_flux += diff;
-            }
-            prev_log_mag[k] = log_mag;
-        }
-
-        *flux_slot = frame_flux;
-        if frame_flux > max_flux {
-            max_flux = frame_flux;
-        }
-    }
-
-    if max_flux <= MIN_RAW_FLUX_FLOOR || !max_flux.is_finite() {
-        return Vec::new();
-    }
-
-    // Normalize flux into `[0.0, 1.0]` for gain-invariant adaptive peak picking.
-    let norm_flux: Vec<f64> = flux.iter().map(|&f| f / max_flux).collect();
-
-    // Adaptive local-median peak picking.
-    let med_radius = cfg.median_window_frames;
-    let peak_radius = 1usize;
-    let mut scratch_med = Vec::with_capacity(med_radius * 2 + 1);
-    let mut raw_candidates: Vec<(u64, f32)> = Vec::new();
-
-    for m in 0..num_frames {
-        let val = norm_flux[m];
-        if val <= 0.0 {
-            continue;
-        }
-
-        // Strict leading-edge local maximum within `±peak_radius`.
-        let mut is_local_max = true;
-        let lo_p = m.saturating_sub(peak_radius);
-        let hi_p = (m + peak_radius).min(num_frames - 1);
-        for (offset, &neighbor) in norm_flux[lo_p..=hi_p].iter().enumerate() {
-            let n = lo_p + offset;
-            if n < m && neighbor >= val {
-                is_local_max = false;
-                break;
-            }
-            if n > m && neighbor > val {
-                is_local_max = false;
-                break;
-            }
-        }
-        if !is_local_max {
-            continue;
-        }
-
-        // Local median baseline over `[m - med_radius ..= m + med_radius]`.
-        let lo_m = m.saturating_sub(med_radius);
-        let hi_m = (m + med_radius).min(num_frames - 1);
-        scratch_med.clear();
-        scratch_med.extend_from_slice(&norm_flux[lo_m..=hi_m]);
-        let local_med = median_of_slice(&mut scratch_med);
-
-        if val >= local_med + threshold {
-            let refined = refine_onset_sample(mono_or_mix, m * ONSET_HOP_SIZE) as u64;
-            raw_candidates.push((refined, val.clamp(0.0, 1.0) as f32));
-        }
-    }
-
-    // Sort by sample offset and enforce refractory interval (keeping the stronger peak on conflict).
-    raw_candidates.sort_by_key(|&(sample, _)| sample);
-
-    let mut accepted: Vec<DetectedOnset> = Vec::with_capacity(raw_candidates.len());
-    for (sample_offset, strength) in raw_candidates {
-        if let Some(last) = accepted.last_mut()
-            && sample_offset.saturating_sub(last.sample_offset) < min_interval_samples
-        {
-            if strength > last.strength {
-                last.sample_offset = sample_offset;
-                last.time_ms = (sample_offset as f64 / SAMPLES_PER_MS as f64) as f32;
-                last.strength = strength;
-            }
-            continue;
-        }
-
-        accepted.push(DetectedOnset {
-            sample_offset,
-            time_ms: (sample_offset as f64 / SAMPLES_PER_MS as f64) as f32,
-            strength,
-        });
-    }
-
-    accepted
+    offsets
 }
 
 /// Builds a valid slice clip name guaranteed to be `<= MAX_NAME_BYTES` with valid UTF-8 and no NULs.

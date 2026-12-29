@@ -8,6 +8,7 @@ license.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+daw-analysis = { path = "../../daw-analysis", default-features = false }
 daw-model.workspace = true
 daw-crdt.workspace = true
 daw-graph.workspace = true

@@ -316,6 +316,7 @@ dependencies = [
 name = "daw-client"
 version = "0.1.0"
 dependencies = [
+ "daw-analysis",
  "daw-crdt",
  "daw-graph",
  "daw-model",
