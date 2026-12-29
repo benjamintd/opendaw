@@ -653,6 +653,33 @@
   cursor: pointer;
 }
 
+.daw-take-header {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding-right: var(--sp-2);
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-1);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+
+.daw-take-header .daw-track-header__color {
+  align-self: stretch;
+}
+
+.daw-take-header__number {
+  font-family: var(--font-mono);
+}
+
+.daw-take-header__name {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .daw-track-header--selected {
   background: var(--bg-4);
 }

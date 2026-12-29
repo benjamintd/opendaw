@@ -58,6 +58,7 @@ export const DawApp: React.FC<DawAppProps> = ({ controller, session }) => {
       toggleExport: () => controller.toggleRightDrawerTab("export"),
       splitClip: () => void controller.splitSelectedClipAtPlayhead(),
       cycleTake: () => void controller.cycleTake(),
+      toggleTakeLanes: onSelectedTrack(async (id) => controller.toggleTakeLanes(id)),
       deleteSelection: () => {
         const snap = controller.getSnapshot();
         if (snap.selectedAutomationIds.size > 0) void controller.deleteAutomationPoints();

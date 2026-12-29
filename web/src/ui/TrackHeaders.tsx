@@ -10,6 +10,7 @@ import { addInstrumentItems, addTrackItems, trackMenuItems } from "./menus";
 import type { MeterRegistry } from "./meterRegistry";
 import { formatDb, formatPan } from "./meters";
 import { peerColor } from "./timelineRenderer";
+import { layoutRows, takesInRow, type SubRow } from "./rowLayout";
 import { LANE_HEIGHT_PX } from "./timelineView";
 import { isTempoLaneOpen } from "./tempoLane";
 import { COLORS, LAYOUT, mixRgb24, rgb24ToHex } from "./tokens";
@@ -45,6 +46,8 @@ export const TrackHeaders: React.FC<TrackHeadersProps> = ({
   const [draggingTrackId, setDraggingTrackId] = useState<string | null>(null);
   const [dropSlot, setDropSlot] = useState<{ trackId: string; position: "before" | "after" } | null>(null);
   const tracks = orderedTracks(snapshot.song);
+  const { laneHeightMode, takeLaneTrackIds } = snapshot;
+  const rows = layoutRows(snapshot.song, controller.crdt, { laneHeightPx: LANE_HEIGHT_PX[laneHeightMode], takeLaneTrackIds });
   const movableTracks = tracks.filter((t) => t.kind !== "master");
   return (
     <aside
@@ -129,38 +132,43 @@ export const TrackHeaders: React.FC<TrackHeadersProps> = ({
         </div>
       )}
       <div ref={scrollContainerRef} className="daw-track-headers-scroll">
-        {tracks.map((track) => {
+        {rows.tracks.map(({ track, heightPx, subRows }) => {
           const movableIdx = movableTracks.findIndex((t) => t.id === track.id);
           const dropPos = dropSlot?.trackId === track.id ? dropSlot.position : null;
           return (
-            <TrackHeaderRow
-              key={track.id}
-              controller={controller}
-              snapshot={snapshot}
-              track={track}
-              meterRegistry={meterRegistry}
-              dropPos={dropPos}
-              onDragStartTrack={() => setDraggingTrackId(track.id)}
-              onDragOverTrack={(pos) => {
-                if (draggingTrackId && draggingTrackId !== track.id && track.kind !== "master") {
-                  setDropSlot({ trackId: track.id, position: pos });
-                }
-              }}
-              onDropTrack={(pos) => {
-                if (draggingTrackId && draggingTrackId !== track.id && movableIdx >= 0) {
-                  const fromIdx = movableTracks.findIndex((t) => t.id === draggingTrackId);
-                  let targetIdx = pos === "before" ? movableIdx : movableIdx + 1;
-                  if (fromIdx >= 0 && fromIdx < targetIdx) targetIdx -= 1;
-                  void controller.reorderTrack(draggingTrackId, targetIdx);
-                }
-                setDraggingTrackId(null);
-                setDropSlot(null);
-              }}
-              onDragEndTrack={() => {
-                setDraggingTrackId(null);
-                setDropSlot(null);
-              }}
-            />
+            <React.Fragment key={track.id}>
+              <TrackHeaderRow
+                laneHeightPx={heightPx}
+                controller={controller}
+                snapshot={snapshot}
+                track={track}
+                meterRegistry={meterRegistry}
+                dropPos={dropPos}
+                onDragStartTrack={() => setDraggingTrackId(track.id)}
+                onDragOverTrack={(pos) => {
+                  if (draggingTrackId && draggingTrackId !== track.id && track.kind !== "master") {
+                    setDropSlot({ trackId: track.id, position: pos });
+                  }
+                }}
+                onDropTrack={(pos) => {
+                  if (draggingTrackId && draggingTrackId !== track.id && movableIdx >= 0) {
+                    const fromIdx = movableTracks.findIndex((t) => t.id === draggingTrackId);
+                    let targetIdx = pos === "before" ? movableIdx : movableIdx + 1;
+                    if (fromIdx >= 0 && fromIdx < targetIdx) targetIdx -= 1;
+                    void controller.reorderTrack(draggingTrackId, targetIdx);
+                  }
+                  setDraggingTrackId(null);
+                  setDropSlot(null);
+                }}
+                onDragEndTrack={() => {
+                  setDraggingTrackId(null);
+                  setDropSlot(null);
+                }}
+              />
+              {subRows.map((row) => (
+                <TakeLaneHeader key={row.key} controller={controller} snapshot={snapshot} row={row} />
+              ))}
+            </React.Fragment>
           );
         })}
       </div>
@@ -192,7 +200,40 @@ const ColumnResizer: React.FC<{ controller: DawController; widthPx: number }> = 
   />
 );
 
+const TakeLaneHeader: React.FC<{ controller: DawController; snapshot: DawUiSnapshot; row: SubRow }> = ({
+  controller,
+  snapshot,
+  row,
+}) => {
+  const { track, takeNumber, heightPx } = row;
+  const names = new Set(takesInRow(snapshot.song, controller.crdt, row).map(({ lane }) => lane.name));
+  return (
+    <div
+      className="daw-take-header"
+      style={{ height: heightPx }}
+      data-testid={`take-header-${track.id}-${takeNumber}`}
+      onClick={() => controller.selectTrack(track.id)}
+    >
+      <div className="daw-track-header__color" style={{ backgroundColor: rgb24ToHex(track.color_rgb) }} />
+      <span className="daw-take-header__number">{takeNumber}</span>
+      <span className="daw-take-header__name">{[...names].join(", ")}</span>
+      {takeNumber === 1 && (
+        <button
+          type="button"
+          className="daw-btn daw-btn--xs"
+          data-tip="Hide Take Lanes (⇧T)"
+          aria-label={`Hide ${track.name} take lanes`}
+          onClick={() => controller.toggleTakeLanes(track.id)}
+        >
+          ×
+        </button>
+      )}
+    </div>
+  );
+};
+
 const TrackHeaderRow: React.FC<{
+  laneHeightPx: number;
   controller: DawController;
   snapshot: DawUiSnapshot;
   track: TrackDto;
@@ -203,6 +244,7 @@ const TrackHeaderRow: React.FC<{
   onDropTrack: (pos: "before" | "after") => void;
   onDragEndTrack: () => void;
 }> = ({
+  laneHeightPx,
   controller,
   snapshot,
   track,
@@ -214,7 +256,6 @@ const TrackHeaderRow: React.FC<{
   onDragEndTrack,
 }) => {
   const isEditor = snapshot.role === "editor";
-  const laneHeightPx = LANE_HEIGHT_PX[snapshot.laneHeightMode];
   const dimmed = trackAudibility(snapshot.song).soloDimmedByTrackId.get(track.id) ?? false;
   const armedBy = snapshot.peers.filter(
     (p) => p.actor_id !== snapshot.assignedActorId && p.presence?.armed_track_id === track.id,

@@ -32,6 +32,7 @@ export interface ShortcutHandlers {
   toggleExport?(): void;
   splitClip(): void;
   cycleTake(): void;
+  toggleTakeLanes?(): void;
   /** Automation points if selected, else notes if selected, else clips. */
   deleteSelection(): void;
   quantize(): void;
@@ -62,6 +63,7 @@ export type ShortcutAction =
   | "toggle_export"
   | "split_clip"
   | "cycle_take"
+  | "toggle_take_lanes"
   | "delete_selection"
   | "quantize"
   | "transpose"
@@ -296,6 +298,12 @@ export function dispatchDawShortcut(
     e.preventDefault();
     handlers.toggleSolo();
     return "toggle_solo";
+  }
+
+  if (keyLower === "t" && e.shiftKey) {
+    e.preventDefault();
+    handlers.toggleTakeLanes?.();
+    return "toggle_take_lanes";
   }
 
   if (keyLower === "t" && !e.shiftKey) {

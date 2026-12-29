@@ -13,8 +13,8 @@ import type { DawUiSnapshot, LaneHeightMode } from "../state/dawStore";
 import type { TempoChange } from "../state/tempoChanges";
 import { clipEndSample, clipStartSample } from "../state/clips";
 import { clampEffectiveFades } from "../state/sip";
-import { takeGroups } from "../state/takes";
-import { orderedTracks } from "../state/tracks";
+import { takeGroups, type TakePiece } from "../state/takes";
+import { layoutRows, rowAt, takesInRow, type RowLayout, type SubRow } from "./rowLayout";
 import { createFaderTaper } from "./tapers";
 import { isTempoLaneOpen, tempoTickAt } from "./tempoLane";
 import type { AutomationDraft } from "./automationLane";
@@ -49,7 +49,9 @@ export interface TimelineView {
   heightPx: number;
   scrollX: number;
   scrollY: number;
+  /** Of the row with the clips; tracks can have more rows. */
   laneHeightPx: number;
+  rows: RowLayout;
   /** Top of the track lanes, below the ruler and the tempo lane. */
   lanesTopPx: number;
   pxPerTick: number;
@@ -77,6 +79,8 @@ export interface TimelineDraft {
   /** Audio clip gain drag preview. */
   clipGain: { clipId: EntityId; gainDb: number } | null;
   marquee: { x1: number; y1: number; x2: number; y2: number } | null;
+  /** Part of a take that is being chosen. */
+  swipe: { row: SubRow; startSample: number; endSample: number } | null;
   tempo: TempoChange | null;
   automation: AutomationDraft | null;
 }
@@ -90,6 +94,7 @@ export const EMPTY_DRAFT: TimelineDraft = {
   clipSlip: null,
   clipGain: null,
   marquee: null,
+  swipe: null,
   tempo: null,
   automation: null,
 };
@@ -97,14 +102,16 @@ export const EMPTY_DRAFT: TimelineDraft = {
 export function createView(
   size: { widthPx: number; heightPx: number },
   scroll: { x: number; y: number },
-  snap: Pick<DawUiSnapshot, "zoomPxPerBeat" | "laneHeightMode" | "tempoLane" | "song">,
+  snap: Pick<DawUiSnapshot, "zoomPxPerBeat" | "laneHeightMode" | "takeLaneTrackIds" | "tempoLane" | "song">,
   tempo: TempoLookup,
 ): TimelineView {
+  const laneHeightPx = LANE_HEIGHT_PX[snap.laneHeightMode];
   return {
     ...size,
     scrollX: scroll.x,
     scrollY: scroll.y,
-    laneHeightPx: LANE_HEIGHT_PX[snap.laneHeightMode],
+    laneHeightPx,
+    rows: layoutRows(snap.song, tempo, { laneHeightPx, takeLaneTrackIds: snap.takeLaneTrackIds }),
     lanesTopPx: LAYOUT.rulerHeight + (isTempoLaneOpen(snap) ? LAYOUT.tempoLaneHeight : 0),
     pxPerTick: snap.zoomPxPerBeat / PPQ,
     tempo,
@@ -123,13 +130,48 @@ export function xToSample(view: TimelineView, x: number): number {
   return view.tempo.tickToSample(Math.round(xToTick(view, x)));
 }
 
-export function laneTop(view: TimelineView, laneIndex: number): number {
-  return view.lanesTopPx + laneIndex * view.laneHeightPx - view.scrollY;
+/** Where a position in the row layout is on the canvas. */
+export function rowY(view: TimelineView, topPx: number): number {
+  return view.lanesTopPx + topPx - view.scrollY;
 }
 
-export function trackAtY(view: TimelineView, song: SongStateDto, y: number): TrackDto | null {
-  if (y < view.lanesTopPx) return null;
-  return orderedTracks(song)[Math.floor((y - view.lanesTopPx + view.scrollY) / view.laneHeightPx)] ?? null;
+export function laneTop(view: TimelineView, laneIndex: number): number {
+  return rowY(view, view.rows.tracks[laneIndex].topPx);
+}
+
+function rowAtY(view: TimelineView, y: number): ReturnType<typeof rowAt> {
+  return y < view.lanesTopPx ? null : rowAt(view.rows, y - view.lanesTopPx + view.scrollY);
+}
+
+/** The rows under a track count as the track. */
+export function trackAtY(view: TimelineView, y: number): TrackDto | null {
+  return rowAtY(view, y)?.row.track ?? null;
+}
+
+/** The row under a track at `y`, if it is not the track's own. */
+export function subRowAtY(view: TimelineView, y: number): SubRow | null {
+  return rowAtY(view, y)?.subRow ?? null;
+}
+
+export interface TakeBox {
+  piece: TakePiece;
+  startSample: number;
+  x: number;
+  w: number;
+}
+
+/** The visible fragments of the takes in a row, where a drag has them now. */
+export function layoutTakeRow(view: TimelineView, song: SongStateDto, row: SubRow, draft: TimelineDraft): TakeBox[] {
+  return takesInRow(song, view.tempo, row).flatMap(({ stack, lane }) =>
+    lane.pieces.flatMap((piece) => {
+      const toSample = (at: number) => (stack.kind === "audio" ? at : view.tempo.tickToSample(at));
+      const from = toSample(piece.start);
+      const startSample = draft.clips.get(piece.clip.id)?.startSample ?? from;
+      const x = sampleToX(view, startSample);
+      const w = Math.max(1, sampleToX(view, startSample + toSample(piece.end) - from) - x);
+      return x + w < 0 || x > view.widthPx ? [] : [{ piece, startSample, x, w }];
+    }),
+  );
 }
 
 export interface ClipBox {
@@ -153,7 +195,7 @@ export interface ClipBox {
 
 /** Boxes of all clips that are at least partly visible, in drawing order. */
 export function layoutClips(view: TimelineView, song: SongStateDto, draft: TimelineDraft): ClipBox[] {
-  const lanes = new Map(orderedTracks(song).map((track, index) => [track.id, { track, index }]));
+  const lanes = new Map(view.rows.tracks.map((row) => [row.track.id, row]));
   const boxes: ClipBox[] = [];
   const groups = takeGroups(song, view.tempo);
   // Muted clips go underneath, so that the chosen take is the one you see and grab.
@@ -163,7 +205,7 @@ export function layoutClips(view: TimelineView, song: SongStateDto, draft: Timel
     const moved = draft.clips.get(clip.id);
     const lane = lanes.get(moved?.trackId ?? clip.track_id);
     if (!lane) continue;
-    const y = laneTop(view, lane.index) + CLIP_INSET_PX;
+    const y = rowY(view, lane.topPx) + CLIP_INSET_PX;
     const h = view.laneHeightPx - 2 * CLIP_INSET_PX;
     if (y + h < view.lanesTopPx || y > view.heightPx) continue;
     const trimDraft = draft.audioTrim?.clipId === clip.id ? draft.audioTrim : null;
@@ -203,7 +245,7 @@ export function layoutClips(view: TimelineView, song: SongStateDto, draft: Timel
     const group = groups.get(clip.id);
     boxes.push({
       clip,
-      take: group ? { number: group.number, count: group.takes.length } : null,
+      take: group ? { number: group.number, count: group.count } : null,
       track: lane.track,
       startSample,
       assetOffsetSamples,
@@ -269,6 +311,7 @@ export type TimelineHit =
   | { kind: "clip-trim"; box: ClipBox; edge: "left" | "right" }
   | { kind: "clip-gain"; box: ClipBox }
   | { kind: "clip"; box: ClipBox }
+  | { kind: "take-lane"; row: SubRow; piece: TakePiece | null }
   | { kind: "lane"; track: TrackDto | null };
 
 export function hitTest(
@@ -287,6 +330,12 @@ export function hitTest(
   }
   if (y < LAYOUT.rulerHeight) return { kind: "ruler" };
   if (y < view.lanesTopPx) return { kind: "tempo", tick: tempoTickAt(view, song, x) };
+
+  const subRow = subRowAtY(view, y);
+  if (subRow) {
+    const box = layoutTakeRow(view, song, subRow, EMPTY_DRAFT).find((b) => x >= b.x && x < b.x + b.w);
+    return { kind: "take-lane", row: subRow, piece: box?.piece ?? null };
+  }
 
   // Topmost first: later boxes are drawn over earlier ones.
   for (const box of layoutClips(view, song, EMPTY_DRAFT).reverse()) {
@@ -310,5 +359,5 @@ export function hitTest(
     if (hasEnd && x >= box.x + box.w - CLIP_END_GRAB_PX) return { kind: "clip-end", box };
     return { kind: "clip", box };
   }
-  return { kind: "lane", track: trackAtY(view, song, y) };
+  return { kind: "lane", track: trackAtY(view, y) };
 }

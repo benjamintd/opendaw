@@ -3,6 +3,7 @@
 import type { AutomationCurve, ClipDto, EntityId, PluginInstanceDto, TrackDto } from "../contracts";
 import type { DawController, DawUiSnapshot } from "../state/dawStore";
 import { CURVES } from "../state/curves";
+import { alternativesOf } from "../state/takes";
 import { tempoChangeAt, tempoChanges, tempoMapOf } from "../state/tempoChanges";
 import type { MenuItem } from "./ContextMenu";
 import { isTempoLaneOpen } from "./tempoLane";
@@ -111,12 +112,18 @@ export function takeItems(controller: DawController, snapshot: DawUiSnapshot, cl
   if (!group) return [];
   return [
     { kind: "heading", label: "Takes" },
-    ...group.takes.map((take, i): MenuItem => ({
-      label: `${i + 1}  ${take.name}`,
-      checked: !take.mute,
+    ...alternativesOf(group).map(({ lane, piece }): MenuItem => ({
+      label: `${lane.number}  ${lane.name}`,
+      checked: !piece.clip.mute,
       disabled: snapshot.role !== "editor",
-      onSelect: () => void controller.chooseTake(take.id),
+      onSelect: () => void controller.chooseTake(piece.clip.id, clip.id),
     })),
+    {
+      label: "Take lanes",
+      shortcut: "⇧T",
+      checked: snapshot.takeLaneTrackIds.has(clip.track_id),
+      onSelect: () => controller.toggleTakeLanes(clip.track_id),
+    },
   ];
 }
 
@@ -125,7 +132,8 @@ export function clipMenuItems(
   controller: DawController,
   snapshot: DawUiSnapshot,
   clip: ClipDto,
-  onRename: () => void,
+  /** `null` where there is no room for a text field. */
+  onRename: (() => void) | null,
 ): MenuItem[] {
   const disabled = snapshot.role !== "editor";
   const takes = takeItems(controller, snapshot, clip);
@@ -139,7 +147,7 @@ export function clipMenuItems(
           SEPARATOR,
         ]
       : []),
-    { label: "Rename", disabled, onSelect: onRename },
+    ...(onRename ? [{ label: "Rename", disabled, onSelect: onRename }] : []),
     {
       label: "Split at playhead",
       shortcut: "⌘E",
