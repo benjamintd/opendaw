@@ -96,6 +96,7 @@ export async function agentWorkspace(songId: string, info: TestInfo) {
       });
       expect(error, `cannot run ${DAW_BIN}`).toBeUndefined();
       expect(status, `daw ${args.join(" ")}: ${stdout}${stderr}`).toBe(0);
+      return (JSON.parse(stdout) as { data: Record<string, unknown> }).data;
     },
     write: (file: string, text: string) => writeFileSync(path.join(cwd, file), text),
     editTrack(slug: string, from: RegExp, to: string) {
@@ -109,25 +110,44 @@ export async function agentWorkspace(songId: string, info: TestInfo) {
   };
 }
 
-/** 16-bit mono 440 Hz WAV. */
-export function writeToneWav(file: string, seconds: number): void {
+/** 16-bit WAV at 48 kHz. `sampleAt` is -1 to 1. */
+function writeWav(file: string, channels: number, frames: number, sampleAt: (frame: number, channel: number) => number): void {
   const rate = 48_000;
-  const frames = rate * seconds;
-  const wav = Buffer.alloc(44 + frames * 2);
+  const dataBytes = frames * channels * 2;
+  const wav = Buffer.alloc(44 + dataBytes);
   wav.write("RIFF", 0);
-  wav.writeUInt32LE(36 + frames * 2, 4);
+  wav.writeUInt32LE(36 + dataBytes, 4);
   wav.write("WAVEfmt ", 8);
   wav.writeUInt32LE(16, 16);
   wav.writeUInt16LE(1, 20);
-  wav.writeUInt16LE(1, 22);
+  wav.writeUInt16LE(channels, 22);
   wav.writeUInt32LE(rate, 24);
-  wav.writeUInt32LE(rate * 2, 28);
-  wav.writeUInt16LE(2, 32);
+  wav.writeUInt32LE(rate * channels * 2, 28);
+  wav.writeUInt16LE(channels * 2, 32);
   wav.writeUInt16LE(16, 34);
   wav.write("data", 36);
-  wav.writeUInt32LE(frames * 2, 40);
-  for (let i = 0; i < frames; i += 1) {
-    wav.writeInt16LE(Math.round(16_000 * Math.sin((2 * Math.PI * 440 * i) / rate)), 44 + i * 2);
+  wav.writeUInt32LE(dataBytes, 40);
+  for (let i = 0; i < frames * channels; i += 1) {
+    wav.writeInt16LE(Math.round(32_000 * sampleAt(Math.floor(i / channels), i % channels)), 44 + i * 2);
   }
   writeFileSync(file, wav);
+}
+
+/** Mono 440 Hz. */
+export function writeToneWav(file: string, seconds: number): void {
+  writeWav(file, 1, 48_000 * seconds, (i) => 0.5 * Math.sin((2 * Math.PI * 440 * i) / 48_000));
+}
+
+/** A stereo hit on every beat at 120 BPM, each off by its own few milliseconds. */
+export function writeSloppyHitsWav(file: string, beats: number): void {
+  const beat = 24_000;
+  writeWav(file, 2, beats * beat, (i, channel) => {
+    let sample = 0;
+    for (let n = Math.max(0, Math.floor(i / beat) - 1); n <= i / beat; n += 1) {
+      const t = (i - n * beat - ((n * 1_237) % 2_500)) / 48_000;
+      const hz = [90, 1_800, 320][n % 3];
+      if (t >= 0) sample += (0.9 - 0.3 * ((n + channel) % 2)) * Math.exp(-t * 18) * Math.sin(2 * Math.PI * hz * t);
+    }
+    return 0.7 * sample;
+  });
 }

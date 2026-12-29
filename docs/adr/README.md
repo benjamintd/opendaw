@@ -34,7 +34,7 @@ We design **TigerStyle**: safety, performance, and developer experience—in tha
 | [0009](./0009-midi-input-and-instruments.md) | MIDI Input, Note Clips & Instruments | **Phases 1–4 implemented; Phase 5 proposed** |
 | [0010](./0010-accounts-projects-and-sharing.md) | PRD: Accounts, Projects & Sharing | **Proposed** |
 | [0011](./0011-audio-export-stems-and-bounce.md) | PRD: Audio Export, Stems & Bounce-in-Place | **Phase 1 implemented**; phases 2–4 proposed |
-| [0012](./0012-automation-lanes-and-live-write.md) | PRD: Automation Lanes, Live Write & Curve Editing | **Phase 1 implemented**; phases 2–3 proposed |
+| [0012](./0012-automation-lanes-and-live-write.md) | PRD: Automation Lanes, Live Write & Curve Editing | **Phases 1 and 3 implemented**; phase 2 proposed |
 | [0013](./0013-timeline-and-mixing-ergonomics.md) | PRD: Core Timeline & Mixing Ergonomics (Trim, Clip Gain, Reorder, Copy/Paste & Markers) | **Phases 1 & 3 implemented**; phase 2 proposed |
 | [0014](./0014-recording-craft-tuner-comping-and-audio-quantize.md) | PRD: Recording Craft — Tuner, Loop-Punch Comping & In-Browser Audio Quantize | **Phase 1 implemented**; phases 2–3 proposed |
 | [0015](./0015-collaboration-comments-checkpoints-and-agent-ux.md) | PRD: Collaborative Feedback, Song Checkpoints & First-Class Agent Workflow | **Proposed (v2 — Audited)** |

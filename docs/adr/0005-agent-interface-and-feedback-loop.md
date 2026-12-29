@@ -98,7 +98,7 @@ Making a DAW malleable by coding agents (Claude Code, Codex, Antigravity) requir
   - **`daw compare [--bars|--seconds|--samples] [--per-track] [--json]`**: Renders `--synced` vs `--local` and prints exact deltas (`local - synced`) for every metric in one call.
 - **Chunk 8b (`crates/daw-analysis` — pure DSP):**
   - Adds `integrated_lufs` (ITU-R BS.1770-4 K-weighted + 400 ms gating), `bar_lufs`, `short_term_lufs_max` (true 3.0 s sliding window), and `true_peak_dbtp` (4× polyphase FIR oversampled) into `daw analyze` / `daw compare`.
-  - **`daw detect-onsets --clip <id> --grid <1/4|1/8|1/16|1/32|1/8t|1/16t> [--json]`**: Spectral-flux onset timestamps + timing error in ms relative to grid.
+  - **`daw detect-onsets --clip <id> --grid <1/4|1/8|1/16|1/32|1/8t|1/16t> [--json]`**: Spectral-flux onset timestamps + timing error in ms relative to grid. The browser runs the same code (PRD 0014 §2.3), so it uses a scalar FFT, not `rustfft`.
   - **`daw quantize --clip <id> --mode slice --grid <token> [--swing 50..75] [--strength 0..100] [--crossfade-ms 0..50] [--push -m "..."]`**:
     - Deduplicates onsets snapping to the same tick, tombstones the original clip (`deleted = true`), creates quantized sub-clips overlapping by `crossfade_samples` (trimmed to `next_slice_start + crossfade_samples`, clamped to `asset.total_samples` and `fade_in + fade_out <= length_samples`) via `daw_model::quantize_tick`, and fails closed (exit `2`) if the resulting batch would exceed `MAX_WRITES_PER_BATCH = 1_024`.
 
