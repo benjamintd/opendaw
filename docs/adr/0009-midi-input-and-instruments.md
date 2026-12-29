@@ -173,7 +173,7 @@ Each phase ends with something you can use.
 | 2 | Live input: Web MIDI, computer keyboard, `+ Inst`, monitoring | You can play the synth | No dropped or stuck notes over 10 minutes of playing |
 | 3 | Recording, takes and overdub, notes drawn on clips | You can record a part | A recorded click-along lands within 5 ms of the grid on a real interface |
 | 4 | Piano roll, quantize, transpose | You can fix a part | Two people edit one clip at once without losing notes |
-| 5 | Drum pad UI, sample pads and the acoustic kit | You can build a beat with real drums | Samples load for a second user without a gap |
+| 5 | Acoustic kit pack (on `SharedArrayBuffer`/R2 FLAC pipeline per PRD 0016 §2.2), per-pad gain/pan/tune/choke, and drag-and-drop custom one-shot WAVs on `DrumEditor`'s 16-pad UI | You can build a beat with real acoustic or custom sampled drums | Samples load for a second user without a gap |
 
 Phases 4 and 5 are independent of each other.
 
