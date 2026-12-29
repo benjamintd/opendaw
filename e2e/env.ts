@@ -4,8 +4,9 @@ import { fileURLToPath } from "node:url";
 
 export const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const DAW_BIN = path.resolve(REPO, process.env.DAW_BIN ?? "target/debug/daw");
-export const WORKER_PORT = 8797;
-export const WEB_PORT = 4187;
+// Set both ports to run beside another checkout.
+export const WORKER_PORT = Number(process.env.E2E_WORKER_PORT ?? 8797);
+export const WEB_PORT = Number(process.env.E2E_WEB_PORT ?? 4187);
 export const WEB_URL = `http://127.0.0.1:${WEB_PORT}`;
 
 /** Only ever given to a throwaway local worker. */
