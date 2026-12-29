@@ -20,6 +20,7 @@ import { orderedTracks, trackAudibility } from "../state/tracks";
 import { drawAutomationLanes } from "./automationLane";
 import type { LiveWaveform } from "./liveWaveform";
 import { formatDb } from "./meters";
+import { drawQuantizeMarkers } from "./quantizeMarkers";
 import { drawTempoLane } from "./tempoLane";
 import {
   FADE_HANDLE_PX,
@@ -309,6 +310,8 @@ function drawClip(
     ctx.fillRect(handles.in, bodyY, FADE_HANDLE_PX, FADE_HANDLE_PX);
     ctx.fillRect(handles.out, bodyY, FADE_HANDLE_PX, FADE_HANDLE_PX);
   }
+
+  if (snap.audioQuantize?.clipId === clip.id && bodyH > 4) drawQuantizeMarkers(ctx, scene.view, box, snap.audioQuantize);
 
   ctx.lineWidth = 1;
   ctx.strokeStyle = isSelected

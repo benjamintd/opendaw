@@ -11,6 +11,8 @@ import type {
   AssetHash,
   AudioAssetDto,
   AudioCommand,
+  AudioQuantizePlan,
+  AudioQuantizeRequest,
   BatchAckDto,
   ChangeBatchDto,
   CompileDiagnosticDto,
@@ -20,6 +22,7 @@ import type {
   HistoryEntryDto,
   LivePeaksPacket,
   LivePreviewDto,
+  OnsetAnalysis,
   PackProgress,
   PeerStateDto,
   PluginDescriptorDto,
@@ -63,6 +66,11 @@ export interface AudioEnginePort {
    * silence or no clear pitch. The tuner costs nothing while nobody listens.
    */
   listenToTuner(cb: (hz: number | null) => void): () => void;
+  /** Reads part of an asset in the background and finds its transients. */
+  analyzeOnsets(
+    range: { asset: AudioAssetDto; startSample: number; lengthSamples: number },
+    onProgress: (percent: number) => void,
+  ): OnsetAnalysis;
   onLiveRecordingPeaks(cb: (peaks: LivePeaksPacket) => void): () => void;
   onRecordingFinalized(cb: (ev: RecordingFinalizedEvent) => void): () => void;
 }
@@ -89,6 +97,8 @@ export interface CrdtEnginePort {
   buildSelectiveRedo(): ChangeBatchDto | null;
   canUndo(): boolean;
   canRedo(): boolean;
+  /** Plans what `daw quantize --mode slice` would do, and changes nothing. */
+  planAudioQuantize(request: AudioQuantizeRequest): AudioQuantizePlan;
   compileGraph(opts: { lowLatencyArmedTrackId: EntityId | null }): {
     binaryGraph: Uint8Array;
     trackSlotById: ReadonlyMap<EntityId, number>;

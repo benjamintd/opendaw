@@ -52,7 +52,7 @@ export const TooltipLayer: React.FC = () => {
 };
 
 /** Below the anchor, or above it when there is no room; always inside the viewport. */
-function placeNear(el: HTMLElement, anchor: DOMRect): void {
+export function placeNear(el: HTMLElement, anchor: DOMRect): void {
   const { width, height } = el.getBoundingClientRect();
   const below = anchor.bottom + EDGE_GAP_PX;
   const fitsBelow = below + height <= window.innerHeight - EDGE_GAP_PX;

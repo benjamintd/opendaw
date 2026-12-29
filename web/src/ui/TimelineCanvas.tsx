@@ -19,6 +19,7 @@ import {
   type AutomationLaneLayout,
   type AutomationPointDraft,
 } from "./automationLane";
+import { AudioQuantizePanel } from "./AudioQuantizePanel";
 import { useContextMenu } from "./ContextMenu";
 import { RenameInput } from "./InlineRename";
 import { LiveWaveform } from "./liveWaveform";
@@ -904,6 +905,14 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
     void controller.importAudioFile(file, track?.id ?? null, snapSample(x));
   };
 
+  const quantizedClipRect = (): DOMRect | null => {
+    const { song, audioQuantize } = snapshotRef.current;
+    const box = layoutClips(currentView(), song, EMPTY_DRAFT).find((b) => b.clip.id === audioQuantize?.clipId);
+    if (!box || !canvasRef.current) return null;
+    const canvas = canvasRef.current.getBoundingClientRect();
+    return new DOMRect(canvas.left + Math.max(0, box.x), canvas.top + box.y, box.w, box.h);
+  };
+
   const renamedClip = renaming ? snapshot.song.clips[renaming.clipId] : undefined;
   return (
     <div
@@ -954,6 +963,14 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
           style={renaming!.style}
           onCommit={(name) => void controller.renameClip(renamedClip.id, name)}
           onClose={() => setRenaming(null)}
+        />
+      )}
+      {snapshot.audioQuantize && (
+        <AudioQuantizePanel
+          quantizer={controller.audioQuantizer}
+          preview={snapshot.audioQuantize}
+          timeline={timeline}
+          clipRect={quantizedClipRect}
         />
       )}
       <input

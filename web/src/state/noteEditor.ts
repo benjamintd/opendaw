@@ -37,7 +37,7 @@ export interface NoteEditorHost {
 }
 
 /** Used where a length is needed but snap is off. */
-const DEFAULT_GRID_TICKS = PPQ / 4;
+export const DEFAULT_GRID_TICKS = PPQ / 4;
 const DEFAULT_VELOCITY = 100;
 
 export class NoteEditor {
