@@ -591,6 +591,8 @@ export type AudioCommand =
   | { kind: "set_track_pan"; trackId: EntityId; pan: number }
   | { kind: "set_route_gain"; routeId: EntityId; gainDb: number }
   | { kind: "set_plugin_param"; pluginId: EntityId; paramId: number; value: number }
+  | { kind: "set_clip_gain"; clipId: EntityId; gainDb: number }
+  | { kind: "clear_clip_gain_override"; clipId: EntityId }
   | { kind: "clear_param_override"; target: PreviewTarget };
 
 export interface TelemetryView {

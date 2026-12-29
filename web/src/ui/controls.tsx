@@ -164,6 +164,7 @@ const ICON_PATHS = {
   stop: <path className="daw-icon__solid" d="M2.5 2.5h7v7h-7z" />,
   play: <path className="daw-icon__solid" d="M3 2l7 4-7 4z" />,
   record: <circle className="daw-icon__solid" cx="6" cy="6" r="4" />,
+  export: <path d="M6 2v6M3.5 4.5 6 2l2.5 2.5M2 9.5h8" />,
 } as const;
 
 export const Icon: React.FC<{ name: keyof typeof ICON_PATHS }> = ({ name }) => (

@@ -5,22 +5,29 @@ import {
   PPQ,
   type ActorId,
   type AssetHash,
+  type EntityId,
   type PeerStateDto,
+  type PluginDescriptorDto,
   type PresenceDto,
   type SongStateDto,
   type TelemetryView,
 } from "../contracts";
+import type { AutomationIndex } from "../state/automation";
 import { notesByClip } from "../state/clips";
 import { ticksPerBar, ticksPerBeat, type DawUiSnapshot } from "../state/dawStore";
 import type { TakenNote } from "../state/notes";
 import { orderedTracks, trackAudibility } from "../state/tracks";
+import { drawAutomationLanes } from "./automationLane";
 import type { LiveWaveform } from "./liveWaveform";
+import { formatDb } from "./meters";
 import { drawTempoLane } from "./tempoLane";
 import {
   FADE_HANDLE_PX,
   LOOP_BRACE_HEIGHT_PX,
   TAKE_BADGE_W_PX,
+  clipGainLineY,
   fadeHandleX,
+  hasClipGainLine,
   hasFadeHandles,
   hasTakeBadge,
   laneTop,
@@ -64,6 +71,9 @@ export interface TimelineScene {
   peerPresence: ReadonlyMap<ActorId, { presence: PresenceDto; receivedAtMs: number }>;
   hoveredClipId: string | null;
   hoveredTempoTick: number | null;
+  hoveredAutomationPointId?: EntityId | null;
+  automationIndex?: AutomationIndex;
+  pluginDescriptors?: readonly PluginDescriptorDto[];
   nowMs: number;
 }
 
@@ -90,6 +100,18 @@ export function drawTimeline(ctx: CanvasRenderingContext2D, scene: TimelineScene
   const samplesAtPx = sampleColumns(view);
   for (const box of layoutClips(view, snap.song, scene.draft)) drawClip(ctx, scene, box, samplesAtPx);
   drawLiveTake(ctx, scene, samplesAtPx);
+  if (snap.automationViewOpen && scene.automationIndex && scene.pluginDescriptors) {
+    drawAutomationLanes(ctx, {
+      view,
+      song: snap.song,
+      laneByTrack: snap.automationLaneByTrack,
+      descriptors: scene.pluginDescriptors,
+      index: scene.automationIndex,
+      selectedIds: snap.selectedAutomationIds,
+      draft: scene.draft.automation,
+      hoveredPointId: scene.hoveredAutomationPointId ?? null,
+    });
+  }
   drawPeers(ctx, scene);
   drawMarquee(ctx, scene);
   ctx.restore();
@@ -181,7 +203,7 @@ function drawClip(
     ctx.fillStyle = COLORS.surface.bg1;
     ctx.fillRect(x, y, w, h);
   }
-  if (clip.mute || soloDimmed) ctx.globalAlpha = ALPHAS.muted;
+  if (clip.mute || soloDimmed || snap.automationViewOpen) ctx.globalAlpha = ALPHAS.muted;
   ctx.beginPath();
   ctx.rect(x, y, w, h);
   ctx.clip();
@@ -209,11 +231,41 @@ function drawClip(
   }
   if (clip.kind === "audio" && asset && peaks && bodyH > 4) {
     ctx.fillStyle = mixRgb24WithAlpha(track.color_rgb, COLORS.surface.inkBright, 0.25, ALPHAS.primary);
-    drawPeaks(ctx, peaks, asset.channels, samplesAtPx, box, clip.asset_offset_samples - box.startSample);
+    const gainLin = box.gainDb <= -96 ? 0 : Math.pow(10, box.gainDb / 20);
+    drawPeaks(ctx, peaks, asset.channels, samplesAtPx, box, box.assetOffsetSamples - box.startSample, gainLin);
   }
   if (bodyH > 2) {
     drawFade(ctx, x, box.fadeInX, bodyY, bodyH);
     drawFade(ctx, x + w, box.fadeOutX, bodyY, bodyH);
+  }
+  if (
+    !snap.automationViewOpen &&
+    hasClipGainLine(box) &&
+    (isSelected || scene.hoveredClipId === clip.id || Math.abs(box.gainDb) > 0.05 || scene.draft.clipGain?.clipId === clip.id)
+  ) {
+    const gy = Math.floor(clipGainLineY(box)) + 0.5;
+    const isDraggingGain = scene.draft.clipGain?.clipId === clip.id;
+    ctx.strokeStyle = isDraggingGain
+      ? COLORS.surface.inkBright
+      : hexWithAlpha(COLORS.surface.inkBright, isSelected || scene.hoveredClipId === clip.id ? ALPHAS.secondary : ALPHAS.muted);
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x + 2, gy);
+    ctx.lineTo(x + w - 2, gy);
+    ctx.stroke();
+    if (isDraggingGain) {
+      const label = formatDb(box.gainDb);
+      ctx.font = FONT_RULER;
+      const bw = Math.ceil(ctx.measureText(label).width) + 8;
+      const bx = Math.max(x + 4, Math.min(x + w - bw - 4, x + w / 2 - bw / 2));
+      const by = Math.max(bodyY + 2, Math.min(bodyY + bodyH - 16, gy - 16));
+      ctx.fillStyle = COLORS.surface.bg0;
+      ctx.fillRect(bx, by, bw, 14);
+      ctx.fillStyle = COLORS.surface.inkBright;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(label, bx + bw / 2, by + 7.5);
+    }
   }
   if (clip.kind === "audio" && snap.unhydratedAssets.has(clip.asset_hash)) drawHatch(ctx, box);
 
@@ -295,11 +347,14 @@ function drawPeaks(
   samplesAtPx: Float64Array,
   box: { x: number; w: number; bodyY: number; bodyH: number },
   sampleToAssetOffset: number,
+  gainLinear = 1,
 ): void {
   const valuesPerBin = channels * 2;
   const binCount = Math.floor(peaks.length / valuesPerBin);
   const midY = box.bodyY + box.bodyH / 2;
-  const scale = (box.bodyH * 0.44) / 32_768;
+  const scale = ((box.bodyH * 0.44) / 32_768) * gainLinear;
+  const minY = box.bodyY;
+  const maxY = box.bodyY + box.bodyH;
   const lastPx = Math.min(samplesAtPx.length - 2, Math.ceil(box.x + box.w) - 1);
   for (let px = Math.max(0, Math.floor(box.x)); px <= lastPx; px += 1) {
     const first = Math.max(0, Math.floor((samplesAtPx[px] + sampleToAssetOffset) / SAMPLES_PER_BIN));
@@ -312,8 +367,9 @@ function drawPeaks(
       if (peaks[i] < min) min = peaks[i];
       if (peaks[i + 1] > max) max = peaks[i + 1];
     }
-    const top = midY - max * scale;
-    ctx.fillRect(px, top, 1, Math.max(1, midY - min * scale - top));
+    const top = Math.max(minY, midY - max * scale);
+    const bottom = Math.min(maxY, midY - min * scale);
+    ctx.fillRect(px, top, 1, Math.max(1, bottom - top));
   }
 }
 

@@ -2,12 +2,12 @@ import React from "react";
 import { REVERB_FIRST_ECHO_SEC, reverbRt60AtSec, roomSizeToRt60Sec, rt60SecToRoomSize } from "./dsp";
 import { GRAPH_HEIGHT as H, defineGraph, tracePath } from "./graphSpec";
 
-const W = 280;
-const PAD = 8;
+const W = 264;
+const PAD = 10;
 /** Longest pre-delay plus longest RT60, with some room. */
 const MAX_SEC = 5.3;
-const TOP_Y = 16;
-const BOTTOM_Y = H - 20;
+const TOP_Y = 18;
+const BOTTOM_Y = H - 24;
 const DAMPED_HZ = 5000;
 
 /** Square root, so that a 15 ms pre-delay and a 5 s tail are both readable. */
@@ -30,7 +30,7 @@ export const REVERB_GRAPH = defineGraph({
         <React.Fragment key={sec}>
           <path className="daw-graph__grid" d={`M${secToX(sec)} 0V${H}`} />
           <text className="daw-graph__label" x={secToX(sec) + 3} y={H - 4}>
-            {sec === 2 ? "2 s" : sec < 5 ? sec : null}
+            {sec === 2 ? "2s" : sec < 5 ? `${sec}s` : null}
           </text>
         </React.Fragment>
       ))}
@@ -42,6 +42,7 @@ export const REVERB_GRAPH = defineGraph({
       <path className="daw-graph__fill" data-part="damped-fill" data-tip="Decay at 5 kHz" />
       <path className="daw-graph__guide" data-part="pre-guide" />
       <path className="daw-graph__curve daw-graph__curve--faint" data-part="damped" />
+      <path className="daw-graph__curve-glow" data-part="curve-glow" />
       <path className="daw-graph__curve" data-part="curve" />
       <text className="daw-graph__value" data-part="rt60" x={W - PAD} y={14} textAnchor="end" />
     </>
@@ -49,11 +50,13 @@ export const REVERB_GRAPH = defineGraph({
   nodes: [
     {
       id: "pre-delay",
+      badge: "P",
       tip: "Pre-delay",
       x: { key: "pre_delay_ms", toPx: (v) => secToX(v.pre_delay_ms / 1000), toValue: (px) => xToSec(px) * 1000 },
     },
     {
       id: "size",
+      badge: "RT",
       tip: "Room size",
       x: {
         key: "room_size_pct",
@@ -69,11 +72,12 @@ export const REVERB_GRAPH = defineGraph({
     const damped = decay(start, reverbRt60AtSec(v, DAMPED_HZ));
     const attack = `M${secToX(start)} ${BOTTOM_Y}V${TOP_Y}`;
     canvas.path("curve", attack + curve);
+    canvas.path("curve-glow", attack + curve);
     canvas.path("damped", damped);
     canvas.path("fill", `${curve}H${secToX(start)}Z`);
     canvas.path("damped-fill", `${damped}H${secToX(start)}Z`);
     canvas.path("pre-guide", `M${secToX(v.pre_delay_ms / 1000)} ${TOP_Y}V${BOTTOM_Y}`);
-    canvas.text("rt60", `${rt60.toFixed(2)} s`);
+    canvas.text("rt60", `RT60 ${rt60.toFixed(2)}s · PRE ${Math.round(v.pre_delay_ms)}ms`);
     canvas.move("pre-delay", secToX(v.pre_delay_ms / 1000), TOP_Y);
     canvas.move("size", secToX(start + rt60), BOTTOM_Y);
   },

@@ -49,14 +49,21 @@ export const DawApp: React.FC<DawAppProps> = ({ controller, session }) => {
       toggleMetronome: () => controller.toggleMetronome(),
       toggleMute: onSelectedTrack((id) => controller.toggleTrackMute(id)),
       toggleSolo: onSelectedTrack((id) => controller.toggleTrackSolo(id)),
+      toggleAutomation: () => controller.toggleAutomationView(),
       undo: () => void controller.undo(),
       redo: () => void controller.redo(),
+      copySelection: () => void controller.copySelection(),
+      cutSelection: () => void controller.cutSelection(),
+      pasteAtPlayhead: () => void controller.pasteAtPlayhead(),
+      toggleExport: () => controller.toggleRightDrawerTab("export"),
       splitClip: () => void controller.splitSelectedClipAtPlayhead(),
       cycleTake: () => void controller.cycleTake(),
-      deleteSelection: () =>
-        void (controller.getSnapshot().selectedNoteIds.size > 0
-          ? controller.noteEditor.delete()
-          : controller.deleteSelectedClips()),
+      deleteSelection: () => {
+        const snap = controller.getSnapshot();
+        if (snap.selectedAutomationIds.size > 0) void controller.deleteAutomationPoints();
+        else if (snap.selectedNoteIds.size > 0) void controller.noteEditor.delete();
+        else void controller.deleteSelectedClips();
+      },
       quantize: () => void controller.noteEditor.quantize(),
       transpose: (semitones) => void controller.noteEditor.transpose(semitones),
       nudge: (direction) => void controller.noteEditor.nudge(direction),
@@ -71,8 +78,17 @@ export const DawApp: React.FC<DawAppProps> = ({ controller, session }) => {
         e.preventDefault();
         return;
       }
-      const { role, sampleRateHz, selectedTrackId, song, selectedClipIds, selectedNoteIds, dockOpen, dockTab } =
-        controller.getSnapshot();
+      const {
+        role,
+        sampleRateHz,
+        selectedTrackId,
+        song,
+        selectedClipIds,
+        selectedNoteIds,
+        selectedAutomationIds,
+        dockOpen,
+        dockTab,
+      } = controller.getSnapshot();
       dispatchDawShortcut(
         e,
         {
@@ -81,6 +97,7 @@ export const DawApp: React.FC<DawAppProps> = ({ controller, session }) => {
           selectedTrackKind: (selectedTrackId && song.tracks[selectedTrackId]?.kind) || null,
           hasSelectedClip: selectedClipIds.size > 0,
           hasSelectedNotes: selectedNoteIds.size > 0,
+          hasSelectedAutomation: selectedAutomationIds.size > 0,
           notesOpen: dockOpen && dockTab === "notes",
         },
         handlers,

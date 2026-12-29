@@ -1,6 +1,6 @@
 /** What each right-click menu offers. */
 
-import type { ClipDto, PluginInstanceDto, TrackDto } from "../contracts";
+import type { AutomationCurve, ClipDto, EntityId, PluginInstanceDto, TrackDto } from "../contracts";
 import type { DawController, DawUiSnapshot } from "../state/dawStore";
 import { tempoChangeAt } from "../state/tempoChanges";
 import type { MenuItem } from "./ContextMenu";
@@ -210,5 +210,40 @@ export function pluginMenuItems(
     { label: "Bypass", checked: plugin.bypass, disabled, onSelect: () => void controller.togglePluginBypass(plugin.id) },
     SEPARATOR,
     { label: "Remove plugin", disabled, onSelect: () => void controller.removePlugin(plugin.id) },
+  ];
+}
+
+export function automationMenuItems(
+  controller: DawController,
+  snapshot: DawUiSnapshot,
+  pointIds: readonly EntityId[],
+  currentCurve: AutomationCurve,
+  canDelete: boolean,
+): MenuItem[] {
+  const disabled = snapshot.role !== "editor" || pointIds.length === 0;
+  return [
+    {
+      label: "Linear",
+      checked: currentCurve === "linear",
+      disabled,
+      onSelect: () => void controller.setAutomationCurve(pointIds, "linear"),
+    },
+    {
+      label: "Step",
+      checked: currentCurve === "step",
+      disabled,
+      onSelect: () => void controller.setAutomationCurve(pointIds, "step"),
+    },
+    ...(canDelete
+      ? [
+          SEPARATOR,
+          {
+            label: "Delete",
+            shortcut: "⌫",
+            disabled,
+            onSelect: () => void controller.deleteAutomationPoints(pointIds),
+          },
+        ]
+      : []),
   ];
 }

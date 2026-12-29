@@ -23,10 +23,10 @@ use daw_graph::{
     MAX_AUTOMATION_LANES, MAX_TOTAL_PLUGINS, decode_graph_into,
 };
 use daw_model::limits::{
-    MASTER_SAFETY_CEILING_LINEAR, MAX_DELAY_INSTANCES, MAX_DRUM_INSTANCES, MAX_INSTRUMENT_VOICES,
-    MAX_PAN, MAX_REVERB_INSTANCES, MAX_ROUTE_GAIN_DB, MAX_ROUTES, MAX_SIMULTANEOUS_VOICES,
-    MAX_SONG_SAMPLES, MAX_SYNTH_INSTANCES, MAX_TRACK_GAIN_DB, MAX_TRACKS, MIN_PAN,
-    MIN_ROUTE_GAIN_DB, MIN_TRACK_GAIN_DB, RENDER_QUANTUM_SAMPLES,
+    MASTER_SAFETY_CEILING_LINEAR, MAX_CLIP_GAIN_DB, MAX_DELAY_INSTANCES, MAX_DRUM_INSTANCES,
+    MAX_INSTRUMENT_VOICES, MAX_PAN, MAX_REVERB_INSTANCES, MAX_ROUTE_GAIN_DB, MAX_ROUTES,
+    MAX_SIMULTANEOUS_VOICES, MAX_SONG_SAMPLES, MAX_SYNTH_INSTANCES, MAX_TRACK_GAIN_DB, MAX_TRACKS,
+    MIN_CLIP_GAIN_DB, MIN_PAN, MIN_ROUTE_GAIN_DB, MIN_TRACK_GAIN_DB, RENDER_QUANTUM_SAMPLES,
 };
 use daw_model::{AutomationCurve, EntityId, TrackKind};
 use std::mem::MaybeUninit;
@@ -143,6 +143,7 @@ pub enum ParamOverrideTarget {
     TrackPan(EntityId),
     RouteGain(EntityId),
     PluginParam { plugin_id: EntityId, param_id: u32 },
+    ClipGain(EntityId),
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -1729,7 +1730,10 @@ impl AudioEngine {
             let n = (ov_end - ov_start) as usize;
             let q_off = seg.offset + ((ov_start as i64 - seg.start_sample) as usize);
 
-            let clip_gain = db_to_linear(clip.gain_db);
+            let effective_gain_db = self
+                .get_override(ParamOverrideTarget::ClipGain(clip.clip_id))
+                .map_or(clip.gain_db, |v| v.clamp(MIN_CLIP_GAIN_DB, MAX_CLIP_GAIN_DB));
+            let clip_gain = db_to_linear(effective_gain_db);
             if clip_gain == 0.0 {
                 continue;
             }

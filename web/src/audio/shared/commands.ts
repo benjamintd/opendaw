@@ -32,7 +32,7 @@ export const Op = {
 } as const;
 
 /** `kind` argument of `daw_set_param` / `daw_clear_param`. */
-export const ParamKind = { TrackGain: 0, TrackPan: 1, RouteGain: 2, PluginParam: 3 } as const;
+export const ParamKind = { TrackGain: 0, TrackPan: 1, RouteGain: 2, PluginParam: 3, ClipGain: 4 } as const;
 
 export const InputMode = { MonoCh0: 0, MonoCh1: 1, Stereo: 2 } as const;
 const INPUT_MODES: Record<InputChannelMode, number> = {
@@ -144,6 +144,12 @@ export function encodeCommand(cmd: AudioCommand, ctx: EncodeContext): Int32Array
       break;
     case "set_plugin_param":
       param(Op.SetParam, ParamKind.PluginParam, cmd.pluginId, cmd.paramId, cmd.value);
+      break;
+    case "set_clip_gain":
+      param(Op.SetParam, ParamKind.ClipGain, cmd.clipId, 0, cmd.gainDb);
+      break;
+    case "clear_clip_gain_override":
+      param(Op.ClearParam, ParamKind.ClipGain, cmd.clipId, 0, 0);
       break;
     case "clear_param_override":
       encodeClear(cmd.target, param);

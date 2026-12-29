@@ -348,4 +348,23 @@ describe("timeline interaction", () => {
     await vi.waitFor(() => expect(m.sync.appliedBatches).toHaveLength(1));
     expect(m.clip("riff")).toMatchObject({ track_id: m.track("Guitar").id, start: { type: "samples", value: 96_000 } });
   });
+
+  it("toggles automation view with A, inserts points on click, and shows 4px dot when closed", async () => {
+    const m = await mount();
+    const drums = m.track("Drums");
+    expect(screen.queryByTestId(`auto-lane-select-${drums.id}`)).toBeNull();
+    fireEvent.keyDown(window, { key: "a" });
+    expect(screen.getByTestId(`auto-lane-select-${drums.id}`)).toBeTruthy();
+
+    // Click on the static baseline of lane 0 (Drums Gain default = -1.5 dB, ~73% travel -> near y = RULER_PX + 21)
+    const baselineY = RULER_PX + 5 + (1 - 0.727) * (LANE_PX - 10);
+    fireEvent.pointerDown(m.canvas, { pointerId: 1, button: 0, clientX: m.beat() * 2, clientY: baselineY });
+    fireEvent.pointerUp(m.canvas, { pointerId: 1, clientX: m.beat() * 2, clientY: baselineY });
+    await vi.waitFor(() => expect(m.sync.appliedBatches).toHaveLength(1));
+    expect(Object.values(m.crdt.getSongState().automation_points).filter((p) => !p.deleted)).toHaveLength(2);
+
+    // Close Automation View -> 4px track-accent dot appears on the automated Gain fader
+    fireEvent.click(screen.getByTestId("toggle-automation"));
+    expect(screen.getByTestId(`header-gain-${drums.id}-auto-dot`)).toBeTruthy();
+  });
 });

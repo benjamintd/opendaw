@@ -248,6 +248,57 @@ fn short_term_max_from_subblocks(sub_energies: &[f64]) -> Option<f32> {
     energy_to_lufs(max_z)
 }
 
+/// Stateful streaming ITU-R BS.1770-4 integrated loudness meter (`~288 KB`/hr RAM, PRD 0011 §5).
+///
+/// Produces bit-exact parity with [`integrated_lufs`] across arbitrary chunk sizes.
+#[derive(Clone, Debug)]
+pub struct LufsMeter {
+    fl: KWeightingFilter,
+    fr: KWeightingFilter,
+    sub_energies: Vec<f64>,
+    current_sum_sq: f64,
+    current_count: usize,
+}
+
+impl LufsMeter {
+    pub fn new() -> Self {
+        Self {
+            fl: KWeightingFilter::new_48khz(),
+            fr: KWeightingFilter::new_48khz(),
+            sub_energies: Vec::new(),
+            current_sum_sq: 0.0,
+            current_count: 0,
+        }
+    }
+
+    /// Feeds planar stereo 48 kHz samples into the meter.
+    pub fn push(&mut self, left: &[f32], right: &[f32]) {
+        let len = left.len().min(right.len());
+        for i in 0..len {
+            let yl = self.fl.process_sample(left[i]);
+            let yr = self.fr.process_sample(right[i]);
+            self.current_sum_sq += yl * yl + yr * yr;
+            self.current_count += 1;
+            if self.current_count == LUFS_HOP_SAMPLES {
+                self.sub_energies.push(self.current_sum_sq);
+                self.current_sum_sq = 0.0;
+                self.current_count = 0;
+            }
+        }
+    }
+
+    /// Finalizes gated integrated loudness in LUFS (`None` if `< 400 ms` or silent/gated out).
+    pub fn finish(&self) -> Option<f32> {
+        integrated_lufs_from_subblocks(&self.sub_energies)
+    }
+}
+
+impl Default for LufsMeter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Computes ITU-R BS.1770-4 gated integrated loudness (LUFS/LKFS) for stereo 48 kHz audio.
 ///
 /// Uses 400 ms (`19_200`-sample) blocks with 75% overlap (100 ms = `4_800`-sample hop),

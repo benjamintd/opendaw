@@ -357,6 +357,10 @@ const PanelToggles: React.FC<{ controller: DawController; snapshot: DawUiSnapsho
       {button("Act", "Activity", rightDrawerOpen && rightDrawerTab === "activity", () =>
         controller.toggleRightDrawerTab("activity"),
       )}
+      {snapshot.role === "editor" &&
+        button(<Icon name="export" />, "Export (Cmd+Shift+E)", rightDrawerOpen && rightDrawerTab === "export", () =>
+          controller.toggleRightDrawerTab("export"),
+        )}
       {button(<Icon name="gear" />, "Audio Setup", rightDrawerOpen && rightDrawerTab === "audio", () =>
         controller.toggleRightDrawerTab("audio"),
       )}

@@ -43,6 +43,7 @@ pub mod param_kind {
     pub const TRACK_PAN: i32 = 1;
     pub const ROUTE_GAIN: i32 = 2;
     pub const PLUGIN_PARAM: i32 = 3;
+    pub const CLIP_GAIN: i32 = 4;
 }
 
 pub const STATUS_NAN_GUARD_FAULTS: usize = 0;
@@ -237,6 +238,7 @@ impl Worklet {
                 plugin_id: id,
                 param_id: param_id as u32,
             }),
+            param_kind::CLIP_GAIN => Some(ParamOverrideTarget::ClipGain(id)),
             _ => None,
         }
     }

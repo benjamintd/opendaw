@@ -275,38 +275,17 @@ pub fn render_sha256(left: &[f32], right: &[f32]) -> String {
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum WavFormat {
+    Wav16,
     Wav24,
     Wavf32,
 }
 
 pub fn write_wav(path: &Path, format: WavFormat, left: &[f32], right: &[f32]) -> Result<()> {
-    let (bits_per_sample, sample_format) = match format {
-        WavFormat::Wav24 => (24, hound::SampleFormat::Int),
-        WavFormat::Wavf32 => (32, hound::SampleFormat::Float),
+    let encoding = match format {
+        WavFormat::Wav16 => daw_dsp::WavEncoding::Wav16Tpdf,
+        WavFormat::Wav24 => daw_dsp::WavEncoding::Wav24,
+        WavFormat::Wavf32 => daw_dsp::WavEncoding::WavF32,
     };
-    let spec = hound::WavSpec {
-        channels: 2,
-        sample_rate: CANONICAL_SAMPLE_RATE_HZ,
-        bits_per_sample,
-        sample_format,
-    };
-    let encode = || -> std::result::Result<Vec<u8>, hound::Error> {
-        let mut cursor = std::io::Cursor::new(Vec::new());
-        let mut writer = hound::WavWriter::new(&mut cursor, spec)?;
-        for (&l, &r) in left.iter().zip(right) {
-            for x in [l, r] {
-                match format {
-                    WavFormat::Wavf32 => writer.write_sample(x)?,
-                    WavFormat::Wav24 => {
-                        let scaled = f64::from(x.clamp(-1.0, 1.0)) * 8_388_607.0;
-                        writer.write_sample(scaled.round() as i32)?;
-                    }
-                }
-            }
-        }
-        writer.finalize()?;
-        Ok(cursor.into_inner())
-    };
-    let bytes = encode().map_err(|e| CliError::runtime("wav_encode", e.to_string()))?;
+    let bytes = daw_dsp::encode_wav_bytes(encoding, CANONICAL_SAMPLE_RATE_HZ, left, right);
     atomic_write(path, &bytes)
 }

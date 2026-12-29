@@ -1,14 +1,26 @@
 /** Timeline geometry: sample/tick/pixel mapping, clip boxes and hit testing. No drawing. */
 
-import { PPQ, type ClipDto, type EntityId, type SongStateDto, type TrackDto } from "../contracts";
+import {
+  MAX_ASSET_SAMPLES,
+  MAX_SONG_SAMPLES,
+  PPQ,
+  type ClipDto,
+  type EntityId,
+  type SongStateDto,
+  type TrackDto,
+} from "../contracts";
 import type { DawUiSnapshot, LaneHeightMode } from "../state/dawStore";
 import type { TempoChange } from "../state/tempoChanges";
 import { clipEndSample, clipStartSample } from "../state/clips";
 import { clampEffectiveFades } from "../state/sip";
 import { takeGroups } from "../state/takes";
 import { orderedTracks } from "../state/tracks";
+import { createFaderTaper } from "./tapers";
 import { isTempoLaneOpen, tempoTickAt } from "./tempoLane";
+import type { AutomationDraft } from "./automationLane";
 import { LAYOUT } from "./tokens";
+
+export const CLIP_GAIN_TAPER = createFaderTaper("clip");
 
 export const LANE_HEIGHT_PX: Record<LaneHeightMode, number> = {
   compact: LAYOUT.laneHeightCompact,
@@ -51,8 +63,22 @@ export interface TimelineDraft {
   loop: { startSample: number; endSample: number } | null;
   /** End of a MIDI clip that is being resized. */
   clipEnd: { clipId: EntityId; endSample: number } | null;
+  /** Audio clip edge trim preview. */
+  audioTrim: {
+    clipId: EntityId;
+    startSample: number;
+    endSample: number;
+    assetOffsetSamples: number;
+    fadeInSamples: number;
+    fadeOutSamples: number;
+  } | null;
+  /** Audio clip slip-edit preview (`Alt+Shift+Drag`). */
+  clipSlip: { clipId: EntityId; assetOffsetSamples: number } | null;
+  /** Audio clip gain drag preview. */
+  clipGain: { clipId: EntityId; gainDb: number } | null;
   marquee: { x1: number; y1: number; x2: number; y2: number } | null;
   tempo: TempoChange | null;
+  automation: AutomationDraft | null;
 }
 
 export const EMPTY_DRAFT: TimelineDraft = {
@@ -60,8 +86,12 @@ export const EMPTY_DRAFT: TimelineDraft = {
   fade: null,
   loop: null,
   clipEnd: null,
+  audioTrim: null,
+  clipSlip: null,
+  clipGain: null,
   marquee: null,
   tempo: null,
+  automation: null,
 };
 
 export function createView(
@@ -106,6 +136,8 @@ export interface ClipBox {
   clip: ClipDto;
   track: TrackDto;
   startSample: number;
+  assetOffsetSamples: number;
+  gainDb: number;
   x: number;
   y: number;
   w: number;
@@ -134,27 +166,39 @@ export function layoutClips(view: TimelineView, song: SongStateDto, draft: Timel
     const y = laneTop(view, lane.index) + CLIP_INSET_PX;
     const h = view.laneHeightPx - 2 * CLIP_INSET_PX;
     if (y + h < view.lanesTopPx || y > view.heightPx) continue;
-    const startSample = moved?.startSample ?? clipStartSample(clip, view.tempo);
+    const trimDraft = draft.audioTrim?.clipId === clip.id ? draft.audioTrim : null;
+    const startSample = trimDraft?.startSample ?? moved?.startSample ?? clipStartSample(clip, view.tempo);
     // A MIDI clip keeps its length in ticks, so it may change in samples where it is dragged to.
     const endSample =
-      draft.clipEnd?.clipId === clip.id
+      trimDraft?.endSample ??
+      (draft.clipEnd?.clipId === clip.id
         ? draft.clipEnd.endSample
         : clip.kind === "audio"
-        ? startSample + clip.length_samples
-        : clipEndSample({ ...clip, start: { type: "samples", value: startSample } }, view.tempo);
+          ? startSample + clip.length_samples
+          : clipEndSample({ ...clip, start: { type: "samples", value: startSample } }, view.tempo));
     const x = sampleToX(view, startSample);
     const w = Math.max(2, sampleToX(view, endSample) - x);
     if (x + w < 0 || x > view.widthPx) continue;
 
     const fadeDraft = draft.fade?.clipId === clip.id ? draft.fade : null;
+    const effLen = Math.max(1, endSample - startSample);
     const { fadeIn, fadeOut } =
       clip.kind === "audio"
         ? clampEffectiveFades(
-            fadeDraft?.edge === "in" ? fadeDraft.samples : clip.fade_in_samples,
-            fadeDraft?.edge === "out" ? fadeDraft.samples : clip.fade_out_samples,
-            clip.length_samples,
+            trimDraft?.fadeInSamples ?? (fadeDraft?.edge === "in" ? fadeDraft.samples : clip.fade_in_samples),
+            trimDraft?.fadeOutSamples ?? (fadeDraft?.edge === "out" ? fadeDraft.samples : clip.fade_out_samples),
+            effLen,
           )
         : { fadeIn: 0, fadeOut: 0 };
+    const assetOffsetSamples =
+      clip.kind === "audio"
+        ? (trimDraft?.assetOffsetSamples ??
+            (draft.clipSlip?.clipId === clip.id ? draft.clipSlip.assetOffsetSamples : clip.asset_offset_samples))
+        : 0;
+    const gainDb =
+      clip.kind === "audio"
+        ? (draft.clipGain?.clipId === clip.id ? draft.clipGain.gainDb : clip.gain_db)
+        : 0;
     const headerH = Math.min(LAYOUT.clipHeaderHeight, h);
     const group = groups.get(clip.id);
     boxes.push({
@@ -162,6 +206,8 @@ export function layoutClips(view: TimelineView, song: SongStateDto, draft: Timel
       take: group ? { number: group.number, count: group.takes.length } : null,
       track: lane.track,
       startSample,
+      assetOffsetSamples,
+      gainDb,
       x,
       y,
       w,
@@ -192,6 +238,26 @@ export function fadeHandleX(box: ClipBox): { in: number; out: number } {
   };
 }
 
+/** Y-coordinate of the clip gain line inside an audio clip's body. */
+export function clipGainLineY(box: Pick<ClipBox, "bodyY" | "bodyH" | "gainDb">): number {
+  const pad = 4;
+  const span = Math.max(1, box.bodyH - pad * 2);
+  return box.bodyY + pad + (1 - CLIP_GAIN_TAPER.valueToU(box.gainDb)) * span;
+}
+
+export function hasClipGainLine(box: ClipBox): boolean {
+  return box.clip.kind === "audio" && box.w >= MIN_FADE_HANDLE_CLIP_PX && box.bodyH >= 20;
+}
+
+/** Clamped right-trim length helper shared between draft preview and commit. */
+export function maxAudioTrimLength(assetTotalSamples: number, assetOffsetSamples: number, startSample: number): number {
+  return Math.min(
+    Math.max(1, assetTotalSamples - assetOffsetSamples),
+    MAX_ASSET_SAMPLES,
+    Math.max(1, MAX_SONG_SAMPLES - startSample),
+  );
+}
+
 export type TimelineHit =
   | { kind: "loop"; part: "start" | "end" | "body" | "none" }
   | { kind: "ruler" }
@@ -200,6 +266,8 @@ export type TimelineHit =
   | { kind: "fade"; box: ClipBox; edge: "in" | "out" }
   | { kind: "takes"; box: ClipBox }
   | { kind: "clip-end"; box: ClipBox }
+  | { kind: "clip-trim"; box: ClipBox; edge: "left" | "right" }
+  | { kind: "clip-gain"; box: ClipBox }
   | { kind: "clip"; box: ClipBox }
   | { kind: "lane"; track: TrackDto | null };
 
@@ -229,6 +297,14 @@ export function hitTest(
       const grabs = (left: number) => x >= left - 2 && x <= left + FADE_HANDLE_PX + 2;
       if (grabs(handles.in)) return { kind: "fade", box, edge: "in" };
       if (grabs(handles.out)) return { kind: "fade", box, edge: "out" };
+    }
+    if (box.clip.kind === "audio" && box.w >= MIN_FADE_HANDLE_CLIP_PX && song.audio_assets[box.clip.asset_hash]) {
+      if (x <= box.x + CLIP_END_GRAB_PX) return { kind: "clip-trim", box, edge: "left" };
+      if (x >= box.x + box.w - CLIP_END_GRAB_PX) return { kind: "clip-trim", box, edge: "right" };
+      if (hasClipGainLine(box) && y >= box.bodyY + FADE_HANDLE_PX + 2) {
+        const gainY = clipGainLineY(box);
+        if (Math.abs(y - gainY) <= 3.5) return { kind: "clip-gain", box };
+      }
     }
     const hasEnd = box.clip.kind === "midi" && box.w >= MIN_FADE_HANDLE_CLIP_PX;
     if (hasEnd && x >= box.x + box.w - CLIP_END_GRAB_PX) return { kind: "clip-end", box };

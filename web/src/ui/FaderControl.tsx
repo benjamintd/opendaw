@@ -24,6 +24,8 @@ export interface FaderControlProps {
   disabled?: boolean;
   showReadout?: boolean;
   testId?: string;
+  /** Non-null when this control has active automation points and Automation View is off. */
+  automatedColor?: string | null;
 }
 
 export const FaderControl: React.FC<FaderControlProps> = ({
@@ -38,6 +40,7 @@ export const FaderControl: React.FC<FaderControlProps> = ({
   disabled = false,
   showReadout = true,
   testId,
+  automatedColor = null,
 }) => {
   const sliderRef = useRef<HTMLDivElement | null>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);
@@ -146,6 +149,14 @@ export const FaderControl: React.FC<FaderControlProps> = ({
 
   return (
     <div className={`daw-fader-group daw-fader-group--${orientation}`} onClick={(e) => e.stopPropagation()}>
+      {automatedColor && (
+        <span
+          className="daw-auto-dot"
+          style={{ backgroundColor: automatedColor }}
+          data-testid={testId ? `${testId}-auto-dot` : undefined}
+          aria-hidden="true"
+        />
+      )}
       <div
         ref={sliderRef}
         role="slider"

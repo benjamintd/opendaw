@@ -16,6 +16,7 @@ function makeHandlers(): ShortcutHandlers {
     toggleMetronome: vi.fn(),
     toggleMute: vi.fn(),
     toggleSolo: vi.fn(),
+    toggleAutomation: vi.fn(),
     undo: vi.fn(),
     redo: vi.fn(),
     splitClip: vi.fn(),
@@ -139,6 +140,8 @@ describe("Keyboard Shortcuts Dispatcher (ADR 0008 §2.5)", () => {
 
     // Non-mutating allowed
     expect(dispatchDawShortcut(makeKey({ key: " " }), viewerCtx, handlers)).toBe("toggle_play_stop");
+    expect(dispatchDawShortcut(makeKey({ key: "a" }), viewerCtx, handlers)).toBe("toggle_automation");
+    expect(dispatchDawShortcut(makeKey({ key: "a", metaKey: true }), viewerCtx, handlers)).toBeNull();
     expect(dispatchDawShortcut(makeKey({ key: "=" }), viewerCtx, handlers)).toBe("zoom_in");
     expect(dispatchDawShortcut(makeKey({ key: "+" }), viewerCtx, handlers)).toBe("zoom_in");
     expect(dispatchDawShortcut(makeKey({ key: "-" }), viewerCtx, handlers)).toBe("zoom_out");

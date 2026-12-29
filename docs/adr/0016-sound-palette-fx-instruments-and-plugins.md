@@ -47,17 +47,30 @@ Musicians tracking guitars, vocals, and beats—and mixing a full song to releas
   - When Low-Latency Record Mode strips `limiter` on the armed path to Master, render a dimmed `--sem-monitor` `LL` badge on the plugin card.
 - **CPU budget gate:** Add a benchmark test asserting `< 1.2 ms` p95 quantum time on a 32-track mix using all 5 new FX in WASM.
 
-### 2.2 Sampled Instruments & Sound Browser (Split into Phase 2a & Phase 2b)
+### 2.2 Factory Presets, Sampled Instruments & Left Pane Sound Browser (Split into Phase 2a & Phase 2b)
 
+- **Factory Preset Catalog & Collapsible Left Pane Preset Browser (Ableton Live Operator–Style):**
+  - **Collapsible `220 px` Left Pane** (toggled from the top bar or `Cmd/Ctrl+Opt+B`, aligned with ADR 0008 §2.2) hosting a searchable category tree:
+    - **`Synth` (24 Operator-style factory patches across the 4 Plaits engines + SVF + Ensemble chorus):**
+      - *Bass:* `Sub Sine`, `FM Donk Bass`, `Reese Growl`, `Acid Pluck`, `West Coast Sub`
+      - *Keys & Bells:* `FM E-Piano`, `Glass Marimba`, `DX Tine Bell`, `Wurlitzer Bite`, `Toy Celeste`
+      - *Lead:* `Sync Screamer`, `Square Fifth Lead`, `Folded Mono Lead`, `FM Metallic Lead`
+      - *Pluck:* `Koto String`, `Analog Zap`, `Kalimba FM`, `Muted Synth Guitar`
+      - *Pad & Strings:* `Solina Ensemble`, `Warm Juno Pad`, `Hollow Fifth Pad`, `Dark Fold Drone`
+      - *Brass & FX:* `Polysynth Brass`, `Laser Riser`
+    - **`Drums`:** kit presets (`808 Sub`, `909 Punch`, `Electro Crisp`, `Lo-Fi Dusty`)
+    - **`Effects`:** starter curves for EQ, Compressor, Delay, Reverb, and Phase 1 FX
+    - **`User Presets`:** personal & project-shared presets saved from any plugin card header (`Save` action); stored in D1 per PRD 0010 §5.7 (local browser storage fallback until accounts ship)
+  - **Hot-swap & copy-on-load:** Clicking a preset (or stepping with `↑`/`↓`) copies its flat `Record<param_key, number>` map into the focused plugin in a single atomic CRDT `commitBatch` (one undo step, instant collaborator sync, zero live foreign key), or spawns an instrument track when none is focused. Agents can list and apply presets via `daw-cli`.
 - **Strict `SamplerPool` RAM Budget (`<= 100 MiB` `daw-worklet` gate):**
   - Store multisample and drum-kit PCM in **`i16`** (halving RAM vs `f32`) inside a bounded `SamplerPool` (`MAX_SAMPLER_RAM_BYTES = 16 MiB`, or `8 MiB` `i16` attack heads + OPFS Direct-from-Disk sustain streaming).
   - Cap `MAX_SAMPLER_INSTANCES = 8` sharing the existing `MAX_INSTRUMENT_VOICES = 64` budget; if needed, trim `ResidentPool` from `32 → 24 MiB` so total audio memory stays `< 100 MB` and `worklet_golden.mjs`'s `wasm.memory.buffer.byteLength <= 100 MiB` gate never fails!
 - **Phase 2a — ADR 0009 Phase 5 (Acoustic Drum Kit & 16-Pad UI):**
   - Complete ADR 0009 §2.2's 16-pad editor (drag-and-drop custom one-shot WAVs onto pads, per-pad gain/pan/tune/choke groups, velocity layers) + ship the CC0 Virtuosity/VCSL acoustic kit (`<= 12 MiB` `i16` in RAM, `<= 6–8 MB` FLAC download; explicitly depends on FLAC decode from PRD 0015 Phase 4).
-- **Phase 2b — `daw://builtin/sampler` & Sound Browser:**
+- **Phase 2b — `daw://builtin/sampler` & Sample Packs in Left Browser:**
   - Multisampler supporting velocity layers and keyzones (CC0/MIT starter packs: **Acoustic Piano**, **Electric Piano**, **Fingered Bass**).
   - **CRDT persistence & `daw-cli` parity:** Because `PluginParam` is `FiniteF32`-only, store custom pad/pack `AssetHash` bindings via an explicit additive CRDT table/field (e.g., `PluginAssetSlot`) or copy referenced pack chunks into `audio_assets` + expose a shared read-only `GET /api/v1/packs/:hash` endpoint so `daw-cli` headless renders resolve the exact same samples as the browser!
-  - **Sound Browser UI:** Lives as a **`Sound` tab inside the existing `280 px` Right Drawer** (no Left Drawer exists in ADR 0008!). Searchable catalog of built-in kits, JSON parameter presets (`Record<param_key, number>`), and project samples with click-to-audition.
+  - **Sample Pack Audition:** Multisampled kits and project audio samples appear alongside factory & user presets in the collapsible `220 px` Left Pane Browser with click-to-audition.
 
 ### 2.3 WebCLAP (`.wclap`) Third-Party Plugin Host (Phase 3 — Dedicated ADR Required Before Implementation)
 
@@ -93,9 +106,9 @@ Musicians tracking guitars, vocals, and beats—and mixing a full song to releas
 
 | # | Phase | Result | Done when |
 | :-- | :--- | :--- | :--- |
-| 1 | `ParamUnit::Enum` + 5 studio built-in FX (`limiter`, `gate`, `drive`, `mod`, `utility`) + visual graphs + preset picker (`FORMAT_VERSION = 3`) | Complete mixing & live guitar/vocal tracking toolkit | Zero heap allocs in `zero_alloc`; golden hashes match native ↔ WASM; `limiter` exercises real 64-sample PDC; 32-track WASM benchmark `< 1.2 ms` p95 |
+| 1 | `ParamUnit::Enum` + 5 studio built-in FX (`limiter`, `gate`, `drive`, `mod`, `utility`) + visual graphs + Left Pane Preset Browser & 24 factory synth presets (`FORMAT_VERSION = 3`) | Complete mixing, preset discovery & live guitar/vocal tracking toolkit | Zero heap allocs in `zero_alloc`; golden hashes match native ↔ WASM; `limiter` exercises real 64-sample PDC; 32-track WASM benchmark `< 1.2 ms` p95 |
 | 2a | ADR 0009 Phase 5 (16-Pad Drum UI + CC0 Acoustic Kit in `i16` `SamplerPool`, after FLAC decode) | Realistic acoustic & electronic drums out of the box | `worklet_golden.mjs` stays `<= 100 MiB` WASM RAM; second collaborator hears full acoustic kit from R2 |
-| 2b | `daw://builtin/sampler` (Piano, EP, Bass) + CRDT pack binding + `GET /api/v1/packs/:hash` + Right Drawer `Sound` tab | Sampled acoustic instruments for browser & `daw-cli` | `daw render` and browser produce bit-exact SHA-256 on a multisampled piano + drum song |
+| 2b | `daw://builtin/sampler` (Piano, EP, Bass) + CRDT pack binding + `GET /api/v1/packs/:hash` + sample packs in Left Browser | Sampled acoustic instruments for browser & `daw-cli` | `daw render` and browser produce bit-exact SHA-256 on a multisampled piano + drum song |
 | 3 | *(Gate on dedicated ADR)* WebCLAP (`.wclap`) fuel-instrumented isolated WASM host + `wasmtime` fuel in `daw-cli` | Permissively licensed third-party plugins run safely in Chrome/Firefox/Safari & CLI | Infinite-loop / `NaN` `.wclap` trips fuel trap/guard cleanly without crashing `AudioWorklet` |
 | 4 | *(Gate on dedicated ADR)* Subprocess-isolated `daw-vst-bridge` + `TableId::TrackFreeze = 11` | Commercial desktop VST3/AU plugins collaborate via frozen stems | Collaborator without the VST3 hears the exact frozen mix; upstream edit flags `Stale · Re-freeze` |
 

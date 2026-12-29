@@ -1,3 +1,5 @@
+#![cfg(feature = "fft")]
+
 use daw_analysis::{
     CELLS_PER_NEW_CLIP, MAX_WRITES_PER_BATCH, OnsetConfig, QuantizePlanError, SAMPLES_PER_MS,
     SliceQuantizeParams, analyze_core, analyze_lufs, bar_lufs, compute_onset_grid_timing,

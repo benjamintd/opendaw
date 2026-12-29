@@ -4,10 +4,14 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = ["fft"]
+fft = ["dep:rustfft"]
+
 [dependencies]
 daw-model.workspace = true
 libm.workspace = true
-rustfft.workspace = true
+rustfft = { workspace = true, optional = true }
 
 [lints]
 workspace = true

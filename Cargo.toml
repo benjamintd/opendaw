@@ -8,6 +8,7 @@ members = [
     "crates/daw-dsp",
     "crates/daw-wasm/worklet",
     "crates/daw-wasm/client",
+    "crates/daw-wasm/export",
     "crates/daw-cli",
     "crates/daw-integration-tests",
 ]
