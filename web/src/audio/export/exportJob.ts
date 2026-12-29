@@ -244,9 +244,10 @@ export class ChunkWindow {
 
 /** The recordings of sample packs that the graph's notes play. */
 export function computeExportZoneNeeds(binaryGraph: Uint8Array): { pack: number; zone: number }[] {
-  const notes = readGraph(binaryGraph).samplerNotes ?? [];
-  const zones = new Set(notes.map((n) => zoneForNote(SAMPLE_PACKS[0], n.pitch, n.velocity)));
-  return [...zones].map((zone) => ({ pack: 0, zone }));
+  return [...readGraph(binaryGraph).packNotes].flatMap(([pack, notes]) => {
+    const zones = new Set(notes.map((n) => zoneForNote(SAMPLE_PACKS[pack], n.pitch, n.velocity)));
+    return [...zones].map((zone) => ({ pack, zone }));
+  });
 }
 
 /** Sanitizes a song/track title into a clean ASCII filename slug (`[a-z0-9-]`, max 48 chars). */

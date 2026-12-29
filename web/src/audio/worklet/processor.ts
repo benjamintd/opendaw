@@ -46,7 +46,7 @@ class DawProcessor extends AudioWorkletProcessor {
         return;
       }
       if (req.type === "pack") {
-        packs.add(req);
+        packs.set(req);
         return;
       }
       const ok = core.loadResident(req.hashWords, req.channels, req.frames, new Float32Array(req.samples));

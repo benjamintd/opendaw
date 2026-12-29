@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { SAMPLE_PACKS } from "../audio/shared/packs";
+import { SAMPLE_PACKS, type SamplePack } from "../audio/shared/packs";
 import {
   pluginParamKey,
   type CompileDiagnosticDto,
@@ -397,10 +397,15 @@ const DeviceCard: React.FC<{
 }) => {
   const openMenu = useContextMenu();
   const autoAccent = useMemo(() => mixRgb24(colorRgb, COLORS.surface.inkBright, 0.25), [colorRgb]);
-  const name = descriptor?.name ?? plugin.plugin_uri;
   const valueOf = (param: ParamDescriptorDto) =>
     params[pluginParamKey(plugin.id, param.param_id)] ?? param.default;
-  const all = descriptor?.params ?? [];
+  const packParam = plugin.plugin_uri === SAMPLER_URI && descriptor?.params.find((p) => p.key === "pack");
+  const packIndex = packParam ? Math.round(valueOf(packParam)) : -1;
+  const pack: SamplePack | undefined = SAMPLE_PACKS[packIndex];
+  const progress = pack && (packProgress?.packs?.[packIndex] ?? packProgress);
+  const name = pack?.name ?? descriptor?.name ?? plugin.plugin_uri;
+  // The pack comes first.
+  const all = [...(descriptor?.params ?? [])].sort((a, b) => Number(b === packParam) - Number(a === packParam));
   const studio = hasStudioEditor(descriptor);
   // Generic fallback for unknown plugins keeps the classic 2-column slider grid.
   const sliders = !studio
@@ -461,13 +466,13 @@ const DeviceCard: React.FC<{
         />
         <span
           className="daw-device-card__title daw-ellipsis"
-          data-tip={plugin.plugin_uri === SAMPLER_URI ? SAMPLE_PACKS[0].credit : undefined}
+          data-tip={pack?.credit}
         >
           {name}
         </span>
-        {plugin.plugin_uri === SAMPLER_URI && packProgress && packProgress.loaded < packProgress.total && (
+        {progress && progress.loaded < progress.total && (
           <span className="daw-device-card__loading" role="status">
-            {`Loading ${Math.floor((packProgress.loaded / packProgress.total) * 100)}%`}
+            {`Loading ${Math.floor((progress.loaded / progress.total) * 100)}%`}
           </span>
         )}
         {tag && <span className="daw-device-card__tag">{tag}</span>}

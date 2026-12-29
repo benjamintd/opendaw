@@ -163,7 +163,7 @@ export class Rig {
       onmessage: null,
       postMessage: (req) => {
         if (req.type === "pack") {
-          this.packMemory.add(req);
+          this.packMemory.set(req);
           return;
         }
         if (req.type === "evict") return this.core.evictResident(req.hashWords);

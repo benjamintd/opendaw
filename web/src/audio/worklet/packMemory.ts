@@ -1,7 +1,8 @@
 /** The module's one import: copies recordings from shared memory into WASM memory. */
 import type { PackMessage } from "./messages.ts";
 
-const MAX_PACKS = 4;
+/** Room for more than `SAMPLE_PACKS` has. */
+export const MAX_PACKS = 16;
 
 export class PackMemory {
   private readonly flags: (Int32Array | null)[] = new Array(MAX_PACKS).fill(null);
@@ -15,10 +16,10 @@ export class PackMemory {
   }
 
   /** From a MessagePort handler, never from `process()`. */
-  add({ pack, buffer, offsets }: PackMessage): void {
-    this.offsets[pack] = offsets;
-    this.samples[pack] = new Int16Array(buffer);
-    this.flags[pack] = new Int32Array(buffer, 0, offsets.length);
+  set({ pack, data }: PackMessage): void {
+    this.offsets[pack] = data && data.offsets;
+    this.samples[pack] = data && new Int16Array(data.buffer);
+    this.flags[pack] = data && new Int32Array(data.buffer, 0, data.offsets.length);
   }
 
   /** `env.daw_read_pack` (ABI.md). Audio thread: no allocation. */

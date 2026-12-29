@@ -758,6 +758,7 @@ fn proptest_quantize_tick_invariants() {
 fn sample_packs_are_consistent_and_match_the_web_registry() {
     use daw_model::limits::MAX_SAMPLE_PACK_BYTES;
     use daw_model::packs::SAMPLE_PACKS;
+    use daw_model::plugins::{URI_BUILTIN_SAMPLER, find_builtin, sampler_params};
 
     for pack in SAMPLE_PACKS {
         let layers = pack.layer_velocities.len();
@@ -775,6 +776,17 @@ fn sample_packs_are_consistent_and_match_the_web_registry() {
             pack.key
         );
     }
+
+    // A song stores the index, and every client shows the label.
+    let sampler = find_builtin(URI_BUILTIN_SAMPLER).unwrap();
+    let choice = sampler.param_by_id(sampler_params::PACK).unwrap();
+    assert!(
+        choice
+            .enum_labels
+            .iter()
+            .eq(SAMPLE_PACKS.iter().map(|p| p.name))
+    );
+    assert_eq!(choice.default, 0.0);
 
     let piano = &SAMPLE_PACKS[0];
     assert_eq!(piano.zones[piano.zone_index(60, 2)].root, 60);

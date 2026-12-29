@@ -65,7 +65,7 @@ export class IoCore {
     });
     this.library = new Library(this.store, this.client, deps.now);
     this.residents = new ResidentManager(init.residentPort, this.library);
-    this.packs = new PackLoader(deps.packs ?? SAMPLE_PACKS, 0, { postMessage: (m) => init.residentPort.postMessage(m, []) }, this.store, this.client);
+    this.packs = new PackLoader(deps.packs ?? SAMPLE_PACKS, { postMessage: (m) => init.residentPort.postMessage(m, []) }, this.store, this.client);
     this.packs.onProgress = (progress) => deps.post({ type: "pack-progress", progress });
     const producer = new SlotProducer(init.sabs.playback, init.sabs.telemetry, deps.sleep1ms);
     this.scheduler = new StreamScheduler(producer, this.library);
@@ -146,7 +146,7 @@ export class IoCore {
     this.clips = graph.clips;
     this.scheduler.setClips(this.clips);
     this.residents.setClips(this.clips);
-    this.packs.setNotes(graph.samplerNotes);
+    this.packs.setNotes(graph.packNotes);
   }
 
   private addAssets(assets: AudioAssetDto[]): void {

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { defineConfig } from "@playwright/test";
@@ -10,10 +10,18 @@ mkdirSync(path.join(REPO, "web/dist"), { recursive: true });
 const workerUrl = `http://127.0.0.1:${WORKER_PORT}`;
 const isFirstLoad = !process.env.E2E_STATE_DIR; // Every test process loads this file again.
 const state = process.env.E2E_STATE_DIR ?? (process.env.E2E_STATE_DIR = mkdtempSync(path.join(tmpdir(), "daw-e2e-")));
-if (isFirstLoad && process.env.DAW_PACK_DIR) {
+// The piano alone, or a folder with one subfolder per pack.
+const packDirs = process.env.DAW_PACKS_DIR
+  ? readdirSync(process.env.DAW_PACKS_DIR).map((key) => [key, path.join(process.env.DAW_PACKS_DIR!, key)])
+  : process.env.DAW_PACK_DIR
+    ? [["grand_piano", process.env.DAW_PACK_DIR]]
+    : [];
+if (isFirstLoad) {
   // Before the server starts, which does not expect others to write to its storage.
-  const args = ["tools/packs/upload.mjs", "grand_piano", process.env.DAW_PACK_DIR, "--local", state];
-  execFileSync(process.execPath, args, { cwd: REPO, stdio: ["ignore", "ignore", "inherit"] });
+  for (const [key, dir] of packDirs) {
+    const args = ["tools/packs/upload.mjs", key, dir, "--local", state];
+    execFileSync(process.execPath, args, { cwd: REPO, stdio: ["ignore", "ignore", "inherit"] });
+  }
 }
 const vars = Object.entries(SECRETS).map(([key, value]) => `--var ${key}:${value}`).join(" ");
 
