@@ -817,6 +817,67 @@ fn sample_packs_are_consistent_and_match_the_web_registry() {
     }
 }
 
+#[test]
+fn factory_presets_are_valid_and_match_the_web_registry() {
+    use daw_model::packs::SAMPLE_PACKS;
+    use daw_model::presets::factory_presets;
+
+    let presets = factory_presets();
+    let mut seen = BTreeSet::new();
+    for preset in &presets {
+        let name = preset.name;
+        let plugin = find_builtin(preset.plugin_uri).expect("a built-in plugin");
+        assert!(!name.is_empty() && name.len() <= MAX_NAME_BYTES);
+        assert!(
+            seen.insert((preset.plugin_uri, name.to_lowercase())),
+            "two presets of {} are called {name}",
+            plugin.name
+        );
+        let mut keys = BTreeSet::new();
+        for (key, value) in preset.params.iter() {
+            assert!(keys.insert(*key), "{name}: {key} is set twice");
+            let p = plugin
+                .param_by_key(key)
+                .unwrap_or_else(|| panic!("{name}: {} has no parameter {key}", plugin.name));
+            assert!(
+                (p.min..=p.max).contains(value),
+                "{name}: {key} = {value} is not in {}..={}",
+                p.min,
+                p.max
+            );
+            if matches!(p.unit, ParamUnit::Bool | ParamUnit::Enum) {
+                assert_eq!(value.fract(), 0.0, "{name}: {key}");
+            }
+        }
+        assert_eq!(preset.values(plugin).len(), plugin.params.len());
+    }
+    for plugin in BUILTIN_PLUGINS {
+        assert!(
+            presets.iter().any(|p| p.plugin_uri == plugin.uri),
+            "{} has no presets",
+            plugin.name
+        );
+    }
+    let synths = presets
+        .iter()
+        .filter(|p| p.plugin_uri == daw_model::plugins::URI_BUILTIN_SYNTH);
+    assert_eq!(synths.count(), 24);
+    assert!(presets.iter().any(|p| p.name == SAMPLE_PACKS[0].name));
+
+    let rendered = format!("{}\n", serde_json::to_string_pretty(&presets).unwrap());
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/vectors/factory_presets_v1.json");
+    if std::env::var("UPDATE_VECTORS").as_deref() == Ok("1") {
+        std::fs::write(&path, &rendered).unwrap();
+    } else {
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            rendered,
+            "factory_presets_v1.json drifted; run UPDATE_VECTORS=1 cargo test -p daw-model"
+        );
+    }
+}
+
 /// Events and their segments, which the web app's `TempoMap` must reproduce.
 #[test]
 fn tempo_ramps_match_their_vectors() {

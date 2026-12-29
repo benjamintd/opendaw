@@ -7,6 +7,7 @@ use crate::import::{ImportArgs, ImportAt, import, truncate_bytes};
 use crate::inspect::{Topic, inspect};
 use crate::output::{Output, safe};
 use crate::parse::find_track;
+use crate::preset::{self, ApplyArgs};
 use crate::project;
 use crate::sync::{self, PullArgs};
 use crate::telemetry::{self, Meters};
@@ -93,6 +94,11 @@ enum Command {
         #[command(subcommand)]
         topic: Option<InspectTopic>,
     },
+    /// List the factory presets, or load one into a plugin
+    Preset {
+        #[command(subcommand)]
+        action: PresetAction,
+    },
     /// Render to WAV and print the SHA-256 of the samples
     Render {
         #[command(flatten)]
@@ -177,6 +183,32 @@ enum InspectTopic {
     Plugins,
     /// Problems the compiler works around
     Diagnostics,
+}
+
+#[derive(Debug, Subcommand)]
+enum PresetAction {
+    /// All presets, or those of one plugin
+    List {
+        /// e.g. synth
+        #[arg(long)]
+        plugin: Option<String>,
+    },
+    /// Load a preset into the track's plugin of that kind, or add one
+    Apply {
+        /// Preset name, e.g. "FM E-Piano"
+        name: String,
+        /// Track name or id
+        #[arg(long)]
+        track: String,
+        /// e.g. synth; needed when several plugins have a preset of that name
+        #[arg(long)]
+        plugin: Option<String>,
+        /// Needed when the track has several plugins of that kind
+        #[arg(long)]
+        plugin_id: Option<String>,
+        #[command(flatten)]
+        push: PushArgs,
+    },
 }
 
 #[derive(Copy, Clone, Debug, ValueEnum)]
@@ -417,6 +449,31 @@ fn run(cli: &Cli) -> Result<Output> {
                 Some(InspectTopic::Diagnostics) => Topic::Diagnostics,
             },
         ),
+        Command::Preset {
+            action: PresetAction::List { plugin },
+        } => preset::list(plugin.as_deref()),
+        Command::Preset {
+            action:
+                PresetAction::Apply {
+                    name,
+                    track,
+                    plugin,
+                    plugin_id,
+                    push,
+                },
+        } => {
+            let label = push.label(&format!("Preset {name}"));
+            preset::apply(
+                start,
+                &ApplyArgs {
+                    name,
+                    track,
+                    plugin: plugin.as_deref(),
+                    plugin_id: plugin_id.as_deref(),
+                    push: label.as_deref(),
+                },
+            )
+        }
         Command::Render {
             range,
             out,

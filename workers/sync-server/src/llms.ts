@@ -6,7 +6,9 @@ import { operationsMarkdown } from "./operations";
 /** `cargo test -p daw-cli` checks that each `daw …` in this file is a real command, and that none is missing. */
 const COMMANDS = `- \`daw pull\`: fetch the song and rewrite the files. Run it again to get other people's edits
 - \`daw inspect song\`, \`inspect track <name>\`, \`inspect diagnostics\`: what is in the song, and what is wrong with it
-- \`daw inspect plugins\`: every instrument and effect, with each parameter's range, unit and default
+- \`daw inspect plugins\`: every instrument and effect, with each parameter's range, unit and default, and its presets
+- \`daw preset list [--plugin synth]\` and \`daw preset apply "FM E-Piano" --track <name>\`: ready-made sounds and
+  effect settings, matched in loudness. The best place to start. Adds the plugin if the track has none
 - \`daw diff\`: what you changed since the last pull or push
 - \`daw analyze [--bars 1..9] [--per-track]\`: loudness, peaks, stereo width and spectrum of the song with your edits
 - \`daw compare\`: the same numbers before and after your edits

@@ -371,6 +371,7 @@ dependencies = [
 name = "daw-integration-tests"
 version = "0.1.0"
 dependencies = [
+ "daw-analysis",
  "daw-crdt",
  "daw-dsp",
  "daw-graph",
