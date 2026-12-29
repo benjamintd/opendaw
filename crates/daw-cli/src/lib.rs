@@ -1,0 +1,19 @@
+//! `daw`: stateless agent CLI (ADR 0005). TOML workspace projection, HTTP sync, audio import,
+//! headless rendering and telemetry. Every command supports `--json` and exits `0..=4`.
+
+pub mod audio;
+pub mod chunks;
+pub mod cli;
+pub mod diff;
+pub mod error;
+pub mod fsio;
+pub mod http;
+pub mod import;
+pub mod inspect;
+pub mod output;
+pub mod parse;
+pub mod project;
+pub mod sync;
+pub mod telemetry;
+pub mod timing;
+pub mod workspace;

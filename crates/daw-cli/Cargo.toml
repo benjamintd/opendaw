@@ -1,0 +1,41 @@
+[package]
+name = "daw-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "daw_cli"
+path = "src/lib.rs"
+
+[[bin]]
+name = "daw"
+path = "src/main.rs"
+
+[features]
+default = []
+test-plugins = ["daw-dsp/test-plugins", "daw-graph/test-plugins"]
+
+[dependencies]
+daw-model.workspace = true
+daw-crdt.workspace = true
+daw-graph.workspace = true
+daw-dsp.workspace = true
+daw-analysis.workspace = true
+clap.workspace = true
+toml.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+blake3.workspace = true
+hound.workspace = true
+ureq.workspace = true
+symphonia.workspace = true
+rubato.workspace = true
+rustfft.workspace = true
+getrandom = "0.4"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

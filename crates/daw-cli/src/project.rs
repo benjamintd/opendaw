@@ -1,0 +1,330 @@
+//! Lossless deterministic `SongState` to TOML projection (ADR 0005 §2.2).
+
+use daw_model::{
+    AutomationCurve, AutomationPoint, AutomationTarget, Clip, ClipKind, EntityId, FiniteF32,
+    ParamUnit, PluginInstance, SongState, TempoMap, TimelinePos, Track, TrackKind, find_builtin,
+};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+
+/// Workspace files by relative `/`-separated path.
+pub type Files = BTreeMap<String, String>;
+
+pub const SONG_FILE: &str = "song.toml";
+pub const MASTER_FILE: &str = "tracks/master.toml";
+
+/// Track that owns an automation target, if the target exists.
+pub fn target_track(state: &SongState, target: &AutomationTarget) -> Option<EntityId> {
+    match target {
+        AutomationTarget::TrackGain(id) | AutomationTarget::TrackPan(id) => Some(*id),
+        AutomationTarget::PluginParam { plugin_id, .. } => {
+            state.plugins.get(plugin_id).map(|p| p.track_id)
+        }
+        AutomationTarget::RouteGain(id) => state.routes.get(id).map(|r| r.src_track_id),
+    }
+}
+
+/// The part of `state` the workspace represents: active entities whose owners are active.
+/// Everything else (tombstones, orphans) is never projected and so never tombstoned.
+pub fn view(state: &SongState) -> SongState {
+    let mut v = state.clone();
+    v.audio_assets.clear();
+    v.tempo_events.retain(|_, e| !e.deleted);
+    v.tracks.retain(|_, t| !t.deleted);
+    let tracks = &v.tracks;
+    v.clips
+        .retain(|_, c| !c.deleted && tracks.contains_key(&c.track_id));
+    v.plugins
+        .retain(|_, p| !p.deleted && tracks.contains_key(&p.track_id));
+    v.routes
+        .retain(|_, r| !r.deleted && tracks.contains_key(&r.src_track_id));
+    let plugins = &v.plugins;
+    v.plugin_params
+        .retain(|(id, _), _| plugins.contains_key(id));
+    let (tracks, plugins, routes) = (&v.tracks, &v.plugins, &v.routes);
+    v.automation_points.retain(|_, a| {
+        !a.deleted
+            && match &a.target {
+                AutomationTarget::TrackGain(id) | AutomationTarget::TrackPan(id) => {
+                    tracks.contains_key(id)
+                }
+                AutomationTarget::PluginParam { plugin_id, .. } => plugins.contains_key(plugin_id),
+                AutomationTarget::RouteGain(id) => routes.contains_key(id),
+            }
+    });
+    v
+}
+
+/// TOML basic string; every control character is escaped, so it is also safe in a comment.
+pub fn toml_string(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c if c.is_control() => {
+                let _ = write!(out, "\\u{:04X}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// Shortest TOML float that reads back (through `f64`) as exactly the same `f32`.
+pub fn toml_f32(v: FiniteF32) -> String {
+    let v = v.get();
+    let mut s = v.to_string();
+    if s.parse::<f64>().map(|d| d as f32) != Ok(v) {
+        s = f64::from(v).to_string();
+    }
+    if !s.contains('.') {
+        s.push_str(".0");
+    }
+    s
+}
+
+pub fn unit_label(unit: ParamUnit) -> &'static str {
+    match unit {
+        ParamUnit::Db => "dB",
+        ParamUnit::Hz => "Hz",
+        ParamUnit::Ms => "ms",
+        ParamUnit::Percent => "%",
+        ParamUnit::Ratio => "ratio",
+        ParamUnit::Linear => "linear",
+        ParamUnit::Bool => "bool",
+    }
+}
+
+/// Canonical TOML key for a parameter of the plugin at `uri`.
+pub fn param_key(uri: &str, param_id: u32) -> String {
+    match find_builtin(uri).and_then(|d| d.param_by_id(param_id)) {
+        Some(p) => p.key.to_string(),
+        None => format!("param_{param_id}"),
+    }
+}
+
+pub fn kind_name(kind: TrackKind) -> &'static str {
+    match kind {
+        TrackKind::Audio => "audio",
+        TrackKind::Bus => "bus",
+        TrackKind::Master => "master",
+    }
+}
+
+fn slug(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.chars() {
+        let c = c.to_ascii_lowercase();
+        if c.is_ascii_lowercase() || c.is_ascii_digit() {
+            out.push(c);
+        } else if !out.is_empty() && !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    let out = out.trim_end_matches('-');
+    if out.is_empty() { "track" } else { out }.to_string()
+}
+
+/// Unique file stem per track. A slug + tail collision falls back to the full id.
+fn stems(v: &SongState) -> BTreeMap<EntityId, String> {
+    let mut used: BTreeSet<String> = BTreeSet::from(["master".to_string()]);
+    let mut out = BTreeMap::new();
+    for (&id, track) in &v.tracks {
+        if id == v.meta.master_track_id {
+            out.insert(id, "master".to_string());
+            continue;
+        }
+        let hex = id.to_string().replace('-', "");
+        let slug = slug(&track.name);
+        let mut stem = format!("{slug}-{}", &hex[24..]);
+        if !used.insert(stem.clone()) {
+            stem = format!("{slug}-{hex}");
+            used.insert(stem.clone());
+        }
+        out.insert(id, stem);
+    }
+    out
+}
+
+fn track_ref(out: &mut String, key: &str, id: EntityId, v: &SongState) {
+    let _ = write!(out, "{key} = \"{id}\"");
+    let _ = match v.tracks.get(&id) {
+        Some(t) => writeln!(out, " # {}", toml_string(&t.name)),
+        None => writeln!(out, " # missing track"),
+    };
+}
+
+fn song_file(v: &SongState) -> String {
+    let mut o = String::new();
+    let m = &v.meta;
+    let _ = writeln!(o, "title = {}", toml_string(&m.title));
+    let _ = writeln!(o, "sample_rate_hz = {}", m.sample_rate_hz);
+    let _ = writeln!(o, "ppq = {}", m.ppq);
+    let _ = writeln!(o, "time_sig_num = {}", m.time_sig_num);
+    let _ = writeln!(o, "time_sig_den = {}", m.time_sig_den);
+    let _ = writeln!(o, "master_track_id = \"{}\"", m.master_track_id);
+    let mut events: Vec<_> = v.tempo_events.iter().collect();
+    events.sort_by_key(|(id, e)| (e.tick, **id));
+    for (id, e) in events {
+        let _ = writeln!(o, "\n[[tempo_events]]\nid = \"{id}\"");
+        let _ = writeln!(o, "tick = {}\nbpm_milli = {}", e.tick, e.bpm_milli);
+    }
+    o
+}
+
+fn clip_block(o: &mut String, id: EntityId, clip: &Clip) {
+    let ClipKind::Audio {
+        asset_hash,
+        asset_offset_samples,
+        length_samples,
+        gain_db,
+        fade_in_samples,
+        fade_out_samples,
+    } = &clip.kind;
+    let _ = writeln!(o, "\n[[clips]]\nid = \"{id}\"");
+    let _ = writeln!(o, "name = {}", toml_string(&clip.name));
+    let _ = match clip.start {
+        TimelinePos::Ticks(t) => writeln!(o, "start_ticks = {t}"),
+        TimelinePos::Samples(s) => writeln!(o, "start_samples = {s}"),
+    };
+    let _ = writeln!(o, "mute = {}", clip.mute);
+    let _ = writeln!(o, "asset_hash = \"{asset_hash}\"");
+    let _ = writeln!(o, "asset_offset_samples = {asset_offset_samples}");
+    let _ = writeln!(o, "length_samples = {length_samples}");
+    let _ = writeln!(o, "gain_db = {}", toml_f32(*gain_db));
+    let _ = writeln!(o, "fade_in_samples = {fade_in_samples}");
+    let _ = writeln!(o, "fade_out_samples = {fade_out_samples}");
+}
+
+fn plugin_block(o: &mut String, id: EntityId, plugin: &PluginInstance, v: &SongState) {
+    let uri = &plugin.plugin_uri;
+    let _ = writeln!(o, "\n[[plugins]]\nid = \"{id}\"");
+    let _ = writeln!(o, "plugin_uri = {}", toml_string(uri));
+    let _ = writeln!(o, "bypass = {}", plugin.bypass);
+    let set: Vec<(u32, FiniteF32)> = v
+        .plugin_params
+        .range((id, 0)..=(id, u32::MAX))
+        .map(|(&(_, param_id), &value)| (param_id, value))
+        .collect();
+    let known = find_builtin(uri);
+    if set.is_empty() && known.is_none() {
+        return;
+    }
+    let _ = writeln!(o, "\n[plugins.params]");
+    for p in known.iter().flat_map(|d| d.params.iter()) {
+        if let Some((_, value)) = set.iter().find(|(param_id, _)| *param_id == p.param_id) {
+            let _ = writeln!(o, "{} = {}", p.key, toml_f32(*value));
+        } else {
+            let default = toml_f32(FiniteF32::new(p.default).unwrap_or_default());
+            let unit = unit_label(p.unit);
+            let _ = writeln!(o, "# {} = {default}  # default ({unit})", p.key);
+        }
+    }
+    for (param_id, value) in set {
+        if known.is_none_or(|d| d.param_by_id(param_id).is_none()) {
+            let _ = writeln!(o, "param_{param_id} = {}", toml_f32(value));
+        }
+    }
+}
+
+fn track_file(id: EntityId, track: &Track, v: &SongState, tempo: &TempoMap) -> String {
+    let mut o = String::new();
+    let _ = writeln!(o, "id = \"{id}\"");
+    let _ = writeln!(o, "name = {}", toml_string(&track.name));
+    let _ = writeln!(o, "kind = \"{}\"", kind_name(track.kind));
+    let _ = writeln!(o, "rank = \"{}\"", track.rank);
+    let _ = writeln!(o, "color_rgb = \"#{:06x}\"", track.color_rgb);
+    let _ = writeln!(o, "gain_db = {}", toml_f32(track.gain_db));
+    let _ = writeln!(o, "pan = {}", toml_f32(track.pan));
+    let _ = writeln!(o, "mute = {}\nsolo = {}", track.mute, track.solo);
+    if let Some(dst) = track.output_track_id {
+        track_ref(&mut o, "output_track_id", dst, v);
+    }
+
+    let mut clips: Vec<_> = v.clips.iter().filter(|(_, c)| c.track_id == id).collect();
+    clips.sort_by_key(|(clip_id, c)| {
+        let start = match c.start {
+            TimelinePos::Samples(s) => s,
+            TimelinePos::Ticks(t) => tempo.tick_to_sample(t).unwrap_or(u64::MAX),
+        };
+        (start, **clip_id)
+    });
+    for (clip_id, clip) in clips {
+        clip_block(&mut o, *clip_id, clip);
+    }
+
+    let mut plugins: Vec<_> = v.plugins.iter().filter(|(_, p)| p.track_id == id).collect();
+    plugins.sort_by(|a, b| (&a.1.slot_rank, a.0).cmp(&(&b.1.slot_rank, b.0)));
+    for (plugin_id, plugin) in plugins {
+        plugin_block(&mut o, *plugin_id, plugin, v);
+    }
+
+    for (route_id, route) in v.routes.iter().filter(|(_, r)| r.src_track_id == id) {
+        let _ = writeln!(o, "\n[[routes]]\nid = \"{route_id}\"");
+        track_ref(&mut o, "dst_track_id", route.dst_track_id, v);
+        let _ = writeln!(o, "gain_db = {}", toml_f32(route.gain_db));
+        let _ = writeln!(o, "pre_fader = {}\nmute = {}", route.pre_fader, route.mute);
+    }
+    o
+}
+
+fn automation_file(
+    track_id: EntityId,
+    points: &[(EntityId, &AutomationPoint)],
+    v: &SongState,
+) -> String {
+    let mut o = String::new();
+    track_ref(&mut o, "track_id", track_id, v);
+    for (id, point) in points {
+        let target = match &point.target {
+            AutomationTarget::TrackGain(_) => "\"track_gain\"".to_string(),
+            AutomationTarget::TrackPan(_) => "\"track_pan\"".to_string(),
+            AutomationTarget::PluginParam {
+                plugin_id,
+                param_id,
+            } => {
+                let uri = v.plugins.get(plugin_id).map_or("", |p| &p.plugin_uri);
+                let key = param_key(uri, *param_id);
+                format!("{{ plugin = \"{plugin_id}\", param = \"{key}\" }}")
+            }
+            AutomationTarget::RouteGain(route_id) => format!("{{ route = \"{route_id}\" }}"),
+        };
+        let curve = match point.curve {
+            AutomationCurve::Linear => "linear",
+            AutomationCurve::Step => "step",
+        };
+        let _ = writeln!(o, "\n[[points]]\nid = \"{id}\"\ntarget = {target}");
+        let _ = writeln!(o, "tick = {}", point.tick);
+        let _ = writeln!(o, "value = {}", toml_f32(point.value));
+        let _ = writeln!(o, "curve = \"{curve}\"");
+    }
+    o
+}
+
+/// Renders every workspace file for `state` (which may contain tombstones and orphans).
+pub fn project(state: &SongState) -> Files {
+    let v = view(state);
+    let tempo = TempoMap::from_events(&v.tempo_events);
+    let stems = stems(&v);
+    let mut files = Files::new();
+    files.insert(SONG_FILE.to_string(), song_file(&v));
+    for (&id, track) in &v.tracks {
+        let path = format!("tracks/{}.toml", stems[&id]);
+        files.insert(path, track_file(id, track, &v, &tempo));
+    }
+    let mut by_track: BTreeMap<EntityId, Vec<(EntityId, &AutomationPoint)>> = BTreeMap::new();
+    for (&id, point) in &v.automation_points {
+        if let Some(track_id) = target_track(&v, &point.target) {
+            by_track.entry(track_id).or_default().push((id, point));
+        }
+    }
+    for (track_id, mut points) in by_track {
+        points.sort_by_key(|(id, p)| (p.target, p.tick, *id));
+        let path = format!("automation/{}.toml", stems[&track_id]);
+        files.insert(path, automation_file(track_id, &points, &v));
+    }
+    files
+}

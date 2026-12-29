@@ -1,0 +1,241 @@
+//! `daw inspect`: structured views of the local workspace state.
+
+use crate::audio::{song_end, ticks_per_bar};
+use crate::diff::Plan;
+use crate::error::Result;
+use crate::output::Output;
+use crate::parse::find_track;
+use crate::project::{self, kind_name, param_key, target_track, unit_label};
+use crate::workspace::{Workspace, require_root};
+use daw_crdt::{MaterializeDiagnostic, materialize};
+use daw_model::limits::CANONICAL_SAMPLE_RATE_HZ;
+use daw_model::{BUILTIN_PLUGINS, ClipKind, EntityId, SongState};
+use serde_json::{Map, Value, json};
+use std::path::Path;
+
+pub enum Topic<'a> {
+    Song,
+    Track(&'a str),
+    Plugins,
+    Diagnostics,
+}
+
+pub fn inspect(start: &Path, topic: &Topic<'_>) -> Result<Output> {
+    if let Topic::Plugins = topic {
+        // Descriptors are static; instances are added when there is a workspace.
+        let instances = match load(start) {
+            Ok((_, plan)) => plugin_instances(&project::view(&plan.desired), None),
+            Err(e) if e.code == "not_a_workspace" => Vec::new(),
+            Err(e) => return Err(e),
+        };
+        return Ok(Output::tree(
+            json!({ "available": descriptors(), "instances": instances }),
+        ));
+    }
+    let (ws, plan) = load(start)?;
+    let view = project::view(&plan.desired);
+    Ok(Output::tree(match topic {
+        Topic::Song => song(&ws, &plan, &view),
+        Topic::Track(name) => track(&view, find_track(name, &view.tracks)?),
+        Topic::Diagnostics | Topic::Plugins => diagnostics(&ws, &plan),
+    }))
+}
+
+fn load(start: &Path) -> Result<(Workspace, Plan)> {
+    let root = require_root(start)?;
+    let _lock = Workspace::lock(&root, false)?;
+    let ws = Workspace::load(&root)?;
+    let plan = ws.plan()?;
+    Ok((ws, plan))
+}
+
+fn song(ws: &Workspace, plan: &Plan, v: &SongState) -> Value {
+    let end = song_end(v);
+    let mut tracks: Vec<_> = v.tracks.iter().collect();
+    tracks.sort_by_key(|(id, t)| (t.rank.clone(), **id));
+    let tracks: Vec<Value> = tracks
+        .into_iter()
+        .map(|(id, t)| {
+            json!({
+                "id": id,
+                "name": t.name,
+                "kind": kind_name(t.kind),
+                "gain_db": t.gain_db,
+                "pan": t.pan,
+                "mute": t.mute,
+                "solo": t.solo,
+                "output_track_id": t.output_track_id,
+                "clips": v.clips.values().filter(|c| c.track_id == *id).count(),
+                "plugins": v.plugins.values().filter(|p| p.track_id == *id).count(),
+                "file": plan.track_files.get(id),
+            })
+        })
+        .collect();
+    let mut tempo: Vec<_> = v.tempo_events.values().collect();
+    tempo.sort_by_key(|e| e.tick);
+    json!({
+        "song_id": ws.config.song_id,
+        "title": v.meta.title,
+        "sample_rate_hz": v.meta.sample_rate_hz,
+        "ppq": v.meta.ppq,
+        "time_signature": format!("{}/{}", v.meta.time_sig_num, v.meta.time_sig_den),
+        "ticks_per_bar": ticks_per_bar(&v.meta),
+        "tempo_events": tempo
+            .iter()
+            .map(|e| json!({ "tick": e.tick, "bpm": f64::from(e.bpm_milli) / 1_000.0 }))
+            .collect::<Vec<_>>(),
+        "end_sample": end,
+        "duration_seconds": end as f64 / f64::from(CANONICAL_SAMPLE_RATE_HZ),
+        "last_seen_seq": ws.store.last_seen_seq,
+        "uncommitted_writes": plan.writes.len(),
+        "tracks": tracks,
+    })
+}
+
+fn plugin_instances(v: &SongState, track_id: Option<EntityId>) -> Vec<Value> {
+    let mut plugins: Vec<_> = v
+        .plugins
+        .iter()
+        .filter(|(_, p)| track_id.is_none_or(|t| t == p.track_id))
+        .collect();
+    plugins.sort_by_key(|(id, p)| (p.track_id, p.slot_rank.clone(), **id));
+    plugins
+        .into_iter()
+        .map(|(id, p)| {
+            let params: Map<String, Value> = v
+                .plugin_params
+                .range((*id, 0)..=(*id, u32::MAX))
+                .map(|((_, param), x)| (param_key(&p.plugin_uri, *param), json!(x)))
+                .collect();
+            json!({
+                "id": id,
+                "track_id": p.track_id,
+                "plugin_uri": p.plugin_uri,
+                "bypass": p.bypass,
+                "params": params,
+            })
+        })
+        .collect()
+}
+
+fn track(v: &SongState, id: EntityId) -> Value {
+    let t = &v.tracks[&id];
+    let clips: Vec<Value> = v
+        .clips
+        .iter()
+        .filter(|(_, c)| c.track_id == id)
+        .map(|(clip_id, c)| {
+            let ClipKind::Audio {
+                asset_hash,
+                asset_offset_samples,
+                length_samples,
+                gain_db,
+                fade_in_samples,
+                fade_out_samples,
+            } = &c.kind;
+            json!({
+                "id": clip_id,
+                "name": c.name,
+                "start": c.start,
+                "mute": c.mute,
+                "asset_hash": asset_hash,
+                "asset_offset_samples": asset_offset_samples,
+                "length_samples": length_samples,
+                "gain_db": gain_db,
+                "fade_in_samples": fade_in_samples,
+                "fade_out_samples": fade_out_samples,
+            })
+        })
+        .collect();
+    let routes: Vec<Value> = v
+        .routes
+        .iter()
+        .filter(|(_, r)| r.src_track_id == id)
+        .map(|(route_id, r)| {
+            json!({
+                "id": route_id,
+                "dst_track_id": r.dst_track_id,
+                "gain_db": r.gain_db,
+                "pre_fader": r.pre_fader,
+                "mute": r.mute,
+            })
+        })
+        .collect();
+    let mut points: Vec<_> = v
+        .automation_points
+        .iter()
+        .filter(|(_, a)| target_track(v, &a.target) == Some(id))
+        .collect();
+    points.sort_by_key(|(point_id, a)| (a.target, a.tick, **point_id));
+    let points: Vec<Value> = points
+        .into_iter()
+        .map(|(point_id, a)| {
+            json!({
+                "id": point_id,
+                "target": a.target,
+                "tick": a.tick,
+                "value": a.value,
+                "curve": a.curve,
+            })
+        })
+        .collect();
+    json!({
+        "id": id,
+        "name": t.name,
+        "kind": kind_name(t.kind),
+        "rank": t.rank,
+        "color_rgb": format!("#{:06x}", t.color_rgb),
+        "gain_db": t.gain_db,
+        "pan": t.pan,
+        "mute": t.mute,
+        "solo": t.solo,
+        "output_track_id": t.output_track_id,
+        "clips": clips,
+        "plugins": plugin_instances(v, Some(id)),
+        "routes": routes,
+        "automation": points,
+    })
+}
+
+fn descriptors() -> Vec<Value> {
+    BUILTIN_PLUGINS
+        .iter()
+        .map(|d| {
+            let params: Vec<Value> = d
+                .params
+                .iter()
+                .map(|p| {
+                    json!({
+                        "key": p.key,
+                        "param_id": p.param_id,
+                        "name": p.name,
+                        "unit": unit_label(p.unit),
+                        "min": p.min,
+                        "max": p.max,
+                        "default": p.default,
+                    })
+                })
+                .collect();
+            json!({ "plugin_uri": d.uri, "name": d.name, "params": params })
+        })
+        .collect()
+}
+
+fn diagnostics(ws: &Workspace, plan: &Plan) -> Value {
+    let (_, found) = materialize(&ws.store.crdt_store);
+    let materialize: Vec<Value> = found
+        .iter()
+        .map(|d| match d {
+            MaterializeDiagnostic::IncompleteEntity { .. } => {
+                json!({ "code": "incomplete_entity", "message": format!("{d:?}") })
+            }
+            MaterializeDiagnostic::MissingAsset { .. } => {
+                json!({ "code": "missing_asset", "message": format!("{d:?}") })
+            }
+        })
+        .collect();
+    json!({
+        "compile_diagnostics": plan.diagnostics,
+        "crdt_diagnostics": materialize,
+    })
+}

@@ -1,0 +1,744 @@
+//! The real binary against an in-process mock of the Song Durable Object HTTP API.
+
+mod common;
+
+use common::{ASSET_TOKEN, EDITOR, Mock, SONG, Sandbox, VIEWER, all_files, blob_keys, eid, sine};
+use daw_crdt::{CellKey, CellValue, TableId, materialize, track_field};
+use daw_model::FiniteF32;
+use serde_json::{Value, json};
+
+/// Pulls and pushes one audio track called "Lead"; returns its file.
+fn with_track(mock: &Mock, sandbox: &Sandbox) -> String {
+    sandbox.pull(mock);
+    sandbox.write("tracks/new.toml", "name = \"Lead\"\n");
+    assert_eq!(sandbox.ok(&["push", "-m", "Add track"])["pushed"], true);
+    sandbox.track_file("lead-")
+}
+
+fn clean(sandbox: &Sandbox) {
+    assert_eq!(sandbox.ok(&["diff"])["write_count"], 0);
+}
+
+fn lead_gain(db: f32) -> CellValue {
+    CellValue::FiniteF32(FiniteF32::new(db).unwrap())
+}
+
+fn lead_key(mock: &Mock, field: u32) -> CellKey {
+    let (state, _) = materialize(&mock.song().store);
+    let id = state
+        .tracks
+        .iter()
+        .find(|(_, t)| t.name == "Lead")
+        .unwrap()
+        .0;
+    CellKey::new(TableId::Track, *id, field)
+}
+
+#[test]
+fn pull_import_edit_compare_push_history_revert() {
+    let (mock, sandbox) = (Mock::start(), Sandbox::new());
+    let pulled = sandbox.pull(&mock);
+    assert_eq!(pulled["title"], "Untitled Song");
+    assert_eq!(pulled["files"], json!(["song.toml", "tracks/master.toml"]));
+    clean(&sandbox);
+
+    sandbox.write("tracks/drums.toml", "name = \"Drums\"\n");
+    // 2.5 s at 44.1 kHz becomes two 48 kHz chunks.
+    let tone = sine(440.0, -12.0, 44_100, 110_250);
+    let wav = sandbox.wav("Loop 1.wav", 44_100, &[tone.clone(), tone]);
+    let imported = sandbox.ok(&["import", &wav, "--track", "Drums", "--at-bar", "2"]);
+    assert_eq!(imported["total_samples"], 120_000);
+    assert_eq!(
+        (&imported["resampled"], &imported["chunks_total"]),
+        (&json!(true), &json!(2))
+    );
+    assert_eq!(imported["chunks_uploaded"], 2);
+    assert_eq!(imported["start"], json!({ "type": "ticks", "value": 3840 }));
+    assert_eq!(blob_keys(&mock.song(), "chunks").len(), 2);
+    assert_eq!(blob_keys(&mock.song(), "peaks").len(), 1);
+    assert_eq!(mock.song().head, 1, "import alone commits nothing");
+    let again = sandbox.ok(&["import", &wav, "--track", "Drums", "--at-samples", "0"]);
+    assert_eq!(again["chunks_uploaded"], 0, "uploads are deduplicated");
+
+    let pushed = sandbox.ok(&["push", "-m", "Add drums"]);
+    assert_eq!(
+        (&pushed["pushed"], &pushed["server_seq"]),
+        (&json!(true), &json!(2))
+    );
+    // One track (10 cells), two clips (12 each), one shared asset.
+    assert_eq!(
+        (&pushed["write_count"], &pushed["applied_count"]),
+        (&json!(34), &json!(35))
+    );
+    assert_eq!(pushed["superseded_cells"], json!([]));
+    clean(&sandbox);
+    assert_eq!(sandbox.ok(&["push", "-m", "Nothing"])["pushed"], false);
+
+    let drums = sandbox.track_file("drums-");
+    sandbox.edit(&drums, "gain_db = 0.0", "gain_db = -6");
+    let diff = sandbox.ok(&["diff"]);
+    assert_eq!(diff["write_count"], 1);
+    let write = &diff["writes"][0];
+    assert_eq!(
+        (&write["field"], &write["entity_name"]),
+        (&json!("gain_db"), &json!("Drums"))
+    );
+    assert_eq!(
+        (&write["before"], &write["after"]),
+        (&json!(0.0), &json!(-6.0))
+    );
+
+    let compare = sandbox.ok(&["compare", "--bars", "2..3", "--per-track"]);
+    let near = |v: &Value| assert!((v.as_f64().unwrap() + 6.0).abs() < 0.01, "{v}");
+    near(&compare["delta"]["rms_dbfs"]);
+    near(&compare["delta"]["sample_peak_dbfs"]);
+    near(&compare["delta"]["integrated_lufs"]);
+    near(&compare["delta"]["bar_lufs"][0]["lufs"]);
+    near(&compare["delta"]["per_track"][0]["rms_dbfs"]);
+    let synced = sandbox.ok(&["render", "--synced"]);
+    let local = sandbox.ok(&["render", "--local"]);
+    assert_ne!(synced["render_sha256"], local["render_sha256"]);
+
+    let quieter = sandbox.ok(&["push", "-m", "Quieter drums"]);
+    assert_eq!(
+        (&quieter["server_seq"], &quieter["applied_count"]),
+        (&json!(3), &json!(1))
+    );
+    assert_eq!(
+        sandbox.ok(&["render", "--synced"])["render_sha256"],
+        local["render_sha256"]
+    );
+
+    let history = sandbox.ok(&["history", "--limit", "10"]);
+    let labels: Vec<&str> = history["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["label"].as_str().unwrap())
+        .collect();
+    assert_eq!(labels, ["Quieter drums", "Add drums"]);
+    assert_eq!(history["entries"][0]["batch_id"], quieter["batch_id"]);
+
+    let id = quieter["batch_id"].as_str().unwrap();
+    let reverted = sandbox.ok(&["revert", id, "-m", "Too quiet"]);
+    assert_eq!(reverted["applied_count"], 1);
+    assert!(sandbox.read(&drums).contains("gain_db = 0.0"));
+    clean(&sandbox);
+    assert_eq!(
+        sandbox.ok(&["render"])["render_sha256"],
+        synced["render_sha256"]
+    );
+
+    // A second machine sees the same song, and nothing secret was written anywhere.
+    let other = Sandbox::new();
+    let data = other.ok(&["pull", SONG, "--server", &mock.url, "--with-audio"]);
+    assert_eq!(data["audio_chunks"], json!({ "total": 2, "downloaded": 2 }));
+    assert_eq!(other.read(&drums), sandbox.read(&drums));
+    assert_eq!(
+        other.ok(&["render", "--offline"])["render_sha256"],
+        synced["render_sha256"]
+    );
+    for (path, bytes) in all_files(sandbox.dir.path()) {
+        for secret in [EDITOR, ASSET_TOKEN] {
+            let found = bytes.windows(secret.len()).any(|w| w == secret.as_bytes());
+            assert!(!found, "{} holds a token", path.display());
+        }
+    }
+}
+
+#[test]
+fn a_lost_ack_is_resent_under_the_same_batch_id() {
+    let (mock, sandbox) = (Mock::start(), Sandbox::new());
+    sandbox.pull(&mock);
+    sandbox.write("tracks/new.toml", "name = \"Lead\"\n");
+    mock.song().drop_acks = 3;
+    let e = sandbox.fails(1, &["push", "-m", "First"]);
+    assert_eq!(e["code"], "network");
+    assert_eq!(mock.song().head, 2, "the server did commit");
+    assert_eq!(sandbox.fails(2, &["pull"])["code"], "dirty_workspace");
+
+    // More edits before the retry go out in a second batch.
+    let lead = sandbox.track_file("lead-");
+    sandbox.edit(&lead, "pan = 0.0", "pan = 0.5");
+    let pushed = sandbox.ok(&["push", "-m", "Second"]);
+    assert_eq!(pushed["resent_batch_id"], e["details"]["pending_batch_id"]);
+    assert_eq!(
+        (&pushed["write_count"], &pushed["server_seq"]),
+        (&json!(1), &json!(3))
+    );
+    let (state, _) = materialize(&mock.song().store);
+    assert_eq!(state.tracks.len(), 2, "no duplicate track");
+    clean(&sandbox);
+}
+
+#[test]
+fn clock_skew_is_corrected_and_retried_once() {
+    let (mock, sandbox) = (Mock::start(), Sandbox::new());
+    let lead = with_track(&mock, &sandbox);
+    for offset in [-600_000, 900_000] {
+        // Our stored offset is now ten minutes ahead of, then far behind, the server.
+        mock.song().clock_offset_ms = offset;
+        let text = sandbox.read(&lead);
+        let muted = text.contains("mute = true");
+        sandbox.write(
+            &lead,
+            &text.replace(&format!("mute = {muted}"), &format!("mute = {}", !muted)),
+        );
+        let before = mock.song().requests.len();
+        let run = sandbox.run(&["push", "-m", "Mute", "--json"]);
+        let posts = mock.song().requests[before..]
+            .iter()
+            .filter(|r| r.starts_with("POST"))
+            .count();
+        assert!(posts <= 2, "at most one retry");
+        if offset < 0 {
+            // The server insists on per-actor monotonic HLCs, so after its own clock jumps
+            // back ten minutes no stamp can satisfy both of its rules.
+            assert_eq!((run.code, posts), (2, 2), "{run:?}");
+            assert_eq!(run.json()["error"]["code"], "clock_skew_exceeded");
+        } else {
+            assert_eq!(run.code, 0, "{run:?}");
+        }
+    }
+}
+
+#[test]
+fn a_fast_local_clock_recovers_from_skew() {
+    let (mock, sandbox) = (Mock::start(), Sandbox::new());
+    sandbox.pull(&mock);
+    let path = ".daw/store.json";
+    let mut store: Value = serde_json::from_str(&sandbox.read(path)).unwrap();
+    store["clock_offset_ms"] = json!(3_600_000);
+    sandbox.write(path, &store.to_string());
+    sandbox.write("tracks/new.toml", "name = \"Lead\"\n");
+    let pushed = sandbox.ok(&["push", "-m", "From the future"]);
+    assert_eq!(pushed["applied_count"], 10);
+    let requests = mock.song().requests.clone();
+    assert_eq!(requests.iter().filter(|r| r.starts_with("POST")).count(), 2);
+    let store: Value = serde_json::from_str(&sandbox.read(path)).unwrap();
+    assert!(store["clock_offset_ms"].as_i64().unwrap().abs() < 60_000);
+    clean(&sandbox);
+}
+
+#[test]
+fn superseded_cells_are_loud_and_the_winner_lands_in_toml() {
+    let (mock, sandbox) = (Mock::start(), Sandbox::new());
+    let lead = with_track(&mock, &sandbox);
+    let (gain, pan) = (
+        lead_key(&mock, track_field::GAIN_DB),
+        lead_key(&mock, track_field::PAN),
+    );
+    mock.song().collaborator_edit(
+        vec![(gain, lead_gain(-9.0)), (pan, lead_gain(0.25))],
+        30_000,
+    );
+    sandbox.edit(&lead, "gain_db = 0.0", "gain_db = 3");
+    sandbox.edit(&lead, "mute = false", "mute = true");
+    let pushed = sandbox.ok(&["push", "-m", "Race"]);
+    let lost = pushed["superseded_cells"].as_array().unwrap();
+    assert_eq!(lost.len(), 1);
+    assert_eq!(
+        (&lost[0]["field"], &lost[0]["entity_name"]),
+        (&json!("gain_db"), &json!("Lead"))
+    );
+    assert_eq!(
+        (&lost[0]["ours"], &lost[0]["theirs"]),
+        (&json!(3.0), &json!(-9.0))
+    );
+    let text = sandbox.read(&lead);
+    for line in ["gain_db = -9.0", "pan = 0.25", "mute = true"] {
+        assert!(text.contains(line), "{line} missing in\n{text}");
+    }
+    clean(&sandbox);
+
+    // The next edit is stamped after everything seen, so it wins.
+    sandbox.edit(&lead, "gain_db = -9.0", "gain_db = 1");
+    let pushed = sandbox.ok(&["push", "-m", "Again"]);
+    assert_eq!(pushed["superseded_cells"], json!([]));
+    mock.song()
+        .collaborator_edit(vec![(gain, lead_gain(-1.0))], 40_000);
+    sandbox.edit(&lead, "gain_db = 1.0", "gain_db = 2");
+    let run = sandbox.run(&["push", "-m", "Human"]);
+    assert_eq!(run.code, 0);
+    assert!(
+        run.stdout.contains("!! 1 OF YOUR CHANGES WERE SUPERSEDED"),
+        "{run:?}"
+    );
+}
+
+#[test]
+fn concurrent_edits_to_other_cells_are_merged_not_undone() {
+    let (mock, sandbox) = (Mock::start(), Sandbox::new());
+    let lead = with_track(&mock, &sandbox);
+    let pan = lead_key(&mock, track_field::PAN);
+    mock.song()
+        .collaborator_edit(vec![(pan, lead_gain(-0.5))], 0);
+    sandbox.edit(&lead, "gain_db = 0.0", "gain_db = 3");
+    let pushed = sandbox.ok(&["push", "-m", "Gain"]);
+    assert_eq!(
+        (&pushed["write_count"], &pushed["last_seen_seq"]),
+        (&json!(1), &json!(4))
+    );
+    let text = sandbox.read(&lead);
+    assert!(
+        text.contains("pan = -0.5") && text.contains("gain_db = 3.0"),
+        "{text}"
+    );
+    clean(&sandbox);
+}
+
+#[test]
+fn files_edited_during_a_push_are_kept_and_undo_nothing() {
+    let (mock, sandbox) = (Mock::start(), Sandbox::new());
+    let lead = with_track(&mock, &sandbox);
+    let pan = lead_key(&mock, track_field::PAN);
+    mock.song()
+        .collaborator_edit(vec![(pan, lead_gain(-0.5))], 0);
+    sandbox.edit(&lead, "gain_db = 0.0", "gain_db = 3.0");
+    let path = sandbox.ws().join(&lead);
+    mock.song().during_batch = Some(Box::new(move || {
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, text.replace("solo = false", "solo = true")).unwrap();
+    }));
+    let pushed = sandbox.ok(&["push", "-m", "Gain"]);
+    assert_eq!(pushed["warnings"].as_array().unwrap().len(), 1);
+    // Only the new edit is left; the collaborator's pan is not seen as a local change.
+    let diff = sandbox.ok(&["diff"]);
+    assert_eq!(
+        (&diff["write_count"], &diff["writes"][0]["field"]),
+        (&json!(1), &json!("solo"))
+    );
+    sandbox.ok(&["push", "-m", "Solo"]);
+    let text = sandbox.read(&lead);
+    for line in ["pan = -0.5", "gain_db = 3.0", "solo = true"] {
+        assert!(text.contains(line), "{line} missing in\n{text}");
+    }
+    clean(&sandbox);
+}
+
+#[test]
+fn pull_protects_local_edits_and_removes_stale_files() {
+    let (mock, sandbox) = (Mock::start(), Sandbox::new());
+    let lead = with_track(&mock, &sandbox);
+    let name = lead_key(&mock, track_field::NAME);
+    mock.song()
+        .collaborator_edit(vec![(name, CellValue::Str("Solo".into()))], 0);
+    sandbox.edit(&lead, "pan = 0.0", "pan = 1");
+    for args in [&["pull"][..], &["revert", &eid(1).to_string()]] {
+        assert_eq!(sandbox.fails(2, args)["code"], "dirty_workspace");
+    }
+    sandbox.edit(&lead, "pan = 1", "pan = = 1");
+    assert_eq!(sandbox.fails(2, &["pull"])["code"], "dirty_workspace");
+    assert_eq!(sandbox.fails(2, &["diff"])["code"], "invalid_toml");
+    sandbox.ok(&["pull", "--force"]);
+    assert!(!sandbox.ws().join(&lead).exists());
+    assert!(
+        sandbox
+            .read(&sandbox.track_file("solo-"))
+            .contains("pan = 0.0")
+    );
+    clean(&sandbox);
+}
+
+#[test]
+fn pagination_catches_up_across_many_batches() {
+    let (mock, sandbox) = (Mock::start(), Sandbox::new());
+    with_track(&mock, &sandbox);
+    let gain = lead_key(&mock, track_field::GAIN_DB);
+    let pan = lead_key(&mock, track_field::PAN);
+    for i in 0..60 {
+        let key = if i % 2 == 0 { gain } else { pan };
+        mock.song()
+            .collaborator_edit(vec![(key, lead_gain(i as f32 / 100.0))], i);
+    }
+    mock.song().page_cells = 1;
+    let other = Sandbox::new();
+    assert_eq!(other.pull(&mock)["last_seen_seq"], 62);
+    sandbox.ok(&["pull"]);
+    let lead = sandbox.track_file("lead-");
+    assert_eq!(sandbox.read(&lead), other.read(&lead));
+    assert!(sandbox.read(&lead).contains("pan = 0.59"));
+    let history = sandbox.ok(&["history", "--limit", "61"]);
+    assert_eq!(history["entries"].as_array().unwrap().len(), 61);
+}
+
+#[test]
+fn authentication_failures_exit_3() {
+    let (mock, mut sandbox) = (Mock::start(), Sandbox::new());
+    let pull = ["pull", SONG, "--server", &mock.url];
+    sandbox.token = None;
+    assert_eq!(sandbox.fails(3, &pull)["code"], "unauthenticated");
+    sandbox.token = Some("daw_agent_wrong".into());
+    let run = sandbox.run(&pull);
+    assert_eq!(run.code, 3);
+    assert!(!run.stderr.contains("daw_agent_wrong"));
+    assert!(
+        !sandbox.ws().join(".daw").exists(),
+        "a failed first pull leaves nothing"
+    );
+
+    sandbox.token = Some(VIEWER.into());
+    sandbox.ok(&pull);
+    sandbox.write("tracks/new.toml", "name = \"Lead\"\n");
+    assert_eq!(sandbox.fails(3, &["push", "-m", "No"])["code"], "forbidden");
+    // The refused edit survives and an editor can push it.
+    sandbox.token = Some(EDITOR.into());
+    assert_eq!(sandbox.ok(&["push", "-m", "Yes"])["applied_count"], 10);
+}
+
+#[test]
+fn chunks_are_fetched_lazily_verified_and_healed() {
+    let (mock, sandbox) = (Mock::start(), Sandbox::new());
+    with_track(&mock, &sandbox);
+    let wav = sandbox.wav("a.wav", 48_000, &[sine(300.0, -9.0, 48_000, 200_000)]);
+    let args = [
+        "import",
+        &wav,
+        "--track",
+        "Lead",
+        "--at-samples",
+        "0",
+        "--push",
+    ];
+    let imported = sandbox.ok(&args);
+    assert_eq!(imported["push"]["pushed"], true);
+    let sha = sandbox.ok(&["render"])["render_sha256"].clone();
+
+    let other = Sandbox::new();
+    other.pull(&mock);
+    assert_eq!(
+        other.fails(4, &["render", "--offline"])["code"],
+        "chunk_missing"
+    );
+    assert_eq!(
+        other.ok(&["render", "--samples", "0..1000"])["chunks_downloaded"],
+        1
+    );
+    let full = other.ok(&["render"]);
+    assert_eq!(
+        (&full["chunks_downloaded"], &full["render_sha256"]),
+        (&json!(2), &sha)
+    );
+
+    // A damaged cache entry fails offline and is replaced online.
+    let key = blob_keys(&mock.song(), "chunks")
+        .into_iter()
+        .next()
+        .unwrap();
+    let hash = key.strip_prefix("chunks/").unwrap().to_string();
+    std::fs::write(other.chunk_path(&hash), b"junk").unwrap();
+    assert_eq!(
+        other.fails(4, &["render", "--offline"])["code"],
+        "chunk_corrupt"
+    );
+    assert_eq!(other.ok(&["render"])["render_sha256"], sha);
+
+    // Corrupt or missing on the server.
+    std::fs::remove_file(other.chunk_path(&hash)).unwrap();
+    let good = mock.song().blobs.insert(key.clone(), vec![0; 16]).unwrap();
+    assert_eq!(other.fails(4, &["analyze"])["code"], "chunk_corrupt");
+    assert!(
+        !other.chunk_path(&hash).exists(),
+        "corrupt data is never cached"
+    );
+    mock.song().blobs.remove(&key);
+    assert_eq!(other.fails(4, &["analyze"])["code"], "chunk_missing");
+    mock.song().blobs.insert(key, good);
+    other.ok(&["analyze"]);
+}
+
+#[test]
+fn every_usage_error_has_an_envelope_and_exits_2() {
+    let (mock, sandbox) = (Mock::start(), Sandbox::new());
+    assert_eq!(sandbox.fails(2, &["diff"])["code"], "not_a_workspace");
+    with_track(&mock, &sandbox);
+    let cases: &[&[&str]] = &[
+        &[],
+        &["nope"],
+        &["push"],
+        &["push", "-m", ""],
+        &["render", "--bars", "0..2"],
+        &["render", "--bars", "2..2"],
+        &["render", "--bars", "1..2", "--seconds", "0..1"],
+        &["render", "--seconds", "-1..1"],
+        &["render", "--seconds", "nan..1"],
+        &["render", "--samples", "0..999999999999"],
+        &["render", "--bars", "1..99999999999"],
+        &["render", "--local", "--synced"],
+        &["render"],
+        &["render", "--samples", "0..9", "--track", "Nope"],
+        &["import", "x.wav", "--track", "Lead"],
+        &[
+            "import",
+            "x.wav",
+            "--track",
+            "Lead",
+            "--at-bar",
+            "1",
+            "--at-ticks",
+            "1",
+        ],
+        &["import", "x.wav", "--track", "Lead", "--at-bar", "0"],
+        &[
+            "import", "x.wav", "--track", "Lead", "--at-bar", "1", "-m", "label",
+        ],
+        &["import", "x.wav", "--track", "Master", "--at-bar", "1"],
+        &["detect-onsets", "--clip", "zzz", "--grid", "1/16"],
+        &[
+            "detect-onsets",
+            "--clip",
+            "11111111-1111-1111-1111-111111111111",
+            "--grid",
+            "1/7",
+        ],
+        &[
+            "quantize", "--clip", "x", "--mode", "slice", "--grid", "1/16", "--swing", "80",
+        ],
+        &["history", "--limit", "0"],
+        &["revert", "not-a-uuid"],
+        &["revert", "11111111-1111-1111-1111-111111111111"],
+        &["pull", "other-song"],
+        &["pull", "bad/song"],
+        &["pull", "--server", "ftp://x"],
+    ];
+    for args in cases {
+        sandbox.fails(2, args);
+    }
+    let run = sandbox.run(&["render", "--samples", "0..9"]);
+    assert_eq!(
+        (run.code, run.stdout.as_str()),
+        (2, ""),
+        "human errors go to stderr"
+    );
+    let help = sandbox.run(&["--help"]);
+    assert_eq!(help.code, 0);
+    assert!(help.stdout.contains("Exit codes"));
+}
+
+#[test]
+fn hostile_or_broken_servers_give_clean_errors() {
+    let (mock, sandbox) = (Mock::start(), Sandbox::new());
+    with_track(&mock, &sandbox);
+    let replies = [
+        (200, "not json", 1),
+        (200, "{}", 1),
+        (
+            200,
+            r#"{"delta":{"from_seq":0,"to_seq":0,"has_more":true,"assets":[],"cells":[]},"server_now_ms":0,"head_seq":0,"assigned_actor_id":"11111111-1111-1111-1111-111111111111","asset_token":""}"#,
+            1,
+        ),
+        (302, "", 1),
+        (404, "<html>\u{1b}[31m</html>", 2),
+        (418, r#"{"code":7,"message":{}}"#, 2),
+        (401, "", 3),
+    ];
+    for (status, body, exit) in replies {
+        mock.song().garbage = vec![(status, body.to_string())];
+        let run = sandbox.run(&["pull"]);
+        assert_eq!(run.code, exit, "{status} {body}: {run:?}");
+        assert!(!run.stderr.contains('\u{1b}'));
+        mock.song().garbage.clear();
+    }
+    // Transient 5xx answers are retried.
+    mock.song().garbage = vec![(503, String::new()), (500, "oops".into())];
+    sandbox.ok(&["pull"]);
+    clean(&sandbox);
+
+    let bad = Sandbox::new();
+    let e = bad.fails(1, &["pull", SONG, "--server", "http://127.0.0.1:1"]);
+    assert_eq!(e["code"], "network");
+}
+
+#[test]
+fn corrupt_local_state_is_reported_and_repaired_by_force() {
+    let (mock, sandbox) = (Mock::start(), Sandbox::new());
+    with_track(&mock, &sandbox);
+    for junk in ["", "{", "[]", "{\"last_seen_seq\":-1}"] {
+        sandbox.write(".daw/store.json", junk);
+        assert_eq!(sandbox.fails(2, &["diff"])["code"], "corrupt_state");
+        assert_eq!(sandbox.fails(2, &["pull"])["code"], "corrupt_state");
+        sandbox.ok(&["pull", "--force"]);
+        clean(&sandbox);
+    }
+}
+
+#[test]
+fn batch_limits_are_checked_before_anything_is_sent() {
+    let (mock, sandbox) = (Mock::start(), Sandbox::new());
+    let lead = with_track(&mock, &sandbox);
+    let mut song = sandbox.read("song.toml");
+    // Every tempo event is 3 cells, a track 10 and a clip 12.
+    for i in 1..=250 {
+        song.push_str(&format!(
+            "\n[[tempo_events]]\ntick = {i}\nbpm_milli = 120000\n"
+        ));
+    }
+    sandbox.write("song.toml", &song);
+    for i in 0..30 {
+        sandbox.write(&format!("tracks/t{i}.toml"), &format!("name = \"T{i}\"\n"));
+    }
+    let requests = mock.song().requests.len();
+    let e = sandbox.fails(2, &["push", "-m", "Huge"]);
+    assert_eq!(
+        (&e["code"], &e["details"]["writes"]),
+        (&json!("limit_exceeded"), &json!(1_050))
+    );
+    assert_eq!(mock.song().requests.len(), requests);
+    assert!(
+        sandbox.read("song.toml") == song,
+        "the rejected edit is untouched"
+    );
+
+    sandbox.ok(&["pull", "--force"]);
+    for i in 0..5 {
+        let wav = sandbox.wav(
+            &format!("{i}.wav"),
+            48_000,
+            &[vec![i as f32 / 10.0 + 0.1; 500]],
+        );
+        sandbox.ok(&["import", &wav, "--track", "Lead", "--at-bar", "1"]);
+    }
+    assert_eq!(
+        sandbox.fails(2, &["push", "-m", "Assets"])["code"],
+        "limit_exceeded"
+    );
+    let mut text = sandbox.read(&lead);
+    let last = text.rfind("\n[[clips]]").unwrap();
+    text.truncate(last);
+    sandbox.write(&lead, &text);
+    assert_eq!(sandbox.ok(&["push", "-m", "Four"])["pushed"], true);
+    clean(&sandbox);
+}
+
+#[test]
+fn onsets_and_slice_quantize() {
+    let (mock, sandbox) = (Mock::start(), Sandbox::new());
+    with_track(&mock, &sandbox);
+    // Four decaying hits, each late by a different amount against the 1/4 grid (24 000).
+    let late = [0usize, 900, 1_300, 500];
+    let mut audio = vec![0.0f32; 96_000];
+    for (beat, late) in late.iter().enumerate() {
+        for i in 0..8_000 {
+            let t = i as f32 / 48_000.0;
+            let hit = 0.8 * (-t * 40.0).exp() * (std::f32::consts::TAU * 1_800.0 * t).sin();
+            audio[beat * 24_000 + late + i] += hit;
+        }
+    }
+    let wav = sandbox.wav("hits.wav", 48_000, &[audio]);
+    let args = [
+        "import",
+        &wav,
+        "--track",
+        "Lead",
+        "--at-samples",
+        "0",
+        "--push",
+        "-m",
+        "Hits",
+    ];
+    let clip = sandbox.ok(&args)["clip_id"].as_str().unwrap().to_string();
+
+    let found = sandbox.ok(&[
+        "detect-onsets",
+        "--clip",
+        &clip,
+        "--grid",
+        "1/4",
+        "--offline",
+    ]);
+    let onsets = found["onsets"].as_array().unwrap();
+    assert_eq!(onsets.len(), 4, "{found}");
+    for (o, late) in onsets.iter().zip(late) {
+        let error = o["error_ms"].as_f64().unwrap() - late as f64 / 48.0;
+        assert!(error.abs() <= 2.0, "{o}");
+    }
+
+    let args = [
+        "quantize", "--clip", &clip, "--mode", "slice", "--grid", "1/4",
+    ];
+    let q = sandbox.ok(&[&args[..], &["--crossfade-ms", "5", "--push", "-m", "Tight"]].concat());
+    assert_eq!(q["slice_count"], 4);
+    assert_eq!(
+        (&q["write_count"], &q["push"]["applied_count"]),
+        (&json!(49), &json!(49))
+    );
+    let ticks: Vec<u64> = q["slices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["quantized_tick"].as_u64().unwrap())
+        .collect();
+    assert_eq!(ticks, [0, 960, 1_920, 2_880]);
+    clean(&sandbox);
+    let (state, _) = materialize(&mock.song().store);
+    let old = state
+        .clips
+        .iter()
+        .find(|(id, _)| id.to_string() == clip)
+        .unwrap()
+        .1;
+    assert!(old.deleted);
+    assert_eq!(state.clips.values().filter(|c| !c.deleted).count(), 4);
+    assert_eq!(sandbox.fails(2, &args)["code"], "clip_not_found");
+}
+
+#[test]
+fn inspect_topics() {
+    let (mock, sandbox) = (Mock::start(), Sandbox::new());
+    let plugins = sandbox.ok(&["inspect", "plugins"]);
+    assert_eq!(plugins["available"].as_array().unwrap().len(), 4);
+    let lead = with_track(&mock, &sandbox);
+    let plugin = "\n[[plugins]]\nplugin_uri = \"daw://builtin/eq4\"\n[plugins.params]\n";
+    let key = plugins["available"][0]["params"][0]["key"]
+        .as_str()
+        .unwrap();
+    let value = &plugins["available"][0]["params"][0]["default"];
+    sandbox.write(
+        &lead,
+        &format!("{}{plugin}{key} = {value}\n", sandbox.read(&lead)),
+    );
+    let song = sandbox.ok(&["inspect"]);
+    assert_eq!(
+        (&song["uncommitted_writes"], &song["ticks_per_bar"]),
+        (&json!(6), &json!(3_840))
+    );
+    assert_eq!(song["tracks"].as_array().unwrap().len(), 2);
+    let track = sandbox.ok(&["inspect", "track", "Lead"]);
+    assert_eq!(track["plugins"][0]["params"].as_object().unwrap().len(), 1);
+    assert_eq!(
+        sandbox.ok(&["inspect", "diagnostics"])["compile_diagnostics"],
+        json!([])
+    );
+    // -C works from anywhere, and so does any directory below the workspace.
+    let ws = sandbox.ws();
+    let run = sandbox.run(&["-C", ws.join("tracks").to_str().unwrap(), "inspect", "song"]);
+    assert_eq!(run.code, 0, "{run:?}");
+}
+
+#[test]
+fn concurrent_commands_serialize_on_the_lock() {
+    let (mock, sandbox) = (Mock::start(), Sandbox::new());
+    with_track(&mock, &sandbox);
+    let wavs: Vec<String> = (0..6)
+        .map(|i| {
+            sandbox.wav(
+                &format!("c{i}.wav"),
+                48_000,
+                &[vec![0.1 * i as f32; 300 + i]],
+            )
+        })
+        .collect();
+    std::thread::scope(|s| {
+        for wav in &wavs {
+            let sandbox = &sandbox;
+            s.spawn(move || {
+                let args = ["import", wav, "--track", "Lead", "--at-bar", "1", "--push"];
+                sandbox.ok(&args);
+            });
+        }
+    });
+    let (state, _) = materialize(&mock.song().store);
+    assert_eq!(state.clips.len(), 6);
+    assert_eq!(mock.song().head, 2 + 6);
+    clean(&sandbox);
+}

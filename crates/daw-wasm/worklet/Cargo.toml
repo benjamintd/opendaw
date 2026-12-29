@@ -1,0 +1,20 @@
+[package]
+name = "daw-worklet"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = []
+test-plugins = ["daw-dsp/test-plugins", "daw-graph/test-plugins"]
+
+[dependencies]
+daw-model.workspace = true
+daw-graph.workspace = true
+daw-dsp.workspace = true
+
+[lints]
+workspace = true

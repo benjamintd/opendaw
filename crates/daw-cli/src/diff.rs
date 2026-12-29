@@ -1,0 +1,739 @@
+//! Workspace-wide minimal cell diff against the base `CrdtStore` (ADR 0005 §2.2.3).
+
+use crate::audio::{self, DiagnosticView};
+use crate::error::{CliError, Result};
+use crate::fsio;
+use crate::output::safe;
+use crate::parse::{Parsed, parse_workspace};
+use crate::project::{self, Files};
+use daw_crdt::{
+    CLIP_KIND_AUDIO_TAG, CellEntry, CellKey, CellValue, CrdtStore, Hlc, MAX_SAFE_JS_INT, TableId,
+    automation_field as af, clip_field as cf, materialize, plugin_field as pf, route_field as rf,
+    song_meta_field as mf, tempo_event_field as ef, track_field as tf,
+};
+use daw_model::limits::{
+    MAX_AUTOMATION_POINTS, MAX_CLIPS, MAX_PAN, MAX_PARAMS_PER_PLUGIN, MAX_PLUGINS_PER_TRACK,
+    MAX_ROUTE_GAIN_DB, MAX_ROUTES, MAX_TEMPO_EVENTS, MAX_TRACK_GAIN_DB, MAX_TRACKS, MIN_PAN,
+    MIN_ROUTE_GAIN_DB, MIN_TRACK_GAIN_DB,
+};
+use daw_model::{
+    ActorId, AssetHash, AudioAsset, AutomationPoint, AutomationTarget, Clip, ClipKind, EntityId,
+    PluginInstance, Route, SongMeta, SongState, TempoEvent, Track, TrackKind, ValidationError,
+    find_builtin, validate_automation_point, validate_clip, validate_plugin_instance,
+    validate_route, validate_song_meta, validate_tempo_event, validate_track,
+};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+
+pub type Write = (CellKey, CellValue);
+
+/// At most this many validation problems are listed in one error.
+const MAX_REPORTED: usize = 20;
+
+// Every `*_fields` list is ordered by field id and complete, so a new entity can write it whole.
+
+fn meta_fields(m: &SongMeta) -> Vec<CellValue> {
+    vec![
+        CellValue::Str(m.title.clone()),
+        CellValue::U32(m.sample_rate_hz),
+        CellValue::U32(m.ppq),
+        CellValue::U8(m.time_sig_num),
+        CellValue::U8(m.time_sig_den),
+        CellValue::EntityId(m.master_track_id),
+    ]
+}
+
+fn tempo_fields(e: &TempoEvent) -> Vec<CellValue> {
+    vec![
+        CellValue::U64(e.tick),
+        CellValue::U32(e.bpm_milli),
+        CellValue::Bool(e.deleted),
+    ]
+}
+
+fn track_fields(t: &Track) -> Vec<CellValue> {
+    vec![
+        CellValue::Str(t.name.clone()),
+        CellValue::EnumTag(t.kind as u8),
+        CellValue::Rank(t.rank.clone()),
+        CellValue::U32(t.color_rgb),
+        CellValue::FiniteF32(t.gain_db),
+        CellValue::FiniteF32(t.pan),
+        CellValue::Bool(t.mute),
+        CellValue::Bool(t.solo),
+        CellValue::OptEntityId(t.output_track_id),
+        CellValue::Bool(t.deleted),
+    ]
+}
+
+fn clip_fields(c: &Clip) -> Vec<CellValue> {
+    let ClipKind::Audio {
+        asset_hash,
+        asset_offset_samples,
+        length_samples,
+        gain_db,
+        fade_in_samples,
+        fade_out_samples,
+    } = &c.kind;
+    vec![
+        CellValue::EntityId(c.track_id),
+        CellValue::Str(c.name.clone()),
+        CellValue::TimelinePos(c.start),
+        CellValue::Bool(c.mute),
+        CellValue::EnumTag(CLIP_KIND_AUDIO_TAG),
+        CellValue::AssetHash(*asset_hash),
+        CellValue::U64(*asset_offset_samples),
+        CellValue::U64(*length_samples),
+        CellValue::FiniteF32(*gain_db),
+        CellValue::U32(*fade_in_samples),
+        CellValue::U32(*fade_out_samples),
+        CellValue::Bool(c.deleted),
+    ]
+}
+
+fn plugin_fields(p: &PluginInstance) -> Vec<CellValue> {
+    vec![
+        CellValue::EntityId(p.track_id),
+        CellValue::Rank(p.slot_rank.clone()),
+        CellValue::Str(p.plugin_uri.clone()),
+        CellValue::Bool(p.bypass),
+        CellValue::Bool(p.deleted),
+    ]
+}
+
+fn automation_fields(a: &AutomationPoint) -> Vec<CellValue> {
+    vec![
+        CellValue::AutomationTarget(a.target),
+        CellValue::U64(a.tick),
+        CellValue::FiniteF32(a.value),
+        CellValue::EnumTag(a.curve as u8),
+        CellValue::Bool(a.deleted),
+    ]
+}
+
+fn route_fields(r: &Route) -> Vec<CellValue> {
+    vec![
+        CellValue::EntityId(r.src_track_id),
+        CellValue::EntityId(r.dst_track_id),
+        CellValue::FiniteF32(r.gain_db),
+        CellValue::Bool(r.pre_fader),
+        CellValue::Bool(r.mute),
+        CellValue::Bool(r.deleted),
+    ]
+}
+
+/// All cells of a brand-new clip.
+pub fn new_clip_writes(id: EntityId, clip: &Clip) -> Vec<Write> {
+    let key = |i: usize| CellKey::new(TableId::Clip, id, i as u32);
+    clip_fields(clip)
+        .into_iter()
+        .enumerate()
+        .map(|(i, v)| (key(i), v))
+        .collect()
+}
+
+fn diff_table<T>(
+    writes: &mut Vec<Write>,
+    table: TableId,
+    base_all: &BTreeMap<EntityId, T>,
+    base_view: &BTreeMap<EntityId, T>,
+    wanted: &BTreeMap<EntityId, T>,
+    fields: impl Fn(&T) -> Vec<CellValue>,
+) {
+    for (&id, entity) in wanted {
+        let old = base_all.get(&id).map(&fields);
+        for (i, value) in fields(entity).into_iter().enumerate() {
+            if old.as_ref().is_none_or(|old| old[i] != value) {
+                writes.push((CellKey::new(table, id, i as u32), value));
+            }
+        }
+    }
+    let deleted = table.deleted_field_id();
+    for id in base_view.keys().filter(|id| !wanted.contains_key(id)) {
+        if let Some(field) = deleted {
+            writes.push((CellKey::new(table, *id, field), CellValue::Bool(true)));
+        }
+    }
+}
+
+/// Minimal cell writes turning `base` into `wanted`. `base_view` is `project::view(base)`.
+pub fn diff(base: &SongState, base_view: &SongState, wanted: &SongState) -> Vec<Write> {
+    let mut w = Vec::new();
+    let new_meta = meta_fields(&wanted.meta);
+    for (i, old) in meta_fields(&base.meta).into_iter().enumerate() {
+        if old != new_meta[i] {
+            let key = CellKey::new(TableId::SongMeta, EntityId::NIL, i as u32);
+            w.push((key, new_meta[i].clone()));
+        }
+    }
+    diff_table(
+        &mut w,
+        TableId::TempoEvent,
+        &base.tempo_events,
+        &base_view.tempo_events,
+        &wanted.tempo_events,
+        tempo_fields,
+    );
+    diff_table(
+        &mut w,
+        TableId::Track,
+        &base.tracks,
+        &base_view.tracks,
+        &wanted.tracks,
+        track_fields,
+    );
+    diff_table(
+        &mut w,
+        TableId::Clip,
+        &base.clips,
+        &base_view.clips,
+        &wanted.clips,
+        clip_fields,
+    );
+    diff_table(
+        &mut w,
+        TableId::Plugin,
+        &base.plugins,
+        &base_view.plugins,
+        &wanted.plugins,
+        plugin_fields,
+    );
+    for (&(plugin, param), &value) in &wanted.plugin_params {
+        if base.plugin_params.get(&(plugin, param)) != Some(&value) {
+            let key = CellKey::new(TableId::PluginParam, plugin, param);
+            w.push((key, CellValue::FiniteF32(value)));
+        }
+    }
+    for &(plugin, param) in base.plugin_params.keys() {
+        if wanted.plugins.contains_key(&plugin)
+            && !wanted.plugin_params.contains_key(&(plugin, param))
+        {
+            let key = CellKey::new(TableId::PluginParam, plugin, param);
+            w.push((key, CellValue::Unset));
+        }
+    }
+    diff_table(
+        &mut w,
+        TableId::Automation,
+        &base.automation_points,
+        &base_view.automation_points,
+        &wanted.automation_points,
+        automation_fields,
+    );
+    diff_table(
+        &mut w,
+        TableId::Route,
+        &base.routes,
+        &base_view.routes,
+        &wanted.routes,
+        route_fields,
+    );
+    w
+}
+
+/// Overwrites cells unconditionally: speculative local edits always win over the base.
+pub fn apply_speculative(store: &mut CrdtStore, writes: &[Write]) {
+    let hlc = Hlc::new(MAX_SAFE_JS_INT, u16::MAX, ActorId([0xff; 16]));
+    for (key, value) in writes {
+        let entry = CellEntry {
+            key: *key,
+            value: value.clone(),
+            hlc,
+        };
+        store.cells.insert(*key, entry);
+    }
+}
+
+fn describe(e: &ValidationError) -> String {
+    use ValidationError as V;
+    match e {
+        V::OutOfRangeF32 {
+            field,
+            value_bits,
+            min_bits,
+            max_bits,
+        } => format!(
+            "{field} = {} is outside {}..={}",
+            f32::from_bits(*value_bits),
+            f32::from_bits(*min_bits),
+            f32::from_bits(*max_bits)
+        ),
+        V::OutOfRangeU64 {
+            field,
+            value,
+            min,
+            max,
+        } => format!("{field} = {value} is outside {min}..={max}"),
+        V::OutOfRangeU32 {
+            field,
+            value,
+            min,
+            max,
+        } => format!("{field} = {value} is outside {min}..={max}"),
+        V::OutOfRangeU8 {
+            field,
+            value,
+            min,
+            max,
+        } => format!("{field} = {value} is outside {min}..={max}"),
+        V::StringTooLong { field, len, max } => {
+            format!("{field} is {len} bytes long, at most {max} allowed")
+        }
+        V::StringEmpty { field } => format!("{field} must not be empty"),
+        V::StringContainsNul { field } => format!("{field} must not contain NUL"),
+        V::FadeSumExceedsClipLength {
+            fade_sum,
+            length_samples,
+        } => format!(
+            "fade_in_samples + fade_out_samples = {fade_sum} exceeds length_samples = {length_samples}"
+        ),
+        V::InvalidTimeSigDen { value } => {
+            format!("time_sig_den = {value} must be 1, 2, 4, 8, 16 or 32")
+        }
+        other => other.to_string(),
+    }
+}
+
+/// `(entity label, problem)` pairs; the label carries no mutable text.
+type Problems = BTreeSet<(String, String)>;
+
+fn range_problem(what: &str, value: f32, min: f32, max: f32) -> Option<String> {
+    (!(min..=max).contains(&value)).then(|| format!("{what} = {value} is outside {min}..={max}"))
+}
+
+fn param_problem(uri: &str, param_id: u32, value: f32) -> Option<String> {
+    let p = find_builtin(uri)?.param_by_id(param_id)?;
+    range_problem(&p.key, value, p.min, p.max)
+}
+
+/// Everything wrong with a projected view. Edits are rejected only for problems the base
+/// state does not already have, so concurrent CRDT anomalies never brick unrelated work.
+fn problems(v: &SongState, assets: &BTreeMap<AssetHash, AudioAsset>) -> Problems {
+    let mut out = Problems::new();
+    let mut add = |label: String, problem: String| {
+        out.insert((label, problem));
+    };
+    let is_bus = |id: &EntityId| {
+        v.tracks
+            .get(id)
+            .is_some_and(|t| matches!(t.kind, TrackKind::Bus | TrackKind::Master))
+    };
+    if let Err(e) = validate_song_meta(&v.meta) {
+        add("song.toml".into(), describe(&e));
+    }
+    for (id, e) in &v.tempo_events {
+        if let Err(e) = validate_tempo_event(e) {
+            add(format!("tempo event {id}"), describe(&e));
+        }
+    }
+    let master = v.meta.master_track_id;
+    for (id, t) in &v.tracks {
+        let label = || format!("track {id}");
+        if let Err(e) = validate_track(t) {
+            add(label(), describe(&e));
+        }
+        if t.kind == TrackKind::Master && *id != master {
+            add(
+                label(),
+                "only the song's master track may be a master".into(),
+            );
+        }
+        match t.output_track_id {
+            Some(_) if *id == master => {
+                add(label(), "the master track cannot have an output".into())
+            }
+            Some(dst) if !is_bus(&dst) => add(
+                label(),
+                format!("output_track_id {dst} is not an active bus or master"),
+            ),
+            _ => {}
+        }
+    }
+    for (id, c) in &v.clips {
+        let label = || format!("clip {id}");
+        if let Err(e) = validate_clip(c) {
+            add(label(), describe(&e));
+        }
+        if v.tracks
+            .get(&c.track_id)
+            .is_none_or(|t| t.kind != TrackKind::Audio)
+        {
+            add(
+                label(),
+                format!("track {} is not an audio track", c.track_id),
+            );
+        }
+        let ClipKind::Audio {
+            asset_hash,
+            asset_offset_samples,
+            length_samples,
+            ..
+        } = &c.kind;
+        match assets.get(asset_hash) {
+            None => add(
+                label(),
+                format!("asset_hash {asset_hash} is unknown; add audio with `daw import`"),
+            ),
+            Some(a) => {
+                let end = asset_offset_samples.checked_add(*length_samples);
+                if end.is_none_or(|end| end > a.total_samples) {
+                    add(
+                        label(),
+                        format!(
+                            "asset_offset_samples {asset_offset_samples} + length_samples {length_samples} exceeds the asset's {} samples",
+                            a.total_samples
+                        ),
+                    );
+                }
+            }
+        }
+    }
+    for (id, p) in &v.plugins {
+        if let Err(e) = validate_plugin_instance(p) {
+            add(format!("plugin {id}"), describe(&e));
+        }
+    }
+    for (&(id, param_id), value) in &v.plugin_params {
+        let uri = v.plugins.get(&id).map_or("", |p| &p.plugin_uri);
+        if let Some(problem) = param_problem(uri, param_id, value.get()) {
+            add(format!("plugin {id}"), problem);
+        }
+    }
+    for (id, a) in &v.automation_points {
+        let label = || format!("automation point {id}");
+        if let Err(e) = validate_automation_point(a) {
+            add(label(), describe(&e));
+        }
+        let x = a.value.get();
+        let problem = match a.target {
+            AutomationTarget::TrackGain(_) => {
+                range_problem("track_gain", x, MIN_TRACK_GAIN_DB, MAX_TRACK_GAIN_DB)
+            }
+            AutomationTarget::TrackPan(_) => range_problem("track_pan", x, MIN_PAN, MAX_PAN),
+            AutomationTarget::RouteGain(_) => {
+                range_problem("route gain", x, MIN_ROUTE_GAIN_DB, MAX_ROUTE_GAIN_DB)
+            }
+            AutomationTarget::PluginParam {
+                plugin_id,
+                param_id,
+            } => v
+                .plugins
+                .get(&plugin_id)
+                .and_then(|p| param_problem(&p.plugin_uri, param_id, x)),
+        };
+        if let Some(problem) = problem {
+            add(label(), problem);
+        }
+    }
+    for (id, r) in &v.routes {
+        let label = || format!("route {id}");
+        if let Err(e) = validate_route(r) {
+            add(label(), describe(&e));
+        }
+        if r.src_track_id == master {
+            add(
+                label(),
+                "the master track cannot send to another track".into(),
+            );
+        }
+        if !is_bus(&r.dst_track_id) {
+            add(
+                label(),
+                format!(
+                    "dst_track_id {} is not an active bus or master",
+                    r.dst_track_id
+                ),
+            );
+        }
+    }
+    out
+}
+
+/// Table sizes that would exceed a static limit, unless the base was already that large.
+fn cap_problems(base: &SongState, wanted: &SongState) -> Problems {
+    let mut out = Problems::new();
+    let mut check = |label: String, before: usize, after: usize, max: usize| {
+        if after > max && after > before {
+            out.insert((label, format!("{after} entries exceed the limit of {max}")));
+        }
+    };
+    type Count = fn(&SongState) -> usize;
+    let tables: [(&str, Count, usize); 5] = [
+        ("tempo events", |s| s.tempo_events.len(), MAX_TEMPO_EVENTS),
+        ("tracks", |s| s.tracks.len(), MAX_TRACKS),
+        ("clips", |s| s.clips.len(), MAX_CLIPS),
+        ("routes", |s| s.routes.len(), MAX_ROUTES),
+        (
+            "automation points",
+            |s| s.automation_points.len(),
+            MAX_AUTOMATION_POINTS,
+        ),
+    ];
+    for (name, count, max) in tables {
+        check(name.to_string(), count(base), count(wanted), max);
+    }
+    let per_track = |s: &SongState| {
+        let mut n: BTreeMap<EntityId, usize> = BTreeMap::new();
+        for p in s.plugins.values() {
+            *n.entry(p.track_id).or_default() += 1;
+        }
+        n
+    };
+    let before = per_track(base);
+    for (id, after) in per_track(wanted) {
+        let before = before.get(&id).copied().unwrap_or(0);
+        check(
+            format!("plugins on track {id}"),
+            before,
+            after,
+            MAX_PLUGINS_PER_TRACK,
+        );
+    }
+    let per_plugin = |s: &SongState| {
+        let mut n: BTreeMap<EntityId, usize> = BTreeMap::new();
+        for (id, _) in s.plugin_params.keys() {
+            *n.entry(*id).or_default() += 1;
+        }
+        n
+    };
+    let before = per_plugin(base);
+    for (id, after) in per_plugin(wanted) {
+        let before = before.get(&id).copied().unwrap_or(0);
+        check(
+            format!("params of plugin {id}"),
+            before,
+            after,
+            MAX_PARAMS_PER_PLUGIN,
+        );
+    }
+    out
+}
+
+/// Local edits relative to the synced base, validated and ready to render or push.
+#[derive(Clone, Debug)]
+pub struct Plan {
+    pub base: SongState,
+    pub writes: Vec<Write>,
+    /// Staged assets that a clip uses and the server does not have yet.
+    pub assets: Vec<AudioAsset>,
+    /// Base plus local edits, tombstones and orphans included.
+    pub desired_store: CrdtStore,
+    pub desired: SongState,
+    pub minted: usize,
+    pub track_files: BTreeMap<EntityId, String>,
+    pub diagnostics: Vec<DiagnosticView>,
+}
+
+impl Plan {
+    pub fn is_empty(&self) -> bool {
+        self.writes.is_empty()
+    }
+}
+
+/// Parses `files`, validates the edit and computes its minimal writes.
+pub fn plan(base_store: &CrdtStore, staged: &[AudioAsset], files: &Files) -> Result<Plan> {
+    let (base, _) = materialize(base_store);
+    let base_view = project::view(&base);
+    let mut assets = base.audio_assets.clone();
+    for a in staged {
+        assets.entry(a.hash).or_insert_with(|| a.clone());
+    }
+    let Parsed {
+        view: wanted,
+        minted,
+        track_files,
+    } = parse_workspace(files, &base, &assets, &mut fsio::new_id)?;
+
+    for (field, same) in [
+        (
+            "sample_rate_hz",
+            wanted.meta.sample_rate_hz == base.meta.sample_rate_hz,
+        ),
+        ("ppq", wanted.meta.ppq == base.meta.ppq),
+        (
+            "master_track_id",
+            wanted.meta.master_track_id == base.meta.master_track_id,
+        ),
+    ] {
+        if !same {
+            return Err(CliError::invalid(
+                "immutable_field",
+                format!("song.toml: {field} cannot be changed"),
+            ));
+        }
+    }
+
+    let known = problems(&base_view, &base.audio_assets);
+    let mut new: Vec<(String, String)> = problems(&wanted, &assets)
+        .into_iter()
+        .filter(|p| !known.contains(p))
+        .collect();
+    new.extend(cap_problems(&base_view, &wanted));
+    if !new.is_empty() {
+        let lines: Vec<String> = new
+            .iter()
+            .take(MAX_REPORTED)
+            .map(|(label, problem)| format!("{label}: {problem}"))
+            .collect();
+        return Err(
+            CliError::invalid("invalid_workspace", safe(&lines.join("; ")))
+                .with_details(json!({ "problems": lines, "problem_count": new.len() })),
+        );
+    }
+
+    let writes = diff(&base, &base_view, &wanted);
+    let used: BTreeSet<AssetHash> = wanted
+        .clips
+        .values()
+        .map(|c| {
+            let ClipKind::Audio { asset_hash, .. } = &c.kind;
+            *asset_hash
+        })
+        .collect();
+    let mut push_assets: BTreeMap<AssetHash, AudioAsset> = BTreeMap::new();
+    for a in staged {
+        if used.contains(&a.hash) && !base.audio_assets.contains_key(&a.hash) {
+            push_assets.insert(a.hash, a.clone());
+        }
+    }
+    let push_assets: Vec<AudioAsset> = push_assets.into_values().collect();
+
+    let mut desired_store = base_store.clone();
+    apply_speculative(&mut desired_store, &writes);
+    for a in &push_assets {
+        desired_store.assets.insert(a.hash, a.clone());
+    }
+    let (desired, _) = materialize(&desired_store);
+    let diagnostics = audio::diagnostics(&desired, Some(&base));
+    Ok(Plan {
+        base,
+        writes,
+        assets: push_assets,
+        desired_store,
+        desired,
+        minted,
+        track_files,
+        diagnostics,
+    })
+}
+
+pub fn table_name(table: TableId) -> &'static str {
+    match table {
+        TableId::SongMeta => "song",
+        TableId::TempoEvent => "tempo_event",
+        TableId::Track => "track",
+        TableId::Clip => "clip",
+        TableId::Plugin => "plugin",
+        TableId::PluginParam => "plugin_param",
+        TableId::Automation => "automation_point",
+        TableId::Route => "route",
+    }
+}
+
+/// TOML-facing field name of a cell.
+pub fn field_name(key: &CellKey, state: &SongState) -> String {
+    let name = match (key.table, key.field_id) {
+        (TableId::PluginParam, id) => {
+            let uri = state
+                .plugins
+                .get(&key.entity_id)
+                .map_or("", |p| &p.plugin_uri);
+            return project::param_key(uri, id);
+        }
+        (TableId::SongMeta, mf::TITLE) => "title",
+        (TableId::SongMeta, mf::SAMPLE_RATE_HZ) => "sample_rate_hz",
+        (TableId::SongMeta, mf::PPQ) => "ppq",
+        (TableId::SongMeta, mf::TIME_SIG_NUM) => "time_sig_num",
+        (TableId::SongMeta, mf::TIME_SIG_DEN) => "time_sig_den",
+        (TableId::SongMeta, mf::MASTER_TRACK_ID) => "master_track_id",
+        (TableId::TempoEvent, ef::TICK) | (TableId::Automation, af::TICK) => "tick",
+        (TableId::TempoEvent, ef::BPM_MILLI) => "bpm_milli",
+        (TableId::Track, tf::NAME) | (TableId::Clip, cf::NAME) => "name",
+        (TableId::Track, tf::KIND) | (TableId::Clip, cf::KIND_TAG) => "kind",
+        (TableId::Track, tf::RANK) => "rank",
+        (TableId::Track, tf::COLOR_RGB) => "color_rgb",
+        (TableId::Track, tf::GAIN_DB)
+        | (TableId::Clip, cf::GAIN_DB)
+        | (TableId::Route, rf::GAIN_DB) => "gain_db",
+        (TableId::Track, tf::PAN) => "pan",
+        (TableId::Track, tf::MUTE) | (TableId::Clip, cf::MUTE) | (TableId::Route, rf::MUTE) => {
+            "mute"
+        }
+        (TableId::Track, tf::SOLO) => "solo",
+        (TableId::Track, tf::OUTPUT_TRACK_ID) => "output_track_id",
+        (TableId::Clip, cf::TRACK_ID) | (TableId::Plugin, pf::TRACK_ID) => "track_id",
+        (TableId::Clip, cf::START) => "start",
+        (TableId::Clip, cf::ASSET_HASH) => "asset_hash",
+        (TableId::Clip, cf::ASSET_OFFSET_SAMPLES) => "asset_offset_samples",
+        (TableId::Clip, cf::LENGTH_SAMPLES) => "length_samples",
+        (TableId::Clip, cf::FADE_IN_SAMPLES) => "fade_in_samples",
+        (TableId::Clip, cf::FADE_OUT_SAMPLES) => "fade_out_samples",
+        (TableId::Plugin, pf::SLOT_RANK) => "slot_rank",
+        (TableId::Plugin, pf::PLUGIN_URI) => "plugin_uri",
+        (TableId::Plugin, pf::BYPASS) => "bypass",
+        (TableId::Automation, af::TARGET) => "target",
+        (TableId::Automation, af::VALUE) => "value",
+        (TableId::Automation, af::CURVE) => "curve",
+        (TableId::Route, rf::SRC_TRACK_ID) => "src_track_id",
+        (TableId::Route, rf::DST_TRACK_ID) => "dst_track_id",
+        (TableId::Route, rf::PRE_FADER) => "pre_fader",
+        (table, id) if table.deleted_field_id() == Some(id) => "deleted",
+        (_, id) => return format!("field_{id}"),
+    };
+    name.to_string()
+}
+
+/// Plain JSON value of a cell (`null` for unset or absent).
+pub fn plain_value(key: &CellKey, value: Option<&CellValue>) -> Value {
+    match value {
+        None | Some(CellValue::Unset) => Value::Null,
+        Some(CellValue::U32(c)) if key.table == TableId::Track => json!(format!("#{c:06x}")),
+        Some(CellValue::EnumTag(tag)) => match key.table {
+            TableId::Track => TrackKind::from_u8(*tag).map_or(json!(tag), |k| json!(k)),
+            TableId::Automation => {
+                daw_model::AutomationCurve::from_u8(*tag).map_or(json!(tag), |c| json!(c))
+            }
+            _ => json!("audio"),
+        },
+        Some(CellValue::TimelinePos(pos)) => json!(pos),
+        Some(CellValue::AutomationTarget(target)) => json!(target),
+        Some(other) => serde_json::to_value(other)
+            .ok()
+            .and_then(|v| v.get("value").cloned())
+            .unwrap_or(Value::Null),
+    }
+}
+
+/// Display name of an entity, or an empty string.
+pub fn entity_name(key: &CellKey, states: [&SongState; 2]) -> String {
+    for s in states {
+        let id = &key.entity_id;
+        let name = match key.table {
+            TableId::Track => s.tracks.get(id).map(|t| t.name.clone()),
+            TableId::Clip => s.clips.get(id).map(|c| c.name.clone()),
+            TableId::Plugin | TableId::PluginParam => {
+                s.plugins.get(id).map(|p| p.plugin_uri.clone())
+            }
+            _ => None,
+        };
+        if let Some(name) = name {
+            return name;
+        }
+    }
+    String::new()
+}
+
+/// One write as shown by `daw diff`.
+pub fn describe_write(plan: &Plan, base_store: &CrdtStore, write: &Write) -> Value {
+    let (key, value) = write;
+    json!({
+        "table": table_name(key.table),
+        "entity_id": key.entity_id,
+        "entity_name": entity_name(key, [&plan.desired, &plan.base]),
+        "field": field_name(key, &plan.desired),
+        "before": plain_value(key, base_store.cells.get(key).map(|c| &c.value)),
+        "after": plain_value(key, Some(value)),
+        "new_entity": key.table != TableId::PluginParam
+            && !base_store.entity_exists(key.table, key.entity_id),
+    })
+}
