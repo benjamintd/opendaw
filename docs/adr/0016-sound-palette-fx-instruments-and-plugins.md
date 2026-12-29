@@ -1,6 +1,6 @@
 # PRD 0016: Sound Palette — Essential Studio FX, Sampled Instruments & Third-Party Plugins (WebCLAP / VST3 Bridge)
 
-- **Status:** In progress. Built: phase 1, and of 2b the sampler and the grand piano (without the `Sound` tab, electric piano and bass). Not built: 2a, 3, 4.
+- **Status:** In progress. Built: phase 1 (DSP + basic graphs/select), and of 2b the sampler + Grand Piano pack. Next batches specced below: 1b (AAA UI parity for all 12 built-ins), 1c (Left Pane Preset Browser + full factory/user preset bank), 2a/2b (Acoustic Drum Kit + EP/Bass/Guitar sample packs), 1d (External Sidechain + Tempo-Sync + Auto-Filter & Tape FX), then 3 & 4.
 - **Date:** 2026-12-29
 - **Builds on:** ADR 0003 (`<= 100 MiB` WASM linear memory gate, `< 100 MB` audio RAM), ADR 0004 (Plugin ABI, WebCLAP, Local VST3 Bridge + `TrackFreeze`), ADR 0008 (UI tokens & `280 px` Right Drawer), ADR 0009 (Phase 5 Acoustic Drum Kit & Instruments), PRD 0015 (FLAC decode)
 
@@ -56,21 +56,32 @@ Musicians tracking guitars, vocals, and beats—and mixing a full song to releas
 - **Presets** set every parameter in one batch: those that a preset leaves out go to their defaults. They live in the web UI (`presets.ts`), so `daw-cli` cannot list them yet.
 - **Benchmark:** `perf … fx` and `perf_wasm.mjs … 1200` (`crates/daw-integration-tests`), 32 tracks with all five effects and the cabinet on, plus a limiter on Master. WASM p95 was `0.51 ms` on a busy M-series laptop. It is run by hand, like the one of ADR 0006.
 
-### 2.1b External Sidechain Routing & Detector Filter (`daw://builtin/comp`, `daw://builtin/gate`, WebCLAP Aux)
+### 2.1b AAA Studio UI Parity for All 12 Built-In Plugins (Batch 1)
 
-- **CRDT & Model (`daw-model`, `daw-crdt`, `daw-cli`):**
-  - Add optional sidechain fields on `PluginInstance` (`sidechain_track_id: Option<EntityId>`, `sidechain_pre_fader: bool`; defaults to `None` / `false` = internal detector) — zero new CRDT tables, coordinated with `PROTOCOL_VERSION` / `FORMAT_VERSION` bump.
-  - Projected in `daw-cli` `tracks/<track>.toml` as `sidechain = "<track_name>"` and `sidechain_tap = "pre" | "post"`.
-- **DAG Ordering, Cycle Breaking & Multi-Tap PDC (`daw-graph`):**
-  - Every active sidechain source adds a directed edge `source_track → target_track` into the existing topological sort and deterministic cycle breaker (mutual sidechains or `Master → track` break cleanly with `CompileDiagnostic::CycleBroken`).
-  - Allocate a `sidechain_pdc_slot` + `sidechain_pdc_delay` via the existing `CompiledPdcSlot` ring-buffer pool so the detector key stays sample-aligned with the plugin's main input even when lookahead limiters or upstream latency plugins sit on either path.
-  - **Ghost-trigger tracks:** A muted track feeding an active `pre_fader` sidechain is marked render-needed for sidechain detection without summing to Master (matching Ableton Live / Logic ghost-kick workflows).
-- **Zero-Alloc DSP & Detector Filter (`daw-dsp`):**
-  - Add defaulted `DspNode::process_stereo_sidechain(&mut self, left, right, sc_left, sc_right)` forwarding to `process_stereo` for non-sidechain nodes; `CompNode` and `GateNode` read `sc_left`/`sc_right` when `Some(...)` while applying gain reduction to `left`/`right`.
-  - Fixed per-track quantum scratch buffer pool (`64 tracks × 2 ch × 128 f32 = 64 KB`, zero heap allocs) retains source track audio until downstream sidechain consumers execute.
-  - **Detector Filter (`sc_hpf_hz` / optional `sc_lpf_hz`):** Lightweight 1-pole/biquad filter on the compressor/gate detector path prevents sub-bass from over-pumping bus compressors and lets users key off a kick inside a full stereo `Drums` track without multi-out drum routing.
-- **UI (`Compressor` & `Noise Gate` cards):**
-  - Compact `SC` source selector (`Int` / track list + `Pre`/`Post` toggle) and detector filter control inside the `DETECTOR` bay — zero modal dialogs, obeying ADR 0008 density and copy rules.
+`EQ4`, `Comp`, `Delay`, `Reverb`, `Synth`, and `Drums` already ship bespoke dark-studio hardware editors (`KnobControl` 60 Hz vector rotary dials, glowing graphs, badged draggable handles, live HUDs, live scopes, playable 4×4 pads). Upgrade the remaining **6 built-in plugins** (`Sampler`, `Limiter`, `Gate`, `Drive`, `Mod`, `Utility`) to the exact same ADR 0008 hardware bar (zero generic slider fallbacks, zero hardcoded colors, live browser visual audit):
+
+- **`Sampler` (`SamplerEditor.tsx`, *new*):** Pack selector + required CC license credit pill (`SamplePack.credit`), live zone download/loading progress indicator, **playable velocity-sensitive mini keyboard** highlighting live/incoming notes, and sculpted rotary knobs (`Tone`, `Release`, `Level`).
+- **`True-Peak Limiter`:** FabFilter Pro-L–style glowing transfer curve, badged `G`/`C` nodes, live `CEIL · GAIN` HUD, hero `lg` `Gain` & `Ceiling` dials + `Release` dial, and dimmed `--sem-monitor` `LL` badge when stripped in Low-Latency Record Mode.
+- **`Noise Gate`:** Glowing threshold/range curve with `T`/`R` badges, live HUD, `DETECTOR` (`Thresh`, `Range`) & `ENVELOPE` (`Attack`, `Hold`, `Release`) bays.
+- **`Amp & Drive`:** Segmented `CLEAN | CRUNCH | TUBE | FUZZ` selector + `CAB` LED toggle + glowing waveshaper transfer curve + `AMP` (`Drive`, `Tone`) & `OUT` (`Output`, `Mix`) bays.
+- **`Chorus / Flanger / Tremolo` (`Mod`):** Segmented `CHORUS | FLANGER | TREMOLO` selector + glowing LFO/depth visual + hero `Rate` / `Depth` / `Mix` dials.
+- **`Utility`:** Stereo width & mono-bass crossover visual + `L Ø` / `R Ø` phase-invert switches + hero `Gain` / `Width` dials + `Mono <` knob.
+
+### 2.1c External Sidechain Routing, Tempo-Sync & Wave 2 Musical FX (Batch 4)
+
+- **External Sidechain & Detector Filter (`daw://builtin/comp`, `daw://builtin/gate`, WebCLAP Aux):**
+  - **CRDT & Model (`daw-model`, `daw-crdt`, `daw-cli`):** Add optional sidechain fields on `PluginInstance` (`sidechain_track_id: Option<EntityId>`, `sidechain_pre_fader: bool`; defaults to `None` / `false` = internal detector) — zero new CRDT tables, coordinated with `PROTOCOL_VERSION` / `FORMAT_VERSION` bump. Projected in `daw-cli` `tracks/<track>.toml` as `sidechain = "<track_name>"` and `sidechain_tap = "pre" | "post"`.
+  - **DAG Ordering, Cycle Breaking & Multi-Tap PDC (`daw-graph`):** Every active sidechain source adds a directed edge `source_track → target_track` into the existing topological sort and deterministic cycle breaker (mutual sidechains or `Master → track` break cleanly with `CompileDiagnostic::CycleBroken`). Allocate a `sidechain_pdc_slot` + `sidechain_pdc_delay` via the existing `CompiledPdcSlot` ring-buffer pool so the detector key stays sample-aligned with the plugin's main input even when lookahead limiters or upstream latency plugins sit on either path. Muted tracks feeding an active `pre_fader` sidechain render for sidechain detection without summing to Master (ghost-kick support).
+  - **Zero-Alloc DSP & Detector Filter (`daw-dsp`):** Add defaulted `DspNode::process_stereo_sidechain(&mut self, left, right, sc_left, sc_right)` forwarding to `process_stereo` for non-sidechain nodes; `CompNode` and `GateNode` read `sc_left`/`sc_right` when `Some(...)` while applying gain reduction to `left`/`right`. Retain source track buffers in a fixed scratch pool (`64 tracks × 2 ch × 128 f32 = 64 KB`, zero heap allocs). Add lightweight detector HPF/LPF (`sc_hpf_hz` / optional `sc_lpf_hz`) to prevent sub-bass pumping or isolate a kick inside a full stereo `Drums` track.
+  - **UI:** Compact `SC` source selector (`Int` / track list + `Pre`/`Post` toggle) and detector filter control inside the `DETECTOR` bay — zero modal dialogs.
+- **Tempo-Synced Delay & Mod (`daw://builtin/delay`, `daw://builtin/mod`):**
+  - Add `sync` (`ParamUnit::Enum`: `Free | 1/4 | 1/8 | 1/8D | 1/16`) wired through `DspNode::set_tempo_bpm(&mut self, bpm: f32)` (default no-op), updating `delayGraph` tap markers to musical grid subdivisions when synced.
+- **Two Wave 2 Pure-Rust `libm` Musical FX (each ships with bespoke AAA UI + `daw-cli` support from day one):**
+
+| URI | Name | Category | Latency | Pool & RAM Budget | Key Parameters & UI |
+| :--- | :--- | :--- | ---: | :--- | :--- |
+| `daw://builtin/filter` | `Auto-Filter` | `Eq` | `0` | `512` slots (`~64 KB`) | `mode` (`Enum`: `LP/BP/HP/Notch`), `cutoff_hz`, `resonance_pct`, `lfo_rate_hz`, `lfo_depth_pct`, `env_amount_pct`, `mix_pct`. Interactive XY frequency/resonance graph with live LFO/envelope sweep preview + segmented mode selector. |
+| `daw://builtin/tape` | `Tape / Lo-Fi` | `Dynamics` | `0` | `MAX_TAPE_INSTANCES = 32` (`~256 KB` delay/flutter lines) | `drive_db`, `wow_pct`, `flutter_pct`, `tone_hz`, `noise_pct`, `mix_pct`. Bespoke tape saturation/transfer visual + rotary `DRIVE / WARBLE / TONE` bays. |
 
 ### 2.2 Factory Presets, Sampled Instruments & Left Pane Sound Browser (Split into Phase 2a & Phase 2b)
 
@@ -84,19 +95,21 @@ Musicians tracking guitars, vocals, and beats—and mixing a full song to releas
       - *Pad & Strings:* `Solina Ensemble`, `Warm Juno Pad`, `Hollow Fifth Pad`, `Dark Fold Drone`
       - *Brass & FX:* `Polysynth Brass`, `Laser Riser`
     - **`Drums`:** kit presets (`808 Sub`, `909 Punch`, `Electro Crisp`, `Lo-Fi Dusty`)
-    - **`Effects`:** starter curves for EQ, Compressor, Delay, Reverb, and Phase 1 FX
-    - **`User Presets`:** personal & project-shared presets saved from any plugin card header (`Save` action); stored in D1 per PRD 0010 §5.7 (local browser storage fallback until accounts ship)
+    - **`Sampler`:** sample packs (`Grand Piano`, plus Phase 2b `Electric Piano`, `Fingered Bass`, `Acoustic Guitar`)
+    - **`Effects`:** starter curves for `EQ4`, `Comp`, `Delay`, `Reverb`, Phase 1 FX (`Limiter`, `Gate`, `Drive`, `Mod`, `Utility`), and Wave 2 FX (`Auto-Filter`, `Tape / Lo-Fi`)
+    - **`User Presets`:** personal & project-shared presets saved from a `Save` icon in every plugin card header (`PresetStore` interface backed by local browser storage now, syncing to D1 per PRD 0010 §5.7 once accounts ship)
   - **Hot-swap & copy-on-load:** Clicking a preset (or stepping with `↑`/`↓`) copies its flat `Record<param_key, number>` map into the focused plugin in a single atomic CRDT `commitBatch` (one undo step, instant collaborator sync, zero live foreign key), or spawns an instrument track when none is focused. Agents can list and apply presets via `daw-cli`.
 - **As built (2b, grand piano): recordings stay outside WASM memory.** The first draft put them in a 16 MiB `SamplerPool` or streamed them from disk. A good piano needs about 87 MiB, and streaming can run dry. Instead:
   - Each pack is one `SharedArrayBuffer` of `i16` stereo, filled once by the IO worker and read by the `AudioWorklet`. The module has one import, `daw_read_pack` (worklet ABI 3), which copies the few frames a voice needs per quantum. WASM memory is unchanged by the pack; the browser holds up to `MAX_SAMPLE_PACK_BYTES = 96 MiB` next to it, and only while a song uses the pack.
   - `MAX_SAMPLER_INSTANCES = 8`, within the shared `MAX_INSTRUMENT_VOICES = 64` budget.
   - A zone that is not loaded yet falls back to the nearest loaded recording of the same key, then to silence. The CLI fails instead, so a render is never quietly wrong.
 - **Hosting:** each recording is one FLAC file in R2 under `packs/<BLAKE3>`, shared by all songs and never changed. `tools/packs/upload.mjs` writes them; `GET /api/v1/packs/:hash` serves them. The browser fetches the recordings that the song's notes need first, then the rest in the background, and keeps them on disk (OPFS), so each is downloaded once.
-- **Phase 2a — ADR 0009 Phase 5 (Acoustic Drum Kit & 16-Pad UI):**
-  - Complete ADR 0009 §2.2's 16-pad editor (drag-and-drop custom one-shot WAVs onto pads, per-pad gain/pan/tune/choke groups, velocity layers) + ship the CC0 Virtuosity/VCSL acoustic kit (`<= 12 MiB` `i16` in RAM, `<= 6–8 MB` FLAC download; explicitly depends on FLAC decode from PRD 0015 Phase 4).
-- **Phase 2b — `daw://builtin/sampler` & Sample Packs in Left Browser:**
-  - Multisampler supporting velocity layers and keyzones (CC0/MIT starter packs: **Acoustic Piano**, **Electric Piano**, **Fingered Bass**).
-  - **`daw-cli` parity:** the zone table (root, tuning, gain, length, hash) is compiled into `daw_model::packs`, so browser and CLI resolve the same files without any CRDT change. Custom user packs would need a CRDT table such as `PluginAssetSlot`; they are not built.
+- **Phase 2a — ADR 0009 Phase 5 (Acoustic Drum Kit & 16-Pad Sample Upgrades, Batch 3):**
+  - Ship a CC0 multi-velocity **Acoustic Drum Kit** (Virtuosity/VCSL) hosted on the same `SharedArrayBuffer` (`daw_read_pack`) + R2 FLAC (`GET /api/v1/packs/:hash`) pipeline (`<= 12 MiB` `i16`, `<= 6–8 MB` FLAC download).
+  - Extend `DrumEditor.tsx` (which already provides the playable 4×4 MPC pad matrix) with: Electronic / Acoustic kit selector, per-pad gain/pan/tune/choke groups, and drag-and-drop custom one-shot WAV drops onto any of the 16 pads.
+- **Phase 2b — Additional `daw://builtin/sampler` Packs & Left Browser Integration (Batch 3):**
+  - Expand `SAMPLE_PACKS` beyond `Grand Piano` with CC0/CC-BY multi-velocity starter packs on the same FLAC/R2 pipeline: **Electric Piano (Rhodes/Wurlitzer)**, **Fingered Electric Bass**, and **Warm Acoustic Guitar** (keeping each pack well within `MAX_SAMPLE_PACK_BYTES = 96 MiB`).
+  - **`daw-cli` parity:** the zone table (root, tuning, gain, length, hash) is compiled into `daw_model::packs`, so browser and CLI resolve the same files without any CRDT change. Custom user one-shot pad overrides use an additive CRDT binding (`PluginAssetSlot`) or song `audio_assets`.
   - **Sample Pack Audition:** Multisampled kits and project audio samples appear alongside factory & user presets in the collapsible `220 px` Left Pane Browser with click-to-audition.
 
 ### 2.3 WebCLAP (`.wclap`) Third-Party Plugin Host (Phase 3 — Dedicated ADR Required Before Implementation)
@@ -134,10 +147,12 @@ Musicians tracking guitars, vocals, and beats—and mixing a full song to releas
 
 | # | Phase | Result | Done when |
 | :-- | :--- | :--- | :--- |
-| 1 (effects and preset picker implemented, not the preset browser) | `ParamUnit::Enum` + 5 studio built-in FX (`limiter`, `gate`, `drive`, `mod`, `utility`) + visual graphs + Left Pane Preset Browser & 24 factory synth presets (`FORMAT_VERSION = 3`) | Complete mixing, preset discovery & live guitar/vocal tracking toolkit | Zero heap allocs in `zero_alloc`; golden hashes match native ↔ WASM; `limiter` exercises real 64-sample PDC; 32-track WASM benchmark `< 1.2 ms` p95 |
-| 1b | External sidechain routing (`PluginInstance.sidechain_track_id`, `pre/post` tap, cycle-safe DAG + sample-accurate PDC, `DspNode::process_stereo_sidechain`, detector HPF/LPF, `SC` UI picker) | Kick-to-bass pumping, rhythmic gating & ghost-kick workflows in browser and `daw-cli` | Mutual sidechain breaks cleanly with `CycleBroken`; sidechain across a `64`-sample latency plugin stays sample-aligned; `zero_alloc` passes with `<= 64 KB` scratch RAM |
-| 2a | ADR 0009 Phase 5 (16-Pad Drum UI + CC0 Acoustic Kit in `i16` `SamplerPool`, after FLAC decode) | Realistic acoustic & electronic drums out of the box | `worklet_golden.mjs` stays `<= 100 MiB` WASM RAM; second collaborator hears full acoustic kit from R2 |
-| 2b | `daw://builtin/sampler` (Piano, EP, Bass) + CRDT pack binding + `GET /api/v1/packs/:hash` + sample packs in Left Browser | Sampled acoustic instruments for browser & `daw-cli` | `daw render` and browser produce bit-exact SHA-256 on a multisampled piano + drum song |
+| 1a *(Done)* | `ParamUnit::Enum` + 5 studio built-in FX (`limiter`, `gate`, `drive`, `mod`, `utility`) + base graphs & `<select>` presets (`FORMAT_VERSION = 3`) | Complete mixing & live guitar/vocal tracking DSP toolkit | Zero heap allocs in `zero_alloc`; golden hashes match native ↔ WASM; `limiter` exercises real 64-sample PDC; 32-track WASM benchmark `< 1.2 ms` p95 (`0.51 ms` measured) |
+| 1b *(Batch 1)* | AAA Studio UI parity for all 6 remaining built-ins (`SamplerEditor.tsx` with mini-keyboard, plus bespoke editors/segmented switches/glow graphs/HUDs for `Limiter`, `Gate`, `Drive`, `Mod`, `Utility`) | All 12 built-in plugins share one cohesive FabFilter/Valhalla/Vital/Ableton hardware bar | Zero generic slider fallbacks across all 12 built-ins; passes `tokens.test.ts` + live browser visual verification with zero clipping |
+| 1c *(Batch 2)* | Collapsible `220 px` Left Pane Preset Browser (`Cmd/Ctrl+Opt+B`) + 24 Operator-style Synth presets + Drum/FX factory presets + header `Save` & local `PresetStore` (PRD 0010 §5.7 ready) | Fast Ableton-style preset discovery, hot-swap audition, and personal preset saving | `↑`/`↓` hot-swap commits 1 atomic undo step; saved user presets persist across reloads and copy-on-load cleanly for collaborators |
+| 2a *(Batch 3)* | ADR 0009 Phase 5: CC0 Acoustic Drum Kit on `SharedArrayBuffer`/R2 FLAC pipeline + `DrumEditor` kit mode, per-pad gain/pan/tune/choke, and custom one-shot WAV pad drops | Realistic acoustic & customizable sampled drums out of the box | `worklet_golden.mjs` stays `<= 100 MiB` WASM RAM; second collaborator hears full acoustic kit & custom pads from R2 |
+| 2b *(Grand Piano done; Batch 3 adds remaining packs)* | `daw://builtin/sampler` (`Grand Piano` shipped; add `Electric Piano`, `Fingered Bass`, `Acoustic Guitar` packs) + Left Browser sample pack audition | Complete sampled acoustic instrument suite for browser & `daw-cli` | `daw render` and browser produce bit-exact SHA-256 on a multisampled piano + EP + bass + acoustic drum song |
+| 1d *(Batch 4)* | External sidechain routing & detector HPF/LPF (`Comp`, `Gate`) + tempo-synced `Delay`/`Mod` (`set_tempo_bpm`) + Wave 2 FX (`Auto-Filter`, `Tape / Lo-Fi`) with bespoke AAA UIs | Kick-to-bass pumping, synced delays/mod, resonant filter sweeps & tape/lo-fi character | Mutual sidechain breaks cleanly with `CycleBroken`; sidechain across `64`-sample latency stays sample-aligned; `zero_alloc` passes with `<= 64 KB` scratch RAM |
 | 3 | *(Gate on dedicated ADR)* WebCLAP (`.wclap`) fuel-instrumented isolated WASM host + `wasmtime` fuel in `daw-cli` | Permissively licensed third-party plugins run safely in Chrome/Firefox/Safari & CLI | Infinite-loop / `NaN` `.wclap` trips fuel trap/guard cleanly without crashing `AudioWorklet` |
 | 4 | *(Gate on dedicated ADR)* Subprocess-isolated `daw-vst-bridge` + `TableId::TrackFreeze = 11` | Commercial desktop VST3/AU plugins collaborate via frozen stems | Collaborator without the VST3 hears the exact frozen mix; upstream edit flags `Stale · Re-freeze` |
 
