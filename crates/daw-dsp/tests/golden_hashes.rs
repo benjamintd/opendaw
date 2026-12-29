@@ -1,0 +1,1138 @@
+//! Bit-exact Golden Audio Hash suite & manifest generator (ADR 0006 Pillar 3.3).
+//!
+//! - Normal `cargo test`: strictly read-only drift check against `fixtures/golden/manifest_v1.json`.
+//! - `UPDATE_GOLDEN=1 cargo test -p daw-dsp --features test-plugins --release`:
+//!   regenerates `fixtures/golden/manifest_v1.json` plus deterministic `.dgrf`, `.song.json`,
+//!   and raw planar `.pcmf32le` fixture assets consumed identically by Chunk 5 (`worklet_golden.mjs`)
+//!   and Chunk 8a (`daw-cli render`).
+
+use daw_dsp::{
+    AssetReader, EngineConfig, OfflineRenderer, Sha256, hash_planar_stereo_f32, sha256_hex,
+};
+use daw_graph::{CompileOptions, CompiledGraph, compile_into, encode_graph_into};
+use daw_model::limits::CANONICAL_SAMPLE_RATE_HZ;
+use daw_model::plugins::{
+    URI_BUILTIN_COMP, URI_BUILTIN_DELAY, URI_BUILTIN_EQ4, URI_BUILTIN_REVERB, comp_params,
+    delay_params, eq4_params, reverb_params,
+};
+use daw_model::{
+    AssetHash, AudioAsset, AudioCodec, AutomationCurve, AutomationPoint, AutomationTarget, Clip,
+    ClipKind, EntityId, FiniteF32, PluginInstance, Rank, SongMeta, SongState, TimelinePos, Track,
+    TrackKind,
+};
+use serde_json::Value;
+#[cfg(feature = "test-plugins")]
+use serde_json::json;
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+fn id(n: u8) -> EntityId {
+    let mut b = [0u8; 16];
+    b[0] = 0x01;
+    b[15] = n;
+    EntityId::from_bytes(b)
+}
+
+fn asset_hash(tag: u8) -> AssetHash {
+    let mut b = [0u8; 32];
+    b[0] = 0xAA;
+    b[31] = tag;
+    AssetHash::from_bytes(b)
+}
+
+struct GoldenAssetStore {
+    assets: BTreeMap<AssetHash, (u8, Vec<f32>, Vec<f32>)>,
+}
+
+impl GoldenAssetStore {
+    fn new() -> Self {
+        Self {
+            assets: BTreeMap::new(),
+        }
+    }
+
+    fn insert(&mut self, hash: AssetHash, channels: u8, left: Vec<f32>, right: Vec<f32>) {
+        assert_eq!(left.len(), right.len());
+        self.assets.insert(hash, (channels, left, right));
+    }
+}
+
+impl AssetReader for GoldenAssetStore {
+    fn read_samples(
+        &self,
+        asset_hash: AssetHash,
+        start_sample: u64,
+        left: &mut [f32],
+        right: &mut [f32],
+    ) -> usize {
+        let Some((_ch, src_l, src_r)) = self.assets.get(&asset_hash) else {
+            return 0;
+        };
+        let start = start_sample as usize;
+        if start >= src_l.len() {
+            return 0;
+        }
+        let n = left.len().min(src_l.len() - start);
+        left[..n].copy_from_slice(&src_l[start..start + n]);
+        right[..n].copy_from_slice(&src_r[start..start + n]);
+        n
+    }
+}
+
+struct GoldenCase {
+    name: &'static str,
+    #[cfg_attr(not(feature = "test-plugins"), allow(dead_code))]
+    description: &'static str,
+    #[cfg_attr(not(feature = "test-plugins"), allow(dead_code))]
+    requires_test_plugins: bool,
+    debug_assert_finite: bool,
+    start_sample: u64,
+    end_sample: u64,
+    song: SongState,
+    assets: GoldenAssetStore,
+}
+
+fn base_song(title: &str) -> (SongState, EntityId) {
+    let master_id = id(1);
+    let mut tracks = BTreeMap::new();
+    tracks.insert(
+        master_id,
+        Track {
+            name: "Master".into(),
+            kind: TrackKind::Master,
+            rank: Rank::new("V").unwrap(),
+            color_rgb: 0x007B_8794,
+            gain_db: FiniteF32::new(0.0).unwrap(),
+            pan: FiniteF32::new(0.0).unwrap(),
+            mute: false,
+            solo: false,
+            output_track_id: None,
+            deleted: false,
+        },
+    );
+    (
+        SongState {
+            meta: SongMeta {
+                title: title.into(),
+                sample_rate_hz: CANONICAL_SAMPLE_RATE_HZ,
+                ppq: 960,
+                time_sig_num: 4,
+                time_sig_den: 4,
+                master_track_id: master_id,
+            },
+            tempo_events: BTreeMap::new(),
+            tracks,
+            audio_assets: BTreeMap::new(),
+            clips: BTreeMap::new(),
+            plugins: BTreeMap::new(),
+            plugin_params: BTreeMap::new(),
+            automation_points: BTreeMap::new(),
+            routes: BTreeMap::new(),
+        },
+        master_id,
+    )
+}
+
+fn synth_stereo_tone(len: usize, freq_l: f32, freq_r: f32, amp: f32) -> (Vec<f32>, Vec<f32>) {
+    let mut l = Vec::with_capacity(len);
+    let mut r = Vec::with_capacity(len);
+    for i in 0..len {
+        let t = (i as f32) / (CANONICAL_SAMPLE_RATE_HZ as f32);
+        l.push(amp * libm::sinf(2.0 * core::f32::consts::PI * freq_l * t));
+        r.push(amp * libm::cosf(2.0 * core::f32::consts::PI * freq_r * t));
+    }
+    (l, r)
+}
+
+fn build_unity_passthrough() -> GoldenCase {
+    let (mut song, master_id) = base_song("unity_passthrough");
+    let trk_l = id(2);
+    let trk_r = id(3);
+    let h = asset_hash(1);
+
+    song.tracks.insert(
+        trk_l,
+        Track {
+            name: "Left Unity".into(),
+            kind: TrackKind::Audio,
+            rank: Rank::new("A").unwrap(),
+            color_rgb: 0x00E0_5252,
+            gain_db: FiniteF32::new(0.0).unwrap(),
+            pan: FiniteF32::new(-1.0).unwrap(),
+            mute: false,
+            solo: false,
+            output_track_id: Some(master_id),
+            deleted: false,
+        },
+    );
+    song.tracks.insert(
+        trk_r,
+        Track {
+            name: "Right Unity".into(),
+            kind: TrackKind::Audio,
+            rank: Rank::new("B").unwrap(),
+            color_rgb: 0x0052_E07A,
+            gain_db: FiniteF32::new(0.0).unwrap(),
+            pan: FiniteF32::new(1.0).unwrap(),
+            mute: false,
+            solo: false,
+            output_track_id: Some(master_id),
+            deleted: false,
+        },
+    );
+
+    let (l, r) = synth_stereo_tone(1536, 440.0, 660.0, 0.7);
+    let mut assets = GoldenAssetStore::new();
+    assets.insert(h, 2, l, r);
+
+    song.audio_assets.insert(
+        h,
+        AudioAsset {
+            hash: h,
+            sample_rate_hz: CANONICAL_SAMPLE_RATE_HZ,
+            channels: 2,
+            total_samples: 1536,
+            chunk_hashes: vec![h],
+            peaks_hash: h,
+            codec: AudioCodec::PcmF32Le,
+        },
+    );
+    song.clips.insert(
+        id(10),
+        Clip {
+            track_id: trk_l,
+            name: "Slice L".into(),
+            start: TimelinePos::Samples(0),
+            mute: false,
+            kind: ClipKind::Audio {
+                asset_hash: h,
+                asset_offset_samples: 128,
+                length_samples: 1024,
+                gain_db: FiniteF32::new(0.0).unwrap(),
+                fade_in_samples: 0,
+                fade_out_samples: 0,
+            },
+            deleted: false,
+        },
+    );
+    song.clips.insert(
+        id(11),
+        Clip {
+            track_id: trk_r,
+            name: "Slice R".into(),
+            start: TimelinePos::Samples(0),
+            mute: false,
+            kind: ClipKind::Audio {
+                asset_hash: h,
+                asset_offset_samples: 128,
+                length_samples: 1024,
+                gain_db: FiniteF32::new(0.0).unwrap(),
+                fade_in_samples: 0,
+                fade_out_samples: 0,
+            },
+            deleted: false,
+        },
+    );
+
+    GoldenCase {
+        name: "unity_passthrough",
+        description: "Bit-exact clip slicing, unity gain, zero phase error",
+        requires_test_plugins: false,
+        debug_assert_finite: true,
+        start_sample: 0,
+        end_sample: 1024,
+        song,
+        assets,
+    }
+}
+
+fn build_crossfade_and_pan() -> GoldenCase {
+    let (mut song, master_id) = base_song("crossfade_and_pan");
+    let trk1 = id(2);
+    let trk2 = id(3);
+    let h1 = asset_hash(2);
+    let h2 = asset_hash(3);
+
+    song.tracks.insert(
+        trk1,
+        Track {
+            name: "Crossfade Track".into(),
+            kind: TrackKind::Audio,
+            rank: Rank::new("A").unwrap(),
+            color_rgb: 0x0044_88FF,
+            gain_db: FiniteF32::new(-1.5).unwrap(),
+            pan: FiniteF32::new(-0.35).unwrap(),
+            mute: false,
+            solo: false,
+            output_track_id: Some(master_id),
+            deleted: false,
+        },
+    );
+    song.tracks.insert(
+        trk2,
+        Track {
+            name: "Counter Track".into(),
+            kind: TrackKind::Audio,
+            rank: Rank::new("B").unwrap(),
+            color_rgb: 0x00FF_AA33,
+            gain_db: FiniteF32::new(-3.0).unwrap(),
+            pan: FiniteF32::new(0.5).unwrap(),
+            mute: false,
+            solo: false,
+            output_track_id: Some(master_id),
+            deleted: false,
+        },
+    );
+
+    let (l1, r1) = synth_stereo_tone(1536, 330.0, 330.0, 0.65);
+    let (l2, r2) = synth_stereo_tone(1536, 550.0, 770.0, 0.55);
+    let mut assets = GoldenAssetStore::new();
+    assets.insert(h1, 2, l1, r1);
+    assets.insert(h2, 2, l2, r2);
+
+    for (h, ch) in [(h1, 2u8), (h2, 2u8)] {
+        song.audio_assets.insert(
+            h,
+            AudioAsset {
+                hash: h,
+                sample_rate_hz: CANONICAL_SAMPLE_RATE_HZ,
+                channels: ch,
+                total_samples: 1536,
+                chunk_hashes: vec![h],
+                peaks_hash: h,
+                codec: AudioCodec::PcmF32Le,
+            },
+        );
+    }
+
+    // Two overlapping clips on trk1 with equal-power quarter-sine crossfade [512..1024).
+    song.clips.insert(
+        id(10),
+        Clip {
+            track_id: trk1,
+            name: "Clip A".into(),
+            start: TimelinePos::Samples(0),
+            mute: false,
+            kind: ClipKind::Audio {
+                asset_hash: h1,
+                asset_offset_samples: 0,
+                length_samples: 1024,
+                gain_db: FiniteF32::new(0.0).unwrap(),
+                fade_in_samples: 128,
+                fade_out_samples: 512,
+            },
+            deleted: false,
+        },
+    );
+    song.clips.insert(
+        id(11),
+        Clip {
+            track_id: trk1,
+            name: "Clip B".into(),
+            start: TimelinePos::Samples(512),
+            mute: false,
+            kind: ClipKind::Audio {
+                asset_hash: h2,
+                asset_offset_samples: 0,
+                length_samples: 1024,
+                gain_db: FiniteF32::new(0.0).unwrap(),
+                fade_in_samples: 512,
+                fade_out_samples: 256,
+            },
+            deleted: false,
+        },
+    );
+    song.clips.insert(
+        id(12),
+        Clip {
+            track_id: trk2,
+            name: "Clip C".into(),
+            start: TimelinePos::Samples(256),
+            mute: false,
+            kind: ClipKind::Audio {
+                asset_hash: h2,
+                asset_offset_samples: 128,
+                length_samples: 1280,
+                gain_db: FiniteF32::new(-2.0).unwrap(),
+                fade_in_samples: 256,
+                fade_out_samples: 256,
+            },
+            deleted: false,
+        },
+    );
+
+    GoldenCase {
+        name: "crossfade_and_pan",
+        description: "Overlapping clips with equal-power quarter-sine fades and constant-power pan",
+        requires_test_plugins: false,
+        debug_assert_finite: true,
+        start_sample: 0,
+        end_sample: 1536,
+        song,
+        assets,
+    }
+}
+
+#[cfg(feature = "test-plugins")]
+fn build_pdc_parallel_bus() -> GoldenCase {
+    use daw_graph::URI_TEST_FIXED_LATENCY_64;
+
+    let (mut song, master_id) = base_song("pdc_parallel_bus");
+    let dry_id = id(2);
+    let wet_src_id = id(3);
+    let bus_id = id(4);
+    let plug_id = id(20);
+    let h = asset_hash(4);
+
+    song.tracks.insert(
+        bus_id,
+        Track {
+            name: "Latent Bus".into(),
+            kind: TrackKind::Bus,
+            rank: Rank::new("M").unwrap(),
+            color_rgb: 0x0044_AAFF,
+            gain_db: FiniteF32::new(0.0).unwrap(),
+            pan: FiniteF32::new(0.0).unwrap(),
+            mute: false,
+            solo: false,
+            output_track_id: Some(master_id),
+            deleted: false,
+        },
+    );
+    song.tracks.insert(
+        dry_id,
+        Track {
+            name: "Dry Path".into(),
+            kind: TrackKind::Audio,
+            rank: Rank::new("A").unwrap(),
+            color_rgb: 0x00FF_5555,
+            gain_db: FiniteF32::new(0.0).unwrap(),
+            pan: FiniteF32::new(-1.0).unwrap(),
+            mute: false,
+            solo: false,
+            output_track_id: Some(master_id),
+            deleted: false,
+        },
+    );
+    song.tracks.insert(
+        wet_src_id,
+        Track {
+            name: "Delayed Bus Path".into(),
+            kind: TrackKind::Audio,
+            rank: Rank::new("B").unwrap(),
+            color_rgb: 0x0055_FF55,
+            gain_db: FiniteF32::new(0.0).unwrap(),
+            pan: FiniteF32::new(1.0).unwrap(),
+            mute: false,
+            solo: false,
+            output_track_id: Some(bus_id),
+            deleted: false,
+        },
+    );
+    song.plugins.insert(
+        plug_id,
+        PluginInstance {
+            track_id: bus_id,
+            slot_rank: Rank::new("A").unwrap(),
+            plugin_uri: URI_TEST_FIXED_LATENCY_64.into(),
+            bypass: false,
+            deleted: false,
+        },
+    );
+
+    let len = 1024usize;
+    let mut sig = Vec::with_capacity(len);
+    for i in 0..len {
+        let t = (i as f32) / (CANONICAL_SAMPLE_RATE_HZ as f32);
+        let impulse = if i == 0 { 0.85 } else { 0.0 };
+        sig.push(impulse + 0.35 * libm::sinf(2.0 * core::f32::consts::PI * 1000.0 * t));
+    }
+
+    let mut assets = GoldenAssetStore::new();
+    assets.insert(h, 2, sig.clone(), sig);
+
+    song.audio_assets.insert(
+        h,
+        AudioAsset {
+            hash: h,
+            sample_rate_hz: CANONICAL_SAMPLE_RATE_HZ,
+            channels: 2,
+            total_samples: len as u64,
+            chunk_hashes: vec![h],
+            peaks_hash: h,
+            codec: AudioCodec::PcmF32Le,
+        },
+    );
+    for (cid, tid) in [(id(10), dry_id), (id(11), wet_src_id)] {
+        song.clips.insert(
+            cid,
+            Clip {
+                track_id: tid,
+                name: "Aligned Pulse".into(),
+                start: TimelinePos::Samples(0),
+                mute: false,
+                kind: ClipKind::Audio {
+                    asset_hash: h,
+                    asset_offset_samples: 0,
+                    length_samples: len as u64,
+                    gain_db: FiniteF32::new(0.0).unwrap(),
+                    fade_in_samples: 0,
+                    fade_out_samples: 0,
+                },
+                deleted: false,
+            },
+        );
+    }
+
+    GoldenCase {
+        name: "pdc_parallel_bus",
+        description: "Dry track + parallel 64-sample latent bus proving exact phase alignment at start_sample=0",
+        requires_test_plugins: true,
+        debug_assert_finite: true,
+        start_sample: 0,
+        end_sample: len as u64,
+        song,
+        assets,
+    }
+}
+
+fn build_full_channel_strip() -> GoldenCase {
+    let (mut song, master_id) = base_song("full_channel_strip");
+    let trk_id = id(2);
+    let bus_id = id(3);
+    let eq_id = id(20);
+    let comp_id = id(21);
+    let delay_id = id(22);
+    let reverb_id = id(23);
+    let h = asset_hash(5);
+
+    song.tracks.insert(
+        bus_id,
+        Track {
+            name: "Mix Bus".into(),
+            kind: TrackKind::Bus,
+            rank: Rank::new("M").unwrap(),
+            color_rgb: 0x0044_99FF,
+            gain_db: FiniteF32::new(0.0).unwrap(),
+            pan: FiniteF32::new(0.0).unwrap(),
+            mute: false,
+            solo: false,
+            output_track_id: Some(master_id),
+            deleted: false,
+        },
+    );
+    song.tracks.insert(
+        trk_id,
+        Track {
+            name: "Strip Track".into(),
+            kind: TrackKind::Audio,
+            rank: Rank::new("A").unwrap(),
+            color_rgb: 0x00FF_7733,
+            gain_db: FiniteF32::new(-1.0).unwrap(),
+            pan: FiniteF32::new(0.0).unwrap(),
+            mute: false,
+            solo: false,
+            output_track_id: Some(bus_id),
+            deleted: false,
+        },
+    );
+
+    song.plugins.insert(
+        eq_id,
+        PluginInstance {
+            track_id: trk_id,
+            slot_rank: Rank::new("A").unwrap(),
+            plugin_uri: URI_BUILTIN_EQ4.into(),
+            bypass: false,
+            deleted: false,
+        },
+    );
+    song.plugins.insert(
+        comp_id,
+        PluginInstance {
+            track_id: trk_id,
+            slot_rank: Rank::new("B").unwrap(),
+            plugin_uri: URI_BUILTIN_COMP.into(),
+            bypass: false,
+            deleted: false,
+        },
+    );
+    song.plugins.insert(
+        delay_id,
+        PluginInstance {
+            track_id: trk_id,
+            slot_rank: Rank::new("C").unwrap(),
+            plugin_uri: URI_BUILTIN_DELAY.into(),
+            bypass: false,
+            deleted: false,
+        },
+    );
+    song.plugins.insert(
+        reverb_id,
+        PluginInstance {
+            track_id: trk_id,
+            slot_rank: Rank::new("D").unwrap(),
+            plugin_uri: URI_BUILTIN_REVERB.into(),
+            bypass: false,
+            deleted: false,
+        },
+    );
+
+    // Explicit non-default channel-strip settings across all 4 built-in plugins.
+    let params = [
+        (eq_id, eq4_params::HPF_ENABLED, 1.0),
+        (eq_id, eq4_params::HPF_HZ, 100.0),
+        (eq_id, eq4_params::LOW_FREQ_HZ, 120.0),
+        (eq_id, eq4_params::LOW_GAIN_DB, 3.0),
+        (eq_id, eq4_params::MID_FREQ_HZ, 1200.0),
+        (eq_id, eq4_params::MID_GAIN_DB, -2.5),
+        (eq_id, eq4_params::MID_Q, 1.8),
+        (eq_id, eq4_params::HIGH_FREQ_HZ, 6000.0),
+        (eq_id, eq4_params::HIGH_GAIN_DB, 2.0),
+        (comp_id, comp_params::THRESHOLD_DB, -18.0),
+        (comp_id, comp_params::RATIO, 4.0),
+        (comp_id, comp_params::ATTACK_MS, 5.0),
+        (comp_id, comp_params::RELEASE_MS, 80.0),
+        (comp_id, comp_params::KNEE_DB, 6.0),
+        (comp_id, comp_params::MAKEUP_DB, 2.0),
+        (comp_id, comp_params::MIX_PCT, 80.0),
+        (delay_id, delay_params::TIME_L_MS, 25.0),
+        (delay_id, delay_params::TIME_R_MS, 35.0),
+        (delay_id, delay_params::FEEDBACK_PCT, 40.0),
+        (delay_id, delay_params::HIGH_CUT_HZ, 5000.0),
+        (delay_id, delay_params::MIX_PCT, 30.0),
+        (reverb_id, reverb_params::ROOM_SIZE_PCT, 60.0),
+        (reverb_id, reverb_params::DAMPING_HZ, 4500.0),
+        (reverb_id, reverb_params::PRE_DELAY_MS, 10.0),
+        (reverb_id, reverb_params::MIX_PCT, 25.0),
+    ];
+    for (pid, param_id, val) in params {
+        song.plugin_params
+            .insert((pid, param_id), FiniteF32::new(val).unwrap());
+    }
+
+    // Automation ramps (at 120 BPM, 1 tick = 25 samples => tick 160 = 4000 samples).
+    song.automation_points.insert(
+        id(40),
+        AutomationPoint {
+            target: AutomationTarget::TrackGain(trk_id),
+            tick: 0,
+            value: FiniteF32::new(-4.0).unwrap(),
+            curve: AutomationCurve::Linear,
+            deleted: false,
+        },
+    );
+    song.automation_points.insert(
+        id(41),
+        AutomationPoint {
+            target: AutomationTarget::TrackGain(trk_id),
+            tick: 160,
+            value: FiniteF32::new(1.0).unwrap(),
+            curve: AutomationCurve::Linear,
+            deleted: false,
+        },
+    );
+    song.automation_points.insert(
+        id(42),
+        AutomationPoint {
+            target: AutomationTarget::TrackPan(trk_id),
+            tick: 0,
+            value: FiniteF32::new(-0.5).unwrap(),
+            curve: AutomationCurve::Linear,
+            deleted: false,
+        },
+    );
+    song.automation_points.insert(
+        id(43),
+        AutomationPoint {
+            target: AutomationTarget::TrackPan(trk_id),
+            tick: 160,
+            value: FiniteF32::new(0.5).unwrap(),
+            curve: AutomationCurve::Linear,
+            deleted: false,
+        },
+    );
+    song.automation_points.insert(
+        id(44),
+        AutomationPoint {
+            target: AutomationTarget::PluginParam {
+                plugin_id: eq_id,
+                param_id: eq4_params::MID_FREQ_HZ,
+            },
+            tick: 0,
+            value: FiniteF32::new(600.0).unwrap(),
+            curve: AutomationCurve::Linear,
+            deleted: false,
+        },
+    );
+    song.automation_points.insert(
+        id(45),
+        AutomationPoint {
+            target: AutomationTarget::PluginParam {
+                plugin_id: eq_id,
+                param_id: eq4_params::MID_FREQ_HZ,
+            },
+            tick: 160,
+            value: FiniteF32::new(2400.0).unwrap(),
+            curve: AutomationCurve::Linear,
+            deleted: false,
+        },
+    );
+
+    // Rich harmonic transient + sustained stereo source (4096 samples).
+    let len = 4096usize;
+    let mut l = Vec::with_capacity(len);
+    let mut r = Vec::with_capacity(len);
+    for i in 0..len {
+        let t = (i as f32) / (CANONICAL_SAMPLE_RATE_HZ as f32);
+        let env = libm::expf(-t * 8.0);
+        let sl = env * 0.6 * libm::sinf(2.0 * core::f32::consts::PI * 220.0 * t)
+            + 0.25 * libm::sinf(2.0 * core::f32::consts::PI * 1320.0 * t);
+        let sr = env * 0.6 * libm::sinf(2.0 * core::f32::consts::PI * 330.0 * t)
+            + 0.25 * libm::cosf(2.0 * core::f32::consts::PI * 1760.0 * t);
+        l.push(sl);
+        r.push(sr);
+    }
+
+    let mut assets = GoldenAssetStore::new();
+    assets.insert(h, 2, l, r);
+
+    song.audio_assets.insert(
+        h,
+        AudioAsset {
+            hash: h,
+            sample_rate_hz: CANONICAL_SAMPLE_RATE_HZ,
+            channels: 2,
+            total_samples: len as u64,
+            chunk_hashes: vec![h],
+            peaks_hash: h,
+            codec: AudioCodec::PcmF32Le,
+        },
+    );
+    song.clips.insert(
+        id(10),
+        Clip {
+            track_id: trk_id,
+            name: "Strip Input".into(),
+            start: TimelinePos::Samples(0),
+            mute: false,
+            kind: ClipKind::Audio {
+                asset_hash: h,
+                asset_offset_samples: 0,
+                length_samples: len as u64,
+                gain_db: FiniteF32::new(0.0).unwrap(),
+                fade_in_samples: 64,
+                fade_out_samples: 64,
+            },
+            deleted: false,
+        },
+    );
+
+    GoldenCase {
+        name: "full_channel_strip",
+        description: "eq4 + comp + delay + reverb + track gain/pan & plugin automation ramps",
+        requires_test_plugins: false,
+        debug_assert_finite: true,
+        start_sample: 0,
+        end_sample: len as u64,
+        song,
+        assets,
+    }
+}
+
+fn build_fault_injection() -> GoldenCase {
+    let (mut song, master_id) = base_song("fault_injection");
+    let trk_id = id(2);
+    let h = asset_hash(6);
+
+    song.tracks.insert(
+        trk_id,
+        Track {
+            name: "Fault Source".into(),
+            kind: TrackKind::Audio,
+            rank: Rank::new("A").unwrap(),
+            color_rgb: 0x00FF_2244,
+            gain_db: FiniteF32::new(0.0).unwrap(),
+            pan: FiniteF32::new(-1.0).unwrap(),
+            mute: false,
+            solo: false,
+            output_track_id: Some(master_id),
+            deleted: false,
+        },
+    );
+
+    let len = 512usize;
+    let mut l = vec![0.25f32; len];
+    let mut r = vec![-0.25f32; len];
+    // Inject NaN, +Inf, -Inf, +5.0, -5.0, and -0.0 into raw PcmF32Le buffer.
+    l[10] = f32::NAN;
+    l[20] = f32::INFINITY;
+    l[30] = f32::NEG_INFINITY;
+    l[40] = 5.0;
+    l[50] = -5.0;
+    l[60] = -0.0;
+    r[15] = f32::NAN;
+
+    let mut assets = GoldenAssetStore::new();
+    assets.insert(h, 2, l, r);
+
+    song.audio_assets.insert(
+        h,
+        AudioAsset {
+            hash: h,
+            sample_rate_hz: CANONICAL_SAMPLE_RATE_HZ,
+            channels: 2,
+            total_samples: len as u64,
+            chunk_hashes: vec![h],
+            peaks_hash: h,
+            codec: AudioCodec::PcmF32Le,
+        },
+    );
+    song.clips.insert(
+        id(10),
+        Clip {
+            track_id: trk_id,
+            name: "Poisoned PCM".into(),
+            start: TimelinePos::Samples(0),
+            mute: false,
+            kind: ClipKind::Audio {
+                asset_hash: h,
+                asset_offset_samples: 0,
+                length_samples: len as u64,
+                gain_db: FiniteF32::new(0.0).unwrap(),
+                fade_in_samples: 0,
+                fade_out_samples: 0,
+            },
+            deleted: false,
+        },
+    );
+
+    GoldenCase {
+        name: "fault_injection",
+        description: "Injected NaN/Inf/over-range PCM verified finite, fault-counted, and clamped to +-2.0",
+        requires_test_plugins: false,
+        debug_assert_finite: false,
+        start_sample: 0,
+        end_sample: len as u64,
+        song,
+        assets,
+    }
+}
+
+fn fixtures_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join("fixtures")
+        .join("golden")
+}
+
+#[cfg(feature = "test-plugins")]
+fn encode_planar_pcm_f32_le(left: &[f32], right: &[f32]) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity((left.len() + right.len()) * 4);
+    for &s in left {
+        bytes.extend_from_slice(&s.to_le_bytes());
+    }
+    for &s in right {
+        bytes.extend_from_slice(&s.to_le_bytes());
+    }
+    bytes
+}
+
+#[test]
+fn sha256_matches_nist_fips_180_4_vectors() {
+    // NIST vector 1: "abc"
+    let d1 = Sha256::digest(b"abc");
+    assert_eq!(
+        sha256_hex(&d1),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+
+    // NIST vector 2: empty string ""
+    let d2 = Sha256::digest(b"");
+    assert_eq!(
+        sha256_hex(&d2),
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    );
+
+    // NIST vector 3: 56-byte multi-block message
+    let d3 = Sha256::digest(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq");
+    assert_eq!(
+        sha256_hex(&d3),
+        "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+    );
+
+    // Canonical -0.0 -> +0.0 parity
+    let h_pos = hash_planar_stereo_f32(&[0.0, 0.5], &[0.0, -0.5]);
+    let h_neg = hash_planar_stereo_f32(&[-0.0, 0.5], &[-0.0, -0.5]);
+    assert_eq!(h_pos, h_neg);
+}
+
+#[test]
+fn golden_audio_hashes_match_manifest_v1() {
+    let update = std::env::var("UPDATE_GOLDEN").as_deref() == Ok("1");
+    let dir = fixtures_dir();
+    let manifest_path = dir.join("manifest_v1.json");
+
+    let cases = vec![
+        build_unity_passthrough(),
+        build_crossfade_and_pan(),
+        #[cfg(feature = "test-plugins")]
+        build_pdc_parallel_bus(),
+        build_full_channel_strip(),
+        build_fault_injection(),
+    ];
+
+    if update {
+        #[cfg(not(feature = "test-plugins"))]
+        {
+            panic!(
+                "UPDATE_GOLDEN=1 requires `--features test-plugins` so all 5 golden fixtures are written"
+            );
+        }
+
+        #[cfg(feature = "test-plugins")]
+        {
+            fs::create_dir_all(dir.join("assets")).expect("create fixtures/golden/assets");
+            let mut fixture_entries = Vec::new();
+
+            for case in &cases {
+                let mut graph = CompiledGraph::new_boxed();
+                compile_into(&case.song, CompileOptions::default(), &mut graph);
+
+                let out = OfflineRenderer::render_range(
+                    &graph,
+                    &case.assets,
+                    case.start_sample,
+                    case.end_sample,
+                    None,
+                    EngineConfig {
+                        debug_assert_finite: case.debug_assert_finite,
+                    },
+                );
+
+                verify_case_semantics(case, &graph, &out);
+
+                let digest = hash_planar_stereo_f32(&out.left, &out.right);
+                let sha_hex = sha256_hex(&digest);
+
+                // Export compiled graph (.dgrf), canonical SongState (.song.json), and planar PCM assets.
+                let mut dgrf = vec![0u8; daw_graph::encoded_size(&graph)];
+                let dgrf_len = encode_graph_into(&graph, &mut dgrf).expect("encode .dgrf");
+                dgrf.truncate(dgrf_len);
+                let dgrf_rel = format!("{}.dgrf", case.name);
+                fs::write(dir.join(&dgrf_rel), &dgrf).expect("write .dgrf");
+
+                let song_rel = format!("{}.song.json", case.name);
+                let song_json =
+                    serde_json::to_string_pretty(&case.song).expect("serialize SongState");
+                fs::write(dir.join(&song_rel), song_json).expect("write .song.json");
+
+                let mut asset_entries = Vec::new();
+                for (&h, (ch, l, r)) in &case.assets.assets {
+                    let h_hex = h.to_string();
+                    let asset_rel = format!("assets/{h_hex}.pcmf32le");
+                    let pcm_bytes = encode_planar_pcm_f32_le(l, r);
+                    fs::write(dir.join(&asset_rel), &pcm_bytes).expect("write .pcmf32le");
+                    asset_entries.push(json!({
+                        "hash": h_hex,
+                        "channels": ch,
+                        "total_samples": l.len(),
+                        "file": asset_rel,
+                    }));
+                }
+
+                fixture_entries.push(json!({
+                    "name": case.name,
+                    "description": case.description,
+                    "requires_test_plugins": case.requires_test_plugins,
+                    "debug_assert_finite": case.debug_assert_finite,
+                    "start_sample": case.start_sample,
+                    "end_sample": case.end_sample,
+                    "pdc_master_latency": graph.pdc_master_latency,
+                    "expected_nan_guard_faults": out.nan_guard_faults,
+                    "layout": "planar_stereo_f32_le",
+                    "sha256": sha_hex,
+                    "compiled_graph_file": dgrf_rel,
+                    "song_state_file": song_rel,
+                    "assets": asset_entries,
+                }));
+            }
+
+            let manifest = json!({
+                "version": 1,
+                "sample_rate_hz": CANONICAL_SAMPLE_RATE_HZ,
+                "render_quantum_samples": daw_model::limits::RENDER_QUANTUM_SAMPLES,
+                "hash_algorithm": "sha256_planar_stereo_f32_le_canonical_zero",
+                "fixtures": fixture_entries,
+            });
+            let manifest_text =
+                serde_json::to_string_pretty(&manifest).expect("serialize manifest") + "\n";
+            fs::write(&manifest_path, manifest_text).expect("write manifest_v1.json");
+            return;
+        }
+    }
+
+    // Read-only CI drift verification against fixtures/golden/manifest_v1.json.
+    let manifest_raw = fs::read_to_string(&manifest_path).unwrap_or_else(|e| {
+        panic!(
+            "failed to read {}: {e}. Run `UPDATE_GOLDEN=1 cargo test --offline -p daw-dsp --features test-plugins --release` to generate.",
+            manifest_path.display()
+        )
+    });
+    let manifest: Value = serde_json::from_str(&manifest_raw).expect("parse manifest_v1.json");
+    let manifest_fixtures = manifest["fixtures"]
+        .as_array()
+        .expect("manifest.fixtures array");
+
+    #[cfg(feature = "test-plugins")]
+    assert_eq!(
+        manifest_fixtures.len(),
+        5,
+        "manifest_v1.json must contain all 5 ADR 0006 golden fixtures"
+    );
+
+    for case in &cases {
+        let entry = manifest_fixtures
+            .iter()
+            .find(|v| v["name"].as_str() == Some(case.name))
+            .unwrap_or_else(|| panic!("fixture `{}` missing from manifest_v1.json", case.name));
+
+        let mut graph = CompiledGraph::new_boxed();
+        compile_into(&case.song, CompileOptions::default(), &mut graph);
+
+        let out = OfflineRenderer::render_range(
+            &graph,
+            &case.assets,
+            case.start_sample,
+            case.end_sample,
+            None,
+            EngineConfig {
+                debug_assert_finite: case.debug_assert_finite,
+            },
+        );
+
+        verify_case_semantics(case, &graph, &out);
+
+        let actual_sha = sha256_hex(&hash_planar_stereo_f32(&out.left, &out.right));
+        let expected_sha = entry["sha256"].as_str().expect("entry.sha256");
+        let expected_faults = entry["expected_nan_guard_faults"]
+            .as_u64()
+            .expect("entry.expected_nan_guard_faults") as u32;
+        let expected_pdc = entry["pdc_master_latency"]
+            .as_u64()
+            .expect("entry.pdc_master_latency") as u32;
+
+        assert_eq!(
+            graph.pdc_master_latency, expected_pdc,
+            "fixture `{}` pdc_master_latency drifted",
+            case.name
+        );
+        assert_eq!(
+            out.nan_guard_faults, expected_faults,
+            "fixture `{}` nan_guard_faults drifted",
+            case.name
+        );
+        assert_eq!(
+            actual_sha, expected_sha,
+            "fixture `{}` SHA-256 drifted (expected {expected_sha}, got {actual_sha})",
+            case.name
+        );
+
+        // Verify checked-in .dgrf artifact matches freshly compiled graph bit-for-bit.
+        let dgrf_file = entry["compiled_graph_file"]
+            .as_str()
+            .expect("compiled_graph_file");
+        let disk_dgrf = fs::read(dir.join(dgrf_file)).expect("read checked-in .dgrf");
+        let mut actual_dgrf = vec![0u8; daw_graph::encoded_size(&graph)];
+        encode_graph_into(&graph, &mut actual_dgrf).expect("encode graph");
+        assert_eq!(
+            actual_dgrf, disk_dgrf,
+            "fixture `{}` .dgrf binary drifted from compiler output",
+            case.name
+        );
+    }
+}
+
+fn verify_case_semantics(case: &GoldenCase, graph: &CompiledGraph, out: &daw_dsp::RenderOutput) {
+    let expected_len = (case.end_sample - case.start_sample) as usize;
+    assert_eq!(out.left.len(), expected_len);
+    assert_eq!(out.right.len(), expected_len);
+
+    // Master safety invariant: EVERY rendered sample is finite and within [-2.0, +2.0].
+    for i in 0..expected_len {
+        let l = out.left[i];
+        let r = out.right[i];
+        assert!(
+            l.is_finite() && (-2.0..=2.0).contains(&l),
+            "L out of bounds at {i}: {l}"
+        );
+        assert!(
+            r.is_finite() && (-2.0..=2.0).contains(&r),
+            "R out of bounds at {i}: {r}"
+        );
+        assert_ne!(
+            l.to_bits(),
+            (-0.0f32).to_bits(),
+            "uncanonicalized -0.0 in L at {i}"
+        );
+        assert_ne!(
+            r.to_bits(),
+            (-0.0f32).to_bits(),
+            "uncanonicalized -0.0 in R at {i}"
+        );
+    }
+
+    match case.name {
+        "unity_passthrough" => {
+            assert_eq!(out.nan_guard_faults, 0);
+            let h = asset_hash(1);
+            let (_, src_l, src_r) = case.assets.assets.get(&h).unwrap();
+            for i in 0..expected_len {
+                let exp_l = if src_l[128 + i] == 0.0 {
+                    0.0
+                } else {
+                    src_l[128 + i]
+                };
+                let exp_r = if src_r[128 + i] == 0.0 {
+                    0.0
+                } else {
+                    src_r[128 + i]
+                };
+                assert_eq!(out.left[i].to_bits(), exp_l.to_bits());
+                assert_eq!(out.right[i].to_bits(), exp_r.to_bits());
+            }
+        }
+        "pdc_parallel_bus" => {
+            assert_eq!(graph.pdc_master_latency, 64);
+            assert_eq!(out.nan_guard_faults, 0);
+            // Dry L and 64-sample-latent Bus R must be bit-for-bit identical at start_sample == 0!
+            for i in 0..expected_len {
+                assert_eq!(
+                    out.left[i].to_bits(),
+                    out.right[i].to_bits(),
+                    "pdc_parallel_bus phase mismatch at sample {i}"
+                );
+            }
+        }
+        "fault_injection" => {
+            assert!(
+                out.nan_guard_faults >= 3,
+                "expected >= 3 NaN/Inf faults, got {}",
+                out.nan_guard_faults
+            );
+            assert_eq!(out.left[10], 0.0); // NaN flushed
+            assert_eq!(out.left[20], 0.0); // +Inf flushed
+            assert_eq!(out.left[30], 0.0); // -Inf flushed
+            assert_eq!(out.left[40], 2.0); // +5.0 clamped to +2.0
+            assert_eq!(out.left[50], -2.0); // -5.0 clamped to -2.0
+            assert_eq!(out.left[60].to_bits(), 0.0f32.to_bits()); // -0.0 -> +0.0
+        }
+        _ => {
+            assert_eq!(out.nan_guard_faults, 0);
+        }
+    }
+}

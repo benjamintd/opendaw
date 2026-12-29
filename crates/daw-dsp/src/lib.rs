@@ -1,0 +1,39 @@
+//! `daw-dsp`: Zero-allocation real-time audio engine, pure-Rust `libm` built-in studio
+//! channel strip (`eq4`, `comp`, `delay`, `reverb`), multi-tap PDC pool, sample-accurate
+//! metronome, and deterministic `OfflineRenderer`.
+//!
+//! Frozen contracts: ADR 0001 §2.1/§2.3/§2.5.B.5, ADR 0003 §2.6/§3, ADR 0004 §2.1–2.2,
+//! ADR 0006 Pillar 3.
+
+pub mod comp;
+pub mod delay;
+pub mod engine;
+pub mod eq4;
+pub mod math;
+pub mod metronome;
+pub mod node;
+pub mod offline;
+pub mod pdc;
+pub mod reverb;
+
+pub use comp::CompNode;
+pub use delay::DelayNode;
+pub use engine::{
+    AudioEngine, EngineConfig, MAX_PARAM_OVERRIDES, ParamOverrideTarget, QuantumTransport,
+    SilenceVoiceSource, VoiceSource, eval_automation_lane,
+};
+pub use eq4::Eq4Node;
+pub use math::{
+    Sha256, canonical_f32, constant_power_pan, db_to_linear, db_to_linear_unfloored,
+    equal_power_fade_in, equal_power_fade_out, flush_denormal, hash_planar_stereo_f32,
+    linear_to_db, sha256_hex, stereo_balance_pan,
+};
+pub use metronome::Metronome;
+#[cfg(feature = "test-plugins")]
+pub use node::test_plugins::{
+    DESCRIPTOR_FIXED_LATENCY_64, FIXED_LATENCY_64_SAMPLES, FixedLatency64Node,
+};
+pub use node::{DspNode, SmoothedParam};
+pub use offline::{AssetReader, OfflineRenderer, RenderOutput, TrackTap, align_up_128};
+pub use pdc::{PDC_RING_LEN, PdcPool, PdcRingBuffer};
+pub use reverb::ReverbNode;

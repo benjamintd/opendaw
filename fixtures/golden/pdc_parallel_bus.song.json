@@ -1,0 +1,130 @@
+{
+  "meta": {
+    "title": "pdc_parallel_bus",
+    "sample_rate_hz": 48000,
+    "ppq": 960,
+    "time_sig_num": 4,
+    "time_sig_den": 4,
+    "master_track_id": "01000000-0000-0000-0000-000000000001"
+  },
+  "tempo_events": {},
+  "tracks": {
+    "01000000-0000-0000-0000-000000000001": {
+      "name": "Master",
+      "kind": "master",
+      "rank": "V",
+      "color_rgb": 8095636,
+      "gain_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "output_track_id": null,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000002": {
+      "name": "Dry Path",
+      "kind": "audio",
+      "rank": "A",
+      "color_rgb": 16733525,
+      "gain_db": 0.0,
+      "pan": -1.0,
+      "mute": false,
+      "solo": false,
+      "output_track_id": "01000000-0000-0000-0000-000000000001",
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000003": {
+      "name": "Delayed Bus Path",
+      "kind": "audio",
+      "rank": "B",
+      "color_rgb": 5635925,
+      "gain_db": 0.0,
+      "pan": 1.0,
+      "mute": false,
+      "solo": false,
+      "output_track_id": "01000000-0000-0000-0000-000000000004",
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000004": {
+      "name": "Latent Bus",
+      "kind": "bus",
+      "rank": "M",
+      "color_rgb": 4500223,
+      "gain_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "output_track_id": "01000000-0000-0000-0000-000000000001",
+      "deleted": false
+    }
+  },
+  "audio_assets": {
+    "aa00000000000000000000000000000000000000000000000000000000000004": {
+      "hash": "aa00000000000000000000000000000000000000000000000000000000000004",
+      "sample_rate_hz": 48000,
+      "channels": 2,
+      "total_samples": 1024,
+      "chunk_hashes": [
+        "aa00000000000000000000000000000000000000000000000000000000000004"
+      ],
+      "peaks_hash": "aa00000000000000000000000000000000000000000000000000000000000004",
+      "codec": "pcm_f32_le"
+    }
+  },
+  "clips": {
+    "01000000-0000-0000-0000-00000000000a": {
+      "track_id": "01000000-0000-0000-0000-000000000002",
+      "name": "Aligned Pulse",
+      "start": {
+        "type": "samples",
+        "value": 0
+      },
+      "mute": false,
+      "kind": {
+        "type": "audio",
+        "value": {
+          "asset_hash": "aa00000000000000000000000000000000000000000000000000000000000004",
+          "asset_offset_samples": 0,
+          "length_samples": 1024,
+          "gain_db": 0.0,
+          "fade_in_samples": 0,
+          "fade_out_samples": 0
+        }
+      },
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-00000000000b": {
+      "track_id": "01000000-0000-0000-0000-000000000003",
+      "name": "Aligned Pulse",
+      "start": {
+        "type": "samples",
+        "value": 0
+      },
+      "mute": false,
+      "kind": {
+        "type": "audio",
+        "value": {
+          "asset_hash": "aa00000000000000000000000000000000000000000000000000000000000004",
+          "asset_offset_samples": 0,
+          "length_samples": 1024,
+          "gain_db": 0.0,
+          "fade_in_samples": 0,
+          "fade_out_samples": 0
+        }
+      },
+      "deleted": false
+    }
+  },
+  "plugins": {
+    "01000000-0000-0000-0000-000000000014": {
+      "track_id": "01000000-0000-0000-0000-000000000004",
+      "slot_rank": "A",
+      "plugin_uri": "daw://test/fixed_latency_64",
+      "bypass": false,
+      "deleted": false
+    }
+  },
+  "plugin_params": {},
+  "automation_points": {},
+  "routes": {}
+}

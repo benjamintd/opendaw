@@ -1,0 +1,24 @@
+[package]
+name = "daw-dsp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = []
+test-plugins = ["daw-graph/test-plugins"]
+
+[dependencies]
+daw-model.workspace = true
+daw-graph.workspace = true
+libm.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[[test]]
+name = "zero_alloc"
+harness = false
+
+[lints]
+workspace = true

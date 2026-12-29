@@ -1,0 +1,17 @@
+[package]
+name = "daw-graph"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+test-plugins = []
+
+[dependencies]
+daw-model.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

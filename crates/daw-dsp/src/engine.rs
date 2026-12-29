@@ -1,0 +1,1837 @@
+//! Zero-allocation real-time `AudioEngine` (ADR 0003 §2.6 & ADR 0004 §2.2).
+//!
+//! All state (`Box<[CompiledGraph; 2]>`, track mix buffers, 64-slot multi-tap PDC pool,
+//! `EntityId`-keyed DSP pools, live parameter override table, and smoothing tables) is
+//! pre-allocated upfront inside [`AudioEngine::new`] without placing large structs on the stack.
+
+use crate::comp::CompNode;
+use crate::delay::DelayNode;
+use crate::eq4::Eq4Node;
+use crate::math::{
+    canonical_f32, constant_power_pan, db_to_linear, equal_power_fade_in, equal_power_fade_out,
+    stereo_balance_pan,
+};
+use crate::metronome::Metronome;
+use crate::node::DspNode;
+#[cfg(feature = "test-plugins")]
+use crate::node::test_plugins::FixedLatency64Node;
+use crate::pdc::PdcPool;
+use daw_graph::{
+    AutomationTargetKind, BuiltinPluginKind, CompiledAutomationLane, CompiledClip, CompiledGraph,
+    CompiledPlugin, CompiledRoute, CompiledTrack, GraphCodecError, MAX_AUTOMATION_LANES,
+    MAX_TOTAL_PLUGINS, decode_graph_into,
+};
+use daw_model::limits::{
+    MASTER_SAFETY_CEILING_LINEAR, MAX_DELAY_INSTANCES, MAX_PAN, MAX_REVERB_INSTANCES,
+    MAX_ROUTE_GAIN_DB, MAX_ROUTES, MAX_SIMULTANEOUS_VOICES, MAX_SONG_SAMPLES, MAX_TRACK_GAIN_DB,
+    MAX_TRACKS, MIN_PAN, MIN_ROUTE_GAIN_DB, MIN_TRACK_GAIN_DB, RENDER_QUANTUM_SAMPLES,
+};
+use daw_model::{AutomationCurve, EntityId, TrackKind};
+use std::mem::MaybeUninit;
+use std::ptr;
+
+const INV_QUANTUM: f32 = 1.0 / RENDER_QUANTUM_SAMPLES as f32;
+
+/// Maximum simultaneous 60 Hz live parameter overrides held by the engine.
+pub const MAX_PARAM_OVERRIDES: usize = 256;
+
+#[cfg(feature = "test-plugins")]
+const MAX_TEST_FIXED_LATENCY_INSTANCES: usize = 16;
+
+/// Engine safety configuration.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct EngineConfig {
+    /// When `true` (default), non-finite samples reaching the Master safety guard
+    /// trigger `debug_assert!` in addition to flushing to `0.0` and incrementing
+    /// `nan_guard_faults`. Set `false` only in fault-injection tests.
+    pub debug_assert_finite: bool,
+}
+
+impl Default for EngineConfig {
+    fn default() -> Self {
+        Self {
+            debug_assert_finite: true,
+        }
+    }
+}
+
+/// Per-quantum transport, loop, metronome, and live-input-monitoring state.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct QuantumTransport {
+    pub transport_sample: i64,
+    pub playback_clock: i32,
+    pub loop_enabled: bool,
+    pub loop_start: u64,
+    pub loop_end: u64,
+    pub is_playing: bool,
+    pub metronome_enabled: bool,
+    pub metronome_gain: f32,
+    pub armed_track_id: Option<EntityId>,
+    pub input_monitoring: bool,
+}
+
+impl Default for QuantumTransport {
+    fn default() -> Self {
+        Self {
+            transport_sample: 0,
+            playback_clock: 0,
+            loop_enabled: false,
+            loop_start: 0,
+            loop_end: 0,
+            is_playing: false,
+            metronome_enabled: false,
+            metronome_gain: 0.7,
+            armed_track_id: None,
+            input_monitoring: false,
+        }
+    }
+}
+
+/// Zero-allocation audio sample provider for active clips during `process_quantum()`.
+///
+/// Implemented by both `OfflineRenderer` (backed by `AssetReader`) and `daw-worklet`
+/// (backed by Playback SAB streaming slots + Resident one-shot pool).
+pub trait VoiceSource {
+    /// Reads `left.len()` (`<= 128`) stereo samples for `clip` starting at
+    /// `clip_timeline_sample` (`clip.start_sample <= clip_timeline_sample` and
+    /// `clip_timeline_sample + left.len() <= clip.end_sample`).
+    ///
+    /// `playback_clock_offset` is the sample offset within the current quantum (`0..128`).
+    /// For mono clips (`clip.channels == 1`), implementations must populate both `left`
+    /// and `right` with the duplicated mono channel.
+    ///
+    /// Returns `true` if audio samples were written, or `false` if silent/unhydrated.
+    fn read_clip(
+        &self,
+        clip: &CompiledClip,
+        clip_timeline_sample: u64,
+        playback_clock_offset: usize,
+        left: &mut [f32],
+        right: &mut [f32],
+    ) -> bool;
+}
+
+/// Trivial silent [`VoiceSource`] for tests, stopped playback, or monitoring-only quanta.
+#[derive(Copy, Clone, Debug, Default)]
+pub struct SilenceVoiceSource;
+
+impl VoiceSource for SilenceVoiceSource {
+    fn read_clip(
+        &self,
+        _clip: &CompiledClip,
+        _clip_timeline_sample: u64,
+        _playback_clock_offset: usize,
+        _left: &mut [f32],
+        _right: &mut [f32],
+    ) -> bool {
+        false
+    }
+}
+
+/// Target address for a 60 Hz live parameter override (always stable `EntityId`, never positional index).
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub enum ParamOverrideTarget {
+    TrackGain(EntityId),
+    TrackPan(EntityId),
+    RouteGain(EntityId),
+    PluginParam { plugin_id: EntityId, param_id: u32 },
+}
+
+#[derive(Copy, Clone, Debug)]
+struct ParamOverrideEntry {
+    target: ParamOverrideTarget,
+    value: f32,
+    graph_seq: i32,
+}
+
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+enum PluginTransition {
+    #[default]
+    SteadyBypassed,
+    SteadyActive,
+    FadeInFromBypass,
+    FadeOutToBypass,
+}
+
+#[derive(Copy, Clone, Debug)]
+struct PrevPluginState {
+    plugin_id: EntityId,
+    was_active: bool,
+}
+
+#[derive(Copy, Clone, Debug)]
+struct TrackSmoothState {
+    track_id: EntityId,
+    gain_l: f32,
+    gain_r: f32,
+}
+
+#[derive(Copy, Clone, Debug)]
+struct RouteSmoothState {
+    route_id: EntityId,
+    gain_lin: f32,
+}
+
+#[derive(Copy, Clone, Debug, Default)]
+struct PlaybackSegment {
+    offset: usize,
+    len: usize,
+    start_sample: i64,
+}
+
+/// Fixed-capacity `EntityId`-keyed pool for pre-allocated DSP plugin instances.
+struct EntityPool<T, const N: usize> {
+    keys: [Option<EntityId>; N],
+    items: [T; N],
+}
+
+impl<T, const N: usize> EntityPool<T, N> {
+    /// Allocates and initializes the pool directly on the heap using an in-place initializer.
+    fn new_boxed_with(init_item: unsafe fn(*mut T)) -> Box<Self> {
+        let mut uninit: Box<MaybeUninit<Self>> = Box::new_uninit();
+        // SAFETY: `uninit` points to heap-allocated, aligned memory for `EntityPool<T, N>`.
+        unsafe {
+            let dst = uninit.as_mut_ptr();
+            ptr::addr_of_mut!((*dst).keys).write([None; N]);
+            let items_ptr = ptr::addr_of_mut!((*dst).items).cast::<T>();
+            for i in 0..N {
+                init_item(items_ptr.add(i));
+            }
+            uninit.assume_init()
+        }
+    }
+
+    #[inline]
+    fn find_slot(&self, id: EntityId) -> Option<usize> {
+        self.keys.iter().position(|&k| k == Some(id))
+    }
+
+    #[inline]
+    fn alloc_free_slot(&mut self, id: EntityId) -> Option<usize> {
+        let idx = self.keys.iter().position(|k| k.is_none())?;
+        self.keys[idx] = Some(id);
+        Some(idx)
+    }
+
+    fn reset_all(&mut self)
+    where
+        T: DspNode,
+    {
+        for i in 0..N {
+            if self.keys[i].is_some() {
+                self.items[i].reset();
+                self.keys[i] = None;
+            }
+        }
+    }
+}
+
+unsafe fn init_eq4_in_place(dst: *mut Eq4Node) {
+    // SAFETY: Caller guarantees valid, aligned, writable uninit pointer.
+    unsafe {
+        dst.write(Eq4Node::new());
+    }
+}
+
+unsafe fn init_comp_in_place(dst: *mut CompNode) {
+    // SAFETY: Caller guarantees valid, aligned, writable uninit pointer.
+    unsafe {
+        dst.write(CompNode::new());
+    }
+}
+
+#[cfg(feature = "test-plugins")]
+unsafe fn init_fixed_lat64_in_place(dst: *mut FixedLatency64Node) {
+    // SAFETY: Caller guarantees valid, aligned, writable uninit pointer.
+    unsafe {
+        dst.write(FixedLatency64Node::new());
+    }
+}
+
+/// Real-time zero-allocation audio engine executing double-buffered `CompiledGraph`s,
+/// built-in channel-strip DSP, multi-tap PDC, live parameter overrides, metronome,
+/// input monitoring, and Master safety limiting.
+pub struct AudioEngine {
+    config: EngineConfig,
+    graphs: Box<[CompiledGraph; 2]>,
+    active_graph_idx: usize,
+    active_graph_seq: i32,
+    pending_inactive_seq: Option<i32>,
+
+    // Pre-allocated track mix buffers & scratch buffers (64 × 2 × 128)
+    track_l: Box<[[f32; RENDER_QUANTUM_SAMPLES]; MAX_TRACKS]>,
+    track_r: Box<[[f32; RENDER_QUANTUM_SAMPLES]; MAX_TRACKS]>,
+    scratch_l: [f32; RENDER_QUANTUM_SAMPLES],
+    scratch_r: [f32; RENDER_QUANTUM_SAMPLES],
+
+    // Multi-tap PDC pool (8.45 MB, keyed by stable (EntityId, PdcTapPoint))
+    pdc_pool: Box<PdcPool>,
+
+    // EntityId-keyed pre-allocated built-in DSP pools
+    eq4_pool: Box<EntityPool<Eq4Node, MAX_TOTAL_PLUGINS>>,
+    comp_pool: Box<EntityPool<CompNode, MAX_TOTAL_PLUGINS>>,
+    delay_pool: Box<EntityPool<DelayNode, MAX_DELAY_INSTANCES>>,
+    reverb_pool: Box<EntityPool<crate::reverb::ReverbNode, MAX_REVERB_INSTANCES>>,
+    #[cfg(feature = "test-plugins")]
+    fixed_lat64_pool: Box<EntityPool<FixedLatency64Node, MAX_TEST_FIXED_LATENCY_INSTANCES>>,
+
+    // Per-compiled-plugin runtime binding & bypass-crossfade state
+    plugin_pool_slot: [Option<u16>; MAX_TOTAL_PLUGINS],
+    plugin_transitions: [PluginTransition; MAX_TOTAL_PLUGINS],
+    prev_plugin_states: [Option<PrevPluginState>; MAX_TOTAL_PLUGINS],
+
+    // EntityId-keyed per-quantum linear gain/pan smoothing states
+    track_smooth: [Option<TrackSmoothState>; MAX_TRACKS],
+    track_smooth_idx: [Option<u8>; MAX_TRACKS],
+    route_smooth: [Option<RouteSmoothState>; MAX_ROUTES],
+    route_smooth_idx: [Option<u16>; MAX_ROUTES],
+
+    // Pre-indexed automation lane lookup tables (rebuilt on graph swap, zero alloc)
+    track_gain_lane: [Option<u16>; MAX_TRACKS],
+    track_pan_lane: [Option<u16>; MAX_TRACKS],
+    route_gain_lane: [Option<u16>; MAX_ROUTES],
+    plugin_auto_lanes: [u16; MAX_AUTOMATION_LANES],
+    plugin_auto_lane_len: usize,
+
+    // Fixed-capacity 60 Hz live parameter override table
+    overrides: [Option<ParamOverrideEntry>; MAX_PARAM_OVERRIDES],
+    override_write_cursor: usize,
+
+    // Internal sample-accurate metronome
+    metronome: Metronome,
+
+    // Master topology swap de-click state
+    has_processed_quantum: bool,
+    topology_declick_pending: bool,
+    prev_master_last: [f32; 2],
+
+    // Per-quantum telemetry
+    track_peaks: [[f32; 2]; MAX_TRACKS],
+    nan_guard_faults: u32,
+}
+
+impl AudioEngine {
+    /// Pre-allocates the entire `AudioEngine` and all DSP/PDC/graph pools directly on the heap.
+    /// After construction, all real-time methods perform **zero** heap allocations and **zero** frees.
+    pub fn new(config: EngineConfig) -> Box<Self> {
+        let graphs = CompiledGraph::new_boxed_pair();
+        let track_l = Self::alloc_zeroed_track_bufs();
+        let track_r = Self::alloc_zeroed_track_bufs();
+        let pdc_pool = PdcPool::new_boxed();
+        let eq4_pool = EntityPool::new_boxed_with(init_eq4_in_place);
+        let comp_pool = EntityPool::new_boxed_with(init_comp_in_place);
+        let delay_pool = EntityPool::new_boxed_with(DelayNode::init_in_place);
+        let reverb_pool = EntityPool::new_boxed_with(crate::reverb::ReverbNode::init_in_place);
+        #[cfg(feature = "test-plugins")]
+        let fixed_lat64_pool = EntityPool::new_boxed_with(init_fixed_lat64_in_place);
+
+        let mut uninit: Box<MaybeUninit<Self>> = Box::new_uninit();
+        // SAFETY: All fields of `AudioEngine` are initialized directly in heap memory.
+        unsafe {
+            let dst = uninit.as_mut_ptr();
+            ptr::addr_of_mut!((*dst).config).write(config);
+            ptr::addr_of_mut!((*dst).graphs).write(graphs);
+            ptr::addr_of_mut!((*dst).active_graph_idx).write(0);
+            ptr::addr_of_mut!((*dst).active_graph_seq).write(0);
+            ptr::addr_of_mut!((*dst).pending_inactive_seq).write(None);
+            ptr::addr_of_mut!((*dst).track_l).write(track_l);
+            ptr::addr_of_mut!((*dst).track_r).write(track_r);
+            ptr::addr_of_mut!((*dst).scratch_l).write([0.0; RENDER_QUANTUM_SAMPLES]);
+            ptr::addr_of_mut!((*dst).scratch_r).write([0.0; RENDER_QUANTUM_SAMPLES]);
+            ptr::addr_of_mut!((*dst).pdc_pool).write(pdc_pool);
+            ptr::addr_of_mut!((*dst).eq4_pool).write(eq4_pool);
+            ptr::addr_of_mut!((*dst).comp_pool).write(comp_pool);
+            ptr::addr_of_mut!((*dst).delay_pool).write(delay_pool);
+            ptr::addr_of_mut!((*dst).reverb_pool).write(reverb_pool);
+            #[cfg(feature = "test-plugins")]
+            ptr::addr_of_mut!((*dst).fixed_lat64_pool).write(fixed_lat64_pool);
+            ptr::addr_of_mut!((*dst).plugin_pool_slot).write([None; MAX_TOTAL_PLUGINS]);
+            ptr::addr_of_mut!((*dst).plugin_transitions)
+                .write([PluginTransition::SteadyBypassed; MAX_TOTAL_PLUGINS]);
+            ptr::addr_of_mut!((*dst).prev_plugin_states).write([None; MAX_TOTAL_PLUGINS]);
+            ptr::addr_of_mut!((*dst).track_smooth).write([None; MAX_TRACKS]);
+            ptr::addr_of_mut!((*dst).track_smooth_idx).write([None; MAX_TRACKS]);
+            ptr::addr_of_mut!((*dst).route_smooth).write([None; MAX_ROUTES]);
+            ptr::addr_of_mut!((*dst).route_smooth_idx).write([None; MAX_ROUTES]);
+            ptr::addr_of_mut!((*dst).track_gain_lane).write([None; MAX_TRACKS]);
+            ptr::addr_of_mut!((*dst).track_pan_lane).write([None; MAX_TRACKS]);
+            ptr::addr_of_mut!((*dst).route_gain_lane).write([None; MAX_ROUTES]);
+            ptr::addr_of_mut!((*dst).plugin_auto_lanes).write([0; MAX_AUTOMATION_LANES]);
+            ptr::addr_of_mut!((*dst).plugin_auto_lane_len).write(0);
+            ptr::addr_of_mut!((*dst).overrides).write([None; MAX_PARAM_OVERRIDES]);
+            ptr::addr_of_mut!((*dst).override_write_cursor).write(0);
+            ptr::addr_of_mut!((*dst).metronome).write(Metronome::new());
+            ptr::addr_of_mut!((*dst).has_processed_quantum).write(false);
+            ptr::addr_of_mut!((*dst).topology_declick_pending).write(false);
+            ptr::addr_of_mut!((*dst).prev_master_last).write([0.0, 0.0]);
+            ptr::addr_of_mut!((*dst).track_peaks).write([[0.0; 2]; MAX_TRACKS]);
+            ptr::addr_of_mut!((*dst).nan_guard_faults).write(0);
+            uninit.assume_init()
+        }
+    }
+
+    fn alloc_zeroed_track_bufs() -> Box<[[f32; RENDER_QUANTUM_SAMPLES]; MAX_TRACKS]> {
+        let mut uninit: Box<MaybeUninit<[[f32; RENDER_QUANTUM_SAMPLES]; MAX_TRACKS]>> =
+            Box::new_uninit();
+        // SAFETY: Zeroing an array of `f32` produces valid `0.0_f32` values.
+        unsafe {
+            ptr::write_bytes(
+                uninit.as_mut_ptr().cast::<f32>(),
+                0,
+                MAX_TRACKS * RENDER_QUANTUM_SAMPLES,
+            );
+            uninit.assume_init()
+        }
+    }
+
+    #[inline]
+    pub fn active_graph(&self) -> &CompiledGraph {
+        &self.graphs[self.active_graph_idx]
+    }
+
+    #[inline]
+    pub fn active_graph_seq(&self) -> i32 {
+        self.active_graph_seq
+    }
+
+    #[inline]
+    pub fn track_peaks(&self) -> &[[f32; 2]; MAX_TRACKS] {
+        &self.track_peaks
+    }
+
+    #[inline]
+    pub fn nan_guard_faults(&self) -> u32 {
+        self.nan_guard_faults
+    }
+
+    pub fn clear_nan_guard_faults(&mut self) {
+        self.nan_guard_faults = 0;
+    }
+
+    /// Decodes a binary `CompiledGraph` snapshot into the inactive buffer with zero heap allocations.
+    /// Call [`Self::commit_inactive_graph`] (or [`Self::swap_graph`]) to atomically activate it.
+    pub fn decode_graph_into_inactive(
+        &mut self,
+        bytes: &[u8],
+        write_seq: i32,
+    ) -> Result<(), GraphCodecError> {
+        let inactive = 1 - self.active_graph_idx;
+        decode_graph_into(bytes, &mut self.graphs[inactive])?;
+        self.pending_inactive_seq = Some(write_seq);
+        Ok(())
+    }
+
+    /// Provides mutable access to the inactive `CompiledGraph` slot so callers (e.g., native tests
+    /// or `OfflineRenderer`) can populate it directly via `daw_graph::compile_into` with zero copies.
+    pub fn inactive_graph_mut(&mut self) -> &mut CompiledGraph {
+        let inactive = 1 - self.active_graph_idx;
+        &mut self.graphs[inactive]
+    }
+
+    /// Swaps the inactive `CompiledGraph` into the active slot with zero heap allocations.
+    ///
+    /// - Clears all live parameter overrides with `override_graph_seq <= swapped_graph_seq`.
+    /// - Preserves `EntityId`-keyed DSP state (reverb tails, delay lines, compressor envelopes,
+    ///   EQ filters) and `(EntityId, PdcTapPoint)` PDC ring buffers across track inserts/deletes/reorders.
+    /// - Arms the 128-sample master discontinuity de-click ramp if audio was previously rendered.
+    pub fn commit_inactive_graph(&mut self) {
+        self.active_graph_idx = 1 - self.active_graph_idx;
+        if let Some(seq) = self.pending_inactive_seq.take() {
+            self.active_graph_seq = seq;
+        }
+
+        // Clear stale overrides superseded by this graph sequence.
+        let swapped_seq = self.active_graph_seq;
+        for slot in &mut self.overrides {
+            if let Some(entry) = slot
+                && entry.graph_seq <= swapped_seq
+            {
+                *slot = None;
+            }
+        }
+
+        self.reconcile_active_graph(false, 0);
+
+        if self.has_processed_quantum {
+            self.topology_declick_pending = true;
+        }
+    }
+
+    /// Alias for [`Self::commit_inactive_graph`].
+    #[inline]
+    pub fn swap_graph(&mut self) {
+        self.commit_inactive_graph();
+    }
+
+    /// Copies `graph` into the active slot and hydrates all DSP plugins, PDC buffers,
+    /// and track/route smoothers immediately at `start_sample` (zero initial smoothing ramp,
+    /// zero topology de-click). Used by `OfflineRenderer` and seek/reset paths.
+    pub fn hydrate_graph_immediate(&mut self, graph: &CompiledGraph, start_sample: u64) {
+        self.reset_all_dsp_state();
+        self.copy_graph_into_active(graph);
+        self.reconcile_active_graph(true, start_sample);
+        self.has_processed_quantum = false;
+        self.topology_declick_pending = false;
+        self.prev_master_last = [0.0, 0.0];
+    }
+
+    /// Resets all internal DSP histories (plugins, PDC ring buffers, metronome) while
+    /// keeping the currently active graph and hydrating immediately at `seek_sample`.
+    pub fn reset_for_seek(&mut self, seek_sample: u64) {
+        self.pdc_pool.reset_all();
+        self.eq4_pool.reset_all();
+        self.comp_pool.reset_all();
+        self.delay_pool.reset_all();
+        self.reverb_pool.reset_all();
+        #[cfg(feature = "test-plugins")]
+        self.fixed_lat64_pool.reset_all();
+        self.prev_plugin_states.fill(None);
+        self.track_smooth.fill(None);
+        self.route_smooth.fill(None);
+        self.metronome.reset();
+        self.reconcile_active_graph(true, seek_sample);
+        self.topology_declick_pending = self.has_processed_quantum;
+    }
+
+    fn reset_all_dsp_state(&mut self) {
+        self.pdc_pool.reset_all();
+        self.eq4_pool.reset_all();
+        self.comp_pool.reset_all();
+        self.delay_pool.reset_all();
+        self.reverb_pool.reset_all();
+        #[cfg(feature = "test-plugins")]
+        self.fixed_lat64_pool.reset_all();
+        self.prev_plugin_states.fill(None);
+        self.plugin_pool_slot.fill(None);
+        self.plugin_transitions
+            .fill(PluginTransition::SteadyBypassed);
+        self.track_smooth.fill(None);
+        self.track_smooth_idx.fill(None);
+        self.route_smooth.fill(None);
+        self.route_smooth_idx.fill(None);
+        self.metronome.reset();
+        self.nan_guard_faults = 0;
+    }
+
+    fn copy_graph_into_active(&mut self, src: &CompiledGraph) {
+        let dst = &mut self.graphs[self.active_graph_idx];
+        dst.reset_in_place();
+
+        let t_len = src.track_len as usize;
+        dst.tracks[..t_len].copy_from_slice(&src.tracks[..t_len]);
+        dst.track_len = src.track_len;
+        dst.master_track_idx = src.master_track_idx;
+        dst.pdc_master_latency = src.pdc_master_latency;
+
+        let pdc_len = src.pdc_slot_len as usize;
+        dst.pdc_slots[..pdc_len].copy_from_slice(&src.pdc_slots[..pdc_len]);
+        dst.pdc_slot_len = src.pdc_slot_len;
+
+        let c_len = src.clip_len as usize;
+        dst.clips[..c_len].copy_from_slice(&src.clips[..c_len]);
+        dst.clip_len = src.clip_len;
+
+        let p_len = src.plugin_len as usize;
+        dst.plugins[..p_len].copy_from_slice(&src.plugins[..p_len]);
+        dst.plugin_len = src.plugin_len;
+
+        let pp_len = src.plugin_param_len as usize;
+        dst.plugin_params[..pp_len].copy_from_slice(&src.plugin_params[..pp_len]);
+        dst.plugin_param_len = src.plugin_param_len;
+
+        let r_len = src.route_len as usize;
+        dst.routes[..r_len].copy_from_slice(&src.routes[..r_len]);
+        dst.route_len = src.route_len;
+
+        let al_len = src.automation_lane_len as usize;
+        dst.automation_lanes[..al_len].copy_from_slice(&src.automation_lanes[..al_len]);
+        dst.automation_lane_len = src.automation_lane_len;
+
+        let ap_len = src.automation_point_len as usize;
+        dst.automation_points[..ap_len].copy_from_slice(&src.automation_points[..ap_len]);
+        dst.automation_point_len = src.automation_point_len;
+
+        let ts_len = src.tempo_segment_len as usize;
+        dst.tempo_segments[..ts_len].copy_from_slice(&src.tempo_segments[..ts_len]);
+        dst.tempo_segment_len = src.tempo_segment_len;
+
+        dst.time_sig_num = src.time_sig_num;
+        dst.time_sig_den = src.time_sig_den;
+    }
+
+    /// Sets a 60 Hz live parameter override stamped with the current `active_graph_seq`.
+    /// Ignores non-finite values. Zero heap allocations.
+    pub fn set_param_override(&mut self, target: ParamOverrideTarget, value: f32) {
+        self.set_param_override_at_seq(target, value, self.active_graph_seq);
+    }
+
+    /// Sets a 60 Hz live parameter override tagged with an explicit `override_graph_seq`.
+    /// Overrides with `override_graph_seq <= swapped_graph_seq` are cleared automatically
+    /// on graph swap (ADR 0003 §2.2.3).
+    pub fn set_param_override_at_seq(
+        &mut self,
+        target: ParamOverrideTarget,
+        value: f32,
+        override_graph_seq: i32,
+    ) {
+        if !value.is_finite() {
+            return;
+        }
+        let val = canonical_f32(value);
+        for slot in &mut self.overrides {
+            if let Some(entry) = slot
+                && entry.target == target
+            {
+                entry.value = val;
+                entry.graph_seq = override_graph_seq;
+                return;
+            }
+        }
+        for slot in &mut self.overrides {
+            if slot.is_none() {
+                *slot = Some(ParamOverrideEntry {
+                    target,
+                    value: val,
+                    graph_seq: override_graph_seq,
+                });
+                return;
+            }
+        }
+        // Table full: overwrite round-robin slot deterministically (zero alloc).
+        let idx = self.override_write_cursor % MAX_PARAM_OVERRIDES;
+        self.override_write_cursor = self.override_write_cursor.wrapping_add(1);
+        self.overrides[idx] = Some(ParamOverrideEntry {
+            target,
+            value: val,
+            graph_seq: override_graph_seq,
+        });
+    }
+
+    /// Clears a single active live parameter override.
+    pub fn clear_param_override(&mut self, target: ParamOverrideTarget) {
+        for slot in &mut self.overrides {
+            if let Some(entry) = slot
+                && entry.target == target
+            {
+                *slot = None;
+                return;
+            }
+        }
+    }
+
+    /// Clears all active live parameter overrides.
+    pub fn clear_all_param_overrides(&mut self) {
+        self.overrides.fill(None);
+    }
+
+    #[inline]
+    fn get_override(&self, target: ParamOverrideTarget) -> Option<f32> {
+        for entry in self.overrides.iter().flatten() {
+            if entry.target == target {
+                return Some(entry.value);
+            }
+        }
+        None
+    }
+
+    /// Reconciles `EntityId`-keyed DSP pools, PDC pool, automation lane indices,
+    /// bypass crossfade transitions, and track/route smoothers against the active graph.
+    /// Zero heap allocations.
+    fn reconcile_active_graph(&mut self, immediate_hydrate: bool, hydrate_sample: u64) {
+        let g_idx = self.active_graph_idx;
+
+        // 1. Reconcile PDC pool keyed by (EntityId, PdcTapPoint).
+        self.pdc_pool
+            .sync_with_graph(self.graphs[g_idx].pdc_slots());
+
+        // 2. Rebuild O(1) automation lane lookup tables.
+        self.track_gain_lane.fill(None);
+        self.track_pan_lane.fill(None);
+        self.route_gain_lane.fill(None);
+        self.plugin_auto_lane_len = 0;
+
+        let lane_len = self.graphs[g_idx].automation_lane_len as usize;
+        for l_idx in 0..lane_len {
+            let lane = self.graphs[g_idx].automation_lanes[l_idx];
+            match lane.kind {
+                AutomationTargetKind::TrackGain => {
+                    let t = lane.target_idx as usize;
+                    if t < MAX_TRACKS {
+                        self.track_gain_lane[t] = Some(l_idx as u16);
+                    }
+                }
+                AutomationTargetKind::TrackPan => {
+                    let t = lane.target_idx as usize;
+                    if t < MAX_TRACKS {
+                        self.track_pan_lane[t] = Some(l_idx as u16);
+                    }
+                }
+                AutomationTargetKind::RouteGain => {
+                    let r = lane.target_idx as usize;
+                    if r < MAX_ROUTES {
+                        self.route_gain_lane[r] = Some(l_idx as u16);
+                    }
+                }
+                AutomationTargetKind::PluginParam => {
+                    if self.plugin_auto_lane_len < MAX_AUTOMATION_LANES {
+                        self.plugin_auto_lanes[self.plugin_auto_lane_len] = l_idx as u16;
+                        self.plugin_auto_lane_len += 1;
+                    }
+                }
+            }
+        }
+
+        // 3. Reconcile EntityId-keyed DSP plugin pools & bypass transitions.
+        let p_len = self.graphs[g_idx].plugin_len as usize;
+        self.plugin_pool_slot.fill(None);
+        self.plugin_transitions
+            .fill(PluginTransition::SteadyBypassed);
+
+        let mut eq4_used = [false; MAX_TOTAL_PLUGINS];
+        let mut comp_used = [false; MAX_TOTAL_PLUGINS];
+        let mut delay_used = [false; MAX_DELAY_INSTANCES];
+        let mut reverb_used = [false; MAX_REVERB_INSTANCES];
+        #[cfg(feature = "test-plugins")]
+        let mut flat64_used = [false; MAX_TEST_FIXED_LATENCY_INSTANCES];
+
+        let mut needs_alloc = [false; MAX_TOTAL_PLUGINS];
+        let mut needs_immediate_hydrate = [false; MAX_TOTAL_PLUGINS];
+
+        // Pass 1: match existing pool slots and determine bypass transitions.
+        for p_idx in 0..p_len {
+            let plugin = self.graphs[g_idx].plugins[p_idx];
+            if plugin.builtin_kind == BuiltinPluginKind::Unavailable {
+                self.plugin_transitions[p_idx] = PluginTransition::SteadyBypassed;
+                continue;
+            }
+
+            let prev_was_active = self
+                .prev_plugin_states
+                .iter()
+                .flatten()
+                .find(|s| s.plugin_id == plugin.plugin_id)
+                .map(|s| s.was_active);
+
+            let is_active = !plugin.effective_bypass;
+
+            let existing_slot: Option<usize> = match plugin.builtin_kind {
+                BuiltinPluginKind::Eq4 => self.eq4_pool.find_slot(plugin.plugin_id),
+                BuiltinPluginKind::Comp => self.comp_pool.find_slot(plugin.plugin_id),
+                BuiltinPluginKind::Delay => self.delay_pool.find_slot(plugin.plugin_id),
+                BuiltinPluginKind::Reverb => self.reverb_pool.find_slot(plugin.plugin_id),
+                #[cfg(feature = "test-plugins")]
+                BuiltinPluginKind::TestFixedLatency64 => {
+                    self.fixed_lat64_pool.find_slot(plugin.plugin_id)
+                }
+                BuiltinPluginKind::Unavailable => None,
+            };
+
+            if is_active {
+                if let Some(slot) = existing_slot {
+                    self.plugin_pool_slot[p_idx] = Some(slot as u16);
+                    match plugin.builtin_kind {
+                        BuiltinPluginKind::Eq4 => eq4_used[slot] = true,
+                        BuiltinPluginKind::Comp => comp_used[slot] = true,
+                        BuiltinPluginKind::Delay => delay_used[slot] = true,
+                        BuiltinPluginKind::Reverb => reverb_used[slot] = true,
+                        #[cfg(feature = "test-plugins")]
+                        BuiltinPluginKind::TestFixedLatency64 => flat64_used[slot] = true,
+                        BuiltinPluginKind::Unavailable => {}
+                    }
+                    if !immediate_hydrate && prev_was_active == Some(false) {
+                        self.plugin_transitions[p_idx] = PluginTransition::FadeInFromBypass;
+                        needs_immediate_hydrate[p_idx] = true;
+                    } else {
+                        self.plugin_transitions[p_idx] = PluginTransition::SteadyActive;
+                        if immediate_hydrate {
+                            needs_immediate_hydrate[p_idx] = true;
+                        }
+                    }
+                } else {
+                    needs_alloc[p_idx] = true;
+                    needs_immediate_hydrate[p_idx] = true;
+                    if !immediate_hydrate && prev_was_active == Some(false) {
+                        self.plugin_transitions[p_idx] = PluginTransition::FadeInFromBypass;
+                    } else {
+                        self.plugin_transitions[p_idx] = PluginTransition::SteadyActive;
+                    }
+                }
+            } else if !immediate_hydrate
+                && prev_was_active == Some(true)
+                && let Some(slot) = existing_slot
+            {
+                // Active -> bypassed transition: retain existing slot for 1 wet->dry crossfade quantum
+                // (unless Delay/Reverb pool needs the slot for a newly active plugin, handled cleanly
+                // by reserving active plugins first; here we keep it if no conflict).
+                let can_keep_for_fadeout = match plugin.builtin_kind {
+                    BuiltinPluginKind::Delay => {
+                        // Only keep slot for fade-out if active delays won't exceed pool cap.
+                        let active_delays = (0..p_len)
+                            .filter(|&i| {
+                                let p = self.graphs[g_idx].plugins[i];
+                                p.builtin_kind == BuiltinPluginKind::Delay && !p.effective_bypass
+                            })
+                            .count();
+                        active_delays < MAX_DELAY_INSTANCES
+                    }
+                    BuiltinPluginKind::Reverb => {
+                        let active_reverbs = (0..p_len)
+                            .filter(|&i| {
+                                let p = self.graphs[g_idx].plugins[i];
+                                p.builtin_kind == BuiltinPluginKind::Reverb && !p.effective_bypass
+                            })
+                            .count();
+                        active_reverbs < MAX_REVERB_INSTANCES
+                    }
+                    _ => true,
+                };
+                if can_keep_for_fadeout {
+                    self.plugin_pool_slot[p_idx] = Some(slot as u16);
+                    match plugin.builtin_kind {
+                        BuiltinPluginKind::Eq4 => eq4_used[slot] = true,
+                        BuiltinPluginKind::Comp => comp_used[slot] = true,
+                        BuiltinPluginKind::Delay => delay_used[slot] = true,
+                        BuiltinPluginKind::Reverb => reverb_used[slot] = true,
+                        #[cfg(feature = "test-plugins")]
+                        BuiltinPluginKind::TestFixedLatency64 => flat64_used[slot] = true,
+                        BuiltinPluginKind::Unavailable => {}
+                    }
+                    self.plugin_transitions[p_idx] = PluginTransition::FadeOutToBypass;
+                } else {
+                    self.plugin_transitions[p_idx] = PluginTransition::SteadyBypassed;
+                }
+            } else {
+                self.plugin_transitions[p_idx] = PluginTransition::SteadyBypassed;
+            }
+        }
+
+        // Release unused pool slots so newly inserted plugins can acquire them.
+        for (i, &u) in eq4_used.iter().enumerate() {
+            if !u && self.eq4_pool.keys[i].is_some() {
+                self.eq4_pool.keys[i] = None;
+                self.eq4_pool.items[i].reset();
+            }
+        }
+        for (i, &u) in comp_used.iter().enumerate() {
+            if !u && self.comp_pool.keys[i].is_some() {
+                self.comp_pool.keys[i] = None;
+                self.comp_pool.items[i].reset();
+            }
+        }
+        for (i, &u) in delay_used.iter().enumerate() {
+            if !u && self.delay_pool.keys[i].is_some() {
+                self.delay_pool.keys[i] = None;
+                self.delay_pool.items[i].reset();
+            }
+        }
+        for (i, &u) in reverb_used.iter().enumerate() {
+            if !u && self.reverb_pool.keys[i].is_some() {
+                self.reverb_pool.keys[i] = None;
+                self.reverb_pool.items[i].reset();
+            }
+        }
+        #[cfg(feature = "test-plugins")]
+        for (i, &u) in flat64_used.iter().enumerate() {
+            if !u && self.fixed_lat64_pool.keys[i].is_some() {
+                self.fixed_lat64_pool.keys[i] = None;
+                self.fixed_lat64_pool.items[i].reset();
+            }
+        }
+
+        // Pass 2: allocate free pool slots for newly active plugins & immediate-hydrate them.
+        for p_idx in 0..p_len {
+            let plugin = self.graphs[g_idx].plugins[p_idx];
+            if needs_alloc[p_idx] {
+                let slot = match plugin.builtin_kind {
+                    BuiltinPluginKind::Eq4 => self.eq4_pool.alloc_free_slot(plugin.plugin_id),
+                    BuiltinPluginKind::Comp => self.comp_pool.alloc_free_slot(plugin.plugin_id),
+                    BuiltinPluginKind::Delay => self.delay_pool.alloc_free_slot(plugin.plugin_id),
+                    BuiltinPluginKind::Reverb => self.reverb_pool.alloc_free_slot(plugin.plugin_id),
+                    #[cfg(feature = "test-plugins")]
+                    BuiltinPluginKind::TestFixedLatency64 => {
+                        self.fixed_lat64_pool.alloc_free_slot(plugin.plugin_id)
+                    }
+                    BuiltinPluginKind::Unavailable => None,
+                };
+                match slot {
+                    Some(s) => self.plugin_pool_slot[p_idx] = Some(s as u16),
+                    None => {
+                        self.plugin_transitions[p_idx] = PluginTransition::SteadyBypassed;
+                        needs_immediate_hydrate[p_idx] = false;
+                    }
+                }
+            }
+
+            if needs_immediate_hydrate[p_idx]
+                && let Some(slot) = self.plugin_pool_slot[p_idx]
+            {
+                self.hydrate_plugin_immediate(g_idx, p_idx, slot as usize, hydrate_sample);
+            }
+        }
+
+        // Snapshot current plugin active states for next swap's bypass transition detection.
+        self.prev_plugin_states.fill(None);
+        for p_idx in 0..p_len {
+            let plugin = self.graphs[g_idx].plugins[p_idx];
+            self.prev_plugin_states[p_idx] = Some(PrevPluginState {
+                plugin_id: plugin.plugin_id,
+                was_active: !plugin.effective_bypass,
+            });
+        }
+
+        // 4. Reconcile EntityId-keyed track fader smoothers.
+        let t_len = self.graphs[g_idx].track_len as usize;
+        let mut t_used = [false; MAX_TRACKS];
+        self.track_smooth_idx.fill(None);
+
+        for t_idx in 0..t_len {
+            let trk = self.graphs[g_idx].tracks[t_idx];
+            if let Some(s_idx) = self
+                .track_smooth
+                .iter()
+                .position(|s| s.is_some_and(|st| st.track_id == trk.track_id))
+            {
+                t_used[s_idx] = true;
+                self.track_smooth_idx[t_idx] = Some(s_idx as u8);
+                if immediate_hydrate {
+                    let (gl, gr) = self.compute_track_target_gains(g_idx, t_idx, hydrate_sample);
+                    self.track_smooth[s_idx] = Some(TrackSmoothState {
+                        track_id: trk.track_id,
+                        gain_l: gl,
+                        gain_r: gr,
+                    });
+                }
+            }
+        }
+        for (i, &u) in t_used.iter().enumerate() {
+            if !u {
+                self.track_smooth[i] = None;
+            }
+        }
+        for t_idx in 0..t_len {
+            if self.track_smooth_idx[t_idx].is_some() {
+                continue;
+            }
+            if let Some(free_idx) = self.track_smooth.iter().position(|s| s.is_none()) {
+                let trk = self.graphs[g_idx].tracks[t_idx];
+                let (gl, gr) = self.compute_track_target_gains(g_idx, t_idx, hydrate_sample);
+                self.track_smooth[free_idx] = Some(TrackSmoothState {
+                    track_id: trk.track_id,
+                    gain_l: gl,
+                    gain_r: gr,
+                });
+                self.track_smooth_idx[t_idx] = Some(free_idx as u8);
+            }
+        }
+
+        // 5. Reconcile EntityId-keyed route send gain smoothers.
+        let r_len = self.graphs[g_idx].route_len as usize;
+        let mut r_used = [false; MAX_ROUTES];
+        self.route_smooth_idx.fill(None);
+
+        for r_idx in 0..r_len {
+            let route = self.graphs[g_idx].routes[r_idx];
+            if let Some(s_idx) = self
+                .route_smooth
+                .iter()
+                .position(|s| s.is_some_and(|st| st.route_id == route.route_id))
+            {
+                r_used[s_idx] = true;
+                self.route_smooth_idx[r_idx] = Some(s_idx as u16);
+                if immediate_hydrate {
+                    let g = self.compute_route_target_gain(g_idx, r_idx, hydrate_sample);
+                    self.route_smooth[s_idx] = Some(RouteSmoothState {
+                        route_id: route.route_id,
+                        gain_lin: g,
+                    });
+                }
+            }
+        }
+        for (i, &u) in r_used.iter().enumerate() {
+            if !u {
+                self.route_smooth[i] = None;
+            }
+        }
+        for r_idx in 0..r_len {
+            if self.route_smooth_idx[r_idx].is_some() {
+                continue;
+            }
+            if let Some(free_idx) = self.route_smooth.iter().position(|s| s.is_none()) {
+                let route = self.graphs[g_idx].routes[r_idx];
+                let g = self.compute_route_target_gain(g_idx, r_idx, hydrate_sample);
+                self.route_smooth[free_idx] = Some(RouteSmoothState {
+                    route_id: route.route_id,
+                    gain_lin: g,
+                });
+                self.route_smooth_idx[r_idx] = Some(free_idx as u16);
+            }
+        }
+    }
+
+    fn hydrate_plugin_immediate(&mut self, g_idx: usize, p_idx: usize, slot: usize, sample: u64) {
+        let plugin = self.graphs[g_idx].plugins[p_idx];
+        let param_range = plugin.param_range.as_range();
+
+        // First reset the node, then apply compiled defaults + automation + overrides immediately.
+        match plugin.builtin_kind {
+            BuiltinPluginKind::Eq4 => self.eq4_pool.items[slot].reset(),
+            BuiltinPluginKind::Comp => self.comp_pool.items[slot].reset(),
+            BuiltinPluginKind::Delay => self.delay_pool.items[slot].reset(),
+            BuiltinPluginKind::Reverb => self.reverb_pool.items[slot].reset(),
+            #[cfg(feature = "test-plugins")]
+            BuiltinPluginKind::TestFixedLatency64 => self.fixed_lat64_pool.items[slot].reset(),
+            BuiltinPluginKind::Unavailable => return,
+        }
+
+        for pp_idx in param_range {
+            let pp = self.graphs[g_idx].plugin_params[pp_idx];
+            let eff_val = self.resolve_plugin_param_value(
+                g_idx,
+                p_idx,
+                plugin.plugin_id,
+                pp.param_id,
+                pp.value,
+                sample,
+            );
+            self.set_pool_param(plugin.builtin_kind, slot, pp.param_id, eff_val, true);
+        }
+
+        // Also apply any overrides targeting this plugin that might not appear in compiled params.
+        for o_idx in 0..MAX_PARAM_OVERRIDES {
+            if let Some(entry) = self.overrides[o_idx]
+                && let ParamOverrideTarget::PluginParam {
+                    plugin_id,
+                    param_id,
+                } = entry.target
+                && plugin_id == plugin.plugin_id
+            {
+                self.set_pool_param(plugin.builtin_kind, slot, param_id, entry.value, true);
+            }
+        }
+    }
+
+    #[inline]
+    fn set_pool_param(
+        &mut self,
+        kind: BuiltinPluginKind,
+        slot: usize,
+        param_id: u32,
+        value: f32,
+        immediate: bool,
+    ) {
+        if immediate {
+            match kind {
+                BuiltinPluginKind::Eq4 => {
+                    self.eq4_pool.items[slot].set_param_immediate(param_id, value)
+                }
+                BuiltinPluginKind::Comp => {
+                    self.comp_pool.items[slot].set_param_immediate(param_id, value)
+                }
+                BuiltinPluginKind::Delay => {
+                    self.delay_pool.items[slot].set_param_immediate(param_id, value)
+                }
+                BuiltinPluginKind::Reverb => {
+                    self.reverb_pool.items[slot].set_param_immediate(param_id, value)
+                }
+                #[cfg(feature = "test-plugins")]
+                BuiltinPluginKind::TestFixedLatency64 => {
+                    self.fixed_lat64_pool.items[slot].set_param_immediate(param_id, value)
+                }
+                BuiltinPluginKind::Unavailable => {}
+            }
+        } else {
+            match kind {
+                BuiltinPluginKind::Eq4 => self.eq4_pool.items[slot].set_param(param_id, value),
+                BuiltinPluginKind::Comp => self.comp_pool.items[slot].set_param(param_id, value),
+                BuiltinPluginKind::Delay => self.delay_pool.items[slot].set_param(param_id, value),
+                BuiltinPluginKind::Reverb => {
+                    self.reverb_pool.items[slot].set_param(param_id, value)
+                }
+                #[cfg(feature = "test-plugins")]
+                BuiltinPluginKind::TestFixedLatency64 => {
+                    self.fixed_lat64_pool.items[slot].set_param(param_id, value)
+                }
+                BuiltinPluginKind::Unavailable => {}
+            }
+        }
+    }
+
+    #[inline]
+    fn resolve_plugin_param_value(
+        &self,
+        g_idx: usize,
+        p_idx: usize,
+        plugin_id: EntityId,
+        param_id: u32,
+        base_value: f32,
+        sample: u64,
+    ) -> f32 {
+        if let Some(ov) = self.get_override(ParamOverrideTarget::PluginParam {
+            plugin_id,
+            param_id,
+        }) {
+            return ov;
+        }
+        for i in 0..self.plugin_auto_lane_len {
+            let lane_idx = self.plugin_auto_lanes[i] as usize;
+            let lane = &self.graphs[g_idx].automation_lanes[lane_idx];
+            if lane.target_idx as usize == p_idx && lane.param_id == param_id {
+                if let Some(v) = eval_automation_lane(&self.graphs[g_idx], lane, sample) {
+                    return v;
+                }
+                break;
+            }
+        }
+        base_value
+    }
+
+    #[inline]
+    fn compute_track_target_gains(&self, g_idx: usize, t_idx: usize, sample: u64) -> (f32, f32) {
+        let trk: &CompiledTrack = &self.graphs[g_idx].tracks[t_idx];
+        if !trk.audible {
+            return (0.0, 0.0);
+        }
+
+        let gain_db =
+            if let Some(ov) = self.get_override(ParamOverrideTarget::TrackGain(trk.track_id)) {
+                ov.clamp(MIN_TRACK_GAIN_DB, MAX_TRACK_GAIN_DB)
+            } else if let Some(lane_idx) = self.track_gain_lane[t_idx] {
+                let lane = &self.graphs[g_idx].automation_lanes[lane_idx as usize];
+                eval_automation_lane(&self.graphs[g_idx], lane, sample)
+                    .unwrap_or(trk.gain_db)
+                    .clamp(MIN_TRACK_GAIN_DB, MAX_TRACK_GAIN_DB)
+            } else {
+                trk.gain_db
+            };
+
+        let pan = if let Some(ov) = self.get_override(ParamOverrideTarget::TrackPan(trk.track_id)) {
+            ov.clamp(MIN_PAN, MAX_PAN)
+        } else if let Some(lane_idx) = self.track_pan_lane[t_idx] {
+            let lane = &self.graphs[g_idx].automation_lanes[lane_idx as usize];
+            eval_automation_lane(&self.graphs[g_idx], lane, sample)
+                .unwrap_or(trk.pan)
+                .clamp(MIN_PAN, MAX_PAN)
+        } else {
+            trk.pan
+        };
+
+        let gain_lin = db_to_linear(gain_db);
+        if gain_lin == 0.0 {
+            return (0.0, 0.0);
+        }
+
+        let (pan_l, pan_r) = match trk.kind {
+            TrackKind::Audio => constant_power_pan(pan),
+            TrackKind::Bus | TrackKind::Master => stereo_balance_pan(pan),
+        };
+        (gain_lin * pan_l, gain_lin * pan_r)
+    }
+
+    #[inline]
+    fn compute_route_target_gain(&self, g_idx: usize, r_idx: usize, sample: u64) -> f32 {
+        let route: &CompiledRoute = &self.graphs[g_idx].routes[r_idx];
+        if !route.audible {
+            return 0.0;
+        }
+        let gain_db =
+            if let Some(ov) = self.get_override(ParamOverrideTarget::RouteGain(route.route_id)) {
+                ov.clamp(MIN_ROUTE_GAIN_DB, MAX_ROUTE_GAIN_DB)
+            } else if let Some(lane_idx) = self.route_gain_lane[r_idx] {
+                let lane = &self.graphs[g_idx].automation_lanes[lane_idx as usize];
+                eval_automation_lane(&self.graphs[g_idx], lane, sample)
+                    .unwrap_or(route.gain_db)
+                    .clamp(MIN_ROUTE_GAIN_DB, MAX_ROUTE_GAIN_DB)
+            } else {
+                route.gain_db
+            };
+        db_to_linear(gain_db)
+    }
+
+    /// Processes a single 128-sample stereo audio quantum with **zero heap allocations**.
+    pub fn process_quantum(
+        &mut self,
+        transport: QuantumTransport,
+        input: &[&[f32]; 2],
+        voices: &dyn VoiceSource,
+        output: &mut [&mut [f32]; 2],
+    ) {
+        self.process_quantum_internal(transport, input, voices, output, &mut |_, _, _| {});
+    }
+
+    /// Same as [`Self::process_quantum`], additionally invoking `on_post_fader` once per
+    /// compiled track with its post-fader 128-sample stereo block (used by `OfflineRenderer`
+    /// to implement single-pass PDC-trimmed `TrackTap`). Zero heap allocations.
+    pub(crate) fn process_quantum_with_tap<F>(
+        &mut self,
+        transport: QuantumTransport,
+        input: &[&[f32]; 2],
+        voices: &dyn VoiceSource,
+        output: &mut [&mut [f32]; 2],
+        mut on_post_fader: F,
+    ) where
+        F: FnMut(usize, &[f32; RENDER_QUANTUM_SAMPLES], &[f32; RENDER_QUANTUM_SAMPLES]),
+    {
+        self.process_quantum_internal(transport, input, voices, output, &mut on_post_fader);
+    }
+
+    fn process_quantum_internal<F>(
+        &mut self,
+        transport: QuantumTransport,
+        input: &[&[f32]; 2],
+        voices: &dyn VoiceSource,
+        output: &mut [&mut [f32]; 2],
+        on_post_fader: &mut F,
+    ) where
+        F: FnMut(usize, &[f32; RENDER_QUANTUM_SAMPLES], &[f32; RENDER_QUANTUM_SAMPLES]),
+    {
+        let g_idx = self.active_graph_idx;
+        let track_len = self.graphs[g_idx].track_len as usize;
+
+        // 1. Clear track mix buffers and per-quantum peaks.
+        for t_idx in 0..track_len {
+            self.track_l[t_idx].fill(0.0);
+            self.track_r[t_idx].fill(0.0);
+        }
+        self.track_peaks.fill([0.0, 0.0]);
+
+        if track_len == 0 {
+            let out_len_l = output[0].len().min(RENDER_QUANTUM_SAMPLES);
+            let out_len_r = output[1].len().min(RENDER_QUANTUM_SAMPLES);
+            output[0][..out_len_l].fill(0.0);
+            output[1][..out_len_r].fill(0.0);
+            if !transport.is_playing {
+                self.metronome.reset();
+            }
+            return;
+        }
+
+        // 2. Build loop-split playback segments (only voice/clip + metronome split across loop_end).
+        let (segments, seg_count) = build_playback_segments(&transport);
+
+        // 3. Render overlapping clips for each playback segment (bounded by MAX_SIMULTANEOUS_VOICES).
+        if transport.is_playing {
+            for seg in &segments[..seg_count] {
+                self.mix_clips_for_segment(g_idx, *seg, voices);
+            }
+        } else {
+            self.metronome.reset();
+        }
+
+        // 4. Same-quantum live input monitoring on armed track.
+        if transport.input_monitoring
+            && let Some(armed_id) = transport.armed_track_id
+            && let Some(t_idx) = self.graphs[g_idx].find_track_idx(armed_id)
+        {
+            let n_l = input[0].len().min(RENDER_QUANTUM_SAMPLES);
+            let n_r = input[1].len().min(RENDER_QUANTUM_SAMPLES);
+            for (dst, &src) in self.track_l[t_idx]
+                .iter_mut()
+                .zip(input[0].iter())
+                .take(n_l)
+            {
+                *dst += src;
+            }
+            for (dst, &src) in self.track_r[t_idx]
+                .iter_mut()
+                .zip(input[1].iter())
+                .take(n_r)
+            {
+                *dst += src;
+            }
+        }
+
+        // Automation sample coordinate for this quantum (clamped to valid timeline range).
+        let auto_sample: u64 = if transport.transport_sample <= 0 {
+            0
+        } else {
+            (transport.transport_sample as u64).min(MAX_SONG_SAMPLES)
+        };
+
+        // 5. Execute track graph in strict topological order (leaves -> buses -> Master).
+        for t_idx in 0..track_len {
+            let trk = self.graphs[g_idx].tracks[t_idx];
+
+            // 5a. Serial insert plugins (once on the full 128-sample block).
+            let p_start = trk.plugin_range.start as usize;
+            let p_end = p_start + (trk.plugin_range.len as usize);
+            for p_idx in p_start..p_end {
+                let plugin: CompiledPlugin = self.graphs[g_idx].plugins[p_idx];
+                self.process_track_plugin(g_idx, t_idx, p_idx, plugin, auto_sample);
+            }
+
+            // 5b. Pre-fader PDC tap (post-inserts, pre-fader) & pre-fader sends.
+            if let Some(pdc_slot) = trk.pre_fader_pdc_slot
+                && let Some(ring) = self.pdc_pool.slot_mut(pdc_slot)
+            {
+                ring.write_block(&self.track_l[t_idx], &self.track_r[t_idx]);
+            }
+
+            let r_start = trk.send_range.start as usize;
+            let r_end = r_start + (trk.send_range.len as usize);
+            for r_idx in r_start..r_end {
+                let route = self.graphs[g_idx].routes[r_idx];
+                if route.pre_fader {
+                    self.process_send_route(g_idx, t_idx, r_idx, route, auto_sample);
+                }
+            }
+
+            // 5c. Track fader (gain + pan) with per-quantum linear smoothing.
+            let (gl_end, gr_end) = self.compute_track_target_gains(g_idx, t_idx, auto_sample);
+            let (gl_start, gr_start) = if let Some(s_idx) = self.track_smooth_idx[t_idx]
+                && let Some(st) = self.track_smooth[s_idx as usize]
+            {
+                (st.gain_l, st.gain_r)
+            } else {
+                (gl_end, gr_end)
+            };
+
+            apply_channel_gain_ramp(&mut self.track_l[t_idx], gl_start, gl_end);
+            apply_channel_gain_ramp(&mut self.track_r[t_idx], gr_start, gr_end);
+
+            if let Some(s_idx) = self.track_smooth_idx[t_idx] {
+                self.track_smooth[s_idx as usize] = Some(TrackSmoothState {
+                    track_id: trk.track_id,
+                    gain_l: gl_end,
+                    gain_r: gr_end,
+                });
+            }
+
+            // Measure per-track post-fader peak amplitudes.
+            let mut peak_l = 0.0f32;
+            let mut peak_r = 0.0f32;
+            for i in 0..RENDER_QUANTUM_SAMPLES {
+                let al = self.track_l[t_idx][i].abs();
+                let ar = self.track_r[t_idx][i].abs();
+                if al > peak_l {
+                    peak_l = al;
+                }
+                if ar > peak_r {
+                    peak_r = ar;
+                }
+            }
+            self.track_peaks[t_idx] = [peak_l, peak_r];
+
+            // Deliver post-fader samples to optional tap (OfflineRenderer).
+            on_post_fader(t_idx, &self.track_l[t_idx], &self.track_r[t_idx]);
+
+            // 5d. Post-fader PDC tap, post-fader sends & main output routing.
+            if let Some(pdc_slot) = trk.post_fader_pdc_slot
+                && let Some(ring) = self.pdc_pool.slot_mut(pdc_slot)
+            {
+                ring.write_block(&self.track_l[t_idx], &self.track_r[t_idx]);
+            }
+
+            for r_idx in r_start..r_end {
+                let route = self.graphs[g_idx].routes[r_idx];
+                if !route.pre_fader {
+                    self.process_send_route(g_idx, t_idx, r_idx, route, auto_sample);
+                }
+            }
+
+            if let Some(dst_u16) = trk.output_track_idx {
+                let dst = dst_u16 as usize;
+                if dst < track_len && dst != t_idx {
+                    if trk.output_pdc_delay > 0
+                        && let Some(slot) = trk.output_pdc_slot
+                        && let Some(ring) = self.pdc_pool.slot(slot)
+                    {
+                        ring.read_delayed_add(
+                            trk.output_pdc_delay,
+                            &mut self.track_l[dst],
+                            &mut self.track_r[dst],
+                        );
+                    } else {
+                        for i in 0..RENDER_QUANTUM_SAMPLES {
+                            self.track_l[dst][i] += self.track_l[t_idx][i];
+                            self.track_r[dst][i] += self.track_r[t_idx][i];
+                        }
+                    }
+                }
+            }
+        }
+
+        // 6. Copy Master bus into output buffers, apply topology de-click, mix metronome,
+        //    and enforce Master safety guard (NaN/Inf -> 0.0 + ±2.0 hard clamp).
+        let master_idx = (self.graphs[g_idx].master_track_idx as usize).min(track_len - 1);
+        let mut out_l = self.track_l[master_idx];
+        let mut out_r = self.track_r[master_idx];
+
+        if self.topology_declick_pending {
+            let delta_l = if out_l[0].is_finite() {
+                self.prev_master_last[0] - out_l[0]
+            } else {
+                0.0
+            };
+            let delta_r = if out_r[0].is_finite() {
+                self.prev_master_last[1] - out_r[0]
+            } else {
+                0.0
+            };
+            for i in 0..RENDER_QUANTUM_SAMPLES {
+                let scale = ((RENDER_QUANTUM_SAMPLES - 1 - i) as f32) * INV_QUANTUM;
+                out_l[i] += delta_l * scale;
+                out_r[i] += delta_r * scale;
+            }
+            self.topology_declick_pending = false;
+        }
+
+        if transport.is_playing && transport.metronome_enabled {
+            let tempo_segs = self.graphs[g_idx].tempo_segments();
+            let ts_num = self.graphs[g_idx].time_sig_num;
+            let ts_den = self.graphs[g_idx].time_sig_den;
+            for seg in &segments[..seg_count] {
+                self.metronome.mix_segment(
+                    tempo_segs,
+                    ts_num,
+                    ts_den,
+                    seg.start_sample,
+                    seg.offset,
+                    seg.len,
+                    transport.metronome_gain,
+                    &mut out_l,
+                    &mut out_r,
+                );
+            }
+        }
+
+        // Master safety guard (ADR 0001 §2.5.B.5 & ADR 0003 §2.6).
+        for i in 0..RENDER_QUANTUM_SAMPLES {
+            out_l[i] = self.guard_master_sample(out_l[i]);
+            out_r[i] = self.guard_master_sample(out_r[i]);
+        }
+
+        self.prev_master_last = [
+            out_l[RENDER_QUANTUM_SAMPLES - 1],
+            out_r[RENDER_QUANTUM_SAMPLES - 1],
+        ];
+        self.has_processed_quantum = true;
+
+        let copy_l = output[0].len().min(RENDER_QUANTUM_SAMPLES);
+        let copy_r = output[1].len().min(RENDER_QUANTUM_SAMPLES);
+        output[0][..copy_l].copy_from_slice(&out_l[..copy_l]);
+        output[1][..copy_r].copy_from_slice(&out_r[..copy_r]);
+    }
+
+    #[inline]
+    fn guard_master_sample(&mut self, s: f32) -> f32 {
+        if !s.is_finite() {
+            self.nan_guard_faults = self.nan_guard_faults.saturating_add(1);
+            if self.config.debug_assert_finite {
+                debug_assert!(false, "non-finite sample reached Master safety guard");
+            }
+            return 0.0;
+        }
+        let clamped = s.clamp(-MASTER_SAFETY_CEILING_LINEAR, MASTER_SAFETY_CEILING_LINEAR);
+        canonical_f32(clamped)
+    }
+
+    fn mix_clips_for_segment(
+        &mut self,
+        g_idx: usize,
+        seg: PlaybackSegment,
+        voices: &dyn VoiceSource,
+    ) {
+        let seg_end_i64 = seg.start_sample + (seg.len as i64);
+        if seg_end_i64 <= 0 || seg.start_sample >= MAX_SONG_SAMPLES as i64 {
+            return;
+        }
+        let seg_u_start = seg.start_sample.max(0) as u64;
+        let seg_u_end = (seg_end_i64 as u64).min(MAX_SONG_SAMPLES);
+        if seg_u_start >= seg_u_end {
+            return;
+        }
+
+        // Collect overlapping clips bounded by MAX_SIMULTANEOUS_VOICES (64) using voice_priority_rank.
+        let mut active_indices = [0u16; MAX_SIMULTANEOUS_VOICES];
+        let mut active_prios = [u32::MAX; MAX_SIMULTANEOUS_VOICES];
+        let mut active_count = 0usize;
+
+        let clip_len = self.graphs[g_idx].clip_len as usize;
+        for c_idx in 0..clip_len {
+            let clip = self.graphs[g_idx].clips[c_idx];
+            if clip.end_sample <= seg_u_start || clip.start_sample >= seg_u_end {
+                continue;
+            }
+            if active_count < MAX_SIMULTANEOUS_VOICES {
+                active_indices[active_count] = c_idx as u16;
+                active_prios[active_count] = clip.voice_priority_rank;
+                active_count += 1;
+            } else {
+                // Keep lowest voice_priority_rank (highest priority).
+                let mut worst_pos = 0usize;
+                let mut worst_prio = active_prios[0];
+                for (j, &prio) in active_prios.iter().enumerate().skip(1) {
+                    if prio > worst_prio {
+                        worst_prio = prio;
+                        worst_pos = j;
+                    }
+                }
+                if clip.voice_priority_rank < worst_prio {
+                    active_indices[worst_pos] = c_idx as u16;
+                    active_prios[worst_pos] = clip.voice_priority_rank;
+                }
+            }
+        }
+
+        for &c_u16 in &active_indices[..active_count] {
+            let clip = self.graphs[g_idx].clips[c_u16 as usize];
+            let t_idx = clip.track_idx as usize;
+            if t_idx >= MAX_TRACKS {
+                continue;
+            }
+
+            let ov_start = seg_u_start.max(clip.start_sample);
+            let ov_end = seg_u_end.min(clip.end_sample);
+            if ov_start >= ov_end {
+                continue;
+            }
+            let n = (ov_end - ov_start) as usize;
+            let q_off = seg.offset + ((ov_start as i64 - seg.start_sample) as usize);
+
+            let clip_gain = db_to_linear(clip.gain_db);
+            if clip_gain == 0.0 {
+                continue;
+            }
+
+            self.scratch_l[..n].fill(0.0);
+            self.scratch_r[..n].fill(0.0);
+
+            let has_audio = voices.read_clip(
+                &clip,
+                ov_start,
+                q_off,
+                &mut self.scratch_l[..n],
+                &mut self.scratch_r[..n],
+            );
+            if !has_audio {
+                continue;
+            }
+
+            let total_clip_len = clip.end_sample - clip.start_sample;
+            let fade_in = clip.fade_in_samples;
+            let fade_out = clip.fade_out_samples;
+            let fade_out_start = total_clip_len.saturating_sub(u64::from(fade_out));
+            let rel_start = ov_start - clip.start_sample;
+
+            let no_fades_in_range = (fade_in == 0 || rel_start >= u64::from(fade_in))
+                && (fade_out == 0 || rel_start + (n as u64) <= fade_out_start);
+
+            if no_fades_in_range && clip_gain == 1.0 {
+                for k in 0..n {
+                    self.track_l[t_idx][q_off + k] += self.scratch_l[k];
+                    self.track_r[t_idx][q_off + k] += self.scratch_r[k];
+                }
+            } else if no_fades_in_range {
+                for k in 0..n {
+                    self.track_l[t_idx][q_off + k] += self.scratch_l[k] * clip_gain;
+                    self.track_r[t_idx][q_off + k] += self.scratch_r[k] * clip_gain;
+                }
+            } else {
+                for k in 0..n {
+                    let pos = rel_start + (k as u64);
+                    let mut g = clip_gain;
+                    if fade_in > 0 && pos < u64::from(fade_in) {
+                        g *= equal_power_fade_in(pos as u32, fade_in);
+                    }
+                    if fade_out > 0 && pos >= fade_out_start {
+                        g *= equal_power_fade_out((pos - fade_out_start) as u32, fade_out);
+                    }
+                    self.track_l[t_idx][q_off + k] += self.scratch_l[k] * g;
+                    self.track_r[t_idx][q_off + k] += self.scratch_r[k] * g;
+                }
+            }
+        }
+    }
+
+    fn process_track_plugin(
+        &mut self,
+        g_idx: usize,
+        t_idx: usize,
+        p_idx: usize,
+        plugin: CompiledPlugin,
+        auto_sample: u64,
+    ) {
+        let transition = self.plugin_transitions[p_idx];
+        if transition == PluginTransition::SteadyBypassed {
+            return;
+        }
+        let Some(slot_u16) = self.plugin_pool_slot[p_idx] else {
+            return;
+        };
+        let slot = slot_u16 as usize;
+
+        // Push per-quantum parameter targets (override > automation > compiled param).
+        if transition != PluginTransition::FadeOutToBypass {
+            let immediate = transition == PluginTransition::FadeInFromBypass;
+            let param_range = plugin.param_range.as_range();
+            for pp_idx in param_range {
+                let pp = self.graphs[g_idx].plugin_params[pp_idx];
+                let val = self.resolve_plugin_param_value(
+                    g_idx,
+                    p_idx,
+                    plugin.plugin_id,
+                    pp.param_id,
+                    pp.value,
+                    auto_sample,
+                );
+                self.set_pool_param(plugin.builtin_kind, slot, pp.param_id, val, immediate);
+            }
+        }
+
+        match transition {
+            PluginTransition::SteadyBypassed => {}
+            PluginTransition::SteadyActive => {
+                self.run_pool_dsp(plugin.builtin_kind, slot, t_idx);
+            }
+            PluginTransition::FadeInFromBypass => {
+                self.scratch_l.copy_from_slice(&self.track_l[t_idx]);
+                self.scratch_r.copy_from_slice(&self.track_r[t_idx]);
+                self.run_pool_dsp(plugin.builtin_kind, slot, t_idx);
+                for i in 0..RENDER_QUANTUM_SAMPLES {
+                    let wet_w = (i as f32 + 1.0) * INV_QUANTUM;
+                    let dry_w = 1.0 - wet_w;
+                    self.track_l[t_idx][i] =
+                        self.scratch_l[i] * dry_w + self.track_l[t_idx][i] * wet_w;
+                    self.track_r[t_idx][i] =
+                        self.scratch_r[i] * dry_w + self.track_r[t_idx][i] * wet_w;
+                }
+                self.plugin_transitions[p_idx] = PluginTransition::SteadyActive;
+            }
+            PluginTransition::FadeOutToBypass => {
+                self.scratch_l.copy_from_slice(&self.track_l[t_idx]);
+                self.scratch_r.copy_from_slice(&self.track_r[t_idx]);
+                self.run_pool_dsp(plugin.builtin_kind, slot, t_idx);
+                for i in 0..RENDER_QUANTUM_SAMPLES {
+                    let dry_w = (i as f32 + 1.0) * INV_QUANTUM;
+                    let wet_w = 1.0 - dry_w;
+                    self.track_l[t_idx][i] =
+                        self.scratch_l[i] * dry_w + self.track_l[t_idx][i] * wet_w;
+                    self.track_r[t_idx][i] =
+                        self.scratch_r[i] * dry_w + self.track_r[t_idx][i] * wet_w;
+                }
+                self.plugin_transitions[p_idx] = PluginTransition::SteadyBypassed;
+            }
+        }
+    }
+
+    #[inline]
+    fn run_pool_dsp(&mut self, kind: BuiltinPluginKind, slot: usize, t_idx: usize) {
+        let left = &mut self.track_l[t_idx];
+        let right = &mut self.track_r[t_idx];
+        match kind {
+            BuiltinPluginKind::Eq4 => self.eq4_pool.items[slot].process_stereo(left, right),
+            BuiltinPluginKind::Comp => self.comp_pool.items[slot].process_stereo(left, right),
+            BuiltinPluginKind::Delay => self.delay_pool.items[slot].process_stereo(left, right),
+            BuiltinPluginKind::Reverb => self.reverb_pool.items[slot].process_stereo(left, right),
+            #[cfg(feature = "test-plugins")]
+            BuiltinPluginKind::TestFixedLatency64 => {
+                self.fixed_lat64_pool.items[slot].process_stereo(left, right)
+            }
+            BuiltinPluginKind::Unavailable => {}
+        }
+    }
+
+    fn process_send_route(
+        &mut self,
+        g_idx: usize,
+        src_t_idx: usize,
+        r_idx: usize,
+        route: CompiledRoute,
+        auto_sample: u64,
+    ) {
+        let dst = route.dst_track_idx as usize;
+        let track_len = self.graphs[g_idx].track_len as usize;
+        if dst >= track_len || dst == src_t_idx {
+            return;
+        }
+
+        let g_end = self.compute_route_target_gain(g_idx, r_idx, auto_sample);
+        let g_start = if let Some(s_idx) = self.route_smooth_idx[r_idx]
+            && let Some(st) = self.route_smooth[s_idx as usize]
+        {
+            st.gain_lin
+        } else {
+            g_end
+        };
+
+        if let Some(s_idx) = self.route_smooth_idx[r_idx] {
+            self.route_smooth[s_idx as usize] = Some(RouteSmoothState {
+                route_id: route.route_id,
+                gain_lin: g_end,
+            });
+        }
+
+        if g_start == 0.0 && g_end == 0.0 {
+            return;
+        }
+
+        let use_pdc = route.pdc_delay > 0 && route.pdc_slot.is_some();
+        if use_pdc
+            && let Some(slot) = route.pdc_slot
+            && let Some(ring) = self.pdc_pool.slot(slot)
+        {
+            ring.read_delayed_into(route.pdc_delay, &mut self.scratch_l, &mut self.scratch_r);
+            accumulate_with_gain_ramp(
+                &self.scratch_l,
+                &self.scratch_r,
+                g_start,
+                g_end,
+                &mut self.track_l[dst],
+                &mut self.track_r[dst],
+            );
+        } else {
+            // Direct send from src_t_idx into dst (guaranteed dst != src_t_idx).
+            self.scratch_l.copy_from_slice(&self.track_l[src_t_idx]);
+            self.scratch_r.copy_from_slice(&self.track_r[src_t_idx]);
+            accumulate_with_gain_ramp(
+                &self.scratch_l,
+                &self.scratch_r,
+                g_start,
+                g_end,
+                &mut self.track_l[dst],
+                &mut self.track_r[dst],
+            );
+        }
+    }
+}
+
+/// Evaluates a compiled automation lane at `sample` in `O(log N)` with zero heap allocations.
+pub fn eval_automation_lane(
+    graph: &CompiledGraph,
+    lane: &CompiledAutomationLane,
+    sample: u64,
+) -> Option<f32> {
+    let pts = graph.lane_points(lane);
+    if pts.is_empty() {
+        return None;
+    }
+    if sample <= pts[0].sample_frame {
+        return Some(pts[0].value);
+    }
+    let last = pts.len() - 1;
+    if sample >= pts[last].sample_frame {
+        return Some(pts[last].value);
+    }
+
+    let idx = match pts.binary_search_by_key(&sample, |p| p.sample_frame) {
+        Ok(i) => return Some(pts[i].value),
+        Err(next) => next - 1,
+    };
+
+    let p0 = pts[idx];
+    let p1 = pts[idx + 1];
+    match p0.curve {
+        AutomationCurve::Step => Some(p0.value),
+        AutomationCurve::Linear => {
+            let span = p1.sample_frame.saturating_sub(p0.sample_frame);
+            if span == 0 {
+                return Some(p1.value);
+            }
+            let frac = ((sample - p0.sample_frame) as f64 / (span as f64)) as f32;
+            Some(p0.value + (p1.value - p0.value) * frac)
+        }
+    }
+}
+
+fn build_playback_segments(transport: &QuantumTransport) -> ([PlaybackSegment; 4], usize) {
+    let mut segs = [PlaybackSegment::default(); 4];
+    if !transport.is_playing {
+        return (segs, 0);
+    }
+
+    let loop_active = transport.loop_enabled && transport.loop_end > transport.loop_start;
+    if !loop_active {
+        segs[0] = PlaybackSegment {
+            offset: 0,
+            len: RENDER_QUANTUM_SAMPLES,
+            start_sample: transport.transport_sample,
+        };
+        return (segs, 1);
+    }
+
+    let mut cur_sample = transport.transport_sample;
+    let mut offset = 0usize;
+    let mut rem = RENDER_QUANTUM_SAMPLES;
+    let mut count = 0usize;
+    let loop_start = transport.loop_start as i64;
+    let loop_end = transport.loop_end as i64;
+
+    while rem > 0 && count < segs.len() {
+        if cur_sample < loop_end && cur_sample + (rem as i64) > loop_end {
+            let first = (loop_end - cur_sample) as usize;
+            segs[count] = PlaybackSegment {
+                offset,
+                len: first,
+                start_sample: cur_sample,
+            };
+            count += 1;
+            offset += first;
+            rem -= first;
+            cur_sample = loop_start;
+        } else {
+            segs[count] = PlaybackSegment {
+                offset,
+                len: rem,
+                start_sample: cur_sample,
+            };
+            count += 1;
+            break;
+        }
+    }
+
+    (segs, count)
+}
+
+#[inline]
+fn apply_channel_gain_ramp(buf: &mut [f32; RENDER_QUANTUM_SAMPLES], g_start: f32, g_end: f32) {
+    if g_start == g_end {
+        if g_end == 0.0 {
+            buf.fill(0.0);
+        } else if g_end != 1.0 {
+            for s in buf.iter_mut() {
+                *s *= g_end;
+            }
+        }
+        return;
+    }
+
+    let step = (g_end - g_start) * INV_QUANTUM;
+    let mut g = g_start;
+    for s in buf.iter_mut() {
+        g += step;
+        *s *= g;
+    }
+}
+
+#[inline]
+fn accumulate_with_gain_ramp(
+    src_l: &[f32; RENDER_QUANTUM_SAMPLES],
+    src_r: &[f32; RENDER_QUANTUM_SAMPLES],
+    g_start: f32,
+    g_end: f32,
+    dst_l: &mut [f32; RENDER_QUANTUM_SAMPLES],
+    dst_r: &mut [f32; RENDER_QUANTUM_SAMPLES],
+) {
+    if g_start == g_end {
+        if g_end == 1.0 {
+            for i in 0..RENDER_QUANTUM_SAMPLES {
+                dst_l[i] += src_l[i];
+                dst_r[i] += src_r[i];
+            }
+        } else {
+            for i in 0..RENDER_QUANTUM_SAMPLES {
+                dst_l[i] += src_l[i] * g_end;
+                dst_r[i] += src_r[i] * g_end;
+            }
+        }
+        return;
+    }
+
+    let step = (g_end - g_start) * INV_QUANTUM;
+    let mut g = g_start;
+    for i in 0..RENDER_QUANTUM_SAMPLES {
+        g += step;
+        dst_l[i] += src_l[i] * g;
+        dst_r[i] += src_r[i] * g;
+    }
+}

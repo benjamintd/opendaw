@@ -1,0 +1,142 @@
+{
+  "meta": {
+    "title": "crossfade_and_pan",
+    "sample_rate_hz": 48000,
+    "ppq": 960,
+    "time_sig_num": 4,
+    "time_sig_den": 4,
+    "master_track_id": "01000000-0000-0000-0000-000000000001"
+  },
+  "tempo_events": {},
+  "tracks": {
+    "01000000-0000-0000-0000-000000000001": {
+      "name": "Master",
+      "kind": "master",
+      "rank": "V",
+      "color_rgb": 8095636,
+      "gain_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "output_track_id": null,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000002": {
+      "name": "Crossfade Track",
+      "kind": "audio",
+      "rank": "A",
+      "color_rgb": 4491519,
+      "gain_db": -1.5,
+      "pan": -0.35,
+      "mute": false,
+      "solo": false,
+      "output_track_id": "01000000-0000-0000-0000-000000000001",
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000003": {
+      "name": "Counter Track",
+      "kind": "audio",
+      "rank": "B",
+      "color_rgb": 16755251,
+      "gain_db": -3.0,
+      "pan": 0.5,
+      "mute": false,
+      "solo": false,
+      "output_track_id": "01000000-0000-0000-0000-000000000001",
+      "deleted": false
+    }
+  },
+  "audio_assets": {
+    "aa00000000000000000000000000000000000000000000000000000000000002": {
+      "hash": "aa00000000000000000000000000000000000000000000000000000000000002",
+      "sample_rate_hz": 48000,
+      "channels": 2,
+      "total_samples": 1536,
+      "chunk_hashes": [
+        "aa00000000000000000000000000000000000000000000000000000000000002"
+      ],
+      "peaks_hash": "aa00000000000000000000000000000000000000000000000000000000000002",
+      "codec": "pcm_f32_le"
+    },
+    "aa00000000000000000000000000000000000000000000000000000000000003": {
+      "hash": "aa00000000000000000000000000000000000000000000000000000000000003",
+      "sample_rate_hz": 48000,
+      "channels": 2,
+      "total_samples": 1536,
+      "chunk_hashes": [
+        "aa00000000000000000000000000000000000000000000000000000000000003"
+      ],
+      "peaks_hash": "aa00000000000000000000000000000000000000000000000000000000000003",
+      "codec": "pcm_f32_le"
+    }
+  },
+  "clips": {
+    "01000000-0000-0000-0000-00000000000a": {
+      "track_id": "01000000-0000-0000-0000-000000000002",
+      "name": "Clip A",
+      "start": {
+        "type": "samples",
+        "value": 0
+      },
+      "mute": false,
+      "kind": {
+        "type": "audio",
+        "value": {
+          "asset_hash": "aa00000000000000000000000000000000000000000000000000000000000002",
+          "asset_offset_samples": 0,
+          "length_samples": 1024,
+          "gain_db": 0.0,
+          "fade_in_samples": 128,
+          "fade_out_samples": 512
+        }
+      },
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-00000000000b": {
+      "track_id": "01000000-0000-0000-0000-000000000002",
+      "name": "Clip B",
+      "start": {
+        "type": "samples",
+        "value": 512
+      },
+      "mute": false,
+      "kind": {
+        "type": "audio",
+        "value": {
+          "asset_hash": "aa00000000000000000000000000000000000000000000000000000000000003",
+          "asset_offset_samples": 0,
+          "length_samples": 1024,
+          "gain_db": 0.0,
+          "fade_in_samples": 512,
+          "fade_out_samples": 256
+        }
+      },
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-00000000000c": {
+      "track_id": "01000000-0000-0000-0000-000000000003",
+      "name": "Clip C",
+      "start": {
+        "type": "samples",
+        "value": 256
+      },
+      "mute": false,
+      "kind": {
+        "type": "audio",
+        "value": {
+          "asset_hash": "aa00000000000000000000000000000000000000000000000000000000000003",
+          "asset_offset_samples": 128,
+          "length_samples": 1280,
+          "gain_db": -2.0,
+          "fade_in_samples": 256,
+          "fade_out_samples": 256
+        }
+      },
+      "deleted": false
+    }
+  },
+  "plugins": {},
+  "plugin_params": {},
+  "automation_points": {},
+  "routes": {}
+}

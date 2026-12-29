@@ -2,6 +2,10 @@
 resolver = "2"
 members = [
     "crates/daw-model",
+    "crates/daw-crdt",
+    "crates/daw-graph",
+    "crates/daw-analysis",
+    "crates/daw-dsp",
 ]
 
 [workspace.package]

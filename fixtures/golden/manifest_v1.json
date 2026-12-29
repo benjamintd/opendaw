@@ -1,0 +1,124 @@
+{
+  "fixtures": [
+    {
+      "assets": [
+        {
+          "channels": 2,
+          "file": "assets/aa00000000000000000000000000000000000000000000000000000000000001.pcmf32le",
+          "hash": "aa00000000000000000000000000000000000000000000000000000000000001",
+          "total_samples": 1536
+        }
+      ],
+      "compiled_graph_file": "unity_passthrough.dgrf",
+      "debug_assert_finite": true,
+      "description": "Bit-exact clip slicing, unity gain, zero phase error",
+      "end_sample": 1024,
+      "expected_nan_guard_faults": 0,
+      "layout": "planar_stereo_f32_le",
+      "name": "unity_passthrough",
+      "pdc_master_latency": 0,
+      "requires_test_plugins": false,
+      "sha256": "1e3a4120ced8ddc18ea51573e80b9576d8e0e9bcf9d629670c48897e4d6520f7",
+      "song_state_file": "unity_passthrough.song.json",
+      "start_sample": 0
+    },
+    {
+      "assets": [
+        {
+          "channels": 2,
+          "file": "assets/aa00000000000000000000000000000000000000000000000000000000000002.pcmf32le",
+          "hash": "aa00000000000000000000000000000000000000000000000000000000000002",
+          "total_samples": 1536
+        },
+        {
+          "channels": 2,
+          "file": "assets/aa00000000000000000000000000000000000000000000000000000000000003.pcmf32le",
+          "hash": "aa00000000000000000000000000000000000000000000000000000000000003",
+          "total_samples": 1536
+        }
+      ],
+      "compiled_graph_file": "crossfade_and_pan.dgrf",
+      "debug_assert_finite": true,
+      "description": "Overlapping clips with equal-power quarter-sine fades and constant-power pan",
+      "end_sample": 1536,
+      "expected_nan_guard_faults": 0,
+      "layout": "planar_stereo_f32_le",
+      "name": "crossfade_and_pan",
+      "pdc_master_latency": 0,
+      "requires_test_plugins": false,
+      "sha256": "ec8b7cffcda03913cdbb857ea764856829586b14f971258735688498046ab5a7",
+      "song_state_file": "crossfade_and_pan.song.json",
+      "start_sample": 0
+    },
+    {
+      "assets": [
+        {
+          "channels": 2,
+          "file": "assets/aa00000000000000000000000000000000000000000000000000000000000004.pcmf32le",
+          "hash": "aa00000000000000000000000000000000000000000000000000000000000004",
+          "total_samples": 1024
+        }
+      ],
+      "compiled_graph_file": "pdc_parallel_bus.dgrf",
+      "debug_assert_finite": true,
+      "description": "Dry track + parallel 64-sample latent bus proving exact phase alignment at start_sample=0",
+      "end_sample": 1024,
+      "expected_nan_guard_faults": 0,
+      "layout": "planar_stereo_f32_le",
+      "name": "pdc_parallel_bus",
+      "pdc_master_latency": 64,
+      "requires_test_plugins": true,
+      "sha256": "3ed11d6a4b8c8c2be95f99e62c193c3cbf30df33060bd0ae12d4cc1f252c3888",
+      "song_state_file": "pdc_parallel_bus.song.json",
+      "start_sample": 0
+    },
+    {
+      "assets": [
+        {
+          "channels": 2,
+          "file": "assets/aa00000000000000000000000000000000000000000000000000000000000005.pcmf32le",
+          "hash": "aa00000000000000000000000000000000000000000000000000000000000005",
+          "total_samples": 4096
+        }
+      ],
+      "compiled_graph_file": "full_channel_strip.dgrf",
+      "debug_assert_finite": true,
+      "description": "eq4 + comp + delay + reverb + track gain/pan & plugin automation ramps",
+      "end_sample": 4096,
+      "expected_nan_guard_faults": 0,
+      "layout": "planar_stereo_f32_le",
+      "name": "full_channel_strip",
+      "pdc_master_latency": 0,
+      "requires_test_plugins": false,
+      "sha256": "1d05029b5a7b8769732bd3bb9a2162d341c4d68ea7cd162faf9eb3d968f0ae50",
+      "song_state_file": "full_channel_strip.song.json",
+      "start_sample": 0
+    },
+    {
+      "assets": [
+        {
+          "channels": 2,
+          "file": "assets/aa00000000000000000000000000000000000000000000000000000000000006.pcmf32le",
+          "hash": "aa00000000000000000000000000000000000000000000000000000000000006",
+          "total_samples": 512
+        }
+      ],
+      "compiled_graph_file": "fault_injection.dgrf",
+      "debug_assert_finite": false,
+      "description": "Injected NaN/Inf/over-range PCM verified finite, fault-counted, and clamped to +-2.0",
+      "end_sample": 512,
+      "expected_nan_guard_faults": 3,
+      "layout": "planar_stereo_f32_le",
+      "name": "fault_injection",
+      "pdc_master_latency": 0,
+      "requires_test_plugins": false,
+      "sha256": "55eff9bcc6bfeb7641712803512d74aab78e49ae6d14d99075183da878188c6e",
+      "song_state_file": "fault_injection.song.json",
+      "start_sample": 0
+    }
+  ],
+  "hash_algorithm": "sha256_planar_stereo_f32_le_canonical_zero",
+  "render_quantum_samples": 128,
+  "sample_rate_hz": 48000,
+  "version": 1
+}

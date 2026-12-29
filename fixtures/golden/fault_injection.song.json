@@ -1,0 +1,77 @@
+{
+  "meta": {
+    "title": "fault_injection",
+    "sample_rate_hz": 48000,
+    "ppq": 960,
+    "time_sig_num": 4,
+    "time_sig_den": 4,
+    "master_track_id": "01000000-0000-0000-0000-000000000001"
+  },
+  "tempo_events": {},
+  "tracks": {
+    "01000000-0000-0000-0000-000000000001": {
+      "name": "Master",
+      "kind": "master",
+      "rank": "V",
+      "color_rgb": 8095636,
+      "gain_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "output_track_id": null,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000002": {
+      "name": "Fault Source",
+      "kind": "audio",
+      "rank": "A",
+      "color_rgb": 16720452,
+      "gain_db": 0.0,
+      "pan": -1.0,
+      "mute": false,
+      "solo": false,
+      "output_track_id": "01000000-0000-0000-0000-000000000001",
+      "deleted": false
+    }
+  },
+  "audio_assets": {
+    "aa00000000000000000000000000000000000000000000000000000000000006": {
+      "hash": "aa00000000000000000000000000000000000000000000000000000000000006",
+      "sample_rate_hz": 48000,
+      "channels": 2,
+      "total_samples": 512,
+      "chunk_hashes": [
+        "aa00000000000000000000000000000000000000000000000000000000000006"
+      ],
+      "peaks_hash": "aa00000000000000000000000000000000000000000000000000000000000006",
+      "codec": "pcm_f32_le"
+    }
+  },
+  "clips": {
+    "01000000-0000-0000-0000-00000000000a": {
+      "track_id": "01000000-0000-0000-0000-000000000002",
+      "name": "Poisoned PCM",
+      "start": {
+        "type": "samples",
+        "value": 0
+      },
+      "mute": false,
+      "kind": {
+        "type": "audio",
+        "value": {
+          "asset_hash": "aa00000000000000000000000000000000000000000000000000000000000006",
+          "asset_offset_samples": 0,
+          "length_samples": 512,
+          "gain_db": 0.0,
+          "fade_in_samples": 0,
+          "fade_out_samples": 0
+        }
+      },
+      "deleted": false
+    }
+  },
+  "plugins": {},
+  "plugin_params": {},
+  "automation_points": {},
+  "routes": {}
+}
