@@ -138,6 +138,9 @@ export interface DawUiSnapshot {
   rtlSamples: number | null;
   calibration: CalibrationStatus | null;
   isCalibrating: boolean;
+  /** Wanted; it shows only in the Audio panel, while an audio track is armed. */
+  tunerOpen: boolean;
+  tunerA4Hz: number;
   lastTakeOverrun: boolean;
   notice: Notice | null;
   xrunCount: number;
@@ -191,6 +194,10 @@ export interface ClipMove {
   trackId: EntityId;
 }
 
+function clampA4(hz: number): number {
+  return Number.isFinite(hz) ? Math.min(MAX_TUNER_A4_HZ, Math.max(MIN_TUNER_A4_HZ, Math.round(hz))) : DEFAULT_TUNER_A4_HZ;
+}
+
 export interface DawControllerOptions {
   audio: AudioEnginePort;
   crdt: CrdtEnginePort;
@@ -203,6 +210,10 @@ export interface DawControllerOptions {
 }
 
 const RTL_STORAGE_PREFIX = "garageblood:rtl:";
+const TUNER_A4_STORAGE_KEY = "garageblood:tuner-a4";
+export const MIN_TUNER_A4_HZ = 432;
+export const MAX_TUNER_A4_HZ = 448;
+const DEFAULT_TUNER_A4_HZ = 440;
 const DEFAULT_HISTORY_DEBOUNCE_MS = 250;
 const PRESENCE_INTERVAL_MS = 500;
 /** Commands take a few quanta to reach the worklet; only then can telemetry disagree with us. */
@@ -380,6 +391,8 @@ export class DawController {
       dockTab: "mixer",
       rightDrawerOpen: false,
       rightDrawerTab: "activity",
+      tunerOpen: false,
+      tunerA4Hz: this.loadTunerA4Hz(),
       activitySubTab: "history",
 
       history: [],
@@ -951,6 +964,45 @@ export class DawController {
     });
     this.recompileAndPushGraph();
     this.broadcastPresence();
+  }
+
+  hasArmedAudioTrack(): boolean {
+    const { armedTrackId, song } = this.state;
+    return armedTrackId !== null && song.tracks[armedTrackId]?.kind === "audio";
+  }
+
+  isTunerShowing(): boolean {
+    const { tunerOpen, rightDrawerOpen, rightDrawerTab } = this.state;
+    return tunerOpen && rightDrawerOpen && rightDrawerTab === "audio" && this.hasArmedAudioTrack();
+  }
+
+  /** The tuner hears nothing until the audio context runs, which needs this click. */
+  toggleTuner(): void {
+    if (this.isTunerShowing()) {
+      this.updateState({ tunerOpen: false });
+      return;
+    }
+    if (!this.hasArmedAudioTrack()) return;
+    void this.audio.resume().catch(() => this.notify("error", "Audio engine failed — reload"));
+    this.updateState({ tunerOpen: true, rightDrawerOpen: true, rightDrawerTab: "audio", lastMintedToken: null });
+  }
+
+  setTunerA4Hz(hz: number): void {
+    const tunerA4Hz = clampA4(hz);
+    this.updateState({ tunerA4Hz });
+    try {
+      this.storage?.setItem(TUNER_A4_STORAGE_KEY, String(tunerA4Hz));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+
+  private loadTunerA4Hz(): number {
+    try {
+      return clampA4(Number.parseInt(this.storage?.getItem(TUNER_A4_STORAGE_KEY) ?? "", 10));
+    } catch {
+      return DEFAULT_TUNER_A4_HZ;
+    }
   }
 
   toggleLowLatencyMode(): void {

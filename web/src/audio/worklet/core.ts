@@ -27,11 +27,13 @@ import {
   QUANTUM,
   TRACK_PEAK_WORDS,
   Tel,
+  Tun,
   type EngineSabs,
 } from "../shared/layout.ts";
 import { Voice, ackEpoch, consumeSlot } from "../shared/playbackSlots.ts";
 import { CHIRP_SAMPLES, LOOPBACK_CAPTURE_SAMPLES, generateChirp } from "../shared/rtl.ts";
 import { MIN_LOOP_SAMPLES } from "../shared/timeline.ts";
+import { tunerWrite } from "../shared/tunerRing.ts";
 import {
   ABI_VERSION,
   Region,
@@ -75,6 +77,8 @@ export class WorkletCore {
   private readonly cmdF32: Float32Array;
   private readonly graph: Int32Array;
   private readonly tel: Int32Array;
+  private readonly tuner: Int32Array;
+  private readonly tunerSamples: Float32Array;
   private readonly chirp: Float32Array;
 
   // Region offsets as word indices.
@@ -150,6 +154,8 @@ export class WorkletCore {
     this.cmdF32 = new Float32Array(sabs.command);
     this.graph = new Int32Array(sabs.graph);
     this.tel = new Int32Array(sabs.telemetry);
+    this.tuner = new Int32Array(sabs.tuner);
+    this.tunerSamples = new Float32Array(sabs.tuner);
     this.chirp = generateChirp();
 
     if (!perf) Atomics.store(this.tel, Tel.QuantumUsMax, -1);
@@ -193,6 +199,10 @@ export class WorkletCore {
 
     const channels = input === undefined ? 0 : input.length;
     this.readInput(input, channels);
+    // The selected input, before any effect, whether or not it is monitored.
+    if (Atomics.load(this.tuner, Tun.Enabled) !== 0) {
+      tunerWrite(this.tuner, this.tunerSamples, this.memF32, this.inputAt);
+    }
     this.renderVoices();
     this.writeTransport();
     this.wasm.daw_process();

@@ -1249,6 +1249,76 @@
   cursor: pointer;
 }
 
+.daw-tuner {
+  --tuner-tone: var(--text-muted);
+  display: grid;
+  grid-template-columns: 44px 1fr;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-2);
+  padding: var(--sp-2);
+  background: var(--bg-0);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--rad-sm);
+}
+
+.daw-tuner[data-tone="in"] {
+  --tuner-tone: var(--sem-healthy);
+}
+
+.daw-tuner[data-tone="near"] {
+  --tuner-tone: var(--sem-solo);
+}
+
+.daw-tuner[data-tone="off"] {
+  --tuner-tone: var(--sem-record);
+}
+
+.daw-tuner__note {
+  height: 24px;
+  line-height: 22px;
+  text-align: center;
+  font-size: var(--text-lcd);
+  border: 1px solid var(--tuner-tone);
+  border-radius: var(--rad-sm);
+  color: var(--tuner-tone);
+}
+
+/* The line is the scale; its gradient tick marks 0 cents. */
+.daw-tuner__scale {
+  position: relative;
+  height: 16px;
+  background:
+    linear-gradient(var(--text-secondary), var(--text-secondary)) center / 1px 100% no-repeat,
+    linear-gradient(var(--border-strong), var(--border-strong)) center / 100% 1px no-repeat;
+}
+
+.daw-tuner__needle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 4px;
+  margin-left: -2px;
+  border-radius: var(--rad-xs);
+  background: var(--tuner-tone);
+}
+
+.daw-tuner[data-tone="none"] .daw-tuner__needle {
+  display: none;
+}
+
+.daw-tuner__readout {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: 44px 1fr auto;
+  align-items: center;
+  column-gap: var(--sp-2);
+  font-size: var(--text-sm);
+}
+
+.daw-tuner__readout > :first-child {
+  text-align: center;
+}
+
 .daw-secret-box {
   display: flex;
   align-items: center;

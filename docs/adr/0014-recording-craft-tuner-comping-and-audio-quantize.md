@@ -1,6 +1,6 @@
 # PRD 0014: Recording Craft — Tuner, Loop-Punch Comping & In-Browser Audio Quantize
 
-- **Status:** Proposed (v2 — Audited)
+- **Status:** Phase 1 (Tuner) implemented; phases 2 and 3 proposed (v2 — Audited)
 - **Date:** 2026-12-29
 - **Builds on:** ADR 0001 (quantization & overlaps), ADR 0003 (live overdubbing, `AudioWorklet`, Capture SAB), ADR 0005 (`daw-analysis` onset detection & slice-quantize), ADR 0009 (MIDI overdub/takes)
 
@@ -33,7 +33,7 @@ Live overdubbing already works for single linear passes with sample-accurate RTL
 
 - **Dedicated lock-free `TunerSAB` (`64 KB`):**
   - Because `CaptureRing` only runs while recording and posting `MessagePort` frames at 20 Hz violates ADR 0003 §2.1, add a dedicated **`TunerSAB`**: `16_384` `f32` ring (`65_536 B`) + 2-word `Int32Array` header `[write_pos, enabled]`.
-  - When `enabled == 1` (tuner open on an armed audio track), `WorkletCore.readInput()` copies the raw pre-FX mono input (`inputs[0][0]`, 128 samples, `< 1 µs`, zero allocs, works even with `input_monitoring == false`) into `TunerSAB` and updates `Atomics.store(header, 0, write_pos)`. Calling the tuner ensures `audio.resume()` has started the audio context.
+  - When `enabled == 1` (tuner open on an armed audio track), `WorkletCore.readInput()` copies the raw pre-FX input that the track has selected (`Ch1`, `Ch2`, or the left of `St`; not always `inputs[0][0]`, or a guitar on input 2 would read as silence; 128 samples, `< 1 µs`, zero allocs, works even with `input_monitoring == false`) into `TunerSAB` and updates `Atomics.store(header, 0, write_pos)`. Calling the tuner ensures `audio.resume()` has started the audio context.
 - **YIN Pitch Estimator in IO Worker (`15 ms` poll):**
   - Analysis window **`N = 4_096` samples** (`W = 2_048`, min detectable frequency **`23.4 Hz` at `48 kHz`** — cleanly covers 5-string bass **B0 = 30.87 Hz** and 4-string bass **E1 = 41.20 Hz**, which a 2,048-sample window misses!).
   - Uses actual `AudioContext.sampleRate` (passed from Main Thread, never hardcoded `48_000`).
@@ -98,6 +98,8 @@ Live overdubbing already works for single linear passes with sample-accurate RTL
 | 1 | `TunerSAB` (`64 KB` lock-free ring) + 4,096-sample YIN estimator in IO Worker + Transport toggle & `Audio ⚙` readout | Musicians tune guitars, 5-string bass (B0), and vocals right inside the DAW | Detects synthetic B0/E1/E2/A2/A4 sines within `±1 cent` at both `44.1` and `48 kHz` with `< 1 µs` and `0` allocs in `AudioWorklet` |
 | 2 | Loop-Cycle Take Recording (Audio & MIDI, monotonic unwrapped clock) + Expandable Take Lanes & Quick-Swipe Comping (with fragment coalescing) | Record 4 chorus passes seamlessly and swipe the best comp | 4 looped takes share 1 `AudioAsset` with 0 dropped samples across loop wraps; quick-swipe comp undoes in 1 `Cmd+Z` with zero self-crossfades |
 | 3 | In-Browser Audio Slice-Quantize (streaming IO Worker onset detection + `WasmCrdtEngine` `plan_quantized_slices`) | Press `Q` on an audio clip to tighten timing visually | Matches `daw quantize --mode slice` output bit-for-bit; fails closed cleanly at `> 85` slices |
+
+**Phase 1 checks:** sines from B0 to E6 within 1 cent at 44.1 and 48 kHz, at any phase and detuning; a string with a louder second harmonic; silence, DC, noise and rumble read `--`; 0.16 µs per quantum and no allocations; a browser test in Chrome that tunes a synthetic B0. An estimate takes up to about 4 ms of the IO worker (noise, or the lowest notes). **Not checked:** a real instrument or interface, Safari and Firefox.
 
 **Deferred to dedicated future ADR (`0017`):** Elastic Audio / Warp Markers (time-stretching), because it introduces CRDT schema changes, CPU overhead, and RAM-budget trade-offs that warrant an independent spec.
 **Out of scope:** Auto-Tune / real-time vocal pitch correction (separate creative FX PRD), polyphonic Melodyne-style pitch editing.

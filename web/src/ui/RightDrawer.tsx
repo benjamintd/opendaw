@@ -6,6 +6,7 @@ import type { MeterRegistry } from "./meterRegistry";
 import { formatMs } from "./meters";
 import { INPUT_MODE_LABEL } from "./TrackHeaders";
 import { rateMismatchText } from "./TransportBar";
+import { Tuner } from "./Tuner";
 
 const RTL_NUDGES_SAMPLES = [-16, -1, 1, 16] as const;
 const INPUT_METER_WIDTH_PX = 246;
@@ -232,6 +233,7 @@ const AudioSetup: React.FC<RightDrawerProps> = ({ controller, snapshot, meterReg
   );
   return (
     <div className="daw-setup" data-testid="audio-setup-drawer">
+      {controller.isTunerShowing() && <Tuner controller={controller} snapshot={snapshot} />}
       <canvas
         className="daw-input-meter"
         data-testid="prerecord-input-meter"

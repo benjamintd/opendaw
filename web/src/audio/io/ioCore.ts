@@ -12,6 +12,7 @@ import type { FromIo, IoCall, IoInit, ToIo } from "./messages.ts";
 import { ResidentManager, type ResidentPort } from "./residents.ts";
 import { StreamScheduler } from "./scheduler.ts";
 import { TakeRecorder, messageOf } from "./takes.ts";
+import { Tuner } from "./tuner.ts";
 
 export const POLL_FAST_MS = 4;
 export const POLL_ACTIVE_MS = 15;
@@ -34,6 +35,7 @@ export class IoCore {
   readonly store: BlobStore;
   readonly scheduler: StreamScheduler;
   readonly takes: TakeRecorder;
+  private readonly tuner: Tuner;
   private readonly client: BlobClient;
   private readonly library: Library;
   private readonly residents: ResidentManager;
@@ -67,6 +69,7 @@ export class IoCore {
       onLoopback: (result) => deps.post({ type: "loopback", result }),
       onLocalAsset: (asset) => this.addAssets([asset]),
     });
+    this.tuner = new Tuner(init.sabs.tuner, (hz) => deps.post({ type: "tuner-pitch", hz }));
     this.library.onHydrationChange = (unhydrated) => deps.post({ type: "hydration", unhydrated });
     this.library.onReadable = () => {
       void this.residents.pump();
@@ -85,13 +88,15 @@ export class IoCore {
     const capturing = this.takes.tick();
     const more = this.scheduler.tick();
     const now = this.deps.now();
+    // Playback that still needs filling comes before the tuner.
+    if (!more) this.tuner.tick(now);
     if (now - this.savedAt > SAVE_INDEX_MS) {
       this.savedAt = now;
       void this.store.saveIndex();
     }
     if (more) return 0;
     if (now < this.fastUntil) return POLL_FAST_MS;
-    return capturing || Atomics.load(this.tel, Tel.IsPlaying) !== 0 ? POLL_ACTIVE_MS : POLL_IDLE_MS;
+    return capturing || this.tuner.enabled || Atomics.load(this.tel, Tel.IsPlaying) !== 0 ? POLL_ACTIVE_MS : POLL_IDLE_MS;
   }
 
   private kick(): void {
@@ -116,6 +121,10 @@ export class IoCore {
         break;
       case "take-track":
         this.takes.setTrack(message.sessionId, message.trackId);
+        break;
+      case "tuner":
+        this.tuner.set(message.sampleRateHz);
+        this.requestTick();
         break;
       case "token":
         this.tokens.get(message.id)?.(message.token);

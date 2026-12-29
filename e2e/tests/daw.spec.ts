@@ -330,3 +330,32 @@ test("shows an agent's tempo changes in a lane, and edits them there", async ({ 
   for (let i = 0; i < 7; i += 1) await alice.keyboard.press("-");
   await alice.screenshot({ path: info.outputPath("tempo-far.png") });
 });
+
+test("tunes a five-string bass", async ({ browser }, info) => {
+  const page = await join(browser, uniqueSong(), "Alice", () => {
+    // The microphone hears a B0 string, 8 cents flat.
+    navigator.mediaDevices.getUserMedia = async () => {
+      const ctx = new AudioContext({ sampleRate: 48_000 });
+      const string = new OscillatorNode(ctx, { type: "sawtooth", frequency: 30.868 * 2 ** (-8 / 1_200) });
+      const out = new MediaStreamAudioDestinationNode(ctx, { channelCount: 1 });
+      string.connect(new GainNode(ctx, { gain: 0.3 })).connect(out);
+      string.start();
+      await ctx.resume();
+      return out.stream;
+    };
+  });
+  await page.locator('[data-tip="Add Audio Track"]').click();
+  const button = page.getByRole("button", { name: "Tuner", exact: true });
+  await expect(button).toHaveCount(0);
+  await page.locator("[data-testid^=track-header-]").first().getByRole("button", { name: /arm/i }).click();
+  await button.click();
+  await expect(page.getByTestId("tuner-note")).toHaveText("B0");
+  await expect(page.getByTestId("tuner-cents")).toHaveText(/^-[789]¢$/);
+  await expect(page.getByTestId("tuner")).toHaveAttribute("data-tone", "near");
+  await page.screenshot({ path: info.outputPath("tuner.png") });
+  await page.getByTestId("tuner").screenshot({ path: info.outputPath("tuner-panel.png") });
+  expect(await readHealth(page)).toEqual({ dropouts: 0, nanFaults: 0 });
+
+  await button.click();
+  await expect(page.getByTestId("tuner")).toHaveCount(0);
+});

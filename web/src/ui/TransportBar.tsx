@@ -176,6 +176,18 @@ export const TransportBar: React.FC<TransportBarProps> = ({ controller, snapshot
           >
             LL
           </button>
+          {controller.hasArmedAudioTrack() && (
+            <button
+              type="button"
+              className={`daw-btn daw-btn--icon ${controller.isTunerShowing() ? "daw-btn--tab-active" : ""}`}
+              data-tip="Tuner"
+              aria-label="Tuner"
+              aria-pressed={controller.isTunerShowing()}
+              onClick={() => controller.toggleTuner()}
+            >
+              <Icon name="tuner" />
+            </button>
+          )}
           <KeysControl controller={controller} snapshot={snapshot} />
           <select
             className="daw-select daw-mono daw-snap-select"

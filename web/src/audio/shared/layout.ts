@@ -113,12 +113,21 @@ export const Tel = {
 export const CLOCK_STOPPED = -(2 ** 31);
 export const TRACK_PEAK_WORDS = 128;
 
+// ─── 6. Tuner ring (AudioWorklet → IO), PRD 0014 §2.1 ────────────────────────
+
+export const TUNER_HEADER_WORDS = 2;
+export const TUNER_CAPACITY = 16_384;
+export const TUNER_MASK = TUNER_CAPACITY - 1;
+export const TUNER_SAB_BYTES = (TUNER_HEADER_WORDS + TUNER_CAPACITY) * 4;
+export const Tun = { WritePos: 0, Enabled: 1 } as const;
+
 export interface EngineSabs {
   playback: SharedArrayBuffer;
   capture: SharedArrayBuffer;
   command: SharedArrayBuffer;
   graph: SharedArrayBuffer;
   telemetry: SharedArrayBuffer;
+  tuner: SharedArrayBuffer;
 }
 
 export function createEngineSabs(): EngineSabs {
@@ -128,6 +137,7 @@ export function createEngineSabs(): EngineSabs {
     command: new SharedArrayBuffer(COMMAND_SAB_BYTES),
     graph: new SharedArrayBuffer(GRAPH_SAB_BYTES),
     telemetry: new SharedArrayBuffer(TELEMETRY_SAB_BYTES),
+    tuner: new SharedArrayBuffer(TUNER_SAB_BYTES),
   };
   const slots = new Int32Array(sabs.playback);
   for (let s = 0; s < MAX_STREAMING_VOICES; s++) slots[s * SLOT_WORDS + Slot.StreamEndPos] = -1;

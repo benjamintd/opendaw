@@ -55,6 +55,11 @@ export interface AudioEnginePort {
     | { ok: true; rtlSamples: number; snrRatio: number }
     | { ok: false; reason: string }
   >;
+  /**
+   * Reports the pitch of the armed input until the returned function is called; `null` means
+   * silence or no clear pitch. The tuner costs nothing while nobody listens.
+   */
+  listenToTuner(cb: (hz: number | null) => void): () => void;
   onLiveRecordingPeaks(cb: (peaks: LivePeaksPacket) => void): () => void;
   onRecordingFinalized(cb: (ev: RecordingFinalizedEvent) => void): () => void;
 }

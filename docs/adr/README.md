@@ -36,7 +36,7 @@ We design **TigerStyle**: safety, performance, and developer experience—in tha
 | [0011](./0011-audio-export-stems-and-bounce.md) | PRD: Audio Export, Stems & Bounce-in-Place | **Proposed (v2 — Audited)** |
 | [0012](./0012-automation-lanes-and-live-write.md) | PRD: Automation Lanes, Live Write & Curve Editing | **Proposed (v2 — Audited)** |
 | [0013](./0013-timeline-and-mixing-ergonomics.md) | PRD: Core Timeline & Mixing Ergonomics (Trim, Clip Gain, Reorder, Copy/Paste & Markers) | **Proposed (v2 — Audited)**; phase 3 implemented |
-| [0014](./0014-recording-craft-tuner-comping-and-audio-quantize.md) | PRD: Recording Craft — Tuner, Loop-Punch Comping & In-Browser Audio Quantize | **Proposed (v2 — Audited)** |
+| [0014](./0014-recording-craft-tuner-comping-and-audio-quantize.md) | PRD: Recording Craft — Tuner, Loop-Punch Comping & In-Browser Audio Quantize | **Phase 1 implemented**; phases 2–3 proposed |
 | [0015](./0015-collaboration-comments-checkpoints-and-agent-ux.md) | PRD: Collaborative Feedback, Song Checkpoints & First-Class Agent Workflow | **Proposed (v2 — Audited)** |
 | [0016](./0016-sound-palette-fx-instruments-and-plugins.md) | PRD: Sound Palette — Essential Studio FX, Sampled Instruments & Third-Party Plugins | **Proposed (v2 — Audited)** |
 
