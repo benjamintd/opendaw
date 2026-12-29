@@ -10,9 +10,11 @@ mkdirSync(path.join(REPO, "web/dist"), { recursive: true });
 const workerUrl = `http://127.0.0.1:${WORKER_PORT}`;
 const isFirstLoad = !process.env.E2E_STATE_DIR; // Every test process loads this file again.
 const state = process.env.E2E_STATE_DIR ?? (process.env.E2E_STATE_DIR = mkdtempSync(path.join(tmpdir(), "daw-e2e-")));
-if (isFirstLoad && process.env.DAW_PACK_DIR) {
+const packs = { grand_piano: process.env.DAW_PACK_DIR, acoustic_kit: process.env.DAW_KIT_DIR };
+for (const [pack, dir] of Object.entries(packs)) {
+  if (!isFirstLoad || !dir) continue;
   // Before the server starts, which does not expect others to write to its storage.
-  const args = ["tools/packs/upload.mjs", "grand_piano", process.env.DAW_PACK_DIR, "--local", state];
+  const args = ["tools/packs/upload.mjs", pack, dir, "--local", state];
   execFileSync(process.execPath, args, { cwd: REPO, stdio: ["ignore", "ignore", "inherit"] });
 }
 const vars = Object.entries(SECRETS).map(([key, value]) => `--var ${key}:${value}`).join(" ");

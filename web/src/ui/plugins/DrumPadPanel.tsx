@@ -25,7 +25,7 @@ export const DrumPadPanel: React.FC<{
   return (
     <div className="daw-plugin__section daw-drum-pad-panel" role="group" aria-label={`${name} pad`}>
       <div className="daw-plugin__section-head">
-        <span>{name}</span>
+        <span>{name} pad</span>
       </div>
       <div className="daw-plugin__knob-row">{children}</div>
       <label className="daw-drum-pad-panel__row">
