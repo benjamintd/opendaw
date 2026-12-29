@@ -2,7 +2,7 @@
 //!
 //!   cargo run --release -p daw-integration-tests --features test-plugins --example perf -- [graph output file] [fx]
 //!
-//! `fx` takes the mix of PRD 0016 §2.1 instead: 32 tracks with all five studio effects.
+//! `fx` takes the mix of PRD 0016 §2.1 instead: 32 tracks with the seven studio effects.
 //! Writes the encoded graph too, so `perf_wasm.mjs` can run the same song in WASM.
 
 use daw_dsp::{AudioEngine, EngineConfig, QuantumTransport, VoiceSource};

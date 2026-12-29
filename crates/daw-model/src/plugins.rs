@@ -101,6 +101,8 @@ pub const URI_BUILTIN_GATE: &str = "daw://builtin/gate";
 pub const URI_BUILTIN_DRIVE: &str = "daw://builtin/drive";
 pub const URI_BUILTIN_MOD: &str = "daw://builtin/mod";
 pub const URI_BUILTIN_UTILITY: &str = "daw://builtin/utility";
+pub const URI_BUILTIN_FILTER: &str = "daw://builtin/filter";
+pub const URI_BUILTIN_TAPE: &str = "daw://builtin/tape";
 
 /// Exact delay of `daw://builtin/limiter`: its lookahead.
 pub const LIMITER_LATENCY_SAMPLES: u32 = 64;
@@ -284,6 +286,33 @@ pub mod utility_params {
     pub const INVERT_R: u32 = 3;
     pub const WIDTH_PCT: u32 = 4;
     pub const MONO_BELOW_HZ: u32 = 5;
+}
+
+pub mod filter_params {
+    pub const MODE: u32 = 1;
+    pub const CUTOFF_HZ: u32 = 2;
+    pub const RESONANCE_PCT: u32 = 3;
+    pub const LFO_RATE_HZ: u32 = 4;
+    pub const LFO_DEPTH_PCT: u32 = 5;
+    pub const ENV_AMOUNT_PCT: u32 = 6;
+    pub const MIX_PCT: u32 = 7;
+}
+
+/// Values of `filter_params::MODE`.
+pub mod filter_mode {
+    pub const LOW_PASS: u32 = 0;
+    pub const BAND_PASS: u32 = 1;
+    pub const HIGH_PASS: u32 = 2;
+    pub const NOTCH: u32 = 3;
+}
+
+pub mod tape_params {
+    pub const DRIVE_DB: u32 = 1;
+    pub const WOW_PCT: u32 = 2;
+    pub const FLUTTER_PCT: u32 = 3;
+    pub const TONE_HZ: u32 = 4;
+    pub const NOISE_PCT: u32 = 5;
+    pub const MIX_PCT: u32 = 6;
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1191,6 +1220,144 @@ const SAMPLER_PARAMS: &[ParamDescriptor] = &[
     ),
 ];
 
+const FILTER_PARAMS: &[ParamDescriptor] = &[
+    enum_param(
+        filter_params::MODE,
+        "mode",
+        "Mode",
+        &[
+            Cow::Borrowed("LP"),
+            Cow::Borrowed("BP"),
+            Cow::Borrowed("HP"),
+            Cow::Borrowed("Notch"),
+        ],
+        filter_mode::LOW_PASS,
+    ),
+    param(
+        filter_params::CUTOFF_HZ,
+        "cutoff_hz",
+        "Cutoff",
+        ParamUnit::Hz,
+        20.0,
+        20_000.0,
+        1_200.0,
+        None,
+    ),
+    param(
+        filter_params::RESONANCE_PCT,
+        "resonance_pct",
+        "Resonance",
+        ParamUnit::Percent,
+        0.0,
+        100.0,
+        30.0,
+        None,
+    ),
+    param(
+        filter_params::LFO_RATE_HZ,
+        "lfo_rate_hz",
+        "LFO Rate",
+        ParamUnit::Hz,
+        0.05,
+        20.0,
+        0.5,
+        None,
+    ),
+    param(
+        filter_params::LFO_DEPTH_PCT,
+        "lfo_depth_pct",
+        "LFO Depth",
+        ParamUnit::Percent,
+        0.0,
+        100.0,
+        30.0,
+        None,
+    ),
+    param(
+        filter_params::ENV_AMOUNT_PCT,
+        "env_amount_pct",
+        "Envelope",
+        ParamUnit::Percent,
+        -100.0,
+        100.0,
+        0.0,
+        None,
+    ),
+    param(
+        filter_params::MIX_PCT,
+        "mix_pct",
+        "Mix",
+        ParamUnit::Percent,
+        0.0,
+        100.0,
+        100.0,
+        None,
+    ),
+];
+
+const TAPE_PARAMS: &[ParamDescriptor] = &[
+    param(
+        tape_params::DRIVE_DB,
+        "drive_db",
+        "Drive",
+        ParamUnit::Db,
+        0.0,
+        24.0,
+        6.0,
+        None,
+    ),
+    param(
+        tape_params::WOW_PCT,
+        "wow_pct",
+        "Wow",
+        ParamUnit::Percent,
+        0.0,
+        100.0,
+        15.0,
+        None,
+    ),
+    param(
+        tape_params::FLUTTER_PCT,
+        "flutter_pct",
+        "Flutter",
+        ParamUnit::Percent,
+        0.0,
+        100.0,
+        15.0,
+        None,
+    ),
+    param(
+        tape_params::TONE_HZ,
+        "tone_hz",
+        "Tone",
+        ParamUnit::Hz,
+        1_000.0,
+        20_000.0,
+        12_000.0,
+        None,
+    ),
+    param(
+        tape_params::NOISE_PCT,
+        "noise_pct",
+        "Noise",
+        ParamUnit::Percent,
+        0.0,
+        100.0,
+        0.0,
+        None,
+    ),
+    param(
+        tape_params::MIX_PCT,
+        "mix_pct",
+        "Mix",
+        ParamUnit::Percent,
+        0.0,
+        100.0,
+        100.0,
+        None,
+    ),
+];
+
 /// Canonical v0.1 built-in studio plugin registry (single source of truth across all crates).
 pub const BUILTIN_PLUGINS: &[PluginDescriptor] = &[
     PluginDescriptor {
@@ -1276,6 +1443,20 @@ pub const BUILTIN_PLUGINS: &[PluginDescriptor] = &[
         category: PluginCategory::Instrument,
         latency_samples: 0,
         params: Cow::Borrowed(SAMPLER_PARAMS),
+    },
+    PluginDescriptor {
+        uri: Cow::Borrowed(URI_BUILTIN_FILTER),
+        name: Cow::Borrowed("Auto-Filter"),
+        category: PluginCategory::Eq,
+        latency_samples: 0,
+        params: Cow::Borrowed(FILTER_PARAMS),
+    },
+    PluginDescriptor {
+        uri: Cow::Borrowed(URI_BUILTIN_TAPE),
+        name: Cow::Borrowed("Tape / Lo-Fi"),
+        category: PluginCategory::Dynamics,
+        latency_samples: 0,
+        params: Cow::Borrowed(TAPE_PARAMS),
     },
 ];
 

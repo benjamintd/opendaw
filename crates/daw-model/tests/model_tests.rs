@@ -448,7 +448,7 @@ fn validate_song_catches_invariants() {
 
 #[test]
 fn builtin_plugins_self_validate_and_match_vector_file() {
-    assert_eq!(BUILTIN_PLUGINS.len(), 12);
+    assert_eq!(BUILTIN_PLUGINS.len(), 14);
     assert!(find_builtin(URI_BUILTIN_EQ4).is_some());
     assert!(find_builtin(URI_BUILTIN_COMP).is_some());
     assert!(find_builtin(URI_BUILTIN_DELAY).is_some());

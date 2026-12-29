@@ -9,7 +9,7 @@
 //! so notes are sample-accurate without splitting the block.
 
 pub mod drums;
-mod filter;
+pub(crate) mod filter;
 mod oscillators;
 pub mod sampler;
 pub mod synth;

@@ -81,7 +81,7 @@ fn golden_fixtures_render_bit_exactly() {
         assert_eq!(data["pdc_master_latency"], f["pdc_master_latency"]);
         checked += 1;
     }
-    assert_eq!(checked, if cfg!(feature = "test-plugins") { 7 } else { 6 });
+    assert_eq!(checked, if cfg!(feature = "test-plugins") { 8 } else { 7 });
 }
 
 /// One stereo clip of noise starting at sample `at`, cached as real chunks.

@@ -19,7 +19,7 @@ use daw_model::plugins::{
 
 const SAMPLE_RATE: f32 = CANONICAL_SAMPLE_RATE_HZ as f32;
 const INV_QUANTUM: f32 = 1.0 / RENDER_QUANTUM_SAMPLES as f32;
-const OVERSAMPLED: usize = 2 * RENDER_QUANTUM_SAMPLES;
+pub(crate) const OVERSAMPLED: usize = 2 * RENDER_QUANTUM_SAMPLES;
 const DC_BLOCK_HZ: f32 = 10.0;
 
 /// Allpass coefficients of an elliptic half-band filter: flat to 20 kHz, and -74 dB from
@@ -33,7 +33,7 @@ const HALF_BAND_STAGES: usize = 3;
 
 /// Both allpass branches for both channels: `[left 0, left 1, right 0, right 1]`.
 #[derive(Copy, Clone, Debug, Default, PartialEq)]
-struct HalfBand {
+pub(crate) struct HalfBand {
     /// Previous input of each stage, and the previous output of the last.
     memory: [[f32; 4]; HALF_BAND_STAGES + 1],
 }
@@ -53,7 +53,7 @@ impl HalfBand {
         x
     }
 
-    fn upsample(
+    pub(crate) fn upsample(
         &mut self,
         left: &[f32; RENDER_QUANTUM_SAMPLES],
         right: &[f32; RENDER_QUANTUM_SAMPLES],
@@ -71,7 +71,7 @@ impl HalfBand {
         self.flush();
     }
 
-    fn downsample(
+    pub(crate) fn downsample(
         &mut self,
         left: &[f32; OVERSAMPLED],
         right: &[f32; OVERSAMPLED],
@@ -97,7 +97,7 @@ impl HalfBand {
 
 /// `tanh`, within 0.03, and exactly ±1 from ±3 on.
 #[inline]
-const fn soft(u: f32) -> f32 {
+pub(crate) const fn soft(u: f32) -> f32 {
     let u = if u > 3.0 {
         3.0
     } else if u < -3.0 {
@@ -305,7 +305,7 @@ fn one_pole_alpha(freq_hz: f32) -> f32 {
 }
 
 /// The same curve in linear gain, for a ramp from quantum to quantum.
-fn linear_gain(db: SmoothedParam, scale: f32) -> SmoothedParam {
+pub(crate) fn linear_gain(db: SmoothedParam, scale: f32) -> SmoothedParam {
     SmoothedParam {
         current: db_to_linear_unfloored(db.current * scale),
         target: db_to_linear_unfloored(db.target * scale),

@@ -4,6 +4,7 @@
 //! `EntityId`-keyed DSP pools, live parameter override table, and smoothing tables) is
 //! pre-allocated upfront inside [`AudioEngine::new`] without placing large structs on the stack.
 
+use crate::auto_filter::FilterNode;
 use crate::comp::CompNode;
 use crate::delay::DelayNode;
 use crate::drive::DriveNode;
@@ -21,6 +22,7 @@ use crate::node::DspNode;
 #[cfg(feature = "test-plugins")]
 use crate::node::test_plugins::FixedLatency64Node;
 use crate::pdc::PdcPool;
+use crate::tape::TapeNode;
 use crate::utility::UtilityNode;
 use daw_graph::{
     AutomationTargetKind, BuiltinPluginKind, CompiledAutomationLane, CompiledClip, CompiledGraph,
@@ -31,8 +33,9 @@ use daw_model::limits::{
     CANONICAL_SAMPLE_RATE_HZ, MASTER_SAFETY_CEILING_LINEAR, MAX_CLIP_GAIN_DB, MAX_DELAY_INSTANCES,
     MAX_DRUM_INSTANCES, MAX_INSTRUMENT_VOICES, MAX_LIMITER_INSTANCES, MAX_MOD_INSTANCES, MAX_PAN,
     MAX_REVERB_INSTANCES, MAX_ROUTE_GAIN_DB, MAX_ROUTES, MAX_SAMPLER_INSTANCES,
-    MAX_SIMULTANEOUS_VOICES, MAX_SONG_SAMPLES, MAX_SYNTH_INSTANCES, MAX_TRACK_GAIN_DB, MAX_TRACKS,
-    MIN_CLIP_GAIN_DB, MIN_PAN, MIN_ROUTE_GAIN_DB, MIN_TRACK_GAIN_DB, PPQ, RENDER_QUANTUM_SAMPLES,
+    MAX_SIMULTANEOUS_VOICES, MAX_SONG_SAMPLES, MAX_SYNTH_INSTANCES, MAX_TAPE_INSTANCES,
+    MAX_TRACK_GAIN_DB, MAX_TRACKS, MIN_CLIP_GAIN_DB, MIN_PAN, MIN_ROUTE_GAIN_DB, MIN_TRACK_GAIN_DB,
+    PPQ, RENDER_QUANTUM_SAMPLES,
 };
 use daw_model::{AutomationCurve, EntityId, TempoSegment, TrackKind};
 use std::mem::MaybeUninit;
@@ -47,7 +50,7 @@ pub const MAX_PARAM_OVERRIDES: usize = 256;
 pub const MAX_NOTE_ONS_PER_QUANTUM: usize = 64;
 
 /// One more than the highest `BuiltinPluginKind`.
-const PLUGIN_KINDS: usize = 14;
+const PLUGIN_KINDS: usize = 16;
 
 #[cfg(feature = "test-plugins")]
 const MAX_TEST_FIXED_LATENCY_INSTANCES: usize = 16;
@@ -270,6 +273,14 @@ macro_rules! with_pool {
                 let $pool = &mut *$engine.sampler_pool;
                 $body
             }
+            BuiltinPluginKind::Filter => {
+                let $pool = &mut *$engine.filter_pool;
+                $body
+            }
+            BuiltinPluginKind::Tape => {
+                let $pool = &mut *$engine.tape_pool;
+                $body
+            }
             #[cfg(feature = "test-plugins")]
             BuiltinPluginKind::TestFixedLatency64 => {
                 let $pool = &mut *$engine.fixed_lat64_pool;
@@ -421,6 +432,8 @@ pub struct AudioEngine {
     mod_pool: Box<EntityPool<ModNode, MAX_MOD_INSTANCES>>,
     utility_pool: Box<EntityPool<UtilityNode, MAX_TOTAL_PLUGINS>>,
     sampler_pool: Box<EntityPool<SamplerNode, MAX_SAMPLER_INSTANCES>>,
+    filter_pool: Box<EntityPool<FilterNode, MAX_TOTAL_PLUGINS>>,
+    tape_pool: Box<EntityPool<TapeNode, MAX_TAPE_INSTANCES>>,
     #[cfg(feature = "test-plugins")]
     fixed_lat64_pool: Box<EntityPool<FixedLatency64Node, MAX_TEST_FIXED_LATENCY_INSTANCES>>,
 
@@ -484,6 +497,8 @@ impl AudioEngine {
         let mod_pool = EntityPool::new_boxed_with(init_default_in_place::<ModNode>);
         let utility_pool = EntityPool::new_boxed_with(init_default_in_place::<UtilityNode>);
         let sampler_pool = EntityPool::new_boxed_with(SamplerNode::init_in_place);
+        let filter_pool = EntityPool::new_boxed_with(init_default_in_place::<FilterNode>);
+        let tape_pool = EntityPool::new_boxed_with(init_default_in_place::<TapeNode>);
         #[cfg(feature = "test-plugins")]
         let fixed_lat64_pool = EntityPool::new_boxed_with(init_fixed_lat64_in_place);
 
@@ -515,6 +530,8 @@ impl AudioEngine {
             ptr::addr_of_mut!((*dst).mod_pool).write(mod_pool);
             ptr::addr_of_mut!((*dst).utility_pool).write(utility_pool);
             ptr::addr_of_mut!((*dst).sampler_pool).write(sampler_pool);
+            ptr::addr_of_mut!((*dst).filter_pool).write(filter_pool);
+            ptr::addr_of_mut!((*dst).tape_pool).write(tape_pool);
             #[cfg(feature = "test-plugins")]
             ptr::addr_of_mut!((*dst).fixed_lat64_pool).write(fixed_lat64_pool);
             ptr::addr_of_mut!((*dst).plugin_pool_slot).write([None; MAX_TOTAL_PLUGINS]);
@@ -667,6 +684,8 @@ impl AudioEngine {
         self.mod_pool.reset_all();
         self.utility_pool.reset_all();
         self.sampler_pool.reset_all();
+        self.filter_pool.reset_all();
+        self.tape_pool.reset_all();
         self.held_notes.fill(None);
         self.next_song_sample = None;
         #[cfg(feature = "test-plugins")]
@@ -693,6 +712,8 @@ impl AudioEngine {
         self.mod_pool.reset_all();
         self.utility_pool.reset_all();
         self.sampler_pool.reset_all();
+        self.filter_pool.reset_all();
+        self.tape_pool.reset_all();
         self.held_notes.fill(None);
         self.next_song_sample = None;
         #[cfg(feature = "test-plugins")]

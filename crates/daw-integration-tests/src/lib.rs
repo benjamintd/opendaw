@@ -2,9 +2,10 @@
 
 use daw_model::limits::{CANONICAL_SAMPLE_RATE_HZ, PPQ};
 use daw_model::plugins::{
-    URI_BUILTIN_COMP, URI_BUILTIN_DELAY, URI_BUILTIN_DRIVE, URI_BUILTIN_EQ4, URI_BUILTIN_GATE,
-    URI_BUILTIN_LIMITER, URI_BUILTIN_MOD, URI_BUILTIN_REVERB, URI_BUILTIN_UTILITY, drive_params,
-    limiter_params, mod_params, utility_params,
+    URI_BUILTIN_COMP, URI_BUILTIN_DELAY, URI_BUILTIN_DRIVE, URI_BUILTIN_EQ4, URI_BUILTIN_FILTER,
+    URI_BUILTIN_GATE, URI_BUILTIN_LIMITER, URI_BUILTIN_MOD, URI_BUILTIN_REVERB, URI_BUILTIN_TAPE,
+    URI_BUILTIN_UTILITY, drive_params, filter_params, limiter_params, mod_params, tape_params,
+    utility_params,
 };
 use daw_model::{
     AssetHash, AudioAsset, AudioCodec, Clip, ClipKind, EntityId, FiniteF32, PluginInstance, Rank,
@@ -51,8 +52,8 @@ fn add_plugins(song: &mut SongState, track_id: EntityId, uris: &[&str]) {
     }
 }
 
-/// PRD 0016 §2.1: the same 32 tracks, each with all five effects of phase 1 and the cabinet on,
-/// and a limiter on Master.
+/// PRD 0016 §2.1: the same 32 tracks, each with the five effects of phase 1 and the cabinet on,
+/// Auto-Filter and Tape, and a limiter on Master.
 pub fn fx_benchmark_song() -> SongState {
     let mut song = benchmark_song();
     song.plugins.clear();
@@ -67,6 +68,8 @@ pub fn fx_benchmark_song() -> SongState {
                 URI_BUILTIN_MOD,
                 URI_BUILTIN_UTILITY,
                 URI_BUILTIN_LIMITER,
+                URI_BUILTIN_FILTER,
+                URI_BUILTIN_TAPE,
             ],
         );
         let step = |n: usize| f32::from(u8::try_from(n).expect("fits"));
@@ -77,6 +80,9 @@ pub fn fx_benchmark_song() -> SongState {
             (2, mod_params::MODE, step(n % 3)),
             (3, utility_params::MONO_BELOW_HZ, 120.0),
             (4, limiter_params::GAIN_DB, 12.0),
+            (5, filter_params::ENV_AMOUNT_PCT, 50.0),
+            (6, tape_params::NOISE_PCT, 20.0),
+            (6, tape_params::MIX_PCT, 80.0),
         ] {
             song.plugin_params
                 .insert((id(4, first + slot), param), db(value));

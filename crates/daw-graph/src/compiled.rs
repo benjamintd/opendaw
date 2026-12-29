@@ -87,6 +87,10 @@ pub enum BuiltinPluginKind {
     Utility = 12,
     /// `daw://builtin/sampler` (consumes 1 slot from `MAX_SAMPLER_INSTANCES`)
     Sampler = 13,
+    /// `daw://builtin/filter`
+    Filter = 14,
+    /// `daw://builtin/tape` (consumes 1 slot from `MAX_TAPE_INSTANCES`)
+    Tape = 15,
 }
 
 impl BuiltinPluginKind {
@@ -107,6 +111,8 @@ impl BuiltinPluginKind {
             11 => Some(Self::Mod),
             12 => Some(Self::Utility),
             13 => Some(Self::Sampler),
+            14 => Some(Self::Filter),
+            15 => Some(Self::Tape),
             _ => None,
         }
     }

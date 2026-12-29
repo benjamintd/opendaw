@@ -12,9 +12,9 @@ use daw_graph::{CompileOptions, CompiledClip, CompiledGraph, compile_into, encod
 use daw_model::limits::{CANONICAL_SAMPLE_RATE_HZ, RENDER_QUANTUM_SAMPLES};
 use daw_model::plugins::{
     URI_BUILTIN_COMP, URI_BUILTIN_DELAY, URI_BUILTIN_DRIVE, URI_BUILTIN_DRUMS, URI_BUILTIN_EQ4,
-    URI_BUILTIN_GATE, URI_BUILTIN_LIMITER, URI_BUILTIN_MOD, URI_BUILTIN_REVERB,
-    URI_BUILTIN_SAMPLER, URI_BUILTIN_SYNTH, URI_BUILTIN_UTILITY, drive_params, eq4_params,
-    mod_params, utility_params,
+    URI_BUILTIN_FILTER, URI_BUILTIN_GATE, URI_BUILTIN_LIMITER, URI_BUILTIN_MOD, URI_BUILTIN_REVERB,
+    URI_BUILTIN_SAMPLER, URI_BUILTIN_SYNTH, URI_BUILTIN_TAPE, URI_BUILTIN_UTILITY, delay_params,
+    drive_params, eq4_params, filter_params, mod_params, tape_params, utility_params,
 };
 use daw_model::{
     AssetHash, AudioAsset, AudioCodec, AutomationCurve, AutomationPoint, AutomationTarget, Clip,
@@ -283,6 +283,8 @@ fn build_rich_song(alt_topology: bool) -> (SongState, EntityId, EntityId, Entity
         (URI_BUILTIN_MOD, "C"),
         (URI_BUILTIN_UTILITY, "D"),
         (URI_BUILTIN_LIMITER, "E"),
+        (URI_BUILTIN_FILTER, "F"),
+        (URI_BUILTIN_TAPE, "G"),
     ];
     for (n, (uri, rank)) in (80u8..).zip(fx) {
         plugins.insert(
@@ -310,6 +312,16 @@ fn build_rich_song(alt_topology: bool) -> (SongState, EntityId, EntityId, Entity
             if alt_topology { 1.0 } else { 0.0 },
         ),
         (81, drive_params::MIX_PCT, 70.0),
+        (82, mod_params::SYNC, 2.0),
+        (12, delay_params::SYNC, if alt_topology { 1.0 } else { 3.0 }),
+        (
+            85,
+            filter_params::MODE,
+            if alt_topology { 2.0 } else { 0.0 },
+        ),
+        (85, filter_params::ENV_AMOUNT_PCT, 50.0),
+        (86, tape_params::NOISE_PCT, 40.0),
+        (86, tape_params::MIX_PCT, 80.0),
         (82, mod_params::MODE, if alt_topology { 2.0 } else { 1.0 }),
         (
             83,

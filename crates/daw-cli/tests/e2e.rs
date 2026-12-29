@@ -687,7 +687,7 @@ fn inspect_topics() {
     let (mock, sandbox) = (Mock::start(), Sandbox::new());
     let plugins = sandbox.ok(&["inspect", "plugins"]);
     let available = plugins["available"].as_array().unwrap();
-    assert_eq!(available.len(), 12);
+    assert_eq!(available.len(), 14);
     let drive = available
         .iter()
         .find(|p| p["plugin_uri"] == "daw://builtin/drive")
