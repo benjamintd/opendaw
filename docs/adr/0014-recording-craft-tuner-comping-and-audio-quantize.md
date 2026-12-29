@@ -1,6 +1,6 @@
 # PRD 0014: Recording Craft — Tuner, Loop-Punch Comping & In-Browser Audio Quantize
 
-- **Status:** Phase 1 (Tuner) implemented; phases 2 and 3 proposed (v2 — Audited)
+- **Status:** Phase 1 (Tuner) and the comping half of phase 2 implemented; loop-cycle recording and phase 3 proposed (v2 — Audited)
 - **Date:** 2026-12-29
 - **Builds on:** ADR 0001 (quantization & overlaps), ADR 0003 (live overdubbing, `AudioWorklet`, Capture SAB), ADR 0005 (`daw-analysis` onset detection & slice-quantize), ADR 0009 (MIDI overdub/takes)
 
@@ -100,6 +100,27 @@ Live overdubbing already works for single linear passes with sample-accurate RTL
 | 3 | In-Browser Audio Slice-Quantize (streaming IO Worker onset detection + `WasmCrdtEngine` `plan_quantized_slices`) | Press `Q` on an audio clip to tighten timing visually | Matches `daw quantize --mode slice` output bit-for-bit; fails closed cleanly at `> 85` slices |
 
 **Phase 1 checks:** sines from B0 to E6 within 1 cent at 44.1 and 48 kHz, at any phase and detuning; a string with a louder second harmonic; silence, DC, noise and rumble read `--`; 0.16 µs per quantum and no allocations; a browser test in Chrome that tunes a synthetic B0. An estimate takes up to about 4 ms of the IO worker (noise, or the lowest notes). **Not checked:** a real instrument or interface, Safari and Firefox.
+
+**Phase 2, take lanes and comping: how it works.** Logic in `web/src/state/takes.ts` and `comp.ts`, rows in `web/src/ui/rowLayout.ts`.
+
+- *Storage.* A take is a set of clips that together always cover what the take covered. A swipe cuts, mutes and joins them, and never removes material. So lanes, numbers and stacks stay the same after any swipe.
+- *What is one take.* Fragments cut in the browser (swipe or `Cmd+E`) share the timestamp and counter of their UUIDv7. Clips without that are matched by asset and origin (`start - asset_offset`), or by name and origin for notes. Passes of a loop share the asset but not the origin. Within a stack, neighbouring clips of one asset with near origins, such as quantized slices, are one take too. Clips that overlap by more than a crossfade never are.
+- *What is a stack.* The 50% rule compares whole takes, not fragments, so a short fragment cannot fall out of its group.
+- *Rows.* The canvas and the headers read one row table with sub-rows of any kind; automation lanes (PRD 0012 §3.4) can add theirs.
+
+**Changes from §2.2:**
+
+- The badge shows and hides the lanes and no longer opens the take menu. That menu is on right-click, and `⇧T` toggles the lanes of the selected track.
+- A take that ends in the middle of a swipe hands over 8 ms before its end, because it has nothing left to fade out with. Where the *outgoing* take has no material left, there is a hard cut.
+- A remainder shorter than 40 ms goes to the swiped take, if it has material there.
+- Joining needs the same name, gain and origin, and no fade over 8 ms at the cut. Otherwise the fragments stay apart and meet without an overlap. Only cuts next to the swipe are joined, so a `Cmd+E` elsewhere stays.
+- Notes move with their fragment. A note belongs to the fragment in which it starts, and ends at the cut. A swipe that needs over 1,024 writes (a take with many notes) is refused with a notice.
+- `T`, and the take menu, act on the range of the selected fragment once a take is comped.
+- Dragging a comped clip moves its comp with all of its takes, up to where every take is cut.
+
+**Limits:** a fade over 8 ms that is itself cut by a swipe comes back shorter. Two people who swipe the same bars at once can leave two takes audible there until the next swipe. A new recording over a comp mutes it, as it does any clip; undo brings it back. If the parts that make two passes of one recording overlap are deleted, what is left counts as one take.
+
+**Checks:** 18 random runs of 120 audio swipes and 5 of 100 note swipes, over loop passes, separate assets and takes of different lengths, that check one audible take everywhere, no gaps, no join left undone, no self-crossfade, unchanged lanes and one batch each; a browser test that records, swipes and undoes. **Not checked:** by ear, Safari and Firefox, touch.
 
 **Deferred to dedicated future ADR (`0017`):** Elastic Audio / Warp Markers (time-stretching), because it introduces CRDT schema changes, CPU overhead, and RAM-budget trade-offs that warrant an independent spec.
 **Out of scope:** Auto-Tune / real-time vocal pitch correction (separate creative FX PRD), polyphonic Melodyne-style pitch editing.

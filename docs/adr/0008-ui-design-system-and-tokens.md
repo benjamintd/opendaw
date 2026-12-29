@@ -85,6 +85,7 @@ The viewport is locked to `100vw × 100vh; overflow: hidden` on a strict **`4 px
 | Top-Left Header Spacer | `24 px` height | Matches Time Ruler height (`24 px`) pixel-for-pixel; houses `+ Track` and lane-height toggle `S/M/L` (`44/72/120 px`). |
 | Track Header Column | `240 px` default (`200–320 px` resizable) | Left `3 px` track-color strip; synchronized vertical `scrollTop` read inside single `rAF` loop (zero frame shear). |
 | Track Lane Height | `72 px` default (`44 px` compact / `120 px` expanded) | `44 px` = 1 row (Name + `M/S/R/I` + mini meter); `72 px` = 2 rows (Row 1: Name + `M/S/R/I`; Row 2: Fader + dB + Pan + `Ch1` badge if `R`-armed); `120 px` adds Output Bus & Sends. |
+| Take Lane *(PRD 0014)* | `40 px` height | Under its track, one per take, while the take lanes are open. Header: `3 px` track-color strip + number + name. Canvas: heard parts tinted, the rest at `38%`. |
 | Time Ruler | `24 px` height | Top `8 px` draggable loop brace; bottom `16 px` bar numbers & beat ticks. Canvas scales by `devicePixelRatio` with `0.5 px` hairline snapping. |
 | Clip Header Bar | `16 px` height | `2 px` solid `trackColor` top accent edge + `38%` fill + clip name; remainder draws min/max waveform. |
 | Bottom Dock (`Mixer` / `FX`) | `260 px` height (collapsible to `0 px`) | `28 px` tab header + `232 px` content (`216 px` device cards, `>= 100 px` mixer fader throw). |
