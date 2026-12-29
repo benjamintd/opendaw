@@ -14,4 +14,17 @@ node tools/packs/upload.mjs grand_piano <out> --local        # or --remote
 ```
 
 `<recordings>` is `src/s` of the repository named in `THIRD_PARTY_NOTICES.md`, at that commit.
+The acoustic drum kit has scripts of the same kind. It also needs `ffmpeg` and `numpy`, and 31 MB of
+recordings, which `--list` names with their addresses:
+
+```sh
+python3 -I tools/packs/build_acoustic_kit.py --list | while read -r file url; do
+  curl -fsSL --create-dirs -o "<recordings>/$file" "$url"
+done
+python3 -I tools/packs/build_acoustic_kit.py <recordings> <out> zones.json
+node tools/packs/register_acoustic_kit.mjs zones.json <out>  # writes acoustic_kit.rs
+UPDATE_VECTORS=1 cargo test -p daw-model
+node tools/packs/upload.mjs acoustic_kit <out> --local       # or --remote
+```
+
 Upload before deploying an app that uses the pack.

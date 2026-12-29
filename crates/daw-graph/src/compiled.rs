@@ -3,9 +3,10 @@
 
 use crate::diagnostics::PdcTapPoint;
 use daw_model::limits::{
-    MAX_AUTOMATION_POINTS, MAX_CLIPS, MAX_NOTES, MAX_PLUGINS_PER_TRACK, MAX_ROUTES,
-    MAX_TEMPO_SEGMENTS, MAX_TRACKS,
+    MAX_AUTOMATION_POINTS, MAX_CLIPS, MAX_DRUM_INSTANCES, MAX_NOTES, MAX_PLUGINS_PER_TRACK,
+    MAX_ROUTES, MAX_TEMPO_SEGMENTS, MAX_TRACKS,
 };
+use daw_model::plugins::drum_pad;
 use daw_model::{AssetHash, AutomationCurve, EntityId, TempoSegment, TrackKind};
 use std::mem::MaybeUninit;
 use std::ops::Range;
@@ -24,6 +25,9 @@ pub const MAX_AUTOMATION_LANES: usize = 4_096;
 
 /// Maximum multi-tap PDC delay-line pool slots (`64`, ADR 0003 §2.5.2 & §3).
 pub const MAX_PDC_SLOTS: usize = 64;
+
+/// Maximum samples on the pads of all playing drum machines.
+pub const MAX_PAD_SAMPLES: usize = MAX_DRUM_INSTANCES * drum_pad::COUNT;
 
 /// Dense half-open slice range `[start .. start + len)` into a `CompiledGraph` table.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
@@ -354,6 +358,27 @@ impl CompiledNote {
     }
 }
 
+/// A sample that the user put on a pad, sorted by plugin and pad (ADR 0016 §2.2.A).
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct CompiledPadSample {
+    pub asset_hash: AssetHash,
+    /// `1..=MAX_PAD_SAMPLE_FRAMES`.
+    pub frames: u32,
+    pub plugin_idx: u16,
+    pub pad: u8,
+    pub channels: u8,
+}
+
+impl CompiledPadSample {
+    pub const EMPTY: Self = Self {
+        asset_hash: AssetHash::ZERO,
+        frames: 0,
+        plugin_idx: 0,
+        pad: 0,
+        channels: 1,
+    };
+}
+
 /// Zero-`Vec`, fixed-capacity POD audio graph snapshot designed to live inside
 /// `Box<CompiledGraph>` or `Box<[CompiledGraph; 2]>` for zero-alloc audio-thread swaps.
 ///
@@ -392,6 +417,9 @@ pub struct CompiledGraph {
 
     pub notes: [CompiledNote; MAX_NOTES],
     pub note_len: u32,
+
+    pub pad_samples: [CompiledPadSample; MAX_PAD_SAMPLES],
+    pub pad_sample_len: u32,
 
     pub time_sig_num: u8,
     pub time_sig_den: u8,
@@ -468,6 +496,9 @@ unsafe fn init_compiled_graph_in_place(ptr: *mut CompiledGraph) {
             notes_ptr.add(i).write(CompiledNote::default());
         }
         ptr::addr_of_mut!((*ptr).note_len).write(0);
+
+        ptr::addr_of_mut!((*ptr).pad_samples).write([CompiledPadSample::EMPTY; MAX_PAD_SAMPLES]);
+        ptr::addr_of_mut!((*ptr).pad_sample_len).write(0);
 
         ptr::addr_of_mut!((*ptr).time_sig_num).write(4);
         ptr::addr_of_mut!((*ptr).time_sig_den).write(4);
@@ -548,6 +579,10 @@ impl CompiledGraph {
         self.notes[..n_len].fill(CompiledNote::default());
         self.note_len = 0;
 
+        let ps_len = (self.pad_sample_len as usize).min(MAX_PAD_SAMPLES);
+        self.pad_samples[..ps_len].fill(CompiledPadSample::EMPTY);
+        self.pad_sample_len = 0;
+
         self.time_sig_num = 4;
         self.time_sig_den = 4;
     }
@@ -627,6 +662,11 @@ impl CompiledGraph {
         &self.notes[..self.note_len as usize]
     }
 
+    #[inline]
+    pub fn pad_samples(&self) -> &[CompiledPadSample] {
+        &self.pad_samples[..self.pad_sample_len as usize]
+    }
+
     /// The plugin that plays the notes of `track`, as an index into [`Self::plugins`].
     #[inline]
     pub fn track_instrument(&self, track: &CompiledTrack) -> Option<usize> {
@@ -662,6 +702,7 @@ impl PartialEq for CompiledGraph {
             && self.automation_points() == other.automation_points()
             && self.tempo_segments() == other.tempo_segments()
             && self.notes() == other.notes()
+            && self.pad_samples() == other.pad_samples()
     }
 }
 

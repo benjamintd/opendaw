@@ -1,6 +1,7 @@
 //! Boundary validation functions returning structured, machine-readable
 //! `ValidationError`s (ADR 0001 §2.5.A).
 
+use crate::drum_kit::MAX_PAD_SAMPLE_FRAMES;
 use crate::entities::{
     AudioAsset, AutomationPoint, Clip, ClipKind, Note, PluginInstance, Route, SongMeta, SongState,
     TempoEvent, Track,
@@ -14,6 +15,7 @@ use crate::limits::{
     MIN_BPM_MILLI, MIN_CLIP_GAIN_DB, MIN_PAN, MIN_ROUTE_GAIN_DB, MIN_TIME_SIG_NUM,
     MIN_TRACK_GAIN_DB, PPQ, VALID_TIME_SIG_DENS,
 };
+use crate::plugins::drum_pad;
 use crate::types::{AssetHash, EntityId, Rank, TimelinePos, TrackKind};
 use std::collections::BTreeMap;
 use std::fmt;
@@ -112,6 +114,11 @@ pub enum ValidationError {
     MissingAudioAsset {
         clip_id: EntityId,
         asset_hash: AssetHash,
+    },
+    InvalidPadSample {
+        plugin_id: EntityId,
+        pad: u32,
+        reason: &'static str,
     },
     InvalidRouteSource {
         route_id: EntityId,
@@ -647,6 +654,29 @@ pub fn validate_song(song: &SongState) -> Result<(), ValidationError> {
                 max: MAX_PARAMS_PER_PLUGIN,
             });
         }
+    }
+
+    for (&(plugin_id, pad), hash) in &song.pad_samples {
+        if pad as usize >= drum_pad::COUNT {
+            return Err(ValidationError::InvalidPadSample {
+                plugin_id,
+                pad,
+                reason: "there are 16 pads",
+            });
+        }
+        if song.plugins.get(&plugin_id).is_none_or(|p| p.deleted) {
+            continue;
+        }
+        let reason = match song.audio_assets.get(hash) {
+            None => "the asset is missing",
+            Some(a) if a.total_samples > MAX_PAD_SAMPLE_FRAMES => "longer than 4 seconds",
+            Some(_) => continue,
+        };
+        return Err(ValidationError::InvalidPadSample {
+            plugin_id,
+            pad,
+            reason,
+        });
     }
 
     // Automation points.

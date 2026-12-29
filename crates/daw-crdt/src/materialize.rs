@@ -132,10 +132,10 @@ fn group_table<'a>(store: &'a CrdtStore, table: TableId) -> BTreeMap<EntityId, F
 
 /// Deterministically materializes a `CrdtStore` into a canonical `daw_model::SongState`
 /// and a sorted list of non-fatal `MaterializeDiagnostic`s:
-/// - Omits `CellValue::Unset` `PluginParam` cells (reverting to plugin defaults).
+/// - Omits `CellValue::Unset` `PluginParam` and `PadSample` cells (reverting to the defaults).
 /// - Excludes incomplete entities and emits `MaterializeDiagnostic::IncompleteEntity(id)`.
 /// - Retains active clips whose `AudioAsset` is missing and emits
-///   `MaterializeDiagnostic::MissingAsset(clip_id, asset_hash)`.
+///   `MaterializeDiagnostic::MissingAsset(clip_id, asset_hash)`; for a pad sample, `plugin_id`.
 pub fn materialize(store: &CrdtStore) -> (SongState, Vec<MaterializeDiagnostic>) {
     let mut diagnostics = Vec::new();
 
@@ -290,6 +290,23 @@ pub fn materialize(store: &CrdtStore) -> (SongState, Vec<MaterializeDiagnostic>)
         }
     }
 
+    // PadSample, likewise
+    let mut pad_samples = BTreeMap::new();
+    let pads_start = CellKey::new(TableId::PadSample, EntityId::NIL, 0);
+    let pads_end = CellKey::new(TableId::PadSample, EntityId([0xFF; 16]), u32::MAX);
+    for (key, entry) in store.cells.range(pads_start..=pads_end) {
+        if let CellValue::AssetHash(hash) = entry.value {
+            if !audio_assets.contains_key(&hash)
+                && plugins
+                    .get(&key.entity_id)
+                    .is_some_and(|p: &PluginInstance| !p.deleted)
+            {
+                diagnostics.push(MaterializeDiagnostic::MissingAsset(key.entity_id, hash));
+            }
+            pad_samples.insert((key.entity_id, key.field_id), hash);
+        }
+    }
+
     // 8. AutomationPoint
     let mut automation_points = BTreeMap::new();
     for (entity_id, fields) in group_table(store, TableId::Automation) {
@@ -355,6 +372,7 @@ pub fn materialize(store: &CrdtStore) -> (SongState, Vec<MaterializeDiagnostic>)
         automation_points,
         routes,
         notes,
+        pad_samples,
     };
 
     (state, diagnostics)

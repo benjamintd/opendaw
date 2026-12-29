@@ -731,5 +731,233 @@
         "root": 108
       }
     ]
+  },
+  {
+    "credit": "Virtuosity Drums and VCSL, Versilian Studios, CC0",
+    "key": "acoustic_kit",
+    "layer_velocities": [
+      45,
+      85,
+      120
+    ],
+    "name": "Acoustic Kit",
+    "zones": [
+      {
+        "flac_bytes": 42471,
+        "flac_hash": "3e98e01c64bd4908e0d7fe2f9d895a402cd04eeee5a6b306f1c6aa96276c2f11",
+        "frames": 43200,
+        "root": 36
+      },
+      {
+        "flac_bytes": 36809,
+        "flac_hash": "c7e5a61b5405c1f6f418027455f13a0ce1f24832f39edaf9737f667f9d94e554",
+        "frames": 43200,
+        "root": 36
+      },
+      {
+        "flac_bytes": 35987,
+        "flac_hash": "e02effc42d8801a0ca979ace07aa202fa3c4bcc7f19bab308d2d94e0f974aaf3",
+        "frames": 43200,
+        "root": 36
+      },
+      {
+        "flac_bytes": 34056,
+        "flac_hash": "5e38b5f2101dbc3f970e45c1157d5c53e629147660d361d55a58e6078a6da46d",
+        "frames": 21120,
+        "root": 37
+      },
+      {
+        "flac_bytes": 29653,
+        "flac_hash": "9b4ad4ea1d7f8e4ae67b44160e070f5acb4bb951a6b9a111f965052b1fc586ac",
+        "frames": 21120,
+        "root": 37
+      },
+      {
+        "flac_bytes": 27642,
+        "flac_hash": "9ba0c2f18eaf1d6aa85b14ca3632b509bc0a3fbfe393bf330faa31d9f0dc7a62",
+        "frames": 21120,
+        "root": 37
+      },
+      {
+        "flac_bytes": 53297,
+        "flac_hash": "4109b432286747fc129a45e306687364c2a6fa7cc6ecb16acd4441dfbcb506b2",
+        "frames": 38400,
+        "root": 38
+      },
+      {
+        "flac_bytes": 46825,
+        "flac_hash": "68a7bf24648c95909a5f373838da69a57dd504c28c7607476958a6b1205b321f",
+        "frames": 38400,
+        "root": 38
+      },
+      {
+        "flac_bytes": 39981,
+        "flac_hash": "84f7679ae567677c4688920efff5eae81eddd3305ffcfd65af3b12838490441c",
+        "frames": 36480,
+        "root": 38
+      },
+      {
+        "flac_bytes": 9069,
+        "flac_hash": "f043091eed523e02269e4384d99873b85eb28e9fdbf8da6c02d90964ab1ca3e9",
+        "frames": 12480,
+        "root": 39
+      },
+      {
+        "flac_bytes": 10367,
+        "flac_hash": "b6dc0a3df26c4e0c077d38630552039877abd6bed9458a298755dbc7f32406b9",
+        "frames": 14400,
+        "root": 39
+      },
+      {
+        "flac_bytes": 6559,
+        "flac_hash": "3d0eb76a6509db57888acb663581958e74f3d827b9fc8e835b84dfc13ba31f72",
+        "frames": 9600,
+        "root": 39
+      },
+      {
+        "flac_bytes": 62217,
+        "flac_hash": "9157b937d830b883b6a96fa8b5b8b9c4549d701ab7bcd07edb00bf7d4fb29a8a",
+        "frames": 38400,
+        "root": 40
+      },
+      {
+        "flac_bytes": 52803,
+        "flac_hash": "6d7d4c863afb66a183269db740483de10108f053dd15c004f541a3cad4025f42",
+        "frames": 38400,
+        "root": 40
+      },
+      {
+        "flac_bytes": 48544,
+        "flac_hash": "ff01629c45fad25436d6ac052fa9e1322f7f625da11f9e6196579b3566c1f806",
+        "frames": 38400,
+        "root": 40
+      },
+      {
+        "flac_bytes": 41215,
+        "flac_hash": "348d217f62af3369ee63b2bc8e8bc772160017baffb5f6f39509d743871e2bdf",
+        "frames": 24000,
+        "root": 42
+      },
+      {
+        "flac_bytes": 39075,
+        "flac_hash": "17a34f2c7287f9979afaf3cdff193cb68fff257569090e4731b5e5921eb4c1fd",
+        "frames": 24000,
+        "root": 42
+      },
+      {
+        "flac_bytes": 46241,
+        "flac_hash": "c40b3437e9adb64c79e0ff815685d962d2e4f344e17fa2a9d668ed1a855b5c2e",
+        "frames": 24000,
+        "root": 42
+      },
+      {
+        "flac_bytes": 109590,
+        "flac_hash": "92b8d4d72e1a71ad0ab8e3746100ab88cc2ff281aaabdf7b1845a135abacb316",
+        "frames": 86400,
+        "root": 43
+      },
+      {
+        "flac_bytes": 81625,
+        "flac_hash": "a4695a0971a7586a74cb9caeb8671d830f40ede2a2af527184d337b70d3437e0",
+        "frames": 86400,
+        "root": 43
+      },
+      {
+        "flac_bytes": 67305,
+        "flac_hash": "50184cb30434b4b87ed12a4cb91ad589960c5c384e3c1664a214b155aced1b36",
+        "frames": 86400,
+        "root": 43
+      },
+      {
+        "flac_bytes": 50313,
+        "flac_hash": "7ad51ae4308ce4b69165e2508e8570b7a1e765f990041981267162c9ee0f1406",
+        "frames": 24000,
+        "root": 44
+      },
+      {
+        "flac_bytes": 48631,
+        "flac_hash": "71c144afbf0bbd04aa4551570e7a0c595b9d8c39bb80740a550bafaac6bc24b2",
+        "frames": 24000,
+        "root": 44
+      },
+      {
+        "flac_bytes": 43875,
+        "flac_hash": "086c53cd5152940b7f23317e9925d9dd5a07de47584757988761eb50aef92e95",
+        "frames": 24000,
+        "root": 44
+      },
+      {
+        "flac_bytes": 184980,
+        "flac_hash": "d1244adfa9d5d9835f050ab74155976f682c8b0ec7567d89ff0095c67749a8d7",
+        "frames": 115200,
+        "root": 46
+      },
+      {
+        "flac_bytes": 181414,
+        "flac_hash": "c044890a01bf87b5f78d1d8db8bf5b3f4fdb77ca6e94eec0e901e39ccbd5863a",
+        "frames": 115200,
+        "root": 46
+      },
+      {
+        "flac_bytes": 191827,
+        "flac_hash": "8cab337bc9936bc227c6553ed4d9d21ad3661405555a9be408cceaa9f138a2dd",
+        "frames": 115200,
+        "root": 46
+      },
+      {
+        "flac_bytes": 81895,
+        "flac_hash": "b7014ecf352d9bbd80d06f8c77c8a77de34101804126d0923ec4bac94089834a",
+        "frames": 67200,
+        "root": 48
+      },
+      {
+        "flac_bytes": 70133,
+        "flac_hash": "e27d0f67ea938a8db195f649cdd862170ea630adad1ef034a162b6ed290e1558",
+        "frames": 67200,
+        "root": 48
+      },
+      {
+        "flac_bytes": 61473,
+        "flac_hash": "a14ad49577ffe395dfd18cb7cf825169fc091e6a8a68004044698355ca5990f3",
+        "frames": 67200,
+        "root": 48
+      },
+      {
+        "flac_bytes": 375344,
+        "flac_hash": "c18bd650adf87ea4e8e0bdb4a51f4eaf6646c41bdbe0e024ea88bca56475d893",
+        "frames": 216000,
+        "root": 49
+      },
+      {
+        "flac_bytes": 373975,
+        "flac_hash": "28d6c8edcf8aee2beeafd73583bab91972790659bc50291e199481a7e2670a39",
+        "frames": 216000,
+        "root": 49
+      },
+      {
+        "flac_bytes": 350860,
+        "flac_hash": "f1dfee9d15f16bebb0c50078d39d3e67045595e21d9f384718111124c9c2cdd6",
+        "frames": 216000,
+        "root": 49
+      },
+      {
+        "flac_bytes": 265324,
+        "flac_hash": "6654b0e68dc01f86a8c181c518d0b89965bd1974fb9bccde6d78b04b4577357b",
+        "frames": 168000,
+        "root": 51
+      },
+      {
+        "flac_bytes": 259524,
+        "flac_hash": "a601b11bfe40af29c649e6be375353fc61f4a677ce1752736b93addaa0118ad7",
+        "frames": 168000,
+        "root": 51
+      },
+      {
+        "flac_bytes": 263949,
+        "flac_hash": "4ff43f55a0e8afad7212de49fb1363d6ebd6142133756a56bbacc4121a9cf468",
+        "frames": 168000,
+        "root": 51
+      }
+    ]
   }
 ]

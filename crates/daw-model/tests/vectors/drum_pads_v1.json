@@ -1,0 +1,89 @@
+{
+  "acoustic_kit": "acoustic_kit",
+  "first_pad_param": 13,
+  "first_pitch": 36,
+  "max_sample_frames": 192000,
+  "max_samples_bytes": 25165824,
+  "pads": [
+    {
+      "acoustic_root": 36,
+      "key": "kick",
+      "name": "Kick"
+    },
+    {
+      "acoustic_root": 37,
+      "key": "rim",
+      "name": "Rim"
+    },
+    {
+      "acoustic_root": 38,
+      "key": "snare",
+      "name": "Snare"
+    },
+    {
+      "acoustic_root": 39,
+      "key": "clap",
+      "name": "Clap"
+    },
+    {
+      "acoustic_root": 40,
+      "key": "snare_2",
+      "name": "Snare 2"
+    },
+    {
+      "acoustic_root": 43,
+      "key": "tom_1",
+      "name": "Tom 1"
+    },
+    {
+      "acoustic_root": 42,
+      "key": "hat_closed",
+      "name": "Closed hat"
+    },
+    {
+      "acoustic_root": 43,
+      "key": "tom_2",
+      "name": "Tom 2"
+    },
+    {
+      "acoustic_root": 44,
+      "key": "hat_pedal",
+      "name": "Pedal hat"
+    },
+    {
+      "acoustic_root": 43,
+      "key": "tom_3",
+      "name": "Tom 3"
+    },
+    {
+      "acoustic_root": 46,
+      "key": "hat_open",
+      "name": "Open hat"
+    },
+    {
+      "acoustic_root": 48,
+      "key": "tom_4",
+      "name": "Tom 4"
+    },
+    {
+      "acoustic_root": 48,
+      "key": "tom_5",
+      "name": "Tom 5"
+    },
+    {
+      "acoustic_root": 49,
+      "key": "crash",
+      "name": "Crash"
+    },
+    {
+      "acoustic_root": 48,
+      "key": "tom_6",
+      "name": "Tom 6"
+    },
+    {
+      "acoustic_root": 51,
+      "key": "ride",
+      "name": "Ride"
+    }
+  ]
+}

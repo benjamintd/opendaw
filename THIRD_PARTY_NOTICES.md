@@ -14,6 +14,21 @@ The "Grand Piano" sample pack is derived from **Salamander Grand Piano V3** by
   and stored as 16-bit FLAC at 24, 32 or 48 kHz (`tools/packs/build_grand_piano.py`). The
   release, resonance and pedal noises are left out.
 
+## Acoustic drum kit samples (`daw://builtin/drums`)
+
+The "Acoustic Kit" sample pack is derived from two libraries by **Versilian Studios**:
+
+- Drums and cymbals: **Virtuosity Drums**, played by Austin McMahon,
+  <https://github.com/sfzinstruments/virtuosity_drums>, commit
+  `9f04cf9a734527edfbb0a4eee1f674e45bbf71bc`.
+- Claps: **Versilian Community Sample Library**, <https://github.com/sgossner/VCSL>, commit
+  `7f9e4b50cf48d03092cbcb8091c77bc67cd81409`.
+- License of both: [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/), as
+  the `LICENSE` file of each repository says.
+- Changes: 12 sounds with 3 velocities each. A close microphone and the overheads are mixed, then
+  each hit is trimmed, faded out, normalized and stored as 16-bit FLAC
+  (`tools/packs/build_acoustic_kit.py`).
+
 ## Instrument models (`crates/daw-dsp/src/instruments/`)
 
 The sound sources of the synth and the drum kit are adapted from **mi-plaits-dsp-rs**,

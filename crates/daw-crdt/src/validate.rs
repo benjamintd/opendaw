@@ -13,6 +13,7 @@ use daw_model::limits::{
     MAX_TRACK_GAIN_DB, MIN_BPM_MILLI, MIN_CLIP_GAIN_DB, MIN_PAN, MIN_ROUTE_GAIN_DB,
     MIN_TIME_SIG_NUM, MIN_TRACK_GAIN_DB, VALID_TIME_SIG_DENS,
 };
+use daw_model::plugins::drum_pad;
 use daw_model::{
     ActorId, AssetHash, AutomationCurve, EntityId, Rank, TimelinePos, TrackKind, ValidationError,
     validate_audio_asset, validate_note,
@@ -656,6 +657,19 @@ pub fn validate_cell_write(
                 return Err(BatchValidationError::TypeMismatch {
                     key,
                     expected: "finite_f32 | unset",
+                });
+            }
+        },
+
+        TableId::PadSample => match value {
+            _ if key.field_id as usize >= drum_pad::COUNT => {
+                return Err(BatchValidationError::UnknownFieldId(key));
+            }
+            CellValue::AssetHash(_) | CellValue::Unset => {}
+            _ => {
+                return Err(BatchValidationError::TypeMismatch {
+                    key,
+                    expected: "asset_hash | unset",
                 });
             }
         },

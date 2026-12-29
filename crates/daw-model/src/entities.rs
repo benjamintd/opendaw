@@ -161,23 +161,28 @@ pub struct SongState {
     /// Absent in snapshots written before ADR 0009.
     #[serde(default)]
     pub notes: BTreeMap<EntityId, Note>,
+    /// Samples that the user put on the pads of a drum machine, by plugin and pad index
+    /// (ADR 0016 §2.2.A). Absent in snapshots written before it.
+    #[serde(default, with = "plugin_params_serde")]
+    pub pad_samples: BTreeMap<(EntityId, u32), AssetHash>,
 }
 
+/// Maps by plugin and number, with `<uuid>:<u32>` keys in JSON.
 mod plugin_params_serde {
     use super::*;
     use serde::{Deserializer, Serializer, de};
     use std::str::FromStr;
 
-    pub fn serialize<S: Serializer>(
-        map: &BTreeMap<(EntityId, u32), FiniteF32>,
+    pub fn serialize<S: Serializer, V: Serialize>(
+        map: &BTreeMap<(EntityId, u32), V>,
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
         if serializer.is_human_readable() {
             use serde::ser::SerializeMap;
             let mut s = serializer.serialize_map(Some(map.len()))?;
-            for (&(plugin_id, param_id), &val) in map {
+            for (&(plugin_id, param_id), val) in map {
                 let key = format!("{plugin_id}:{param_id}");
-                s.serialize_entry(&key, &val)?;
+                s.serialize_entry(&key, val)?;
             }
             s.end()
         } else {
@@ -185,23 +190,23 @@ mod plugin_params_serde {
         }
     }
 
-    pub fn deserialize<'de, D: Deserializer<'de>>(
+    pub fn deserialize<'de, D: Deserializer<'de>, V: Deserialize<'de>>(
         deserializer: D,
-    ) -> Result<BTreeMap<(EntityId, u32), FiniteF32>, D::Error> {
+    ) -> Result<BTreeMap<(EntityId, u32), V>, D::Error> {
         if deserializer.is_human_readable() {
-            let raw = BTreeMap::<String, FiniteF32>::deserialize(deserializer)?;
+            let raw = BTreeMap::<String, V>::deserialize(deserializer)?;
             let mut out = BTreeMap::new();
             for (k, v) in raw {
                 let (id_str, param_str) = k
                     .split_once(':')
-                    .ok_or_else(|| de::Error::custom("plugin_params key must be '<uuid>:<u32>'"))?;
+                    .ok_or_else(|| de::Error::custom("the key must be '<uuid>:<u32>'"))?;
                 let plugin_id = EntityId::from_str(id_str).map_err(de::Error::custom)?;
                 let param_id = param_str.parse::<u32>().map_err(de::Error::custom)?;
                 out.insert((plugin_id, param_id), v);
             }
             Ok(out)
         } else {
-            BTreeMap::<(EntityId, u32), FiniteF32>::deserialize(deserializer)
+            BTreeMap::<(EntityId, u32), V>::deserialize(deserializer)
         }
     }
 }
