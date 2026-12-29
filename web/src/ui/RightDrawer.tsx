@@ -2,10 +2,12 @@ import React, { useEffect, useState } from "react";
 import { CANONICAL_SAMPLE_RATE_HZ, type InputChannelMode, type Role } from "../contracts";
 import type { DawController, DawUiSnapshot } from "../state/dawStore";
 import { Icon } from "./controls";
+import { ExportPanel } from "./ExportPanel";
 import type { MeterRegistry } from "./meterRegistry";
 import { formatMs } from "./meters";
 import { INPUT_MODE_LABEL } from "./TrackHeaders";
 import { rateMismatchText } from "./TransportBar";
+import { Tuner } from "./Tuner";
 
 const RTL_NUDGES_SAMPLES = [-16, -1, 1, 16] as const;
 const INPUT_METER_WIDTH_PX = 246;
@@ -19,18 +21,31 @@ export interface RightDrawerProps {
 export const RightDrawer: React.FC<RightDrawerProps> = (props) => {
   const { controller, snapshot } = props;
   if (!snapshot.rightDrawerOpen) return null;
-  const tab = snapshot.rightDrawerTab;
+  const tab = snapshot.rightDrawerTab === "export" && snapshot.role !== "editor" ? "activity" : snapshot.rightDrawerTab;
   return (
     <aside className="daw-drawer" data-testid="right-drawer">
       <div className="daw-drawer__tabs" role="tablist">
         <TabButton active={tab === "activity"} onSelect={() => controller.toggleRightDrawerTab("activity")}>
           Activity
         </TabButton>
+        {snapshot.role === "editor" && (
+          <TabButton active={tab === "export"} testId="export-tab" onSelect={() => controller.toggleRightDrawerTab("export")}>
+            Export
+          </TabButton>
+        )}
         <TabButton active={tab === "audio"} onSelect={() => controller.toggleRightDrawerTab("audio")}>
           Audio <Icon name="gear" />
         </TabButton>
       </div>
-      <div className="daw-drawer__body">{tab === "activity" ? <Activity {...props} /> : <AudioSetup {...props} />}</div>
+      <div className="daw-drawer__body">
+        {tab === "activity" ? (
+          <Activity {...props} />
+        ) : tab === "export" ? (
+          <ExportPanel controller={controller} snapshot={snapshot} />
+        ) : (
+          <AudioSetup {...props} />
+        )}
+      </div>
     </aside>
   );
 };
@@ -232,6 +247,7 @@ const AudioSetup: React.FC<RightDrawerProps> = ({ controller, snapshot, meterReg
   );
   return (
     <div className="daw-setup" data-testid="audio-setup-drawer">
+      {controller.isTunerShowing() && <Tuner controller={controller} snapshot={snapshot} />}
       <canvas
         className="daw-input-meter"
         data-testid="prerecord-input-meter"

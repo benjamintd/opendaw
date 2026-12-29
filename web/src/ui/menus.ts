@@ -1,6 +1,6 @@
 /** What each right-click menu offers. */
 
-import type { ClipDto, PluginInstanceDto, TrackDto } from "../contracts";
+import type { AutomationCurve, ClipDto, EntityId, PluginInstanceDto, TrackDto } from "../contracts";
 import type { DawController, DawUiSnapshot } from "../state/dawStore";
 import { CURVES } from "../state/curves";
 import { tempoChangeAt, tempoChanges, tempoMapOf } from "../state/tempoChanges";
@@ -221,5 +221,34 @@ export function pluginMenuItems(
     { label: "Bypass", checked: plugin.bypass, disabled, onSelect: () => void controller.togglePluginBypass(plugin.id) },
     SEPARATOR,
     { label: "Remove plugin", disabled, onSelect: () => void controller.removePlugin(plugin.id) },
+  ];
+}
+
+export function automationMenuItems(
+  controller: DawController,
+  snapshot: DawUiSnapshot,
+  pointIds: readonly EntityId[],
+  currentCurve: AutomationCurve,
+  canDelete: boolean,
+): MenuItem[] {
+  const disabled = snapshot.role !== "editor" || pointIds.length === 0;
+  return [
+    ...CURVES.map((c) => ({
+      label: c.label,
+      checked: c.curve === currentCurve,
+      disabled,
+      onSelect: () => void controller.setAutomationCurve(pointIds, c.curve),
+    })),
+    ...(canDelete
+      ? [
+          SEPARATOR,
+          {
+            label: "Delete",
+            shortcut: "⌫",
+            disabled,
+            onSelect: () => void controller.deleteAutomationPoints(pointIds),
+          },
+        ]
+      : []),
   ];
 }

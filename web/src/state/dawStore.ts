@@ -5,12 +5,17 @@
  */
 
 import {
+  AutomationField,
   CANONICAL_SAMPLE_RATE_HZ,
   ClipField,
+  MAX_ASSET_SAMPLES,
+  MAX_CLIP_GAIN_DB,
+  MAX_NOTES_PER_CLIP,
   MAX_RTL_SAMPLES,
   MAX_SONG_SAMPLES,
   MAX_TEMPO_EVENTS,
   MAX_WRITES_PER_BATCH,
+  MIN_GAIN_DB,
   NIL_ENTITY_ID,
   PPQ,
   PluginField,
@@ -25,9 +30,10 @@ import {
   type AgentTokenSummaryDto,
   type AssetHash,
   type AudioAssetDto,
-  type AutomationCurve,
   type AudioCommand,
   type AudioEnginePort,
+  type AutomationCurve,
+  type AutomationTargetDto,
   type CellValueDto,
   type CellWriteDto,
   type ChangeBatchDto,
@@ -40,6 +46,7 @@ import {
   type HistoryEntryDto,
   type InputChannelMode,
   type LivePeaksPacket,
+  type NoteDto,
   type PeerStateDto,
   type PresenceDto,
   type PreviewTarget,
@@ -51,11 +58,20 @@ import {
   type TimelinePosDto,
 } from "../contracts";
 import { LAYOUT, TRACK_PALETTE } from "../ui/tokens";
+import {
+  automationTargetBounds,
+  automationTargetKey,
+  buildAutomationIndex,
+  clampAutomationTick,
+  evalAutomationAt,
+  sanitizeAutomationValue,
+  type AutomationIndex,
+} from "./automation";
 import { clipEndSample, clipStartSample, clipStartTick, notesByClip } from "./clips";
-import { compareByRankAndId, generateUuidV7, rankAfter, truncateUtf8 } from "./id";
+import { compareByRankAndId, generateUuidV7, planReorderRanks, rankAfter, rankBefore, rankBetween, truncateUtf8 } from "./id";
 import { NoteEditor } from "./noteEditor";
 import { ALL_MIDI_INPUTS, DEFAULT_KEYS_OCTAVE, NoteInput, type MidiInputInfo, type MidiStatus } from "./noteInput";
-import { DRUMS_URI, SAMPLER_URI, SYNTH_URI, instrumentUri } from "./notes";
+import { DRUMS_URI, SAMPLER_URI, SYNTH_URI, instrumentUri, pitchRangeOf, trackNotes } from "./notes";
 import { nextTakeName, takeGroups, type TakeGroup } from "./takes";
 import { curveTag } from "./curves";
 import { clampBpmMilli, clampTempoTick, tempoChangeAt, tempoChanges } from "./tempoChanges";
@@ -63,6 +79,7 @@ import { TempoMap } from "./tempoMap";
 import { orderedTracks } from "./tracks";
 import {
   cellWrite,
+  newAutomationPointWrites,
   newClipWrites,
   newMidiClipWrites,
   newPluginWrites,
@@ -76,7 +93,7 @@ export type LaneHeightMode = "compact" | "default" | "expanded";
 export type DockTab = "mixer" | "fx" | "notes";
 /** What the `+` buttons add. An instrument is a MIDI track with its plugin. */
 export type NewTrackKind = "audio" | "bus" | "synth" | "piano" | "drums";
-export type RightDrawerTab = "activity" | "audio";
+export type RightDrawerTab = "activity" | "audio" | "export";
 export type ActivitySubTab = "history" | "tokens";
 
 /**
@@ -132,6 +149,10 @@ export interface DawUiSnapshot {
   // Selection & Overdubbing local state
   selectedTrackId: EntityId | null;
   selectedClipIds: ReadonlySet<EntityId>;
+  selectedAutomationIds: ReadonlySet<EntityId>;
+  automationViewOpen: boolean;
+  /** Per-track selected automation target key (`previewTargetKey`); missing defaults to Gain. */
+  automationLaneByTrack: Readonly<Record<EntityId, string>>;
   armedTrackId: EntityId | null;
   inputMonitorEnabled: boolean;
   lowLatencyMode: boolean;
@@ -143,6 +164,9 @@ export interface DawUiSnapshot {
   rtlSamples: number | null;
   calibration: CalibrationStatus | null;
   isCalibrating: boolean;
+  /** Wanted; it shows only in the Audio panel, while an audio track is armed. */
+  tunerOpen: boolean;
+  tunerA4Hz: number;
   lastTakeOverrun: boolean;
   notice: Notice | null;
   xrunCount: number;
@@ -196,6 +220,10 @@ export interface ClipMove {
   trackId: EntityId;
 }
 
+function clampA4(hz: number): number {
+  return Number.isFinite(hz) ? Math.min(MAX_TUNER_A4_HZ, Math.max(MIN_TUNER_A4_HZ, Math.round(hz))) : DEFAULT_TUNER_A4_HZ;
+}
+
 export interface DawControllerOptions {
   audio: AudioEnginePort;
   crdt: CrdtEnginePort;
@@ -208,6 +236,10 @@ export interface DawControllerOptions {
 }
 
 const RTL_STORAGE_PREFIX = "garageblood:rtl:";
+const TUNER_A4_STORAGE_KEY = "garageblood:tuner-a4";
+export const MIN_TUNER_A4_HZ = 432;
+export const MAX_TUNER_A4_HZ = 448;
+const DEFAULT_TUNER_A4_HZ = 440;
 const DEFAULT_HISTORY_DEBOUNCE_MS = 250;
 const PRESENCE_INTERVAL_MS = 500;
 /** Commands take a few quanta to reach the worklet; only then can telemetry disagree with us. */
@@ -283,6 +315,25 @@ export class DawController {
   private lastTransportCommandMs = -Infinity;
   /** The engine has confirmed the start of the current take. */
   private captureConfirmed = false;
+  private automationIndex: AutomationIndex;
+  private lastAutomatedValues = new Map<string, number>();
+  private exportSession = { songId: "", apiBaseUrl: "", token: "" };
+  private clipboard:
+    | {
+        kind: "clips";
+        items: Array<{
+          clip: ClipDto;
+          relTrackIndex: number;
+          relStartSample: number;
+          relStartTick: number;
+          notes: NoteDto[];
+        }>;
+      }
+    | {
+        kind: "notes";
+        items: Array<{ relTick: number; lengthTicks: number; pitch: number; velocity: number }>;
+      }
+    | null = null;
 
   constructor(opts: DawControllerOptions) {
     this.audio = opts.audio;
@@ -320,6 +371,7 @@ export class DawController {
     });
 
     const song = this.crdt.getSongState();
+    this.automationIndex = buildAutomationIndex(song, this.crdt.getBuiltinPlugins());
     this.state = {
       version: 0,
       booted: false,
@@ -351,6 +403,9 @@ export class DawController {
 
       selectedTrackId: orderedTracks(song)[0]?.id ?? null,
       selectedClipIds: new Set<EntityId>(),
+      selectedAutomationIds: new Set<EntityId>(),
+      automationViewOpen: false,
+      automationLaneByTrack: {},
       armedTrackId: null,
       inputMonitorEnabled: false,
       lowLatencyMode: false,
@@ -386,6 +441,8 @@ export class DawController {
       dockTab: "mixer",
       rightDrawerOpen: false,
       rightDrawerTab: "activity",
+      tunerOpen: false,
+      tunerA4Hz: this.loadTunerA4Hz(),
       activitySubTab: "history",
 
       history: [],
@@ -437,12 +494,50 @@ export class DawController {
     return this.peerPresence;
   }
 
+  /** Cached sorted/deduplicated automation lanes for the current song. */
+  getAutomationIndex(): AutomationIndex {
+    return this.automationIndex;
+  }
+
+  isTargetAutomated(target: PreviewTarget): boolean {
+    return this.automationIndex.automatedKeys.has(previewTargetKey(target));
+  }
+
+  /**
+   * Evaluates every active automation lane at `sample` (60 Hz rAF, playing or stopped)
+   * and pushes changed values to imperative control subscribers (`FaderControl`, `ParamReadout`,
+   * `PluginGraph`, `BoolLed`), yielding whenever a target has an active local drag or remote preview.
+   */
+  tickAutomationReadback(sample: number): void {
+    const clampedSample = Math.max(0, Math.round(sample));
+    const { lanesByKey, targetsByKey } = this.automationIndex;
+
+    // Restore static durable value for any target that lost its automation points.
+    for (const key of [...this.lastAutomatedValues.keys()]) {
+      if (!lanesByKey.has(key)) {
+        this.lastAutomatedValues.delete(key);
+      }
+    }
+
+    for (const [key, points] of lanesByKey) {
+      if (this.activeDrags.has(key) || this.remotePreviewTimers.has(key)) continue;
+      const val = evalAutomationAt(points, clampedSample);
+      if (val === null) continue;
+      const prev = this.lastAutomatedValues.get(key);
+      if (prev !== undefined && Math.abs(prev - val) < 1e-6) continue;
+      this.lastAutomatedValues.set(key, val);
+      const target = targetsByKey.get(key);
+      if (target) this.emitPreview(target, val);
+    }
+  }
+
   /**
    * Resolves once audio is up; sync connects in the background, so a server outage never
    * blocks the UI. `audio.init()` is never reached without cross-origin isolation.
    */
   async boot(cfg: { songId: string; apiBaseUrl: string; token: string }): Promise<boolean> {
     this.dispose();
+    this.exportSession = { songId: cfg.songId, apiBaseUrl: cfg.apiBaseUrl, token: cfg.token };
     const epoch = this.bootEpoch;
     if (!this.checkCrossOriginIsolated()) {
       this.updateState({ isolationBlocked: true, booted: false });
@@ -960,6 +1055,45 @@ export class DawController {
     this.broadcastPresence();
   }
 
+  hasArmedAudioTrack(): boolean {
+    const { armedTrackId, song } = this.state;
+    return armedTrackId !== null && song.tracks[armedTrackId]?.kind === "audio";
+  }
+
+  isTunerShowing(): boolean {
+    const { tunerOpen, rightDrawerOpen, rightDrawerTab } = this.state;
+    return tunerOpen && rightDrawerOpen && rightDrawerTab === "audio" && this.hasArmedAudioTrack();
+  }
+
+  /** The tuner hears nothing until the audio context runs, which needs this click. */
+  toggleTuner(): void {
+    if (this.isTunerShowing()) {
+      this.updateState({ tunerOpen: false });
+      return;
+    }
+    if (!this.hasArmedAudioTrack()) return;
+    void this.audio.resume().catch(() => this.notify("error", "Audio engine failed — reload"));
+    this.updateState({ tunerOpen: true, rightDrawerOpen: true, rightDrawerTab: "audio", lastMintedToken: null });
+  }
+
+  setTunerA4Hz(hz: number): void {
+    const tunerA4Hz = clampA4(hz);
+    this.updateState({ tunerA4Hz });
+    try {
+      this.storage?.setItem(TUNER_A4_STORAGE_KEY, String(tunerA4Hz));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+
+  private loadTunerA4Hz(): number {
+    try {
+      return clampA4(Number.parseInt(this.storage?.getItem(TUNER_A4_STORAGE_KEY) ?? "", 10));
+    } catch {
+      return DEFAULT_TUNER_A4_HZ;
+    }
+  }
+
   toggleLowLatencyMode(): void {
     this.setArming({ lowLatencyMode: !this.state.lowLatencyMode });
   }
@@ -1086,6 +1220,186 @@ export class DawController {
   selectTrack(trackId: EntityId): void {
     if (trackId === this.state.selectedTrackId) return;
     this.updateState({ selectedTrackId: trackId, selectedNoteIds: new Set() });
+  }
+
+  toggleAutomationView(): void {
+    this.setAutomationView(!this.state.automationViewOpen);
+  }
+
+  setAutomationView(open: boolean): void {
+    if (this.state.automationViewOpen === open) return;
+    this.updateState({
+      automationViewOpen: open,
+      selectedAutomationIds: open ? this.state.selectedAutomationIds : new Set(),
+    });
+  }
+
+  setTrackAutomationLane(trackId: EntityId, targetKey: string): void {
+    if (this.state.automationLaneByTrack[trackId] === targetKey) return;
+    this.updateState({
+      automationLaneByTrack: { ...this.state.automationLaneByTrack, [trackId]: targetKey },
+      selectedAutomationIds: new Set(),
+    });
+  }
+
+  selectAutomationPoint(pointId: EntityId | null, additive = false): void {
+    if (!pointId) {
+      if (!additive && this.state.selectedAutomationIds.size > 0) {
+        this.updateState({ selectedAutomationIds: new Set() });
+      }
+      return;
+    }
+    const next = new Set(additive ? this.state.selectedAutomationIds : []);
+    if (additive) {
+      if (!next.delete(pointId)) next.add(pointId);
+    } else {
+      next.add(pointId);
+    }
+    this.updateState({ selectedAutomationIds: next });
+  }
+
+  selectAutomationPoints(pointIds: Iterable<EntityId>): void {
+    this.updateState({ selectedAutomationIds: new Set(pointIds) });
+  }
+
+  /**
+   * Inserts an automation point at `(tick, value)` in 1 atomic batch.
+   * When the lane currently has zero points and `tick > 0`, anchors `tick = 0` at `anchorValue`
+   * (or the target's static value) so the curve starts cleanly. Tombstones any existing active
+   * point(s) at the exact same tick.
+   */
+  async addAutomationPoint(
+    target: AutomationTargetDto,
+    rawTick: number,
+    rawValue: number,
+    opts?: { curve?: AutomationCurve; anchorValue?: number },
+  ): Promise<EntityId | null> {
+    if (this.state.role !== "editor") return null;
+    const song = this.crdt.getSongState();
+    const bounds = automationTargetBounds(song, target, this.crdt.getBuiltinPlugins());
+    if (!bounds) return null;
+    const tick = clampAutomationTick(rawTick);
+    const value = sanitizeAutomationValue(rawValue, bounds);
+    const curve: AutomationCurve =
+      opts?.curve ?? (bounds.isBool || (bounds.step !== null && bounds.step > 0) ? "step" : "linear");
+    const targetKey = automationTargetKey(target);
+
+    const existingOnTarget = Object.values(song.automation_points).filter(
+      (p) => !p.deleted && automationTargetKey(p.target) === targetKey,
+    );
+    const writes: CellWriteDto[] = [];
+    // Tombstone any active point(s) already occupying this tick.
+    for (const pt of existingOnTarget) {
+      if (pt.tick === tick) {
+        writes.push(cellWrite(TableId.Automation, pt.id, AutomationField.Deleted, { type: "bool", value: true }));
+      }
+    }
+    // Anchor tick 0 on the very first point of an empty lane when clicking past tick 0.
+    if (existingOnTarget.length === 0 && tick > 0) {
+      const staticVal = opts?.anchorValue ?? this.durableValue({
+        ...(target.type === "track_gain"
+          ? { kind: "track_gain" as const, trackId: target.value }
+          : target.type === "track_pan"
+            ? { kind: "track_pan" as const, trackId: target.value }
+            : target.type === "route_gain"
+              ? { kind: "route_gain" as const, routeId: target.value }
+              : { kind: "plugin_param" as const, pluginId: target.value.plugin_id, paramId: target.value.param_id }),
+      });
+      if (staticVal !== null) {
+        const anchorId = generateUuidV7();
+        writes.push(
+          ...newAutomationPointWrites(anchorId, {
+            target,
+            tick: 0,
+            value: sanitizeAutomationValue(staticVal, bounds),
+            curve,
+          }),
+        );
+      }
+    }
+    const id = generateUuidV7();
+    writes.push(...newAutomationPointWrites(id, { target, tick, value, curve }));
+    const ok = await this.commit("Add automation point", writes);
+    if (ok && this.state.song.automation_points[id]) {
+      this.updateState({ selectedAutomationIds: new Set([id]) });
+      return id;
+    }
+    return null;
+  }
+
+  /**
+   * Moves one or more automation points on `target` in one atomic batch, tombstoning
+   * any non-moved active point(s) occupying a destination tick.
+   */
+  async moveAutomationPoints(
+    target: AutomationTargetDto,
+    moves: ReadonlyArray<{ id: EntityId; tick: number; value: number }>,
+  ): Promise<void> {
+    if (this.state.role !== "editor" || moves.length === 0) return;
+    const song = this.crdt.getSongState();
+    const bounds = automationTargetBounds(song, target, this.crdt.getBuiltinPlugins());
+    if (!bounds) return;
+    const targetKey = automationTargetKey(target);
+    const movedIds = new Set(moves.map((m) => m.id));
+    const destTicks = new Set<number>();
+    const writes: CellWriteDto[] = [];
+
+    for (const move of moves) {
+      const existing = song.automation_points[move.id];
+      if (!existing || existing.deleted) continue;
+      const tick = clampAutomationTick(move.tick);
+      const value = sanitizeAutomationValue(move.value, bounds);
+      destTicks.add(tick);
+      if (existing.tick !== tick) {
+        writes.push(cellWrite(TableId.Automation, move.id, AutomationField.Tick, { type: "u64", value: tick }));
+      }
+      if (existing.value !== value) {
+        writes.push(cellWrite(TableId.Automation, move.id, AutomationField.Value, { type: "finite_f32", value }));
+      }
+    }
+    if (writes.length === 0) return;
+
+    // Tombstone any active point(s) on this lane whose tick was overwritten by a moved point.
+    for (const pt of Object.values(song.automation_points)) {
+      if (pt.deleted || movedIds.has(pt.id)) continue;
+      if (automationTargetKey(pt.target) === targetKey && destTicks.has(pt.tick)) {
+        writes.push(cellWrite(TableId.Automation, pt.id, AutomationField.Deleted, { type: "bool", value: true }));
+      }
+    }
+    await this.commitChunked(
+      moves.length === 1 ? "Move automation point" : "Move automation points",
+      writes,
+    );
+  }
+
+  async setAutomationCurve(ids: Iterable<EntityId>, curve: AutomationCurve): Promise<void> {
+    if (this.state.role !== "editor") return;
+    const song = this.crdt.getSongState();
+    const tag = curveTag(curve);
+    const writes: CellWriteDto[] = [];
+    for (const id of ids) {
+      const pt = song.automation_points[id];
+      if (!pt || pt.deleted || pt.curve === curve) continue;
+      writes.push(cellWrite(TableId.Automation, id, AutomationField.Curve, { type: "enum_tag", value: tag }));
+    }
+    if (writes.length > 0) await this.commitChunked(`Automation ${curve}`, writes);
+  }
+
+  async deleteAutomationPoints(ids: Iterable<EntityId> = this.state.selectedAutomationIds): Promise<void> {
+    if (this.state.role !== "editor") return;
+    const song = this.crdt.getSongState();
+    const writes: CellWriteDto[] = [];
+    for (const id of ids) {
+      const pt = song.automation_points[id];
+      if (!pt || pt.deleted) continue;
+      writes.push(cellWrite(TableId.Automation, id, AutomationField.Deleted, { type: "bool", value: true }));
+    }
+    if (writes.length === 0) return;
+    this.updateState({ selectedAutomationIds: new Set() });
+    await this.commitChunked(
+      writes.length === 1 ? "Delete automation point" : "Delete automation points",
+      writes,
+    );
   }
 
   selectClip(clipId: EntityId | null, additive = false): void {
@@ -1326,6 +1640,397 @@ export class DawController {
     await this.commit("Resize clip", [cellWrite(TableId.Clip, clipId, ClipField.LengthTicks, { type: "u64", value })]);
   }
 
+  /**
+   * Non-destructively trims the left or right edge of an audio clip in one atomic batch (PRD 0013 §2.1).
+   * Fails closed if `audio_assets[clip.asset_hash]` is missing, preserves the exact right edge on left trim
+   * (including `TimelinePos::Ticks`), and shrinks the dragged edge's fade first.
+   */
+  async trimAudioClip(
+    clipId: EntityId,
+    edge: "left" | "right",
+    target: { start?: TimelinePosDto; deltaSamples?: number; lengthSamples?: number },
+  ): Promise<void> {
+    if (this.state.role !== "editor") return;
+    const song = this.crdt.getSongState();
+    const clip = song.clips[clipId];
+    if (!clip || clip.deleted || clip.kind !== "audio") return;
+    const asset = song.audio_assets[clip.asset_hash];
+    if (!asset) return;
+
+    const origStart = clipStartSample(clip, this.crdt);
+    const origOffset = clip.asset_offset_samples;
+    const origLen = clip.length_samples;
+    const writes: CellWriteDto[] = [];
+
+    if (edge === "left") {
+      const minD = Math.max(-origStart, -origOffset);
+      const maxD = origLen - 1;
+      let nextStart: TimelinePosDto;
+      let actualD: number;
+
+      if (target.start?.type === "ticks") {
+        const candTick = Math.max(0, Math.round(target.start.value));
+        const candStart = Math.round(this.crdt.tickToSample(candTick));
+        const rawD = candStart - origStart;
+        actualD = Math.min(maxD, Math.max(minD, rawD));
+        nextStart =
+          rawD === actualD
+            ? { type: "ticks", value: candTick }
+            : { type: "samples", value: origStart + actualD };
+      } else {
+        const rawD =
+          target.deltaSamples !== undefined
+            ? Math.round(target.deltaSamples)
+            : target.start?.type === "samples"
+              ? Math.round(target.start.value) - origStart
+              : 0;
+        actualD = Math.min(maxD, Math.max(minD, rawD));
+        nextStart = { type: "samples", value: origStart + actualD };
+      }
+
+      if (actualD === 0) return;
+      const newOffset = origOffset + actualD;
+      const newLen = origLen - actualD;
+      const newFadeIn = Math.min(clip.fade_in_samples, Math.max(0, newLen - clip.fade_out_samples));
+      const newFadeOut = Math.min(clip.fade_out_samples, Math.max(0, newLen - newFadeIn));
+
+      writes.push(
+        cellWrite(TableId.Clip, clipId, ClipField.Start, { type: "timeline_pos", value: nextStart }),
+        cellWrite(TableId.Clip, clipId, ClipField.AssetOffsetSamples, { type: "u64", value: newOffset }),
+        cellWrite(TableId.Clip, clipId, ClipField.LengthSamples, { type: "u64", value: newLen }),
+      );
+      if (newFadeIn !== clip.fade_in_samples) {
+        writes.push(cellWrite(TableId.Clip, clipId, ClipField.FadeInSamples, { type: "u32", value: newFadeIn }));
+      }
+      if (newFadeOut !== clip.fade_out_samples) {
+        writes.push(cellWrite(TableId.Clip, clipId, ClipField.FadeOutSamples, { type: "u32", value: newFadeOut }));
+      }
+    } else {
+      const maxLen = Math.min(
+        Math.max(1, asset.total_samples - origOffset),
+        MAX_ASSET_SAMPLES,
+        Math.max(1, MAX_SONG_SAMPLES - origStart),
+      );
+      const proposed = Math.round(target.lengthSamples ?? origLen);
+      const newLen = Math.min(maxLen, Math.max(1, proposed));
+      if (newLen === origLen) return;
+      const newFadeOut = Math.min(clip.fade_out_samples, Math.max(0, newLen - clip.fade_in_samples));
+      const newFadeIn = Math.min(clip.fade_in_samples, Math.max(0, newLen - newFadeOut));
+
+      writes.push(cellWrite(TableId.Clip, clipId, ClipField.LengthSamples, { type: "u64", value: newLen }));
+      if (newFadeOut !== clip.fade_out_samples) {
+        writes.push(cellWrite(TableId.Clip, clipId, ClipField.FadeOutSamples, { type: "u32", value: newFadeOut }));
+      }
+      if (newFadeIn !== clip.fade_in_samples) {
+        writes.push(cellWrite(TableId.Clip, clipId, ClipField.FadeInSamples, { type: "u32", value: newFadeIn }));
+      }
+    }
+
+    if (writes.length > 0) await this.commit("Trim clip", writes);
+  }
+
+  /** Slides `asset_offset_samples` inside fixed clip boundaries (PRD 0013 §2.1). */
+  async slipAudioClip(clipId: EntityId, newAssetOffsetSamples: number): Promise<void> {
+    if (this.state.role !== "editor") return;
+    const song = this.crdt.getSongState();
+    const clip = song.clips[clipId];
+    if (!clip || clip.deleted || clip.kind !== "audio") return;
+    const asset = song.audio_assets[clip.asset_hash];
+    if (!asset) return;
+    const maxOffset = Math.max(0, asset.total_samples - clip.length_samples);
+    const clamped = Math.min(maxOffset, Math.max(0, Math.round(newAssetOffsetSamples)));
+    if (clamped === clip.asset_offset_samples) return;
+    await this.commit("Slip clip", [
+      cellWrite(TableId.Clip, clipId, ClipField.AssetOffsetSamples, { type: "u64", value: clamped }),
+    ]);
+  }
+
+  /** Local worklet-only live audio preview while dragging clip gain (zero WS wire traffic). */
+  previewClipGain(clipId: EntityId, gainDb: number): void {
+    if (this.state.role !== "editor") return;
+    const clamped = Math.fround(Math.min(MAX_CLIP_GAIN_DB, Math.max(MIN_GAIN_DB, gainDb)));
+    this.audio.sendCommand({ kind: "set_clip_gain", clipId, gainDb: clamped });
+  }
+
+  clearClipGainPreview(clipId: EntityId): void {
+    this.audio.sendCommand({ kind: "clear_clip_gain_override", clipId });
+  }
+
+  async setClipGain(clipId: EntityId, gainDb: number): Promise<void> {
+    if (this.state.role !== "editor") return;
+    const clip = this.state.song.clips[clipId];
+    if (!clip || clip.deleted || clip.kind !== "audio") return;
+    const f = Math.fround(Math.min(MAX_CLIP_GAIN_DB, Math.max(MIN_GAIN_DB, gainDb)));
+    const value = Object.is(f, -0) ? 0 : f;
+    if (clip.gain_db === value) {
+      this.clearClipGainPreview(clipId);
+      return;
+    }
+    const ok = await this.commit("Clip gain", [
+      cellWrite(TableId.Clip, clipId, ClipField.GainDb, { type: "finite_f32", value }),
+    ]);
+    if (!ok) this.clearClipGainPreview(clipId);
+  }
+
+  /** Reorders non-Master tracks in one atomic batch with automatic base-62 rebalancing. */
+  async reorderTrack(trackId: EntityId, targetIndex: number): Promise<void> {
+    if (this.state.role !== "editor") return;
+    const song = this.crdt.getSongState();
+    const track = song.tracks[trackId];
+    if (!track || track.deleted || track.kind === "master") return;
+    const movable = orderedTracks(song).filter((t) => t.kind !== "master");
+    const updates = planReorderRanks(movable, trackId, targetIndex);
+    if (updates.length === 0) return;
+    await this.commit(
+      "Reorder track",
+      updates.map((u) => cellWrite(TableId.Track, u.id, TrackField.Rank, { type: "rank", value: u.rank })),
+    );
+  }
+
+  /**
+   * Reorders plugins within a track's FX chain in one atomic batch.
+   * On `Midi` tracks, instruments stay strictly inside the `[Instruments]` zone before `[Effects]`.
+   */
+  async reorderPlugin(pluginId: EntityId, targetIndex: number): Promise<void> {
+    if (this.state.role !== "editor") return;
+    const song = this.crdt.getSongState();
+    const plugin = song.plugins[pluginId];
+    if (!plugin || plugin.deleted) return;
+    const track = song.tracks[plugin.track_id];
+    if (!track || track.deleted) return;
+
+    const descriptors = this.crdt.getBuiltinPlugins();
+    const isInstrument = (uri: string) =>
+      descriptors.find((d) => d.uri === uri)?.category === "instrument";
+    const chain = Object.values(song.plugins)
+      .filter((p) => !p.deleted && p.track_id === plugin.track_id)
+      .sort((a, b) => compareByRankAndId({ rank: a.slot_rank, id: a.id }, { rank: b.slot_rank, id: b.id }));
+
+    let clampedIndex = Math.max(0, Math.min(chain.length - 1, targetIndex));
+    if (track.kind === "midi") {
+      const instCount = chain.filter((p) => isInstrument(p.plugin_uri)).length;
+      if (isInstrument(plugin.plugin_uri)) {
+        clampedIndex = Math.min(Math.max(0, instCount - 1), clampedIndex);
+      } else {
+        clampedIndex = Math.max(instCount, clampedIndex);
+      }
+    }
+
+    const updates = planReorderRanks(
+      chain.map((p) => ({ id: p.id, rank: p.slot_rank })),
+      pluginId,
+      clampedIndex,
+    );
+    if (updates.length === 0) return;
+    await this.commit(
+      "Reorder plugin",
+      updates.map((u) => cellWrite(TableId.Plugin, u.id, PluginField.SlotRank, { type: "rank", value: u.rank })),
+    );
+  }
+
+  hasClipboard(): boolean {
+    return this.clipboard !== null;
+  }
+
+  /** Copies selected notes (if any) or selected clips into the internal structured clipboard. */
+  copySelection(): boolean {
+    const snap = this.state;
+    const { song } = snap;
+    if (snap.selectedNoteIds.size > 0 && snap.selectedTrackId) {
+      const placed = trackNotes(song, snap.selectedTrackId, this.crdt).notes.filter((p) =>
+        snap.selectedNoteIds.has(p.note.id),
+      );
+      if (placed.length === 0) return false;
+      const anchorTick = Math.min(...placed.map((p) => p.startTick));
+      this.clipboard = {
+        kind: "notes",
+        items: placed.map((p) => ({
+          relTick: p.startTick - anchorTick,
+          lengthTicks: p.note.length_ticks,
+          pitch: p.note.pitch,
+          velocity: p.note.velocity,
+        })),
+      };
+      return true;
+    }
+
+    const clips = this.selectedClips();
+    if (clips.length === 0) return false;
+    const tracks = orderedTracks(song);
+    const trackIdx = (id: EntityId) => tracks.findIndex((t) => t.id === id);
+    const anchorStartSample = Math.min(...clips.map((c) => clipStartSample(c, this.crdt)));
+    const anchorStartTick = Math.min(...clips.map((c) => clipStartTick(c, this.crdt)));
+    const anchorTrackIndex = Math.min(...clips.map((c) => Math.max(0, trackIdx(c.track_id))));
+    const byClip = notesByClip(song);
+    this.clipboard = {
+      kind: "clips",
+      items: clips.map((clip) => ({
+        clip: structuredClone(clip),
+        relTrackIndex: Math.max(0, trackIdx(clip.track_id)) - anchorTrackIndex,
+        relStartSample: clipStartSample(clip, this.crdt) - anchorStartSample,
+        relStartTick: clipStartTick(clip, this.crdt) - anchorStartTick,
+        notes: clip.kind === "midi" ? (byClip.get(clip.id) ?? []).map((n) => ({ ...n })) : [],
+      })),
+    };
+    return true;
+  }
+
+  async cutSelection(): Promise<void> {
+    if (this.state.role !== "editor") return;
+    if (!this.copySelection()) return;
+    if (this.state.selectedNoteIds.size > 0) await this.noteEditor.delete();
+    else await this.deleteSelectedClips();
+  }
+
+  async pasteAtPlayhead(): Promise<void> {
+    if (this.state.role !== "editor" || !this.clipboard) return;
+    const song = this.crdt.getSongState();
+    const playheadSample = Math.max(0, Math.round(this.transportSample));
+    const playheadTick = Math.max(0, Math.round(this.crdt.sampleToTick(playheadSample)));
+
+    if (this.clipboard.kind === "notes") {
+      const trackId = this.state.selectedTrackId;
+      if (!trackId || song.tracks[trackId]?.kind !== "midi" || song.tracks[trackId]?.deleted) return;
+      const { low: minPitch, high: maxPitch } = pitchRangeOf(song, trackId);
+      const clampPitch = (p: number) => Math.min(maxPitch, Math.max(minPitch, p));
+      const items = this.clipboard.items;
+      const endRelTick = Math.max(...items.map((n) => n.relTick + n.lengthTicks));
+      const existingClip = trackNotes(song, trackId, this.crdt)
+        .clips.filter((c) => playheadTick >= c.startTick && playheadTick < c.endTick)
+        .at(-1);
+
+      const writes: CellWriteDto[] = [];
+      let clipId: EntityId;
+      let contentOriginTick: number;
+
+      if (existingClip) {
+        const existingCount = (notesByClip(song).get(existingClip.clip.id) ?? []).length;
+        if (existingCount + items.length > MAX_NOTES_PER_CLIP) {
+          this.notify("error", "Clip is full");
+          return;
+        }
+        clipId = existingClip.clip.id;
+        contentOriginTick = existingClip.startTick - existingClip.clip.offset_ticks;
+        const neededEnd = playheadTick + endRelTick;
+        if (neededEnd > existingClip.endTick) {
+          writes.push(
+            cellWrite(TableId.Clip, clipId, ClipField.LengthTicks, {
+              type: "u64",
+              value: neededEnd - existingClip.startTick,
+            }),
+          );
+        }
+      } else {
+        if (items.length > MAX_NOTES_PER_CLIP) {
+          this.notify("error", "Clip is full");
+          return;
+        }
+        clipId = generateUuidV7();
+        contentOriginTick = playheadTick;
+        writes.push(
+          ...newMidiClipWrites(clipId, {
+            trackId,
+            name: song.tracks[trackId].name,
+            startTick: playheadTick,
+            lengthTicks: Math.max(ticksPerBar(song), endRelTick),
+          }),
+        );
+      }
+
+      const newIds: EntityId[] = [];
+      for (const n of items) {
+        const id = generateUuidV7();
+        newIds.push(id);
+        writes.push(
+          noteWrite(id, {
+            clip_id: clipId,
+            start_tick: Math.max(0, playheadTick + n.relTick - contentOriginTick),
+            length_ticks: Math.max(1, n.lengthTicks),
+            pitch: clampPitch(n.pitch),
+            velocity: n.velocity,
+            deleted: false,
+          }),
+        );
+      }
+      await this.commitChunked("Paste notes", writes);
+      this.noteEditor.select(newIds.filter((id) => this.crdt.getSongState().notes[id]));
+      return;
+    }
+
+    // Paste clips
+    const tracks = orderedTracks(song);
+    const selIndex = Math.max(0, tracks.findIndex((t) => t.id === this.state.selectedTrackId));
+    const writes: CellWriteDto[] = [];
+    const newClipIds: EntityId[] = [];
+
+    for (const item of this.clipboard.items) {
+      const wantKind = item.clip.kind;
+      const candidate = tracks[selIndex + item.relTrackIndex];
+      const targetTrack =
+        candidate?.kind === wantKind
+          ? candidate
+          : tracks[selIndex]?.kind === wantKind
+            ? tracks[selIndex]
+            : song.tracks[item.clip.track_id]?.deleted === false && song.tracks[item.clip.track_id]?.kind === wantKind
+              ? song.tracks[item.clip.track_id]
+              : tracks.find((t) => t.kind === wantKind);
+      if (!targetTrack) continue;
+
+      const id = generateUuidV7();
+      if (item.clip.kind === "midi") {
+        if (item.notes.length > MAX_NOTES_PER_CLIP) {
+          this.notify("error", "Clip is full");
+          continue;
+        }
+        const { low: minPitch, high: maxPitch } = pitchRangeOf(song, targetTrack.id);
+        newClipIds.push(id);
+        writes.push(
+          ...newMidiClipWrites(id, {
+            trackId: targetTrack.id,
+            name: item.clip.name,
+            startTick: playheadTick + item.relStartTick,
+            mute: item.clip.mute,
+            lengthTicks: item.clip.length_ticks,
+            offsetTicks: item.clip.offset_ticks,
+          }),
+          ...item.notes.map((n) =>
+            noteWrite(generateUuidV7(), {
+              ...n,
+              clip_id: id,
+              pitch: Math.min(maxPitch, Math.max(minPitch, n.pitch)),
+              deleted: false,
+            }),
+          ),
+        );
+      } else {
+        newClipIds.push(id);
+        const start: TimelinePosDto =
+          item.clip.start.type === "ticks"
+            ? { type: "ticks", value: playheadTick + item.relStartTick }
+            : { type: "samples", value: Math.min(MAX_SONG_SAMPLES, playheadSample + item.relStartSample) };
+        writes.push(
+          ...newClipWrites(id, {
+            trackId: targetTrack.id,
+            name: item.clip.name,
+            start,
+            mute: item.clip.mute,
+            assetHash: item.clip.asset_hash,
+            assetOffsetSamples: item.clip.asset_offset_samples,
+            lengthSamples: item.clip.length_samples,
+            gainDb: item.clip.gain_db,
+            fadeInSamples: item.clip.fade_in_samples,
+            fadeOutSamples: item.clip.fade_out_samples,
+          }),
+        );
+      }
+    }
+
+    if (writes.length === 0) return;
+    await this.commitChunked(newClipIds.length === 1 ? "Paste clip" : "Paste clips", writes);
+    const liveIds = newClipIds.filter((id) => this.crdt.getSongState().clips[id]);
+    if (liveIds.length > 0) this.selectClips(liveIds);
+  }
+
   async setClipFade(clipId: EntityId, edge: "in" | "out", samples: number): Promise<void> {
     const field = edge === "in" ? ClipField.FadeInSamples : ClipField.FadeOutSamples;
     await this.commit(`Fade ${edge}`, [
@@ -1527,12 +2232,49 @@ export class DawController {
   }
 
   async addPlugin(trackId: EntityId, pluginUri: string): Promise<void> {
+    const descriptors = this.crdt.getBuiltinPlugins();
+    const desc = descriptors.find((d) => d.uri === pluginUri);
+    const isInstrument = desc?.category === "instrument";
     const chain = Object.values(this.state.song.plugins)
       .filter((p) => !p.deleted && p.track_id === trackId)
       .sort((a, b) => compareByRankAndId({ rank: a.slot_rank, id: a.id }, { rank: b.slot_rank, id: b.id }));
-    const slotRank = rankAfter(chain[chain.length - 1]?.slot_rank ?? null);
-    const name = this.crdt.getBuiltinPlugins().find((p) => p.uri === pluginUri)?.name ?? pluginUri;
-    await this.commit(`Add ${name}`, newPluginWrites(generateUuidV7(), { trackId, slotRank, uri: pluginUri }));
+
+    const newId = generateUuidV7();
+    let slotRank: string | null = null;
+    const writes: CellWriteDto[] = [];
+
+    if (isInstrument && this.state.song.tracks[trackId]?.kind === "midi") {
+      // Instruments MUST precede effects on Midi tracks (ADR 0009 §2.2, PRD 0013 §2.2).
+      const firstEffectIdx = chain.findIndex(
+        (p) => descriptors.find((d) => d.uri === p.plugin_uri)?.category !== "instrument",
+      );
+      if (firstEffectIdx === 0) {
+        slotRank = rankBefore(chain[0].slot_rank);
+      } else if (firstEffectIdx > 0) {
+        slotRank = rankBetween(chain[firstEffectIdx - 1].slot_rank, chain[firstEffectIdx].slot_rank);
+      } else {
+        slotRank = rankAfter(chain[chain.length - 1]?.slot_rank ?? null);
+      }
+      if (slotRank === null) {
+        // Rebalance existing chain cleanly with the new instrument at `firstEffectIdx`.
+        const placeholder = { id: newId, rank: "V" };
+        const items = chain.map((p) => ({ id: p.id, rank: p.slot_rank }));
+        items.push(placeholder);
+        const updates = planReorderRanks(items, newId, firstEffectIdx >= 0 ? firstEffectIdx : chain.length);
+        slotRank = updates.find((u) => u.id === newId)?.rank ?? "V";
+        for (const u of updates) {
+          if (u.id !== newId) {
+            writes.push(cellWrite(TableId.Plugin, u.id, PluginField.SlotRank, { type: "rank", value: u.rank }));
+          }
+        }
+      }
+    } else {
+      slotRank = rankAfter(chain[chain.length - 1]?.slot_rank ?? null);
+    }
+
+    writes.push(...newPluginWrites(newId, { trackId, slotRank, uri: pluginUri }));
+    const name = desc?.name ?? pluginUri;
+    await this.commit(`Add ${name}`, writes);
   }
 
   async togglePluginBypass(pluginId: EntityId): Promise<void> {
@@ -1569,15 +2311,15 @@ export class DawController {
   }
 
   private async commitChunked(label: string, writes: CellWriteDto[]): Promise<void> {
-    const commits: Array<Promise<boolean>> = [];
     for (let at = 0; at < writes.length; ) {
       let end = Math.min(at + MAX_WRITES_PER_BATCH, writes.length);
       // The server refuses a new entity whose fields are spread over two batches.
       while (end < writes.length && writes[end][0].entity_id === writes[end - 1][0].entity_id) end -= 1;
-      commits.push(this.commit(label, writes.slice(at, end)));
+      if (end === at) end = Math.min(at + MAX_WRITES_PER_BATCH, writes.length);
+      const ok = await this.commit(label, writes.slice(at, end));
+      if (!ok) break;
       at = end;
     }
-    await Promise.all(commits);
   }
 
   /**
@@ -1728,7 +2470,12 @@ export class DawController {
     }
   }
 
+  getExportSessionConfig(): { songId: string; apiBaseUrl: string; token: string } {
+    return this.exportSession;
+  }
+
   toggleRightDrawerTab(tab: RightDrawerTab): void {
+    if (tab === "export" && this.state.role !== "editor") return;
     const open = !(this.state.rightDrawerOpen && this.state.rightDrawerTab === tab);
     // A minted secret is shown once, so it must not be there when the drawer comes back.
     this.updateState({ rightDrawerOpen: open, rightDrawerTab: tab, lastMintedToken: null });
@@ -1769,6 +2516,19 @@ export class DawController {
     }
 
     const song = this.crdt.getSongState();
+    const prevAutomatedKeys = this.automationIndex.automatedKeys;
+    this.automationIndex = buildAutomationIndex(song, this.crdt.getBuiltinPlugins());
+    // Clear cached readback values so removed/updated automation reflects immediately on next frame.
+    this.lastAutomatedValues.clear();
+    for (const key of prevAutomatedKeys) {
+      if (!this.automationIndex.automatedKeys.has(key) && !this.activeDrags.has(key)) {
+        const prevTarget = this.parsePreviewTargetKey(key);
+        if (prevTarget) {
+          const durable = this.durableValue(prevTarget);
+          if (durable !== null) this.emitPreview(prevTarget, durable);
+        }
+      }
+    }
     const assets = Object.values(song.audio_assets);
     const assetKey = assets.map((a) => `${a.hash}:${a.peaks_hash}`).join();
     if (assetKey !== this.syncedAssets) {
@@ -1861,10 +2621,32 @@ export class DawController {
     }
   }
 
+  private parsePreviewTargetKey(key: string): PreviewTarget | null {
+    const parts = key.split(":");
+    if (parts[0] === "track_gain" && parts[1]) return { kind: "track_gain", trackId: parts[1] };
+    if (parts[0] === "track_pan" && parts[1]) return { kind: "track_pan", trackId: parts[1] };
+    if (parts[0] === "route_gain" && parts[1]) return { kind: "route_gain", routeId: parts[1] };
+    if (parts[0] === "plugin_param" && parts[1] && parts[2] !== undefined) {
+      return { kind: "plugin_param", pluginId: parts[1], paramId: Number(parts[2]) };
+    }
+    return null;
+  }
+
   private updateState(partial: Partial<DawUiSnapshot>): void {
+    // Enforce selection mutual exclusion across clips, notes, and automation points (PRD 0012 §3.2).
+    const next: Partial<DawUiSnapshot> = { ...partial };
+    if (next.selectedAutomationIds && next.selectedAutomationIds.size > 0) {
+      if (!next.selectedClipIds) next.selectedClipIds = new Set();
+      if (!next.selectedNoteIds) next.selectedNoteIds = new Set();
+    } else if (
+      (next.selectedClipIds && next.selectedClipIds.size > 0) ||
+      (next.selectedNoteIds && next.selectedNoteIds.size > 0)
+    ) {
+      if (!next.selectedAutomationIds) next.selectedAutomationIds = new Set();
+    }
     this.state = {
       ...this.state,
-      ...partial,
+      ...next,
       version: this.state.version + 1,
     };
     for (const cb of this.listeners) cb();

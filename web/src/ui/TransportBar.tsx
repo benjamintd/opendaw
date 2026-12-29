@@ -176,6 +176,18 @@ export const TransportBar: React.FC<TransportBarProps> = ({ controller, snapshot
           >
             LL
           </button>
+          {controller.hasArmedAudioTrack() && (
+            <button
+              type="button"
+              className={`daw-btn daw-btn--icon ${controller.isTunerShowing() ? "daw-btn--tab-active" : ""}`}
+              data-tip="Tuner"
+              aria-label="Tuner"
+              aria-pressed={controller.isTunerShowing()}
+              onClick={() => controller.toggleTuner()}
+            >
+              <Icon name="tuner" />
+            </button>
+          )}
           <KeysControl controller={controller} snapshot={snapshot} />
           <select
             className="daw-select daw-mono daw-snap-select"
@@ -345,6 +357,10 @@ const PanelToggles: React.FC<{ controller: DawController; snapshot: DawUiSnapsho
       {button("Act", "Activity", rightDrawerOpen && rightDrawerTab === "activity", () =>
         controller.toggleRightDrawerTab("activity"),
       )}
+      {snapshot.role === "editor" &&
+        button(<Icon name="export" />, "Export (Cmd+Shift+E)", rightDrawerOpen && rightDrawerTab === "export", () =>
+          controller.toggleRightDrawerTab("export"),
+        )}
       {button(<Icon name="gear" />, "Audio Setup", rightDrawerOpen && rightDrawerTab === "audio", () =>
         controller.toggleRightDrawerTab("audio"),
       )}

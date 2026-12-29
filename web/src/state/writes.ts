@@ -1,6 +1,7 @@
 /** Complete `ChangeBatch` writes for new entities (ADR 0002 §2.3 entity-creation completeness). */
 
 import {
+  AutomationField,
   ClipField,
   ClipKindTag,
   NoteField,
@@ -10,12 +11,15 @@ import {
   TrackField,
   TrackKindTag,
   type AssetHash,
+  type AutomationCurve,
+  type AutomationTargetDto,
   type CellValueDto,
   type CellWriteDto,
   type EntityId,
   type NoteValueDto,
   type TimelinePosDto,
 } from "../contracts";
+import { curveTag } from "./curves";
 
 export function cellWrite(
   table: TableId,
@@ -139,5 +143,23 @@ export function newRouteWrites(
     write(RouteField.PreFader, { type: "bool", value: false }),
     write(RouteField.Mute, { type: "bool", value: false }),
     write(RouteField.Deleted, { type: "bool", value: false }),
+  ];
+}
+
+export function newAutomationPointWrites(
+  id: EntityId,
+  point: { target: AutomationTargetDto; tick: number; value: number; curve?: AutomationCurve },
+): CellWriteDto[] {
+  const write = (field: number, value: CellValueDto) => cellWrite(TableId.Automation, id, field, value);
+  const f = Math.fround(point.value);
+  return [
+    write(AutomationField.Target, { type: "automation_target", value: point.target }),
+    write(AutomationField.Tick, { type: "u64", value: Math.max(0, Math.round(point.tick)) }),
+    write(AutomationField.Value, { type: "finite_f32", value: Object.is(f, -0) ? 0 : f }),
+    write(AutomationField.Curve, {
+      type: "enum_tag",
+      value: curveTag(point.curve ?? "linear"),
+    }),
+    write(AutomationField.Deleted, { type: "bool", value: false }),
   ];
 }

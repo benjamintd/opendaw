@@ -331,6 +331,35 @@ test("shows an agent's tempo changes in a lane, and edits them there", async ({ 
   await alice.screenshot({ path: info.outputPath("tempo-far.png") });
 });
 
+test("tunes a five-string bass", async ({ browser }, info) => {
+  const page = await join(browser, uniqueSong(), "Alice", () => {
+    // The microphone hears a B0 string, 8 cents flat.
+    navigator.mediaDevices.getUserMedia = async () => {
+      const ctx = new AudioContext({ sampleRate: 48_000 });
+      const string = new OscillatorNode(ctx, { type: "sawtooth", frequency: 30.868 * 2 ** (-8 / 1_200) });
+      const out = new MediaStreamAudioDestinationNode(ctx, { channelCount: 1 });
+      string.connect(new GainNode(ctx, { gain: 0.3 })).connect(out);
+      string.start();
+      await ctx.resume();
+      return out.stream;
+    };
+  });
+  await page.locator('[data-tip="Add Audio Track"]').click();
+  const button = page.getByRole("button", { name: "Tuner", exact: true });
+  await expect(button).toHaveCount(0);
+  await page.locator("[data-testid^=track-header-]").first().getByRole("button", { name: /arm/i }).click();
+  await button.click();
+  await expect(page.getByTestId("tuner-note")).toHaveText("B0");
+  await expect(page.getByTestId("tuner-cents")).toHaveText(/^-[789]¢$/);
+  await expect(page.getByTestId("tuner")).toHaveAttribute("data-tone", "near");
+  await page.screenshot({ path: info.outputPath("tuner.png") });
+  await page.getByTestId("tuner").screenshot({ path: info.outputPath("tuner-panel.png") });
+  expect(await readHealth(page)).toEqual({ dropouts: 0, nanFaults: 0 });
+
+  await button.click();
+  await expect(page.getByTestId("tuner")).toHaveCount(0);
+});
+
 test("plays the sampled piano in the browser and renders it with daw", async ({ browser }, info) => {
   test.skip(!process.env.DAW_PACK_DIR, "DAW_PACK_DIR: the built FLAC files of the grand piano (tools/packs)");
   const song = uniqueSong();
@@ -380,8 +409,28 @@ test("plays the sampled piano in the browser and renders it with daw", async ({ 
   );
   agent.daw("push", "-m", "Add a chord");
   // Downloads the four recordings from the server.
-  agent.daw("render", "--out", info.outputPath("piano.wav"));
+  agent.daw("render", "--bars", "1..3", "--out", info.outputPath("piano.wav"));
   expect((await readHealth(page)).nanFaults).toBe(0);
+
+  // The browser's export is the same file, with recordings from its cache or from the server.
+  await page.getByRole("button", { name: /^Export/ }).first().click();
+  await page.getByLabel("Export range").selectOption("bars");
+  await page.getByLabel("End bar").fill("3");
+  await page.getByLabel("+2s tail").uncheck();
+  await page.evaluate(() => Reflect.deleteProperty(window, "showSaveFilePicker"));
+  for (const source of ["cache", "server"]) {
+    if (source === "server") {
+      await page.evaluate(async () => (await navigator.storage.getDirectory()).removeEntry("packs", { recursive: true }));
+    }
+    await page.getByTestId("start-export-btn").click();
+    await expect(page.getByTestId("export-progress")).toHaveCount(0, { timeout: 30_000 });
+    await expect(page.getByTestId("export-error")).toHaveCount(0);
+    const [download] = await Promise.all([page.waitForEvent("download"), page.getByTestId("save-export-btn").click()]);
+    await download.saveAs(info.outputPath(`${source}.wav`));
+    const exported = readFileSync(info.outputPath(`${source}.wav`));
+    expect(exported.subarray(44).some((byte) => byte !== 0)).toBe(true);
+    expect(exported.equals(readFileSync(info.outputPath("piano.wav"))), source).toBe(true);
+  }
 });
 
 test("adds the studio effects, picks a mode, and plays through them", async ({ browser }, info) => {
@@ -390,6 +439,35 @@ test("adds the studio effects, picks a mode, and plays through them", async ({ b
   await page.getByRole("button", { name: "+ Inst" }).click();
   await page.getByTestId("context-menu").getByText("Add synth").click();
   await expect(trackHeader(page, "Synth 1")).toHaveCount(1);
+
+  // Two gain points, and a shape for the stretch between them.
+  await page.keyboard.press("a");
+  const row = (await trackHeader(page, "Synth 1").boundingBox())!;
+  const canvas = (await page.getByTestId("timeline-canvas").boundingBox())!;
+  const y = row.y + row.height / 2;
+  await expect(trackHeader(page, "Synth 1").getByRole("combobox")).toBeVisible();
+  // A click on the line adds a point, and a drag moves it.
+  await page.mouse.click(canvas.x + 200, y - 15);
+  await page.waitForTimeout(400); // Not a double click.
+  await page.mouse.click(canvas.x + 600, y - 15);
+  await page.mouse.move(canvas.x + 200, y - 15);
+  await page.mouse.down();
+  await page.mouse.move(canvas.x + 200, y + 20, { steps: 5 });
+  await page.mouse.up();
+  const openShapes = async () => {
+    for (let dy = -30; dy <= 30; dy += 4) {
+      await page.mouse.click(canvas.x + 400, y + dy, { button: "right" });
+      if (await page.getByTestId("context-menu").getByText("Smooth").isVisible()) return;
+      await page.keyboard.press("Escape");
+    }
+    throw new Error("no menu on the automation line");
+  };
+  await openShapes();
+  await page.screenshot({ path: info.outputPath("shapes.png") });
+  await page.getByTestId("context-menu").getByText("Smooth").click();
+  await page.screenshot({ path: info.outputPath("smooth.png") });
+  await page.keyboard.press("a");
+
   await page.keyboard.press("2");
   const chain = page.getByTestId("fx-device-chain");
   const names = ["Noise Gate", "Amp & Drive", "Chorus / Tremolo", "Utility", "True-Peak Limiter"];

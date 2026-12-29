@@ -5,24 +5,39 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { createTelemetryView, type AssetHash, type EntityId, type TimelinePosDto } from "../contracts";
+import { clampAutomationTick, sanitizeAutomationValue } from "../state/automation";
 import type { ClipMove, DawController, DawUiSnapshot } from "../state/dawStore";
 import { orderedTracks } from "../state/tracks";
+import {
+  hitTestAutomation,
+  laneVerticalSpan,
+  laneYToValue,
+  resolveVisibleAutomationLanes,
+  valueToLaneY,
+  type AutomationDraft,
+  type AutomationHit,
+  type AutomationLaneLayout,
+  type AutomationPointDraft,
+} from "./automationLane";
 import { useContextMenu } from "./ContextMenu";
 import { RenameInput } from "./InlineRename";
 import { LiveWaveform } from "./liveWaveform";
-import { addTrackItems, clipMenuItems, rulerMenuItems, takeItems, tempoMenuItems } from "./menus";
+import { addTrackItems, automationMenuItems, clipMenuItems, rulerMenuItems, takeItems, tempoMenuItems } from "./menus";
 import type { MeterRegistry } from "./meterRegistry";
 import { formatAudioLoad, formatLcdTime } from "./meters";
 import { tempoChangeAt, tempoMapOf } from "../state/tempoChanges";
+import { stepDragNorm } from "./tapers";
 import { draggedBpmMilli } from "./tempoLane";
 import { wheelTimeline, type TimelineLink } from "./timelineLink";
 import { drawTimeline } from "./timelineRenderer";
 import {
+  CLIP_GAIN_TAPER,
   EMPTY_DRAFT,
   TAKE_BADGE_W_PX,
   createView,
   hitTest,
   layoutClips,
+  maxAudioTrimLength,
   sampleToX,
   trackAtY,
   xToSample,
@@ -51,7 +66,7 @@ interface Drag {
   startY: number;
   moved: boolean;
   /** Previews the drag; runs only once the pointer has moved past the threshold. */
-  move(x: number, y: number): void;
+  move(x: number, y: number, mods: { shiftKey: boolean; rawTick: boolean }): void;
   /** Commits it. `moved` is false for a plain click. */
   end(moved: boolean): void;
 }
@@ -79,6 +94,7 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
   const draftRef = useRef<TimelineDraft>(EMPTY_DRAFT);
   const hoveredClipIdRef = useRef<EntityId | null>(null);
   const hoveredTempoTickRef = useRef<number | null>(null);
+  const hoveredAutoPointIdRef = useRef<EntityId | null>(null);
 
   const currentView = (): TimelineView => {
     const canvas = canvasRef.current;
@@ -129,6 +145,7 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
       lastFrameMs = nowMs;
       controller.audio.readTelemetry(telemetry);
       controller.onTelemetrySample(telemetry);
+      controller.tickAutomationReadback(telemetry.transportSample);
       const snap = snapshotRef.current;
 
       if (lcdTimeRef.current) {
@@ -188,6 +205,9 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
         peerPresence: controller.getPeerPresence(),
         hoveredClipId: hoveredClipIdRef.current,
         hoveredTempoTick: hoveredTempoTickRef.current,
+        hoveredAutomationPointId: hoveredAutoPointIdRef.current,
+        automationIndex: controller.getAutomationIndex(),
+        pluginDescriptors: controller.crdt.getBuiltinPlugins(),
         nowMs: performance.now(),
       });
       for (const listener of timeline.frameListeners) listener(telemetry);
@@ -209,9 +229,20 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
     return () => canvas.removeEventListener("wheel", onWheel);
   }, [controller, trackHeadersScrollRef, timeline]);
 
-  const hitAt = (view: TimelineView, x: number, y: number): TimelineHit => {
-    const { song, loopStartSample, loopEndSample } = snapshotRef.current;
-    return hitTest(view, song, { startSample: loopStartSample, endSample: loopEndSample }, x, y);
+  const hitAt = (view: TimelineView, x: number, y: number): TimelineHit | AutomationHit => {
+    const { song, loopStartSample, loopEndSample, automationViewOpen, automationLaneByTrack } = snapshotRef.current;
+    const base = hitTest(view, song, { startSample: loopStartSample, endSample: loopEndSample }, x, y);
+    if (!automationViewOpen) return base;
+    if (base.kind === "loop" || base.kind === "ruler" || base.kind === "tempo") return base;
+    return hitTestAutomation(
+      view,
+      song,
+      automationLaneByTrack,
+      controller.crdt.getBuiltinPlugins(),
+      controller.getAutomationIndex(),
+      x,
+      y,
+    );
   };
 
   const setDraft = (partial: Partial<TimelineDraft>) => {
@@ -298,6 +329,121 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
     const end = () => {
       if (lengthTicks !== null) void controller.resizeMidiClip(clip.id, lengthTicks);
       else controller.selectClip(clip.id);
+    };
+    return { move, end };
+  };
+
+  const beginAudioTrimDrag = (box: ClipBox, edge: "left" | "right") => {
+    const { clip } = box;
+    if (clip.kind !== "audio") return { move: () => {}, end: () => {} };
+    const asset = snapshotRef.current.song.audio_assets[clip.asset_hash];
+    if (!asset) return { move: () => {}, end: () => {} };
+    const origStart = box.startSample;
+    const origOffset = clip.asset_offset_samples;
+    const origLen = clip.length_samples;
+    const origEnd = origStart + origLen;
+    let commitTarget: { start?: TimelinePosDto; deltaSamples?: number; lengthSamples?: number } | null = null;
+
+    const move = (x: number, _y: number, mods: { shiftKey: boolean; rawTick: boolean }) => {
+      const view = currentView();
+      const rawTick = xToTick(view, x);
+      const snappedTick = mods.rawTick ? Math.round(rawTick) : controller.snapTick(rawTick);
+      const targetSample = Math.round(controller.crdt.tickToSample(snappedTick));
+
+      if (edge === "left") {
+        const minD = Math.max(-origStart, -origOffset);
+        const maxD = origLen - 1;
+        let actualD: number;
+        let startPos: TimelinePosDto;
+        if (clip.start.type === "ticks") {
+          const candTick = Math.max(0, snappedTick);
+          const rawD = Math.round(controller.crdt.tickToSample(candTick)) - origStart;
+          actualD = Math.min(maxD, Math.max(minD, rawD));
+          startPos =
+            rawD === actualD
+              ? { type: "ticks", value: candTick }
+              : { type: "samples", value: origStart + actualD };
+        } else {
+          actualD = Math.min(maxD, Math.max(minD, targetSample - origStart));
+          startPos = { type: "samples", value: origStart + actualD };
+        }
+        const newLen = origLen - actualD;
+        const newFadeIn = Math.min(clip.fade_in_samples, Math.max(0, newLen - clip.fade_out_samples));
+        const newFadeOut = Math.min(clip.fade_out_samples, Math.max(0, newLen - newFadeIn));
+        commitTarget = { start: startPos, deltaSamples: actualD };
+        setDraft({
+          audioTrim: {
+            clipId: clip.id,
+            startSample: origStart + actualD,
+            endSample: origEnd,
+            assetOffsetSamples: origOffset + actualD,
+            fadeInSamples: newFadeIn,
+            fadeOutSamples: newFadeOut,
+          },
+        });
+      } else {
+        const maxLen = maxAudioTrimLength(asset.total_samples, origOffset, origStart);
+        const newLen = Math.min(maxLen, Math.max(1, targetSample - origStart));
+        const newFadeOut = Math.min(clip.fade_out_samples, Math.max(0, newLen - clip.fade_in_samples));
+        const newFadeIn = Math.min(clip.fade_in_samples, Math.max(0, newLen - newFadeOut));
+        commitTarget = { lengthSamples: newLen };
+        setDraft({
+          audioTrim: {
+            clipId: clip.id,
+            startSample: origStart,
+            endSample: origStart + newLen,
+            assetOffsetSamples: origOffset,
+            fadeInSamples: newFadeIn,
+            fadeOutSamples: newFadeOut,
+          },
+        });
+      }
+    };
+
+    const end = (moved: boolean) => {
+      if (moved && commitTarget) void controller.trimAudioClip(clip.id, edge, commitTarget);
+      else controller.selectClip(clip.id);
+    };
+    return { move, end };
+  };
+
+  const beginSlipDrag = (box: ClipBox, startX: number) => {
+    const { clip } = box;
+    if (clip.kind !== "audio") return { move: () => {}, end: () => {} };
+    const asset = snapshotRef.current.song.audio_assets[clip.asset_hash];
+    if (!asset) return { move: () => {}, end: () => {} };
+    const maxOffset = Math.max(0, asset.total_samples - clip.length_samples);
+    const grabSample = xToSample(currentView(), startX);
+    let nextOffset: number | null = null;
+    const move = (x: number) => {
+      const deltaSamples = xToSample(currentView(), x) - grabSample;
+      nextOffset = Math.min(maxOffset, Math.max(0, Math.round(clip.asset_offset_samples - deltaSamples)));
+      setDraft({ clipSlip: { clipId: clip.id, assetOffsetSamples: nextOffset } });
+    };
+    const end = (moved: boolean) => {
+      if (moved && nextOffset !== null) void controller.slipAudioClip(clip.id, nextOffset);
+    };
+    return { move, end };
+  };
+
+  const beginClipGainDrag = (box: ClipBox, startY: number) => {
+    const { clip } = box;
+    if (clip.kind !== "audio") return { move: () => {}, end: () => {} };
+    const span = Math.max(12, box.bodyH - 8);
+    let u = CLIP_GAIN_TAPER.valueToU(clip.gain_db);
+    let lastY = startY;
+    let latestDb: number | null = null;
+    const move = (_x: number, y: number, mods: { shiftKey: boolean; rawTick: boolean }) => {
+      const dy = lastY - y;
+      lastY = y;
+      u = stepDragNorm(u, dy, span, mods.shiftKey);
+      latestDb = Math.fround(CLIP_GAIN_TAPER.uToValue(u));
+      controller.previewClipGain(clip.id, latestDb);
+      setDraft({ clipGain: { clipId: clip.id, gainDb: latestDb } });
+    };
+    const end = (moved: boolean) => {
+      if (moved && latestDb !== null) void controller.setClipGain(clip.id, latestDb);
+      else controller.clearClipGainPreview(clip.id);
     };
     return { move, end };
   };
@@ -392,6 +538,192 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
     return { move: drag.move, end };
   };
 
+  const beginAutoPointDrag = (
+    lane: AutomationLaneLayout,
+    point: { id: EntityId; tick: number; value: number },
+    startX: number,
+    startY: number,
+    shiftKey: boolean,
+  ) => {
+    controller.selectTrack(lane.track.id);
+    const wasSelected = snapshotRef.current.selectedAutomationIds.has(point.id);
+    if (!wasSelected || shiftKey) controller.selectAutomationPoint(point.id, shiftKey);
+    const { role, selectedAutomationIds } = controller.getSnapshot();
+    const movedPoints = lane.points.filter((p) => selectedAutomationIds.has(p.id) || p.id === point.id);
+    const { span } = laneVerticalSpan(lane.topPx, lane.heightPx);
+    const grabTick = xToTick(currentView(), startX);
+    const origins = movedPoints.map((p) => ({
+      id: p.id,
+      tick: p.tick,
+      u: lane.meta.taper.valueToU(p.value),
+    }));
+    const minOriginTick = Math.min(...origins.map((o) => o.tick));
+    let lastY = startY;
+    let deltaU = 0;
+    let latest: AutomationPointDraft[] = [];
+
+    const move = (x: number, y: number, mods: { shiftKey: boolean; rawTick: boolean }) => {
+      if (role !== "editor") return;
+      const view = currentView();
+      const rawTargetTick = point.tick + (xToTick(view, x) - grabTick);
+      const targetTick = mods.rawTick ? Math.round(rawTargetTick) : controller.snapTick(rawTargetTick);
+      const deltaTick = Math.max(-minOriginTick, targetTick - point.tick);
+
+      const dy = lastY - y;
+      lastY = y;
+      // Incremental normalized delta guarantees zero mid-drag jump when toggling Shift.
+      const stepU = stepDragNorm(0.5, dy, span, mods.shiftKey) - 0.5;
+      deltaU += stepU;
+
+      const map = new Map<EntityId, AutomationPointDraft>();
+      latest = origins.map((o) => {
+        const nextTick = clampAutomationTick(o.tick + deltaTick);
+        const nextU = Math.min(1, Math.max(0, o.u + deltaU));
+        const nextVal = sanitizeAutomationValue(lane.meta.taper.uToValue(nextU), {
+          min: lane.meta.taper.min,
+          max: lane.meta.taper.max,
+          step: lane.meta.step,
+          isBool: lane.meta.taper.kind === "bool",
+        });
+        const draftPt: AutomationPointDraft = { id: o.id, tick: nextTick, value: nextVal };
+        map.set(o.id, draftPt);
+        return draftPt;
+      });
+      const draft: AutomationDraft = {
+        trackId: lane.track.id,
+        targetKey: lane.meta.key,
+        points: map,
+        activePointId: point.id,
+      };
+      setDraft({ automation: draft });
+    };
+
+    const end = (moved: boolean) => {
+      if (moved && latest.length > 0) void controller.moveAutomationPoints(lane.meta.target, latest);
+      else if (wasSelected && !shiftKey) controller.selectAutomationPoint(point.id);
+    };
+    return { move, end };
+  };
+
+  const beginAutoSegmentDrag = (
+    lane: AutomationLaneLayout,
+    left: { id: EntityId; tick: number; value: number },
+    right: { id: EntityId; tick: number; value: number },
+    startX: number,
+    startY: number,
+    rawTickAtDown: boolean,
+  ) => {
+    controller.selectTrack(lane.track.id);
+    const { role } = controller.getSnapshot();
+    const { span } = laneVerticalSpan(lane.topPx, lane.heightPx);
+    const uLeft0 = lane.meta.taper.valueToU(left.value);
+    const uRight0 = lane.meta.taper.valueToU(right.value);
+    let lastY = startY;
+    let deltaU = 0;
+    let latest: AutomationPointDraft[] = [];
+
+    const move = (_x: number, y: number, mods: { shiftKey: boolean; rawTick: boolean }) => {
+      if (role !== "editor") return;
+      const dy = lastY - y;
+      lastY = y;
+      deltaU += stepDragNorm(0.5, dy, span, mods.shiftKey) - 0.5;
+      const map = new Map<EntityId, AutomationPointDraft>();
+      const make = (pt: { id: EntityId; tick: number }, baseU: number): AutomationPointDraft => {
+        const nextU = Math.min(1, Math.max(0, baseU + deltaU));
+        const val = sanitizeAutomationValue(lane.meta.taper.uToValue(nextU), {
+          min: lane.meta.taper.min,
+          max: lane.meta.taper.max,
+          step: lane.meta.step,
+          isBool: lane.meta.taper.kind === "bool",
+        });
+        return { id: pt.id, tick: pt.tick, value: val };
+      };
+      const dLeft = make(left, uLeft0);
+      const dRight = make(right, uRight0);
+      map.set(dLeft.id, dLeft);
+      map.set(dRight.id, dRight);
+      latest = [dLeft, dRight];
+      setDraft({
+        automation: {
+          trackId: lane.track.id,
+          targetKey: lane.meta.key,
+          points: map,
+          activePointId: dLeft.id,
+        },
+      });
+    };
+
+    const end = (moved: boolean) => {
+      if (role !== "editor") return;
+      if (moved && latest.length > 0) {
+        void controller.moveAutomationPoints(lane.meta.target, latest);
+      } else {
+        // Plain click on segment inserts a new breakpoint at the clicked position.
+        const view = currentView();
+        const rawTick = xToTick(view, startX);
+        const tick = rawTickAtDown ? Math.round(rawTick) : controller.snapTick(rawTick);
+        const val = laneYToValue(lane.topPx, lane.heightPx, lane.meta.taper, startY, lane.meta.step);
+        void controller.addAutomationPoint(lane.meta.target, tick, val, {
+          curve: lane.meta.defaultCurve,
+          anchorValue: lane.meta.defaultValue,
+        });
+      }
+    };
+    return { move, end };
+  };
+
+  const beginAutoBaselineClick = (lane: AutomationLaneLayout, startX: number, startY: number, rawTickAtDown: boolean) => {
+    controller.selectTrack(lane.track.id);
+    const { role } = controller.getSnapshot();
+    const end = (moved: boolean) => {
+      if (moved || role !== "editor") return;
+      const view = currentView();
+      const rawTick = xToTick(view, startX);
+      const tick = rawTickAtDown ? Math.round(rawTick) : controller.snapTick(rawTick);
+      const val = laneYToValue(lane.topPx, lane.heightPx, lane.meta.taper, startY, lane.meta.step);
+      void controller.addAutomationPoint(lane.meta.target, tick, val, {
+        curve: lane.meta.defaultCurve,
+        anchorValue: lane.meta.defaultValue,
+      });
+    };
+    return { move: () => undefined, end };
+  };
+
+  const beginAutoMarquee = (startX: number, startY: number, additive: boolean) => {
+    const before = additive ? [...snapshotRef.current.selectedAutomationIds] : [];
+    if (!additive) controller.selectAutomationPoint(null);
+    const move = (x: number, y: number) => {
+      const marquee = { x1: startX, y1: startY, x2: x, y2: y };
+      setDraft({ marquee });
+      const [left, right] = [Math.min(startX, x), Math.max(startX, x)];
+      const [top, bottom] = [Math.min(startY, y), Math.max(startY, y)];
+      const view = currentView();
+      const snap = snapshotRef.current;
+      const lanes = resolveVisibleAutomationLanes(
+        view,
+        snap.song,
+        snap.automationLaneByTrack,
+        controller.crdt.getBuiltinPlugins(),
+        controller.getAutomationIndex(),
+        null,
+      );
+      const inside: EntityId[] = [];
+      for (const lane of lanes) {
+        for (const pt of lane.points) {
+          const px = pt.tick * view.pxPerTick - view.scrollX;
+          const py = valueToLaneY(lane.topPx, lane.heightPx, lane.meta.taper, pt.value);
+          if (px >= left && px <= right && py >= top && py <= bottom) inside.push(pt.id);
+        }
+      }
+      const next = new Set([...before, ...inside]);
+      const { selectedAutomationIds } = snapshotRef.current;
+      if (next.size !== selectedAutomationIds.size || [...next].some((id) => !selectedAutomationIds.has(id))) {
+        controller.selectAutomationPoints(next);
+      }
+    };
+    return { move, end: () => undefined };
+  };
+
   const renameClip = (box: ClipBox) => {
     if (snapshotRef.current.role !== "editor") return;
     const left = Math.max(0, box.x);
@@ -411,6 +743,22 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
     if (hit.kind === "tempo") {
       const tick = hit.tick ?? controller.snapTick(xToTick(currentView(), x));
       openMenu(e, tempoMenuItems(controller, snapshotRef.current, tick));
+      return;
+    }
+    if (hit.kind === "auto-point") {
+      const snap = snapshotRef.current;
+      const ids = snap.selectedAutomationIds.has(hit.point.id)
+        ? [...snap.selectedAutomationIds]
+        : [hit.point.id];
+      if (!snap.selectedAutomationIds.has(hit.point.id)) controller.selectAutomationPoint(hit.point.id);
+      openMenu(e, automationMenuItems(controller, controller.getSnapshot(), ids, hit.point.curve, true));
+      return;
+    }
+    if (hit.kind === "auto-segment") {
+      openMenu(e, automationMenuItems(controller, snapshotRef.current, [hit.left.id], hit.left.curve, false));
+      return;
+    }
+    if (hit.kind === "auto-baseline" || hit.kind === "auto-lane") {
       return;
     }
     if (hit.kind === "lane") {
@@ -447,11 +795,13 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
   };
 
   const beginDrag = (
-    hit: TimelineHit,
+    hit: TimelineHit | AutomationHit,
     x: number,
     y: number,
     shiftKey: boolean,
-  ): { move(x: number, y: number): void; end(moved: boolean): void } => {
+    rawTick: boolean,
+    altKey: boolean,
+  ): { move(x: number, y: number, mods: { shiftKey: boolean; rawTick: boolean }): void; end(moved: boolean): void } => {
     switch (hit.kind) {
       case "loop":
         return beginLoopDrag(hit.part, x);
@@ -460,8 +810,23 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
         return { move: (px) => controller.seekToSample(snapSample(px)), end: () => undefined };
       case "tempo":
         return beginTempoDrag(hit.tick, x, y);
+      case "auto-point":
+        return beginAutoPointDrag(hit.lane, hit.point, x, y, shiftKey);
+      case "auto-segment":
+        return beginAutoSegmentDrag(hit.lane, hit.left, hit.right, x, y, rawTick);
+      case "auto-baseline":
+        return beginAutoBaselineClick(hit.lane, x, y, rawTick);
+      case "auto-lane":
+        if (hit.lane) controller.selectTrack(hit.lane.track.id);
+        return beginAutoMarquee(x, y, shiftKey);
       case "fade":
         if (snapshotRef.current.role === "editor") return beginFadeDrag(hit.box, hit.edge);
+        return beginClipDrag(hit.box, x, shiftKey);
+      case "clip-trim":
+        if (snapshotRef.current.role === "editor") return beginAudioTrimDrag(hit.box, hit.edge);
+        return beginClipDrag(hit.box, x, shiftKey);
+      case "clip-gain":
+        if (snapshotRef.current.role === "editor") return beginClipGainDrag(hit.box, y);
         return beginClipDrag(hit.box, x, shiftKey);
       case "clip-end":
         if (snapshotRef.current.role === "editor") return beginClipEndDrag(hit.box);
@@ -469,6 +834,9 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
       case "takes":
         return beginTakesPress(hit.box, x, shiftKey);
       case "clip":
+        if (altKey && shiftKey && hit.box.clip.kind === "audio" && snapshotRef.current.role === "editor") {
+          return beginSlipDrag(hit.box, x);
+        }
         return beginClipDrag(hit.box, x, shiftKey);
       case "lane":
         if (hit.track) controller.selectTrack(hit.track.id);
@@ -491,7 +859,7 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
       startX: x,
       startY: y,
       moved: false,
-      ...beginDrag(hit, x, y, e.shiftKey),
+      ...beginDrag(hit, x, y, e.shiftKey, e.metaKey || e.ctrlKey, e.altKey),
     };
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
@@ -507,18 +875,22 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
       const hit = hitAt(currentView(), x, y);
       hoveredClipIdRef.current = "box" in hit ? hit.box.clip.id : null;
       hoveredTempoTickRef.current = hit.kind === "tempo" ? hit.tick : null;
+      hoveredAutoPointIdRef.current = hit.kind === "auto-point" ? hit.point.id : null;
       e.currentTarget.style.cursor = cursorFor(hit, snapshotRef.current.role === "editor");
       return;
     }
     if (e.pointerId !== drag.pointerId) return;
     drag.moved ||= Math.hypot(x - drag.startX, y - drag.startY) >= DRAG_THRESHOLD_PX;
-    if (drag.moved) drag.move(x, y);
+    if (drag.moved) drag.move(x, y, { shiftKey: e.shiftKey, rawTick: e.metaKey || e.ctrlKey });
   };
 
   const finishDrag = (e: React.PointerEvent<HTMLCanvasElement>, commit: boolean) => {
     const drag = dragRef.current;
     if (!drag || e.pointerId !== drag.pointerId) return;
     dragRef.current = null;
+    if (!commit && draftRef.current.clipGain) {
+      controller.clearClipGainPreview(draftRef.current.clipGain.clipId);
+    }
     if (commit) drag.end(drag.moved);
     draftRef.current = EMPTY_DRAFT;
   };
@@ -550,7 +922,11 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
         onDoubleClick={(e) => {
           const [x, y] = localPoint(e);
           const hit = hitAt(currentView(), x, y);
-          if (hit.kind === "clip" && y < hit.box.bodyY) renameClip(hit.box);
+          if (hit.kind === "auto-point" && snapshot.role === "editor") {
+            void controller.deleteAutomationPoints([hit.point.id]);
+          } else if (hit.kind === "clip-gain" && snapshot.role === "editor") {
+            void controller.setClipGain(hit.box.clip.id, 0);
+          } else if (hit.kind === "clip" && y < hit.box.bodyY) renameClip(hit.box);
           else if (hit.kind === "clip" && hit.box.clip.kind === "midi") controller.showDockTab("notes");
           else if (hit.kind === "tempo" && hit.tick !== null) void controller.deleteTempoAt(hit.tick);
           else if (hit.kind === "lane" && hit.track?.kind === "midi" && snapshot.role === "editor") {
@@ -566,6 +942,7 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
         onPointerLeave={() => {
           hoveredClipIdRef.current = null;
           hoveredTempoTickRef.current = null;
+          hoveredAutoPointIdRef.current = null;
         }}
       />
       {renamedClip && !renamedClip.deleted && (
@@ -596,11 +973,15 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
   );
 };
 
-function cursorFor(hit: TimelineHit, isEditor: boolean): string {
+function cursorFor(hit: TimelineHit | AutomationHit, isEditor: boolean): string {
   if (hit.kind === "loop") return hit.part === "start" || hit.part === "end" ? "ew-resize" : "pointer";
   if (hit.kind === "takes") return "pointer";
   if (hit.kind === "tempo" && isEditor) return hit.tick === null ? "copy" : "ns-resize";
-  if ((hit.kind === "fade" || hit.kind === "clip-end") && isEditor) return "ew-resize";
+  if (hit.kind === "auto-point" && isEditor) return "grab";
+  if (hit.kind === "auto-segment" && isEditor) return "ns-resize";
+  if (hit.kind === "auto-baseline" && isEditor) return "copy";
+  if ((hit.kind === "fade" || hit.kind === "clip-end" || hit.kind === "clip-trim") && isEditor) return "ew-resize";
+  if (hit.kind === "clip-gain" && isEditor) return "ns-resize";
   if (hit.kind === "clip" && isEditor) return "grab";
   return "default";
 }

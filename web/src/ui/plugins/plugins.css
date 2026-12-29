@@ -1,41 +1,57 @@
-/* Visual plugin editors: a graph, then one line per parameter. */
+/* AAA Studio Visual Plugin Editors (ADR 0008 token-pure, zero hardcoded colors). */
 
 .daw-device-card.daw-device-card--visual {
   width: auto;
   min-width: 0;
   flex-shrink: 0;
+  background: var(--bg-2);
+  border: 1px solid var(--border-strong);
+  border-top: 2px solid var(--plugin-color, var(--border-strong));
+}
+
+.daw-device-card__tag {
+  padding: 0 var(--sp-1);
+  border-radius: var(--rad-xs);
+  background: var(--bg-0);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 14px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  flex-shrink: 0;
 }
 
 .daw-plugin {
+  flex: 1 1 0;
   display: flex;
+  align-items: stretch;
   gap: var(--sp-2);
   padding: var(--sp-2);
   min-height: 0;
+  background: var(--bg-1);
 }
 
-.daw-plugin__params {
-  width: 200px;
+.daw-plugin__switch {
   display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-
-.daw-plugin__params .daw-param-cell {
-  flex-direction: row;
   align-items: center;
-  gap: var(--sp-1);
+  justify-content: space-between;
+  gap: var(--sp-2);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
 }
 
-.daw-plugin__params .daw-param-cell__label-row {
-  flex: 0 0 94px;
-  min-width: 0;
-}
+/* ─── Interactive Vector Display Screens ─────────────────────────────────── */
 
 .daw-graph {
   flex-shrink: 0;
+  color: var(--plugin-color);
   background: var(--bg-0);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--rad-sm);
   overflow: hidden;
+  display: block;
 }
 
 .daw-graph path {
@@ -44,10 +60,12 @@
 
 .daw-graph .daw-graph__grid {
   stroke: var(--border-hairline);
+  stroke-width: 1;
 }
 
 .daw-graph .daw-graph__axis {
   stroke: var(--border-strong);
+  stroke-width: 1;
 }
 
 .daw-graph .daw-graph__guide {
@@ -55,29 +73,77 @@
   stroke-dasharray: 2 3;
 }
 
+.daw-graph .daw-graph__curve-glow {
+  stroke: var(--plugin-color);
+  stroke-width: 4.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: var(--alpha-22);
+  pointer-events: none;
+}
+
 .daw-graph .daw-graph__curve {
   stroke: var(--plugin-color);
-  stroke-width: 1.5;
+  stroke-width: 1.75;
+  stroke-linecap: round;
   stroke-linejoin: round;
 }
 
 .daw-graph .daw-graph__curve--faint {
+  stroke: var(--plugin-color);
   stroke-width: 1;
+  stroke-dasharray: 3 3;
   opacity: var(--alpha-secondary);
 }
 
 .daw-graph .daw-graph__fill {
   fill: var(--plugin-color);
   opacity: var(--alpha-tint);
+  pointer-events: none;
+}
+
+.daw-graph .daw-graph__band-lobe {
+  opacity: var(--alpha-22);
+  pointer-events: none;
+}
+
+.daw-graph .daw-graph__band-lobe--hpf {
+  fill: var(--sem-healthy);
+}
+
+.daw-graph .daw-graph__band-lobe--low {
+  fill: var(--sem-mute);
+}
+
+.daw-graph .daw-graph__band-lobe--mid {
+  fill: var(--sem-agent);
+}
+
+.daw-graph .daw-graph__band-lobe--high {
+  fill: var(--sem-solo);
+}
+
+.daw-graph .daw-graph__fill--grad {
+  opacity: var(--alpha-primary);
 }
 
 .daw-graph .daw-graph__band {
   fill: var(--tint-surface);
+  pointer-events: none;
+}
+
+.daw-graph .daw-graph__tap-glow {
+  stroke: var(--plugin-color);
+  stroke-width: 5;
+  stroke-linecap: round;
+  opacity: var(--alpha-22);
+  pointer-events: none;
 }
 
 .daw-graph .daw-graph__tap {
   stroke: var(--plugin-color);
   stroke-width: 2;
+  stroke-linecap: round;
 }
 
 .daw-graph .daw-graph__tap--dry {
@@ -114,21 +180,50 @@
   fill: transparent;
 }
 
+.daw-graph__halo {
+  fill: var(--plugin-color);
+  opacity: var(--alpha-06);
+  pointer-events: none;
+}
+
+.daw-graph__node:hover .daw-graph__halo,
+.daw-graph__node:active .daw-graph__halo {
+  opacity: var(--alpha-22);
+}
+
 .daw-graph__dot {
-  fill: var(--ink-bright);
-  stroke: var(--bg-0);
-  stroke-width: 1;
+  fill: var(--bg-2);
+  stroke: var(--plugin-color);
+  stroke-width: 1.5;
 }
 
 .daw-graph__node:hover .daw-graph__dot,
 .daw-graph__node:active .daw-graph__dot {
-  stroke: var(--plugin-color);
-  stroke-width: 2;
+  fill: var(--plugin-color);
+  stroke: var(--ink-bright);
+  stroke-width: 1.5;
+}
+
+.daw-graph__node-badge {
+  font-family: var(--font-mono);
+  font-size: 7.5px;
+  font-weight: 700;
+  fill: var(--ink-bright);
+  pointer-events: none;
+}
+
+.daw-graph__node:hover .daw-graph__node-badge,
+.daw-graph__node:active .daw-graph__node-badge {
+  fill: var(--ink-on-accent);
 }
 
 .daw-graph__node.daw-graph__node--off .daw-graph__dot {
   fill: var(--bg-0);
-  stroke: var(--text-secondary);
+  stroke: var(--text-muted);
+}
+
+.daw-graph__node.daw-graph__node--off .daw-graph__node-badge {
+  fill: var(--text-muted);
 }
 
 .daw-graph [data-part="hpf-guide"].daw-graph__node--off {
@@ -141,6 +236,311 @@
 
 .daw-graph--disabled .daw-graph__dot {
   opacity: var(--alpha-muted);
+}
+
+/* ─── Precision Rotary Knob Controls ─────────────────────────────────────── */
+
+.daw-knob {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-0-5);
+  min-width: 48px;
+}
+
+.daw-knob--sm {
+  min-width: 42px;
+}
+
+.daw-knob--lg {
+  min-width: 58px;
+}
+
+.daw-knob__label-row {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-0-5);
+  max-width: 100%;
+  min-height: 12px;
+}
+
+.daw-knob__label {
+  font-size: 9px;
+  line-height: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.daw-knob__dial {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: ns-resize;
+  touch-action: none;
+  border-radius: 50%;
+}
+
+.daw-knob__dial:focus-visible {
+  outline: 1px solid var(--sem-mute);
+  outline-offset: 2px;
+}
+
+.daw-knob__dial--disabled {
+  opacity: var(--alpha-muted);
+  cursor: not-allowed;
+}
+
+.daw-knob__track {
+  fill: none;
+  stroke: var(--bg-0);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+}
+
+.daw-knob__arc-glow {
+  fill: none;
+  stroke: var(--plugin-color);
+  stroke-width: 4.5;
+  stroke-linecap: round;
+  opacity: var(--alpha-22);
+}
+
+.daw-knob__arc {
+  fill: none;
+  stroke: var(--plugin-color);
+  stroke-width: 2.25;
+  stroke-linecap: round;
+}
+
+.daw-knob__cap {
+  fill: var(--bg-1);
+  stroke: var(--border-strong);
+  stroke-width: 1;
+}
+
+.daw-knob__dial:hover:not(.daw-knob__dial--disabled) .daw-knob__cap,
+.daw-knob__dial--active .daw-knob__cap {
+  fill: var(--bg-2);
+  stroke: var(--plugin-color);
+}
+
+.daw-knob__needle {
+  stroke: var(--ink-bright);
+  stroke-width: 1.75;
+  stroke-linecap: round;
+}
+
+.daw-knob__value {
+  font-size: 9.5px;
+  line-height: 11px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.daw-knob:hover .daw-knob__value {
+  color: var(--ink-bright);
+}
+
+/* ─── Modular Studio Bays (Effects, Synth, Drums) ────────────────────────── */
+
+.daw-plugin__bay {
+  display: flex;
+  gap: var(--sp-1);
+  min-height: 0;
+}
+
+.daw-plugin__section {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: var(--sp-1);
+  padding: var(--sp-1) var(--sp-2);
+  background: var(--bg-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--rad-sm);
+}
+
+.daw-plugin__section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-1);
+  font-size: 9px;
+  line-height: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  border-bottom: 1px solid var(--border-hairline);
+  padding-bottom: var(--sp-0-5);
+}
+
+.daw-plugin__knob-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-1);
+}
+
+.daw-plugin__knob-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, auto);
+  gap: var(--sp-0-5) var(--sp-2);
+  align-content: center;
+  justify-items: center;
+  flex: 1 1 0;
+}
+
+.daw-plugin__knob-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, auto);
+  gap: var(--sp-1) var(--sp-1);
+  align-content: center;
+  justify-items: center;
+  flex: 1 1 0;
+}
+
+.daw-plugin__knob-grid-4 {
+  display: grid;
+  grid-template-columns: repeat(4, auto);
+  gap: var(--sp-1) var(--sp-1);
+  align-content: center;
+  justify-items: center;
+  flex: 1 1 0;
+}
+
+/* ─── Synth Engine Segmented Switch & Live Waveform ──────────────────────── */
+
+.daw-seg {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--sp-0-5);
+  background: var(--bg-0);
+  padding: var(--sp-0-5);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--rad-sm);
+}
+
+.daw-seg__btn {
+  height: 18px;
+  padding: 0 var(--sp-1);
+  border: 1px solid transparent;
+  border-radius: var(--rad-xs);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.daw-seg__btn:hover:not(:disabled):not(.daw-seg__btn--active) {
+  background: var(--bg-3);
+  color: var(--ink-bright);
+}
+
+.daw-seg__btn--active {
+  background: var(--plugin-color);
+  color: var(--ink-on-accent);
+}
+
+.daw-seg__btn:disabled {
+  opacity: var(--alpha-muted);
+  cursor: not-allowed;
+}
+
+.daw-synth__col {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: var(--sp-1);
+}
+
+.daw-synth__screens {
+  display: flex;
+  gap: var(--sp-1);
+}
+
+/* ─── Drum Machine 4x4 Playable Pad Matrix ───────────────────────────────── */
+
+.daw-drum-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 48px);
+  grid-template-rows: repeat(4, 36px);
+  gap: var(--sp-1);
+  padding: var(--sp-1);
+  background: var(--bg-0);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--rad-sm);
+}
+
+.daw-drum-pad {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: 3px 4px;
+  background: var(--bg-2);
+  border: 1px solid var(--border-strong);
+  border-bottom: 2px solid var(--plugin-color);
+  border-radius: var(--rad-xs);
+  color: var(--text-primary);
+  font-size: 8.5px;
+  line-height: 10px;
+  cursor: pointer;
+  user-select: none;
+  text-align: left;
+  overflow: hidden;
+}
+
+.daw-drum-pad:hover {
+  background: var(--bg-3);
+  border-color: var(--plugin-color);
+}
+
+.daw-drum-pad--hit,
+.daw-drum-pad:active {
+  background: var(--plugin-color);
+  border-color: var(--ink-bright);
+  color: var(--ink-on-accent);
+}
+
+.daw-drum-pad--selected {
+  box-shadow: inset 0 0 0 1px var(--plugin-color);
+}
+
+.daw-drum-pad__idx {
+  font-family: var(--font-mono);
+  font-size: 8px;
+  color: var(--text-muted);
+}
+
+.daw-drum-pad--hit .daw-drum-pad__idx,
+.daw-drum-pad:active .daw-drum-pad__idx {
+  color: var(--ink-on-accent);
+}
+
+.daw-drum-pad__name {
+  font-weight: 600;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.daw-drum-voices {
+  display: flex;
+  gap: var(--sp-1);
+}
+
+.daw-drum-voice--focused {
+  border-color: var(--plugin-color);
 }
 
 .daw-device-card--bypassed .daw-plugin {

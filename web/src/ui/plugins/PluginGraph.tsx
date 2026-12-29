@@ -217,12 +217,13 @@ export const PluginGraph: React.FC<PluginGraphProps> = ({
 
   // Every parameter is also a slider next to the graph, which is what the keyboard and
   // assistive technology use.
+  const height = spec.height ?? GRAPH_HEIGHT;
   return (
     <svg
       ref={svgRef}
       className={`daw-graph ${disabled ? "daw-graph--disabled" : ""}`}
       width={spec.width}
-      height={GRAPH_HEIGHT}
+      height={height}
       aria-hidden="true"
       data-testid={`plugin-graph-${pluginId}`}
     >
@@ -242,8 +243,14 @@ export const PluginGraph: React.FC<PluginGraphProps> = ({
           onLostPointerCapture={handlePointerUp}
           onDoubleClick={() => reset(node)}
         >
-          <circle className="daw-graph__hit" r={12} />
-          <circle className="daw-graph__dot" r={5} />
+          <circle className="daw-graph__hit" r={13} />
+          <circle className="daw-graph__halo" r={9} />
+          <circle className="daw-graph__dot" r={node.badge ? 6.5 : 5} />
+          {node.badge && (
+            <text className="daw-graph__node-badge" y={0.5} textAnchor="middle" dominantBaseline="central">
+              {node.badge}
+            </text>
+          )}
         </g>
       ))}
     </svg>

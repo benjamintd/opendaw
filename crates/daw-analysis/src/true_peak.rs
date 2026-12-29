@@ -177,6 +177,127 @@ pub fn true_peak_linear(left: &[f32], right: &[f32]) -> f32 {
     if peak_l >= peak_r { peak_l } else { peak_r }
 }
 
+/// Stateful streaming 4× polyphase True Peak meter (`O(1)` 192 B FIR state, PRD 0011 §5).
+///
+/// Produces bit-exact parity with [`true_peak_linear`] / [`true_peak_dbtp`] across arbitrary chunk sizes.
+#[derive(Clone, Debug)]
+pub struct TruePeakMeter {
+    win_l: [f64; TAPS_PER_PHASE],
+    win_r: [f64; TAPS_PER_PHASE],
+    total_pushed: usize,
+    peak: f64,
+    finished: bool,
+}
+
+impl TruePeakMeter {
+    pub fn new() -> Self {
+        Self {
+            win_l: [0.0; TAPS_PER_PHASE],
+            win_r: [0.0; TAPS_PER_PHASE],
+            total_pushed: 0,
+            peak: 0.0,
+            finished: false,
+        }
+    }
+
+    #[inline]
+    fn eval_window(win: &[f64; TAPS_PER_PHASE], bank: &PolyphaseBank, peak: &mut f64) {
+        let s0 = win[CENTER_TAP_OFFSET as usize].abs();
+        if s0 > *peak {
+            *peak = s0;
+        }
+        for coeffs in &bank.phases {
+            let mut acc = 0.0_f64;
+            for m in 0..TAPS_PER_PHASE {
+                acc += win[m] * coeffs[m];
+            }
+            let mag = acc.abs();
+            if mag > *peak {
+                *peak = mag;
+            }
+        }
+    }
+
+    #[inline]
+    fn step_pair(&mut self, l: f64, r: f64, bank: &PolyphaseBank) {
+        self.win_l.copy_within(1..TAPS_PER_PHASE, 0);
+        self.win_r.copy_within(1..TAPS_PER_PHASE, 0);
+        self.win_l[TAPS_PER_PHASE - 1] = l;
+        self.win_r[TAPS_PER_PHASE - 1] = r;
+        self.total_pushed += 1;
+        // The sample at index `n = total_pushed - 1 - 6` sits at CENTER_TAP_OFFSET (5).
+        let lookahead = TAPS_PER_PHASE - 1 - (CENTER_TAP_OFFSET as usize); // 6
+        if self.total_pushed > lookahead {
+            Self::eval_window(&self.win_l, bank, &mut self.peak);
+            Self::eval_window(&self.win_r, bank, &mut self.peak);
+        }
+    }
+
+    /// Feeds planar stereo samples into the streaming True Peak detector.
+    pub fn push(&mut self, left: &[f32], right: &[f32]) {
+        if self.finished {
+            return;
+        }
+        let bank = polyphase_bank();
+        let len = left.len().min(right.len());
+        for i in 0..len {
+            self.step_pair(sanitize_sample(left[i]), sanitize_sample(right[i]), bank);
+        }
+    }
+
+    /// Flushes the remaining 6-sample zero-padded FIR tail and returns linear True Peak.
+    pub fn finish_linear(&mut self) -> f32 {
+        if !self.finished && self.total_pushed > 0 {
+            let bank = polyphase_bank();
+            let lookahead = TAPS_PER_PHASE - 1 - (CENTER_TAP_OFFSET as usize);
+            let flush = self.total_pushed.min(lookahead);
+            // If fewer than `lookahead` samples were ever pushed, push extra zeros first so
+            // sample 0 reaches `CENTER_TAP_OFFSET`, then evaluate `total_pushed` tail centers.
+            let pre_pad = lookahead.saturating_sub(self.total_pushed);
+            for _ in 0..pre_pad {
+                self.win_l.copy_within(1..TAPS_PER_PHASE, 0);
+                self.win_r.copy_within(1..TAPS_PER_PHASE, 0);
+                self.win_l[TAPS_PER_PHASE - 1] = 0.0;
+                self.win_r[TAPS_PER_PHASE - 1] = 0.0;
+            }
+            for _ in 0..flush {
+                self.win_l.copy_within(1..TAPS_PER_PHASE, 0);
+                self.win_r.copy_within(1..TAPS_PER_PHASE, 0);
+                self.win_l[TAPS_PER_PHASE - 1] = 0.0;
+                self.win_r[TAPS_PER_PHASE - 1] = 0.0;
+                Self::eval_window(&self.win_l, bank, &mut self.peak);
+                Self::eval_window(&self.win_r, bank, &mut self.peak);
+            }
+            self.finished = true;
+        }
+        if self.peak.is_finite() {
+            self.peak as f32
+        } else {
+            0.0
+        }
+    }
+
+    /// Flushes the FIR tail and returns True Peak in dBTP (`None` on exact silence).
+    pub fn finish(&mut self) -> Option<f32> {
+        let peak = self.finish_linear();
+        if !peak.is_finite() || peak <= 0.0 {
+            return None;
+        }
+        let dbtp = 20.0 * libm::log10(f64::from(peak));
+        if dbtp.is_finite() {
+            Some(dbtp as f32)
+        } else {
+            None
+        }
+    }
+}
+
+impl Default for TruePeakMeter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Computes the 4× oversampled True Peak level in dBTP (`20 * log10(peak)`).
 ///
 /// Returns `None` on exact silence (`true_peak_linear <= 0.0`), never returning `NaN` or `-inf`.

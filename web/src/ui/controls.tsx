@@ -158,11 +158,13 @@ const ICON_PATHS = {
   gear: (
     <path d="M6 4.2a1.8 1.8 0 1 0 0 3.6 1.8 1.8 0 0 0 0-3.6zM6 1v1.6M6 9.4V11M1 6h1.6M9.4 6H11M2.5 2.5l1.1 1.1M8.4 8.4l1.1 1.1M9.5 2.5 8.4 3.6M3.6 8.4 2.5 9.5" />
   ),
+  tuner: <path d="M3.5 1v3.5a2.5 2.5 0 0 0 5 0V1M6 7v4.5" />,
   chevron: <path d="M3.5 5 6 7.5 8.5 5" />,
   start: <path className="daw-icon__solid" d="M2 2.5h1.5v7H2zM10 2.5 4.5 6l5.5 3.5z" />,
   stop: <path className="daw-icon__solid" d="M2.5 2.5h7v7h-7z" />,
   play: <path className="daw-icon__solid" d="M3 2l7 4-7 4z" />,
   record: <circle className="daw-icon__solid" cx="6" cy="6" r="4" />,
+  export: <path d="M6 2v6M3.5 4.5 6 2l2.5 2.5M2 9.5h8" />,
 } as const;
 
 export const Icon: React.FC<{ name: keyof typeof ICON_PATHS }> = ({ name }) => (

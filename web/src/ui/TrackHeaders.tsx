@@ -1,9 +1,10 @@
 import React, { useMemo, useState } from "react";
 import type { InputChannelMode, PeerStateDto, TrackDto } from "../contracts";
+import { resolveTrackAutomationLane, trackAutomationTargets } from "../state/automation";
 import type { DawController, DawUiSnapshot } from "../state/dawStore";
 import { orderedTracks, trackAudibility } from "../state/tracks";
 import { keepsNativeMenu, useContextMenu } from "./ContextMenu";
-import { FaderControl } from "./FaderControl";
+import { FaderControl, ParamReadout } from "./FaderControl";
 import { Renamable } from "./InlineRename";
 import { addInstrumentItems, addTrackItems, trackMenuItems } from "./menus";
 import type { MeterRegistry } from "./meterRegistry";
@@ -11,7 +12,7 @@ import { formatDb, formatPan } from "./meters";
 import { peerColor } from "./timelineRenderer";
 import { LANE_HEIGHT_PX } from "./timelineView";
 import { isTempoLaneOpen } from "./tempoLane";
-import { LAYOUT, rgb24ToHex } from "./tokens";
+import { COLORS, LAYOUT, mixRgb24, rgb24ToHex } from "./tokens";
 import { NoteInputPopover, OutputSelect, PAN_TAPER, SendsPopover, TRACK_FADER_TAPER, TrackToggles } from "./trackControls";
 
 export const INPUT_MODE_LABEL: Record<InputChannelMode, string> = {
@@ -41,6 +42,10 @@ export const TrackHeaders: React.FC<TrackHeadersProps> = ({
 }) => {
   const isEditor = snapshot.role === "editor";
   const openMenu = useContextMenu();
+  const [draggingTrackId, setDraggingTrackId] = useState<string | null>(null);
+  const [dropSlot, setDropSlot] = useState<{ trackId: string; position: "before" | "after" } | null>(null);
+  const tracks = orderedTracks(snapshot.song);
+  const movableTracks = tracks.filter((t) => t.kind !== "master");
   return (
     <aside
       className="daw-tracks-column"
@@ -83,6 +88,17 @@ export const TrackHeaders: React.FC<TrackHeadersProps> = ({
           </button>
         </div>
         <div className="daw-group" role="group" aria-label="Lane height">
+          <button
+            type="button"
+            className={`daw-btn daw-btn--xs daw-auto-toggle ${snapshot.automationViewOpen ? "daw-btn--tab-active" : ""}`}
+            data-tip="Automation (A)"
+            aria-label="Toggle Automation"
+            aria-pressed={snapshot.automationViewOpen}
+            data-testid="toggle-automation"
+            onClick={() => controller.toggleAutomationView()}
+          >
+            A
+          </button>
           {LANE_MODES.map(([mode, label]) => (
             <button
               key={mode}
@@ -113,15 +129,40 @@ export const TrackHeaders: React.FC<TrackHeadersProps> = ({
         </div>
       )}
       <div ref={scrollContainerRef} className="daw-track-headers-scroll">
-        {orderedTracks(snapshot.song).map((track) => (
-          <TrackHeaderRow
-            key={track.id}
-            controller={controller}
-            snapshot={snapshot}
-            track={track}
-            meterRegistry={meterRegistry}
-          />
-        ))}
+        {tracks.map((track) => {
+          const movableIdx = movableTracks.findIndex((t) => t.id === track.id);
+          const dropPos = dropSlot?.trackId === track.id ? dropSlot.position : null;
+          return (
+            <TrackHeaderRow
+              key={track.id}
+              controller={controller}
+              snapshot={snapshot}
+              track={track}
+              meterRegistry={meterRegistry}
+              dropPos={dropPos}
+              onDragStartTrack={() => setDraggingTrackId(track.id)}
+              onDragOverTrack={(pos) => {
+                if (draggingTrackId && draggingTrackId !== track.id && track.kind !== "master") {
+                  setDropSlot({ trackId: track.id, position: pos });
+                }
+              }}
+              onDropTrack={(pos) => {
+                if (draggingTrackId && draggingTrackId !== track.id && movableIdx >= 0) {
+                  const fromIdx = movableTracks.findIndex((t) => t.id === draggingTrackId);
+                  let targetIdx = pos === "before" ? movableIdx : movableIdx + 1;
+                  if (fromIdx >= 0 && fromIdx < targetIdx) targetIdx -= 1;
+                  void controller.reorderTrack(draggingTrackId, targetIdx);
+                }
+                setDraggingTrackId(null);
+                setDropSlot(null);
+              }}
+              onDragEndTrack={() => {
+                setDraggingTrackId(null);
+                setDropSlot(null);
+              }}
+            />
+          );
+        })}
       </div>
       <ColumnResizer controller={controller} widthPx={snapshot.headerWidthPx} />
     </aside>
@@ -156,7 +197,22 @@ const TrackHeaderRow: React.FC<{
   snapshot: DawUiSnapshot;
   track: TrackDto;
   meterRegistry: MeterRegistry;
-}> = ({ controller, snapshot, track, meterRegistry }) => {
+  dropPos: "before" | "after" | null;
+  onDragStartTrack: () => void;
+  onDragOverTrack: (pos: "before" | "after") => void;
+  onDropTrack: (pos: "before" | "after") => void;
+  onDragEndTrack: () => void;
+}> = ({
+  controller,
+  snapshot,
+  track,
+  meterRegistry,
+  dropPos,
+  onDragStartTrack,
+  onDragOverTrack,
+  onDropTrack,
+  onDragEndTrack,
+}) => {
   const isEditor = snapshot.role === "editor";
   const laneHeightPx = LANE_HEIGHT_PX[snapshot.laneHeightMode];
   const dimmed = trackAudibility(snapshot.song).soloDimmedByTrackId.get(track.id) ?? false;
@@ -168,13 +224,55 @@ const TrackHeaderRow: React.FC<{
   const controls = { controller, snapshot, track };
   const openMenu = useContextMenu();
   const [renaming, setRenaming] = useState(false);
+  const autoAccent = useMemo(
+    () => mixRgb24(track.color_rgb, COLORS.surface.inkBright, 0.25),
+    [track.color_rgb],
+  );
+  const autoIndex = controller.getAutomationIndex();
+  const autoTargets = snapshot.automationViewOpen
+    ? trackAutomationTargets(snapshot.song, track.id, controller.crdt.getBuiltinPlugins(), autoIndex.automatedKeys)
+    : [];
+  const activeAutoLane = snapshot.automationViewOpen
+    ? resolveTrackAutomationLane(
+        snapshot.song,
+        track.id,
+        snapshot.automationLaneByTrack[track.id],
+        controller.crdt.getBuiltinPlugins(),
+        autoIndex.automatedKeys,
+      )
+    : null;
+  const gainAutoColor = !snapshot.automationViewOpen && controller.isTargetAutomated(gainTarget) ? autoAccent : null;
+  const panAutoColor = !snapshot.automationViewOpen && controller.isTargetAutomated(panTarget) ? autoAccent : null;
 
+  const canDrag = isEditor && track.kind !== "master";
+  const dropClass =
+    dropPos === "before" ? "daw-drop-top" : dropPos === "after" ? "daw-drop-bottom" : "";
   return (
     <div
-      className={`daw-track-header ${snapshot.selectedTrackId === track.id ? "daw-track-header--selected" : ""} ${dimmed ? "daw-dimmed" : ""}`}
+      className={`daw-track-header ${snapshot.selectedTrackId === track.id ? "daw-track-header--selected" : ""} ${dimmed ? "daw-dimmed" : ""} ${dropClass}`}
       style={{ height: laneHeightPx }}
       data-testid={`track-header-${track.id}`}
       data-track-kind={track.kind}
+      draggable={canDrag}
+      onDragStart={(e) => {
+        if (!canDrag) return;
+        e.dataTransfer.effectAllowed = "move";
+        e.dataTransfer.setData("text/plain", track.id);
+        onDragStartTrack();
+      }}
+      onDragOver={(e) => {
+        if (!canDrag) return;
+        e.preventDefault();
+        const rect = e.currentTarget.getBoundingClientRect();
+        onDragOverTrack(e.clientY - rect.top < rect.height / 2 ? "before" : "after");
+      }}
+      onDrop={(e) => {
+        if (!canDrag) return;
+        e.preventDefault();
+        const rect = e.currentTarget.getBoundingClientRect();
+        onDropTrack(e.clientY - rect.top < rect.height / 2 ? "before" : "after");
+      }}
+      onDragEnd={onDragEndTrack}
       onClick={() => controller.selectTrack(track.id)}
       onContextMenu={(e) => {
         if (keepsNativeMenu(e.target)) return;
@@ -195,6 +293,22 @@ const TrackHeaderRow: React.FC<{
             onEditingChange={setRenaming}
             onCommit={(name) => void controller.renameTrack(track.id, name)}
           />
+          {snapshot.automationViewOpen && snapshot.laneHeightMode === "compact" && activeAutoLane && (
+            <select
+              className="daw-select daw-auto-select daw-auto-select--compact"
+              aria-label={`${track.name} Automation Lane`}
+              data-testid={`auto-lane-select-${track.id}`}
+              value={activeAutoLane.key}
+              onClick={(e) => e.stopPropagation()}
+              onChange={(e) => controller.setTrackAutomationLane(track.id, e.target.value)}
+            >
+              {autoTargets.map((item) => (
+                <option key={item.key} value={item.key}>
+                  {item.hasPoints ? `• ${item.label}` : item.label}
+                </option>
+              ))}
+            </select>
+          )}
           {armedBy.map((peer) => (
             <PeerArmed key={peer.actor_id} peer={peer} />
           ))}
@@ -203,41 +317,67 @@ const TrackHeaderRow: React.FC<{
           </div>
         </div>
 
-        {snapshot.laneHeightMode !== "compact" && (
-          <div className="daw-track-header__row daw-dimmable">
-            <FaderControl
-              controller={controller}
-              target={gainTarget}
-              taper={TRACK_FADER_TAPER}
-              value={track.gain_db}
-              defaultValue={0}
-              formatValue={formatDb}
-              ariaLabel={`${track.name} Gain`}
-              disabled={!isEditor}
-              testId={`header-gain-${track.id}`}
-            />
-            <div className="daw-header-pan">
-              <FaderControl
+        {snapshot.laneHeightMode !== "compact" &&
+          (snapshot.automationViewOpen && activeAutoLane ? (
+            <div className="daw-track-header__row daw-dimmable">
+              <select
+                className="daw-select daw-auto-select"
+                aria-label={`${track.name} Automation Lane`}
+                data-testid={`auto-lane-select-${track.id}`}
+                value={activeAutoLane.key}
+                onClick={(e) => e.stopPropagation()}
+                onChange={(e) => controller.setTrackAutomationLane(track.id, e.target.value)}
+              >
+                {autoTargets.map((item) => (
+                  <option key={item.key} value={item.key}>
+                    {item.hasPoints ? `• ${item.label}` : item.label}
+                  </option>
+                ))}
+              </select>
+              <ParamReadout
                 controller={controller}
-                target={panTarget}
-                taper={PAN_TAPER}
-                value={track.pan}
-                defaultValue={0}
-                formatValue={formatPan}
-                ariaLabel={`${track.name} Pan`}
-                disabled={!isEditor}
+                target={activeAutoLane.previewTarget}
+                value={activeAutoLane.defaultValue}
+                formatValue={activeAutoLane.formatValue}
               />
             </div>
-            {snapshot.armedTrackId === track.id && track.kind === "midi" && (
-              <NoteInputPopover controller={controller} snapshot={snapshot} />
-            )}
-            {snapshot.armedTrackId === track.id && track.kind === "audio" && (
-              <span className="daw-ch-badge" data-tip="Input channel">
-                {INPUT_MODE_LABEL[snapshot.inputChannelMode]}
-              </span>
-            )}
-          </div>
-        )}
+          ) : (
+            <div className="daw-track-header__row daw-dimmable">
+              <FaderControl
+                controller={controller}
+                target={gainTarget}
+                taper={TRACK_FADER_TAPER}
+                value={track.gain_db}
+                defaultValue={0}
+                formatValue={formatDb}
+                ariaLabel={`${track.name} Gain`}
+                disabled={!isEditor}
+                testId={`header-gain-${track.id}`}
+                automatedColor={gainAutoColor}
+              />
+              <div className="daw-header-pan">
+                <FaderControl
+                  controller={controller}
+                  target={panTarget}
+                  taper={PAN_TAPER}
+                  value={track.pan}
+                  defaultValue={0}
+                  formatValue={formatPan}
+                  ariaLabel={`${track.name} Pan`}
+                  disabled={!isEditor}
+                  automatedColor={panAutoColor}
+                />
+              </div>
+              {snapshot.armedTrackId === track.id && track.kind === "midi" && (
+                <NoteInputPopover controller={controller} snapshot={snapshot} />
+              )}
+              {snapshot.armedTrackId === track.id && track.kind === "audio" && (
+                <span className="daw-ch-badge" data-tip="Input channel">
+                  {INPUT_MODE_LABEL[snapshot.inputChannelMode]}
+                </span>
+              )}
+            </div>
+          ))}
 
         {snapshot.laneHeightMode === "expanded" && track.kind !== "master" && (
           <div className="daw-track-header__row daw-dimmable">

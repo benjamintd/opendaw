@@ -10,6 +10,7 @@ export interface ShortcutContext {
   selectedTrackKind: TrackKind | null;
   hasSelectedClip: boolean;
   hasSelectedNotes: boolean;
+  hasSelectedAutomation?: boolean;
   notesOpen: boolean;
 }
 
@@ -22,11 +23,16 @@ export interface ShortcutHandlers {
   toggleMetronome(): void;
   toggleMute(): void;
   toggleSolo(): void;
+  toggleAutomation?(): void;
   undo(): void;
   redo(): void;
+  copySelection?(): void;
+  cutSelection?(): void;
+  pasteAtPlayhead?(): void;
+  toggleExport?(): void;
   splitClip(): void;
   cycleTake(): void;
-  /** Notes if any are selected, else clips. */
+  /** Automation points if selected, else notes if selected, else clips. */
   deleteSelection(): void;
   quantize(): void;
   transpose(semitones: number): void;
@@ -47,8 +53,13 @@ export type ShortcutAction =
   | "toggle_metronome"
   | "toggle_mute"
   | "toggle_solo"
+  | "toggle_automation"
   | "undo"
   | "redo"
+  | "copy_selection"
+  | "cut_selection"
+  | "paste_selection"
+  | "toggle_export"
   | "split_clip"
   | "cycle_take"
   | "delete_selection"
@@ -151,11 +162,41 @@ export function dispatchDawShortcut(
       handlers.selectAllNotes();
       return "select_all_notes";
     }
-    if (keyLower === "e" && !e.shiftKey) {
+    if (keyLower === "e") {
       if (ctx.role !== "editor") return null;
+      if (e.shiftKey) {
+        if (!handlers.toggleExport) return null;
+        e.preventDefault();
+        handlers.toggleExport();
+        return "toggle_export";
+      }
       e.preventDefault();
       handlers.splitClip();
       return "split_clip";
+    }
+    if (keyLower === "c" && !e.shiftKey && handlers.copySelection) {
+      // Never hijack native text copy when the user has highlighted text.
+      const sel = typeof globalThis.window?.getSelection === "function" ? globalThis.window.getSelection()?.toString() : "";
+      if (sel && sel.length > 0) return null;
+      if (!ctx.hasSelectedClip && !ctx.hasSelectedNotes) return null;
+      e.preventDefault();
+      handlers.copySelection();
+      return "copy_selection";
+    }
+    if (keyLower === "x" && !e.shiftKey && handlers.cutSelection) {
+      if (ctx.role !== "editor") return null;
+      const sel = typeof globalThis.window?.getSelection === "function" ? globalThis.window.getSelection()?.toString() : "";
+      if (sel && sel.length > 0) return null;
+      if (!ctx.hasSelectedClip && !ctx.hasSelectedNotes) return null;
+      e.preventDefault();
+      handlers.cutSelection();
+      return "cut_selection";
+    }
+    if (keyLower === "v" && !e.shiftKey && handlers.pasteAtPlayhead) {
+      if (ctx.role !== "editor") return null;
+      e.preventDefault();
+      handlers.pasteAtPlayhead();
+      return "paste_selection";
     }
     return null;
   }
@@ -211,6 +252,13 @@ export function dispatchDawShortcut(
     return "toggle_record";
   }
 
+  if (keyLower === "a" && !e.shiftKey) {
+    if (!handlers.toggleAutomation) return null;
+    e.preventDefault();
+    handlers.toggleAutomation();
+    return "toggle_automation";
+  }
+
   if (keyLower === "l" && !e.shiftKey) {
     e.preventDefault();
     handlers.toggleLoop();
@@ -258,7 +306,9 @@ export function dispatchDawShortcut(
   }
 
   if ((e.key === "Delete" || e.key === "Backspace") && !e.shiftKey) {
-    if (ctx.role !== "editor" || (!ctx.hasSelectedClip && !ctx.hasSelectedNotes)) return null;
+    if (ctx.role !== "editor" || (!ctx.hasSelectedClip && !ctx.hasSelectedNotes && !ctx.hasSelectedAutomation)) {
+      return null;
+    }
     e.preventDefault();
     handlers.deleteSelection();
     return "delete_selection";

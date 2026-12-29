@@ -604,6 +604,7 @@ fn render(
         "compile_diagnostics": rendered.diagnostics,
         "out": out.map(|p| p.display().to_string()),
         "format": out.map(|_| match format {
+            WavFormat::Wav16 => "wav16",
             WavFormat::Wav24 => "wav24",
             WavFormat::Wavf32 => "wavf32",
         }),

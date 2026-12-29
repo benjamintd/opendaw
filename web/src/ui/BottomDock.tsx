@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { SAMPLE_PACKS } from "../audio/shared/packs";
 import {
   pluginParamKey,
@@ -21,11 +21,11 @@ import { pluginMenuItems, trackMenuItems } from "./menus";
 import type { MeterRegistry } from "./meterRegistry";
 import { formatDb, formatPan, formatParamValue } from "./meters";
 import { PianoRoll } from "./PianoRoll";
-import { PluginEditor, graphFor } from "./plugins/PluginEditor";
+import { PluginEditor, hasStudioEditor } from "./plugins/PluginEditor";
 import { PresetSelect } from "./plugins/PresetSelect";
 import type { TimelineLink } from "./timelineLink";
 import { createParamTaper } from "./tapers";
-import { rgb24ToHex } from "./tokens";
+import { COLORS, mixRgb24, rgb24ToHex } from "./tokens";
 import { OutputSelect, PAN_TAPER, SendsPopover, TRACK_FADER_TAPER, TrackToggles } from "./trackControls";
 
 export interface BottomDockProps {
@@ -82,14 +82,38 @@ export const BottomDock: React.FC<BottomDockProps> = (props) => {
 
 const Mixer: React.FC<BottomDockProps> = (props) => {
   const tracks = orderedTracks(props.snapshot.song);
+  const movable = tracks.filter((t) => t.kind !== "master");
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [dropSlot, setDropSlot] = useState<{ trackId: string; pos: "before" | "after" } | null>(null);
   return (
     <>
       <div className="daw-mixer-scroll" data-testid="mixer-strips">
-        {tracks
-          .filter((t) => t.kind !== "master")
-          .map((track) => (
-            <MixerStrip key={track.id} {...props} track={track} />
-          ))}
+        {movable.map((track, idx) => (
+          <MixerStrip
+            key={track.id}
+            {...props}
+            track={track}
+            dropPos={dropSlot?.trackId === track.id ? dropSlot.pos : null}
+            onDragStartTrack={() => setDraggingId(track.id)}
+            onDragOverTrack={(pos) => {
+              if (draggingId && draggingId !== track.id) setDropSlot({ trackId: track.id, pos });
+            }}
+            onDropTrack={(pos) => {
+              if (draggingId && draggingId !== track.id) {
+                const fromIdx = movable.findIndex((t) => t.id === draggingId);
+                let targetIdx = pos === "before" ? idx : idx + 1;
+                if (fromIdx >= 0 && fromIdx < targetIdx) targetIdx -= 1;
+                void props.controller.reorderTrack(draggingId, targetIdx);
+              }
+              setDraggingId(null);
+              setDropSlot(null);
+            }}
+            onDragEndTrack={() => {
+              setDraggingId(null);
+              setDropSlot(null);
+            }}
+          />
+        ))}
       </div>
       {tracks
         .filter((t) => t.kind === "master")
@@ -100,25 +124,64 @@ const Mixer: React.FC<BottomDockProps> = (props) => {
   );
 };
 
-const MixerStrip: React.FC<BottomDockProps & { track: TrackDto }> = ({
+const MixerStrip: React.FC<
+  BottomDockProps & {
+    track: TrackDto;
+    dropPos?: "before" | "after" | null;
+    onDragStartTrack?: () => void;
+    onDragOverTrack?: (pos: "before" | "after") => void;
+    onDropTrack?: (pos: "before" | "after") => void;
+    onDragEndTrack?: () => void;
+  }
+> = ({
   controller,
   snapshot,
   meterRegistry,
   track,
+  dropPos = null,
+  onDragStartTrack,
+  onDragOverTrack,
+  onDropTrack,
+  onDragEndTrack,
 }) => {
   const isMaster = track.kind === "master";
   const isEditor = snapshot.role === "editor";
+  const canDrag = isEditor && !isMaster;
+  const dropClass = dropPos === "before" ? "daw-drop-left" : dropPos === "after" ? "daw-drop-right" : "";
   const dimmed = trackAudibility(snapshot.song).soloDimmedByTrackId.get(track.id) ?? false;
   const gainTarget = useMemo(() => ({ kind: "track_gain" as const, trackId: track.id }), [track.id]);
   const panTarget = useMemo(() => ({ kind: "track_pan" as const, trackId: track.id }), [track.id]);
+  const autoAccent = useMemo(() => mixRgb24(track.color_rgb, COLORS.surface.inkBright, 0.25), [track.color_rgb]);
+  const gainAutoColor = !snapshot.automationViewOpen && controller.isTargetAutomated(gainTarget) ? autoAccent : null;
+  const panAutoColor = !snapshot.automationViewOpen && controller.isTargetAutomated(panTarget) ? autoAccent : null;
   const controls = { controller, snapshot, track, labelPrefix: "Mixer " };
   const openMenu = useContextMenu();
   const [renaming, setRenaming] = useState(false);
   return (
     <div
-      className={`daw-mixer-strip ${isMaster ? "daw-mixer-strip--master" : ""} ${snapshot.selectedTrackId === track.id ? "daw-mixer-strip--selected" : ""} ${dimmed ? "daw-dimmed" : ""}`}
+      className={`daw-mixer-strip ${isMaster ? "daw-mixer-strip--master" : ""} ${snapshot.selectedTrackId === track.id ? "daw-mixer-strip--selected" : ""} ${dimmed ? "daw-dimmed" : ""} ${dropClass}`}
       data-testid={`mixer-strip-${track.id}`}
       data-track-kind={track.kind}
+      draggable={canDrag}
+      onDragStart={(e) => {
+        if (!canDrag) return;
+        e.dataTransfer.effectAllowed = "move";
+        e.dataTransfer.setData("text/plain", track.id);
+        onDragStartTrack?.();
+      }}
+      onDragOver={(e) => {
+        if (!canDrag) return;
+        e.preventDefault();
+        const rect = e.currentTarget.getBoundingClientRect();
+        onDragOverTrack?.(e.clientX - rect.left < rect.width / 2 ? "before" : "after");
+      }}
+      onDrop={(e) => {
+        if (!canDrag) return;
+        e.preventDefault();
+        const rect = e.currentTarget.getBoundingClientRect();
+        onDropTrack?.(e.clientX - rect.left < rect.width / 2 ? "before" : "after");
+      }}
+      onDragEnd={onDragEndTrack}
       onClick={() => controller.selectTrack(track.id)}
       onContextMenu={(e) => {
         if (keepsNativeMenu(e.target)) return;
@@ -145,6 +208,7 @@ const MixerStrip: React.FC<BottomDockProps & { track: TrackDto }> = ({
           formatValue={formatPan}
           ariaLabel={`Mixer ${track.name} Pan`}
           disabled={!isEditor}
+          automatedColor={panAutoColor}
         />
       </div>
       <div className="daw-mixer-strip__main">
@@ -161,6 +225,7 @@ const MixerStrip: React.FC<BottomDockProps & { track: TrackDto }> = ({
             disabled={!isEditor}
             showReadout={false}
             testId={`mixer-gain-${track.id}`}
+            automatedColor={gainAutoColor}
           />
           <canvas
             className="daw-mixer-meter"
@@ -207,25 +272,66 @@ const MixerStrip: React.FC<BottomDockProps & { track: TrackDto }> = ({
 const DeviceChain: React.FC<BottomDockProps & { track: TrackDto }> = ({ controller, snapshot, track }) => {
   const isEditor = snapshot.role === "editor";
   const descriptors = controller.crdt.getBuiltinPlugins();
+  const isInstrument = (uri: string) => descriptors.find((d) => d.uri === uri)?.category === "instrument";
   const chain = Object.values(snapshot.song.plugins)
     .filter((p) => !p.deleted && p.track_id === track.id)
     .sort((a, b) => compareByRankAndId({ rank: a.slot_rank, id: a.id }, { rank: b.slot_rank, id: b.id }));
   const lowLatency = isOnLowLatencyPath(snapshot.song, snapshot, track.id);
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [dropSlot, setDropSlot] = useState<{ pluginId: string; pos: "before" | "after" } | null>(null);
+  const draggingPlugin = draggingId ? chain.find((p) => p.id === draggingId) ?? null : null;
+  const firstEffectIdx =
+    track.kind === "midi" ? chain.findIndex((p) => !isInstrument(p.plugin_uri)) : -1;
+  const hasInstruments = track.kind === "midi" && chain.some((p) => isInstrument(p.plugin_uri));
+
+  const canDropOn = (target: PluginInstanceDto) => {
+    if (!draggingPlugin || draggingPlugin.id === target.id) return false;
+    if (track.kind === "midi") {
+      return isInstrument(draggingPlugin.plugin_uri) === isInstrument(target.plugin_uri);
+    }
+    return true;
+  };
+
   return (
     <div className="daw-fx-chain" data-testid="fx-device-chain">
-      {chain.map((plugin) => (
-        <DeviceCard
-          key={plugin.id}
-          controller={controller}
-          plugin={plugin}
-          descriptor={descriptors.find((d) => d.uri === plugin.plugin_uri) ?? null}
-          diagnostic={snapshot.diagnostics.find((d) => d.entityId === plugin.id) ?? null}
-          params={snapshot.song.plugin_params}
-          colorRgb={track.color_rgb}
-          packProgress={snapshot.packProgress}
-          isEditor={isEditor}
-          lowLatency={lowLatency}
-        />
+      {chain.map((plugin, idx) => (
+        <React.Fragment key={plugin.id}>
+          {hasInstruments && idx === firstEffectIdx && (
+            <div className="daw-fx-zone-sep" aria-hidden="true" data-testid="fx-instrument-separator" />
+          )}
+          <DeviceCard
+            controller={controller}
+            trackId={track.id}
+            plugin={plugin}
+            descriptor={descriptors.find((d) => d.uri === plugin.plugin_uri) ?? null}
+            diagnostic={snapshot.diagnostics.find((d) => d.entityId === plugin.id) ?? null}
+            params={snapshot.song.plugin_params}
+            colorRgb={track.color_rgb}
+            packProgress={snapshot.packProgress}
+            isEditor={isEditor}
+            lowLatency={lowLatency}
+            showAutoDots={!snapshot.automationViewOpen}
+            dropPos={dropSlot?.pluginId === plugin.id ? dropSlot.pos : null}
+            onDragStartPlugin={() => setDraggingId(plugin.id)}
+            onDragOverPlugin={(pos) => {
+              if (canDropOn(plugin)) setDropSlot({ pluginId: plugin.id, pos });
+            }}
+            onDropPlugin={(pos) => {
+              if (draggingPlugin && canDropOn(plugin)) {
+                const fromIdx = chain.findIndex((p) => p.id === draggingPlugin.id);
+                let targetIdx = pos === "before" ? idx : idx + 1;
+                if (fromIdx >= 0 && fromIdx < targetIdx) targetIdx -= 1;
+                void controller.reorderPlugin(draggingPlugin.id, targetIdx);
+              }
+              setDraggingId(null);
+              setDropSlot(null);
+            }}
+            onDragEndPlugin={() => {
+              setDraggingId(null);
+              setDropSlot(null);
+            }}
+          />
+        </React.Fragment>
       ))}
       <select
         className="daw-select daw-add-plugin"
@@ -245,8 +351,18 @@ const DeviceChain: React.FC<BottomDockProps & { track: TrackDto }> = ({ controll
   );
 };
 
+const CATEGORY_TAG: Record<string, string> = {
+  eq: "EQ",
+  dynamics: "DYN",
+  delay: "DLY",
+  reverb: "REV",
+  instrument: "INST",
+  utility: "UTIL",
+};
+
 const DeviceCard: React.FC<{
   controller: DawController;
+  trackId: string;
   plugin: PluginInstanceDto;
   descriptor: PluginDescriptorDto | null;
   diagnostic: CompileDiagnosticDto | null;
@@ -255,42 +371,79 @@ const DeviceCard: React.FC<{
   packProgress: PackProgress | null;
   isEditor: boolean;
   lowLatency: boolean;
-}> = ({ controller, plugin, descriptor, diagnostic, params, colorRgb, packProgress, isEditor, lowLatency }) => {
+  showAutoDots: boolean;
+  dropPos?: "before" | "after" | null;
+  onDragStartPlugin?: () => void;
+  onDragOverPlugin?: (pos: "before" | "after") => void;
+  onDropPlugin?: (pos: "before" | "after") => void;
+  onDragEndPlugin?: () => void;
+}> = ({
+  controller,
+  trackId,
+  plugin,
+  descriptor,
+  diagnostic,
+  params,
+  colorRgb,
+  packProgress,
+  isEditor,
+  lowLatency,
+  showAutoDots,
+  dropPos = null,
+  onDragStartPlugin,
+  onDragOverPlugin,
+  onDropPlugin,
+  onDragEndPlugin,
+}) => {
   const openMenu = useContextMenu();
+  const autoAccent = useMemo(() => mixRgb24(colorRgb, COLORS.surface.inkBright, 0.25), [colorRgb]);
   const name = descriptor?.name ?? plugin.plugin_uri;
   const valueOf = (param: ParamDescriptorDto) =>
     params[pluginParamKey(plugin.id, param.param_id)] ?? param.default;
   const all = descriptor?.params ?? [];
-  // `hpf_enabled` sits next to `hpf_hz`, so that the 9 eq4 parameters fit in 4 rows.
-  const hpfToggle = all.find((p) => p.key === "hpf_enabled") ?? null;
-  const graph = graphFor(descriptor);
-  const sliders = all
-    .filter((p) => p !== hpfToggle)
-    .map((param) => (
-      <DeviceParam
-        key={param.param_id}
-        controller={controller}
-        pluginId={plugin.id}
-        param={param}
-        value={valueOf(param)}
-        isEditor={isEditor}
-        inlineToggle={
-          hpfToggle && param.key === "hpf_hz" ? (
-            <BoolLed
-              controller={controller}
-              pluginId={plugin.id}
-              param={hpfToggle}
-              value={valueOf(hpfToggle)}
-              isEditor={isEditor}
-            />
-          ) : null
-        }
-      />
-    ));
+  const studio = hasStudioEditor(descriptor);
+  // Generic fallback for unknown plugins keeps the classic 2-column slider grid.
+  const sliders = !studio
+    ? all.map((param) => (
+        <DeviceParam
+          key={param.param_id}
+          controller={controller}
+          pluginId={plugin.id}
+          param={param}
+          value={valueOf(param)}
+          isEditor={isEditor}
+          autoAccent={showAutoDots ? autoAccent : null}
+          inlineToggle={null}
+        />
+      ))
+    : null;
+  const dropClass = dropPos === "before" ? "daw-drop-left" : dropPos === "after" ? "daw-drop-right" : "";
+  const tag = descriptor ? CATEGORY_TAG[descriptor.category] : null;
   return (
     <article
-      className={`daw-device-card ${graph ? "daw-device-card--visual" : ""} ${diagnostic ? "daw-device-card--diag" : ""} ${plugin.bypass ? "daw-device-card--bypassed" : ""}`}
+      className={`daw-device-card ${studio ? "daw-device-card--visual" : ""} ${diagnostic ? "daw-device-card--diag" : ""} ${plugin.bypass ? "daw-device-card--bypassed" : ""} ${dropClass}`}
+      style={studio ? ({ "--plugin-color": autoAccent } as React.CSSProperties) : undefined}
       data-testid={`device-card-${plugin.id}`}
+      draggable={isEditor}
+      onDragStart={(e) => {
+        if (!isEditor) return;
+        e.dataTransfer.effectAllowed = "move";
+        e.dataTransfer.setData("text/plain", plugin.id);
+        onDragStartPlugin?.();
+      }}
+      onDragOver={(e) => {
+        if (!isEditor) return;
+        e.preventDefault();
+        const rect = e.currentTarget.getBoundingClientRect();
+        onDragOverPlugin?.(e.clientX - rect.left < rect.width / 2 ? "before" : "after");
+      }}
+      onDrop={(e) => {
+        if (!isEditor) return;
+        e.preventDefault();
+        const rect = e.currentTarget.getBoundingClientRect();
+        onDropPlugin?.(e.clientX - rect.left < rect.width / 2 ? "before" : "after");
+      }}
+      onDragEnd={onDragEndPlugin}
       onContextMenu={(e) => {
         e.preventDefault();
         openMenu(e, pluginMenuItems(controller, plugin, isEditor));
@@ -317,6 +470,7 @@ const DeviceCard: React.FC<{
             {`Loading ${Math.floor((packProgress.loaded / packProgress.total) * 100)}%`}
           </span>
         )}
+        {tag && <span className="daw-device-card__tag">{tag}</span>}
         {diagnostic && (
           <span
             className="daw-diag-badge"
@@ -348,18 +502,30 @@ const DeviceCard: React.FC<{
           ×
         </button>
       </header>
-      {descriptor && graph ? (
+      {descriptor && studio ? (
         <PluginEditor
           controller={controller}
+          trackId={trackId}
           pluginId={plugin.id}
           descriptor={descriptor}
-          graph={graph}
           valueOf={valueOf}
           colorRgb={colorRgb}
           isEditor={isEditor}
-        >
-          {sliders}
-        </PluginEditor>
+          showAutoDots={showAutoDots}
+          renderSwitch={(param) => {
+            const Switch = param.unit === "enum" ? EnumSelect : BoolLed;
+            return (
+              <Switch
+                controller={controller}
+                pluginId={plugin.id}
+                param={param}
+                value={valueOf(param)}
+                isEditor={isEditor}
+                autoAccent={showAutoDots ? autoAccent : null}
+              />
+            );
+          }}
+        />
       ) : (
         <div className="daw-device-card__params">{sliders}</div>
       )}
@@ -373,21 +539,52 @@ interface ParamProps {
   param: ParamDescriptorDto;
   value: number;
   isEditor: boolean;
+  autoAccent: string | null;
 }
 
-const BoolLed: React.FC<ParamProps> = ({ controller, pluginId, param, value, isEditor }) => {
+const BoolLed: React.FC<ParamProps> = ({ controller, pluginId, param, value, isEditor, autoAccent }) => {
+  const btnRef = useRef<HTMLButtonElement | null>(null);
+  const target = useMemo(
+    () => ({ kind: "plugin_param" as const, pluginId, paramId: param.param_id }),
+    [pluginId, param.param_id],
+  );
   const on = value >= 0.5;
+
+  useLayoutEffect(() => {
+    const el = btnRef.current;
+    if (!el) return;
+    el.classList.toggle("daw-led-btn--on", on);
+    el.setAttribute("aria-pressed", String(on));
+  }, [on]);
+
+  useEffect(
+    () =>
+      controller.subscribePreviewTarget(target, (previewed) => {
+        const el = btnRef.current;
+        if (!el) return;
+        const nextOn = previewed >= 0.5;
+        el.classList.toggle("daw-led-btn--on", nextOn);
+        el.setAttribute("aria-pressed", String(nextOn));
+      }),
+    [controller, target],
+  );
+
+  const automated = autoAccent && controller.isTargetAutomated(target) ? autoAccent : null;
   return (
-    <button
-      type="button"
-      className={`daw-led-btn ${on ? "daw-led-btn--on" : ""}`}
-      data-tip={param.name}
-      aria-label={param.name}
-      aria-pressed={on}
-      disabled={!isEditor}
-      data-testid={`param-led-${pluginId}-${param.key}`}
-      onClick={() => void controller.setPluginParam(pluginId, param.param_id, on ? 0 : 1)}
-    />
+    <span className="daw-led-wrap">
+      {automated && <span className="daw-auto-dot" style={{ backgroundColor: automated }} aria-hidden="true" />}
+      <button
+        ref={btnRef}
+        type="button"
+        className={`daw-led-btn ${on ? "daw-led-btn--on" : ""}`}
+        data-tip={param.name}
+        aria-label={param.name}
+        aria-pressed={on}
+        disabled={!isEditor}
+        data-testid={`param-led-${pluginId}-${param.key}`}
+        onClick={() => void controller.setPluginParam(pluginId, param.param_id, on ? 0 : 1)}
+      />
+    </span>
   );
 };
 
@@ -408,13 +605,14 @@ const EnumSelect: React.FC<ParamProps> = ({ controller, pluginId, param, value, 
 );
 
 const DeviceParam: React.FC<ParamProps & { inlineToggle: React.ReactNode }> = ({ inlineToggle, ...props }) => {
-  const { controller, pluginId, param, value, isEditor } = props;
+  const { controller, pluginId, param, value, isEditor, autoAccent } = props;
   const taper = useMemo(() => createParamTaper(param), [param]);
   const format = useMemo(() => (v: number) => formatParamValue(param.unit, v, param.enum_labels), [param]);
   const target = useMemo(
     () => ({ kind: "plugin_param" as const, pluginId, paramId: param.param_id }),
     [pluginId, param.param_id],
   );
+  const automatedColor = autoAccent && controller.isTargetAutomated(target) ? autoAccent : null;
   return (
     <div className="daw-param-cell">
       <div className="daw-param-cell__label-row">
@@ -434,6 +632,7 @@ const DeviceParam: React.FC<ParamProps & { inlineToggle: React.ReactNode }> = ({
           formatValue={format}
           ariaLabel={param.name}
           disabled={!isEditor}
+          automatedColor={automatedColor}
         />
       )}
     </div>

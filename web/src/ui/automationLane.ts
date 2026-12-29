@@ -1,0 +1,390 @@
+/**
+ * Inline automation lane geometry, hit-testing, and taper-accurate Canvas 2D rendering (PRD 0012).
+ * Pure: no React, no side effects, strictly legal ADR 0008 tokens.
+ */
+
+import type { EntityId, PluginDescriptorDto, SongStateDto, TrackDto } from "../contracts";
+import { curveShape } from "../state/curves";
+import {
+  evalAutomationAt,
+  resolveTrackAutomationLane,
+  sanitizeAutomationValue,
+  type AutomationIndex,
+  type AutomationLaneMeta,
+  type CompiledAutomationPoint,
+} from "../state/automation";
+import { orderedTracks } from "../state/tracks";
+import type { TaperCurve } from "./tapers";
+import { laneTop, sampleToX, xToSample, type TimelineView } from "./timelineView";
+import { ALPHAS, COLORS, TYPOGRAPHY, hexWithAlpha, mixRgb24, mixRgb24WithAlpha } from "./tokens";
+
+export const AUTO_LANE_PAD_Y_PX = 5;
+export const AUTO_POINT_RADIUS_PX = 3.5;
+const AUTO_POINT_HIT_RADIUS_PX = 7;
+const AUTO_SEGMENT_HIT_DIST_PX = 6;
+const CURVE_STEP_PX = 4;
+const MAX_SUBDIVISIONS = 64;
+const FONT_BADGE = `${TYPOGRAPHY.textXs.sizePx}px ${TYPOGRAPHY.fontMono}`;
+
+export interface AutomationPointDraft {
+  readonly id: EntityId;
+  readonly tick: number;
+  readonly value: number;
+}
+
+export interface AutomationDraft {
+  readonly trackId: EntityId;
+  readonly targetKey: string;
+  readonly points: ReadonlyMap<EntityId, AutomationPointDraft>;
+  /** Point being hovered or dragged, for live value tooltip rendering. */
+  readonly activePointId: EntityId | null;
+}
+
+export interface AutomationLaneLayout {
+  readonly track: TrackDto;
+  readonly laneIndex: number;
+  readonly topPx: number;
+  readonly heightPx: number;
+  readonly meta: AutomationLaneMeta;
+  readonly points: readonly CompiledAutomationPoint[];
+}
+
+export function laneVerticalSpan(topPx: number, heightPx: number): { yTop: number; yBottom: number; span: number } {
+  const pad = Math.min(AUTO_LANE_PAD_Y_PX, Math.max(2, Math.floor(heightPx / 6)));
+  const yTop = topPx + pad;
+  const yBottom = Math.max(yTop + 1, topPx + heightPx - pad);
+  return { yTop, yBottom, span: yBottom - yTop };
+}
+
+export function valueToLaneY(topPx: number, heightPx: number, taper: TaperCurve, value: number): number {
+  const { yBottom, span } = laneVerticalSpan(topPx, heightPx);
+  return yBottom - taper.valueToU(value) * span;
+}
+
+export function laneYToValue(
+  topPx: number,
+  heightPx: number,
+  taper: TaperCurve,
+  y: number,
+  step: number | null,
+): number {
+  const { yTop, yBottom, span } = laneVerticalSpan(topPx, heightPx);
+  const u = Math.min(1, Math.max(0, (yBottom - Math.min(yBottom, Math.max(yTop, y))) / span));
+  return sanitizeAutomationValue(taper.uToValue(u), {
+    min: taper.min,
+    max: taper.max,
+    step,
+    isBool: taper.kind === "bool",
+  });
+}
+
+/** Merges any active pointer drag draft into a lane's compiled points, preserving tick sort order. */
+export function effectiveLanePoints(
+  points: readonly CompiledAutomationPoint[],
+  draft: AutomationDraft | null,
+  targetKey: string,
+  view: TimelineView,
+): readonly CompiledAutomationPoint[] {
+  if (!draft || draft.targetKey !== targetKey || draft.points.size === 0) return points;
+  const merged = points.map((pt) => {
+    const d = draft.points.get(pt.id);
+    if (!d) return pt;
+    return {
+      ...pt,
+      tick: d.tick,
+      sample: view.tempo.tickToSample(d.tick),
+      value: d.value,
+    };
+  });
+  merged.sort((a, b) => (a.tick !== b.tick ? a.tick - b.tick : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return merged;
+}
+
+export function resolveVisibleAutomationLanes(
+  view: TimelineView,
+  song: SongStateDto,
+  laneByTrack: Readonly<Record<EntityId, string>>,
+  descriptors: readonly PluginDescriptorDto[],
+  index: AutomationIndex,
+  draft: AutomationDraft | null,
+): AutomationLaneLayout[] {
+  const tracks = orderedTracks(song);
+  const layouts: AutomationLaneLayout[] = [];
+  for (let i = 0; i < tracks.length; i += 1) {
+    const track = tracks[i];
+    const topPx = laneTop(view, i);
+    if (topPx + view.laneHeightPx < view.lanesTopPx || topPx > view.heightPx) continue;
+    const meta = resolveTrackAutomationLane(song, track.id, laneByTrack[track.id], descriptors, index.automatedKeys);
+    if (!meta) continue;
+    const rawPoints = index.lanesByKey.get(meta.key) ?? [];
+    const points = effectiveLanePoints(rawPoints, draft, meta.key, view);
+    layouts.push({ track, laneIndex: i, topPx, heightPx: view.laneHeightPx, meta, points });
+  }
+  return layouts;
+}
+
+export type AutomationHit =
+  | { kind: "auto-point"; lane: AutomationLaneLayout; point: CompiledAutomationPoint }
+  | { kind: "auto-segment"; lane: AutomationLaneLayout; left: CompiledAutomationPoint; right: CompiledAutomationPoint }
+  | { kind: "auto-baseline"; lane: AutomationLaneLayout }
+  | { kind: "auto-lane"; lane: AutomationLaneLayout | null };
+
+export function hitTestAutomation(
+  view: TimelineView,
+  song: SongStateDto,
+  laneByTrack: Readonly<Record<EntityId, string>>,
+  descriptors: readonly PluginDescriptorDto[],
+  index: AutomationIndex,
+  x: number,
+  y: number,
+): AutomationHit {
+  const lanes = resolveVisibleAutomationLanes(view, song, laneByTrack, descriptors, index, null);
+  const lane = lanes.find((l) => y >= l.topPx && y < l.topPx + l.heightPx) ?? null;
+  if (!lane) return { kind: "auto-lane", lane: null };
+
+  const { points, meta, topPx, heightPx } = lane;
+
+  // 1. Check points first (closest within hit radius).
+  let closestPt: CompiledAutomationPoint | null = null;
+  let closestDist = AUTO_POINT_HIT_RADIUS_PX;
+  for (const pt of points) {
+    const px = pt.tick * view.pxPerTick - view.scrollX;
+    const py = valueToLaneY(topPx, heightPx, meta.taper, pt.value);
+    const d = Math.hypot(x - px, y - py);
+    if (d <= closestDist) {
+      closestDist = d;
+      closestPt = pt;
+    }
+  }
+  if (closestPt) return { kind: "auto-point", lane, point: closestPt };
+
+  // 2. Empty lane: check dashed static baseline.
+  if (points.length === 0) {
+    const baseY = valueToLaneY(topPx, heightPx, meta.taper, meta.defaultValue);
+    if (Math.abs(y - baseY) <= AUTO_SEGMENT_HIT_DIST_PX) return { kind: "auto-baseline", lane };
+    return { kind: "auto-lane", lane };
+  }
+
+  // 3. Check active curve at x (segment between two points, or flat extensions before first / after last).
+  const sampleAtX = xToSample(view, x);
+  const evalVal = evalAutomationAt(points, sampleAtX);
+  if (evalVal !== null) {
+    const curveY = valueToLaneY(topPx, heightPx, meta.taper, evalVal);
+    if (Math.abs(y - curveY) <= AUTO_SEGMENT_HIT_DIST_PX) {
+      // Find surrounding segment if strictly between two points.
+      for (let i = 0; i < points.length - 1; i += 1) {
+        const left = points[i];
+        const right = points[i + 1];
+        const x0 = left.tick * view.pxPerTick - view.scrollX;
+        const x1 = right.tick * view.pxPerTick - view.scrollX;
+        if (x >= x0 && x <= x1) {
+          return { kind: "auto-segment", lane, left, right };
+        }
+      }
+      return { kind: "auto-baseline", lane };
+    }
+  }
+
+  return { kind: "auto-lane", lane };
+}
+
+/**
+ * Draws all visible inline automation curves, fills, dashed static baselines,
+ * point handles, and live drag value badge.
+ */
+export function drawAutomationLanes(
+  ctx: CanvasRenderingContext2D,
+  opts: {
+    view: TimelineView;
+    song: SongStateDto;
+    laneByTrack: Readonly<Record<EntityId, string>>;
+    descriptors: readonly PluginDescriptorDto[];
+    index: AutomationIndex;
+    selectedIds: ReadonlySet<EntityId>;
+    draft: AutomationDraft | null;
+    hoveredPointId: EntityId | null;
+  },
+): void {
+  const { view, song, laneByTrack, descriptors, index, selectedIds, draft, hoveredPointId } = opts;
+  const lanes = resolveVisibleAutomationLanes(view, song, laneByTrack, descriptors, index, draft);
+  for (const lane of lanes) {
+    drawSingleAutomationLane(ctx, view, lane, selectedIds, draft, hoveredPointId);
+  }
+}
+
+function drawSingleAutomationLane(
+  ctx: CanvasRenderingContext2D,
+  view: TimelineView,
+  lane: AutomationLaneLayout,
+  selectedIds: ReadonlySet<EntityId>,
+  draft: AutomationDraft | null,
+  hoveredPointId: EntityId | null,
+): void {
+  const { track, topPx, heightPx, meta, points } = lane;
+  const { yBottom } = laneVerticalSpan(topPx, heightPx);
+  const strokeColor = mixRgb24WithAlpha(track.color_rgb, COLORS.surface.inkBright, 0.25, ALPHAS.primary);
+  const fillColor = mixRgb24WithAlpha(track.color_rgb, COLORS.surface.inkBright, 0.25, ALPHAS.tint);
+  const mutedLineColor = mixRgb24WithAlpha(track.color_rgb, COLORS.surface.inkBright, 0.25, ALPHAS.muted);
+  const solidAccent = mixRgb24(track.color_rgb, COLORS.surface.inkBright, 0.25);
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, topPx, view.widthPx, heightPx);
+  ctx.clip();
+
+  if (points.length === 0) {
+    // Dashed static baseline at current parameter value.
+    const y = Math.floor(valueToLaneY(topPx, heightPx, meta.taper, meta.defaultValue)) + 0.5;
+    ctx.setLineDash([4, 4]);
+    ctx.strokeStyle = mutedLineColor;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(view.widthPx, y);
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
+  // Build piecewise curve vertices across the viewport, as daw-dsp interpolates in physical units.
+  const verts = buildCurveVertices(view, lane);
+  if (verts.length >= 2) {
+    // Area fill under curve (--alpha-22)
+    ctx.fillStyle = fillColor;
+    ctx.beginPath();
+    ctx.moveTo(verts[0][0], yBottom);
+    for (const [vx, vy] of verts) ctx.lineTo(vx, vy);
+    ctx.lineTo(verts[verts.length - 1][0], yBottom);
+    ctx.closePath();
+    ctx.fill();
+
+    // Curve stroke (--alpha-92)
+    ctx.strokeStyle = strokeColor;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(verts[0][0], verts[0][1]);
+    for (let i = 1; i < verts.length; i += 1) ctx.lineTo(verts[i][0], verts[i][1]);
+    ctx.stroke();
+  }
+
+  // Breakpoint handles
+  let badgePoint: { x: number; y: number; text: string } | null = null;
+  for (const pt of points) {
+    const px = pt.tick * view.pxPerTick - view.scrollX;
+    if (px < -10 || px > view.widthPx + 10) continue;
+    const py = valueToLaneY(topPx, heightPx, meta.taper, pt.value);
+    const isSelected = selectedIds.has(pt.id);
+    const isHovered = hoveredPointId === pt.id;
+    const isActiveDraft = draft?.activePointId === pt.id;
+    const r = isSelected || isHovered || isActiveDraft ? AUTO_POINT_RADIUS_PX + 1 : AUTO_POINT_RADIUS_PX;
+
+    ctx.beginPath();
+    ctx.arc(px, py, r, 0, Math.PI * 2);
+    ctx.fillStyle = isSelected ? COLORS.surface.inkBright : solidAccent;
+    ctx.fill();
+    ctx.lineWidth = isSelected ? 1.5 : 1;
+    ctx.strokeStyle = isSelected ? COLORS.sem.mute : COLORS.surface.bg0;
+    ctx.stroke();
+
+    if (isActiveDraft || isHovered) {
+      badgePoint = { x: px, y: py, text: meta.formatValue(pt.value) };
+    }
+  }
+
+  if (badgePoint) {
+    drawValueBadge(ctx, view.widthPx, topPx, badgePoint.x, badgePoint.y, badgePoint.text);
+  }
+
+  ctx.restore();
+}
+
+function buildCurveVertices(view: TimelineView, lane: AutomationLaneLayout): Array<[number, number]> {
+  const { points, meta, topPx, heightPx } = lane;
+  const verts: Array<[number, number]> = [];
+  if (points.length === 0) return verts;
+
+  const first = points[0];
+  const firstX = first.tick * view.pxPerTick - view.scrollX;
+  const firstY = valueToLaneY(topPx, heightPx, meta.taper, first.value);
+  if (firstX > 0) verts.push([0, firstY]);
+  verts.push([firstX, firstY]);
+
+  const nonLinearTaper = meta.taper.kind !== "linear" && meta.taper.kind !== "bool";
+
+  for (let i = 0; i < points.length - 1; i += 1) {
+    const p0 = points[i];
+    const p1 = points[i + 1];
+    const x0 = p0.tick * view.pxPerTick - view.scrollX;
+    const x1 = p1.tick * view.pxPerTick - view.scrollX;
+    const y0 = valueToLaneY(topPx, heightPx, meta.taper, p0.value);
+    const y1 = valueToLaneY(topPx, heightPx, meta.taper, p1.value);
+
+    // Skip segments completely outside the viewport cleanly while preserving edge continuity.
+    if (x1 < -16) {
+      verts[verts.length - 1] = [x1, y1];
+      continue;
+    }
+    if (x0 > view.widthPx + 16) break;
+
+    if (p0.curve === "step" || meta.taper.kind === "bool" || p1.sample <= p0.sample) {
+      verts.push([x1, y0], [x1, y1]);
+      continue;
+    }
+
+    if ((!nonLinearTaper && p0.curve === "linear") || Math.abs(p1.value - p0.value) < 1e-6 || x1 - x0 <= CURVE_STEP_PX) {
+      verts.push([x1, y1]);
+      continue;
+    }
+
+    // Sampled, as neither the shape nor the tapered axis is a straight line.
+    const visStart = Math.max(0, x0);
+    const visEnd = Math.min(view.widthPx, x1);
+    const steps = Math.max(
+      2,
+      Math.min(MAX_SUBDIVISIONS, Math.ceil(Math.max(1, visEnd - visStart) / CURVE_STEP_PX)),
+    );
+    const s0 = p0.sample;
+    const s1 = p1.sample;
+    const spanS = s1 - s0;
+    for (let k = 1; k < steps; k += 1) {
+      const frac = k / steps;
+      const sx = visStart + (visEnd - visStart) * frac;
+      const sample = xToSample(view, sx);
+      const t = Math.min(1, Math.max(0, (sample - s0) / spanS));
+      const v = p0.value + (p1.value - p0.value) * curveShape(p0.curve, t);
+      verts.push([sx, valueToLaneY(topPx, heightPx, meta.taper, v)]);
+    }
+    verts.push([x1, y1]);
+  }
+
+  const last = points[points.length - 1];
+  const lastX = sampleToX(view, last.sample);
+  const lastY = valueToLaneY(topPx, heightPx, meta.taper, last.value);
+  if (lastX < view.widthPx) verts.push([view.widthPx, lastY]);
+  return verts;
+}
+
+function drawValueBadge(
+  ctx: CanvasRenderingContext2D,
+  widthPx: number,
+  laneTopPx: number,
+  px: number,
+  py: number,
+  text: string,
+): void {
+  ctx.font = FONT_BADGE;
+  const textW = ctx.measureText(text).width;
+  const bw = Math.ceil(textW) + 8;
+  const bh = 16;
+  const bx = Math.min(widthPx - bw - 2, Math.max(2, Math.round(px - bw / 2)));
+  const by = py - bh - 6 >= laneTopPx + 1 ? Math.round(py - bh - 6) : Math.round(py + 7);
+  ctx.fillStyle = COLORS.surface.bg0;
+  ctx.fillRect(bx, by, bw, bh);
+  ctx.strokeStyle = hexWithAlpha(COLORS.surface.inkBright, ALPHAS.borderStrong);
+  ctx.lineWidth = 1;
+  ctx.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
+  ctx.fillStyle = COLORS.surface.inkBright;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(text, bx + bw / 2, by + bh / 2 + 0.5);
+}

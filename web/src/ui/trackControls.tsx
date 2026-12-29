@@ -9,6 +9,7 @@ import { Popover, Toggle } from "./controls";
 import { FaderControl } from "./FaderControl";
 import { formatDb } from "./meters";
 import { createFaderTaper, createPanTaper } from "./tapers";
+import { COLORS, mixRgb24 } from "./tokens";
 
 export const TRACK_FADER_TAPER = createFaderTaper("track");
 export const ROUTE_FADER_TAPER = createFaderTaper("route");
@@ -167,6 +168,10 @@ export const SendsPopover: React.FC<TrackControlProps> = ({ controller, snapshot
         .sort((a, b) => (a.id < b.id ? -1 : 1)),
     [routes, track.id],
   );
+  const autoAccent = useMemo(
+    () => (snapshot.automationViewOpen ? null : mixRgb24(track.color_rgb, COLORS.surface.inkBright, 0.25)),
+    [snapshot.automationViewOpen, track.color_rgb],
+  );
   return (
     <Popover
       label={sends.length > 0 ? `Snd ${sends.length}` : "Snd"}
@@ -180,6 +185,7 @@ export const SendsPopover: React.FC<TrackControlProps> = ({ controller, snapshot
           route={route}
           name={tracks[route.dst_track_id]?.name ?? "—"}
           isEditor={isEditor}
+          autoAccent={autoAccent}
         />
       ))}
       <select
@@ -202,13 +208,15 @@ export const SendsPopover: React.FC<TrackControlProps> = ({ controller, snapshot
   );
 };
 
-const SendRow: React.FC<{ controller: DawController; route: RouteDto; name: string; isEditor: boolean }> = ({
-  controller,
-  route,
-  name,
-  isEditor,
-}) => {
+const SendRow: React.FC<{
+  controller: DawController;
+  route: RouteDto;
+  name: string;
+  isEditor: boolean;
+  autoAccent: string | null;
+}> = ({ controller, route, name, isEditor, autoAccent }) => {
   const target = useMemo(() => ({ kind: "route_gain" as const, routeId: route.id as EntityId }), [route.id]);
+  const automatedColor = autoAccent && controller.isTargetAutomated(target) ? autoAccent : null;
   return (
     <div className="daw-send-row" data-testid={`send-${route.id}`}>
       <span className="daw-ellipsis daw-send-row__name">{name}</span>
@@ -221,6 +229,7 @@ const SendRow: React.FC<{ controller: DawController; route: RouteDto; name: stri
         formatValue={formatDb}
         ariaLabel={`${name} Send Gain`}
         disabled={!isEditor}
+        automatedColor={automatedColor}
       />
       <Toggle
         label="Pre"

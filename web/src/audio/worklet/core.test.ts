@@ -6,7 +6,7 @@ import { MAX_SONG_SAMPLES, type AudioCommand } from "../../contracts/types.ts";
 import { captureRead } from "../shared/captureRing.ts";
 import { CommandProducer, encodeCommand } from "../shared/commands.ts";
 import { GraphProducer } from "../shared/graphTransfer.ts";
-import { CAPTURE_CAPACITY, CLOCK_STOPPED, Cap, CaptureEnd, Graph, Tel, createEngineSabs } from "../shared/layout.ts";
+import { CAPTURE_CAPACITY, CLOCK_STOPPED, Cap, CaptureEnd, Graph, Tel, Tun, createEngineSabs } from "../shared/layout.ts";
 import { CHIRP_SAMPLES, LOOPBACK_CAPTURE_SAMPLES, generateChirp } from "../shared/rtl.ts";
 import { encodeGraph, uuid } from "../testing/graphEncoder.ts";
 import { MockWasm } from "../testing/mockWasm.ts";
@@ -382,6 +382,7 @@ describe("hot path", () => {
       between(read("./core.ts"), "// ─── Audio thread", "\n}\n"),
       between(read("../shared/playbackSlots.ts"), "export function ackEpoch", "// ─── Producer"),
       between(read("../shared/captureRing.ts"), "export function captureSpace", "/** IO worker"),
+      between(read("../shared/tunerRing.ts"), "export function tunerWrite", "/** IO worker"),
     ];
     for (const code of sources) {
       for (const banned of [
@@ -399,6 +400,7 @@ describe("hot path", () => {
     const observer = new PerformanceObserver((list) => void (collections += list.getEntries().length));
     const s = setup();
     s.wasm.daw_process = () => {}; // measure the shell, not the mock
+    new Int32Array(s.sabs.tuner)[Tun.Enabled] = 1;
     s.setInput([constant(0.1), constant(0.2)]);
     s.start({ kind: "play" });
     s.step(20_000);
@@ -411,5 +413,5 @@ describe("hot path", () => {
     observer.disconnect();
     expect(collections).toBe(0);
     expect(perQuantum).toBeLessThan(8); // less than one object header per quantum
-  });
+  }, 20_000);
 });

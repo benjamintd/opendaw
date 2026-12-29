@@ -104,6 +104,7 @@ export class BrowserAudioEngine implements AudioEnginePort {
   private packProgress: PackProgress | null = null;
   private readonly packListeners = new Set<(progress: PackProgress) => void>();
   private readonly peaksListeners = new Set<(packet: LivePeaksPacket) => void>();
+  private readonly tunerListeners = new Set<(hz: number | null) => void>();
   private readonly finalizedListeners = new Set<(event: RecordingFinalizedEvent) => void>();
 
   async init(cfg: { songId: string; apiBaseUrl: string; getAuthToken: () => string }): Promise<{
@@ -203,6 +204,9 @@ export class BrowserAudioEngine implements AudioEnginePort {
         // An earlier take may finish uploading while the next one records.
         if (this.recording?.sessionId === message.sessionId) this.recording = null;
         this.emitFinalized(message.event);
+        break;
+      case "tuner-pitch":
+        for (const cb of this.tunerListeners) cb(message.hz);
         break;
       case "loopback":
         this.loopback?.(message.result);
@@ -471,6 +475,18 @@ export class BrowserAudioEngine implements AudioEnginePort {
       this.loopback = null;
       if (borrowed) this.closeInputStream();
     }
+  }
+
+  listenToTuner(cb: (hz: number | null) => void): () => void {
+    this.tunerListeners.add(cb);
+    if (this.tunerListeners.size === 1) {
+      this.post({ type: "tuner", sampleRateHz: this.requireRuntime().ctx.sampleRate });
+    }
+    return () => {
+      if (!this.tunerListeners.delete(cb) || this.tunerListeners.size > 0) return;
+      // The engine may be gone by the time the panel closes.
+      if (this.runtime) this.post({ type: "tuner", sampleRateHz: null });
+    };
   }
 
   onLiveRecordingPeaks(cb: (peaks: LivePeaksPacket) => void): () => void {

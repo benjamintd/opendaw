@@ -181,4 +181,42 @@ describe("visual plugin editors", () => {
     expect(graphFor({ ...eq4, params: eq4.params.filter((p) => p.key !== "mid_q") })).toBeNull();
     expect(graphFor(null)).toBeNull();
   });
+
+  it("renders the bespoke Synth editor with Engine switch, live waveform, filter/ADSR graphs, and knobs", async () => {
+    const { controller, sync, param } = await mount();
+    await act(() => controller.addTrack("synth"));
+    const synthPlugin = Object.values(controller.getSnapshot().song.plugins).find(
+      (p) => !p.deleted && p.plugin_uri === "daw://builtin/synth",
+    )!;
+    expect(screen.getByTestId(`synth-editor-${synthPlugin.id}`)).toBeInTheDocument();
+    expect(screen.getByTestId(`synth-wave-${synthPlugin.id}`)).toBeInTheDocument();
+
+    // Switch engine to FM (index 1) via segmented button
+    fireEvent.click(screen.getByTestId(`synth-engine-${synthPlugin.id}-1`));
+    await waitFor(() => expect(param(synthPlugin.id, 1)).toBe(1));
+    expect(sync.appliedBatches.length).toBeGreaterThanOrEqual(2);
+
+    // Drag cutoff rotary knob via keyboard ArrowUp
+    const cutoff = slider(synthPlugin.id, "Cutoff");
+    fireEvent.keyDown(cutoff, { key: "ArrowUp" });
+    fireEvent.keyUp(cutoff);
+    await waitFor(() => expect(param(synthPlugin.id, 9)).toBeGreaterThan(8000));
+  });
+
+  it("renders the bespoke Drum Machine editor with playable 4x4 velocity pads and voice knobs", async () => {
+    const { audio, controller } = await mount();
+    await act(() => controller.addTrack("drums"));
+    const drumPlugin = Object.values(controller.getSnapshot().song.plugins).find(
+      (p) => !p.deleted && p.plugin_uri === "daw://builtin/drums",
+    )!;
+    expect(screen.getByTestId(`drum-editor-${drumPlugin.id}`)).toBeInTheDocument();
+
+    // 16 pads exist (MIDI 36..51); pressing Kick (36) fires live_note on & off
+    const kickPad = screen.getByTestId(`drum-pad-${drumPlugin.id}-36`);
+    audio.commands.length = 0;
+    fireEvent.pointerDown(kickPad, { pointerId: 1, button: 0, clientY: 10 });
+    expect(audio.commands.some((c) => c.kind === "live_note" && c.pitch === 36 && c.velocity > 0)).toBe(true);
+    fireEvent.pointerUp(kickPad, { pointerId: 1 });
+    expect(audio.commands.some((c) => c.kind === "live_note" && c.pitch === 36 && c.velocity === 0)).toBe(true);
+  });
 });

@@ -211,6 +211,15 @@ Without access, a song's address shows "You need access" and **Ask for access**,
 - Agents can't invite anyone, change access, or move and delete songs.
 - An agent belongs to one song at first. Agents for a whole project come in phase 4.
 
+### 5.7 Presets
+
+Any signed-in person can save the current parameters of any plugin (synth, drums, or effect) as a named preset in their personal library, and load it into any song.
+
+- **Personal by default:** Presets belong to you and appear in the browser's preset pane across every song you open.
+- **Project-shared (phase 3):** A project editor or owner can optionally save or move a preset into a project so everyone in the band shares it.
+- **Copy on load:** Applying a preset copies its parameter values into the song in one edit rather than storing a live link. Editing or deleting a preset never alters existing songs, and listeners, collaborators, and `daw-cli` renders always hear the exact sound without needing access to the preset library.
+- **Offline:** Personal presets cache in the browser and sync when online; before accounts ship, saved presets live in local browser storage.
+
 ---
 
 ## 6. Edge Cases
@@ -242,6 +251,7 @@ Without access, a song's address shows "You need access" and **Ask for access**,
 | `songs` | id, project, creator, link access, title, tempo, length, edited at/by, deleted at |
 | `members` | project **or** song, person, role |
 | `invites` | project or song, email, role, invited by, expiry |
+| `presets` | id, owner, project (nullable), `plugin_uri`, category, name, `params_json`, updated at |
 
 **Access is decided in one function**, `roleOn(person, song)`, in the Worker. The browser signs in with a cookie; the Worker looks up the role and issues the same song-bound token (JWT) that the Durable Object checks today. The sync protocol and the CRDT don't change.
 
@@ -255,7 +265,7 @@ Without access, a song's address shows "You need access" and **Ask for access**,
 
 Moving a song changes one row. Duplicating copies its audio as well, because audio is stored per song.
 
-**Storage limit:** 10 GB of audio per person, about 7 hours in stereo. A song counts for the owner of its project, whoever recorded it, and songs in Trash count until they are erased. The Worker checks the limit before it accepts an upload.
+**Storage limit:** 10 GB of audio per person, about 7 hours in stereo. A song counts for the owner of its project, whoever recorded it, and songs in Trash count until they are erased. The Worker checks the limit before it accepts an upload. Personal presets are capped at 500 per person (and 500 per project), 4 KB of JSON each (`Record<param_key, number>`).
 
 **Not allowed:** a song list computed by waking every Durable Object, or an access check that runs only in the browser.
 
@@ -269,9 +279,9 @@ The site password stays until phase 3 is done.
 
 | # | Phase | Result | Done when |
 | :-- | :--- | :--- | :--- |
-| 1 | Accounts (Google), Drafts, song list, new addresses, storage limit | You sign in, and create, find, rename and delete your songs | A second account can't open, list or detect my songs through any route |
+| 1 | Accounts (Google), Drafts, song list, personal presets, new addresses, storage limit | You sign in, create/find/rename/delete your songs, and save/load your own plugin presets across songs | A second account can't open, list or detect my songs or personal presets through any route |
 | 2 | Email codes. Share a song: email invites, roles, link access, faces | You bring in one person, or send a listening link | From invite to playing together in under a minute. Removal takes effect within 5 seconds |
-| 3 | Projects, moving songs, agents with an owner | A band works on an album | A table-driven test covers every role × route × action, including after moves and removals |
+| 3 | Projects, moving songs, project-shared presets, agents with an owner | A band works on an album and shares project presets | A table-driven test covers every role × route × action, including after moves and removals |
 | 4 | Requests for access, handover, agents per project, account deletion | It runs without our help | Nobody needs us to edit the database |
 
 **Existing songs:** you pick the ones to keep, and they are copied to your Drafts under new ids.
@@ -298,6 +308,7 @@ The first three targets are guesses to be corrected after a month of use.
 1. **People can listen without an account** when the link allows it. We accept that a leaked link can't be traced to anyone.
 2. **Editors can invite people and change link access**, up to their own role. Only the owner can remove people.
 3. **10 GB of audio per person**, counted for the project owner.
+4. **User presets are copy-on-load**, personal by default (phase 1), and optionally shareable at the project level (phase 3).
 
 **Open: the domain.** It isn't needed to start, but it is needed before phase 2.
 

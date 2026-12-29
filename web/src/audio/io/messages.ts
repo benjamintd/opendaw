@@ -25,6 +25,8 @@ export type ToIo =
   | { type: "graph"; bytes: Uint8Array }
   | { type: "take-track"; sessionId: number; trackId: EntityId }
   | { type: "token"; id: number; token: string }
+  /** `null` turns the tuner off. */
+  | { type: "tuner"; sampleRateHz: number | null }
   | { type: "call"; id: number; call: IoCall };
 
 /** Requests answered by exactly one `result`. */
@@ -54,5 +56,6 @@ export type FromIo =
   | { type: "live-peaks"; packet: LivePeaksPacket }
   | { type: "take"; sessionId: number; event: RecordingFinalizedEvent }
   | { type: "loopback"; result: LoopbackResult }
+  | { type: "tuner-pitch"; hz: number | null }
   | { type: "result"; id: number; ok: true; value: unknown }
   | { type: "result"; id: number; ok: false; message: string };

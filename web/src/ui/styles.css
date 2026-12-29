@@ -1171,6 +1171,112 @@
   border-color: var(--sem-healthy);
 }
 
+.daw-led-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-0-5);
+  flex-shrink: 0;
+}
+
+.daw-auto-dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.daw-auto-toggle {
+  width: var(--layout-toggle-size);
+  padding: 0;
+}
+
+.daw-auto-select {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 20px;
+}
+
+.daw-auto-select--compact {
+  flex: 0 1 88px;
+}
+
+/* Reorder drop indicators (PRD 0013 §2.2) */
+
+.daw-drop-top {
+  box-shadow: inset 0 2px 0 0 var(--sem-mute);
+}
+
+.daw-drop-bottom {
+  box-shadow: inset 0 -2px 0 0 var(--sem-mute);
+}
+
+.daw-drop-left {
+  box-shadow: inset 2px 0 0 0 var(--sem-mute);
+}
+
+.daw-drop-right {
+  box-shadow: inset -2px 0 0 0 var(--sem-mute);
+}
+
+.daw-fx-zone-sep {
+  width: 2px;
+  height: 160px;
+  flex-shrink: 0;
+  background: var(--border-strong);
+  border-radius: var(--rad-xs);
+}
+
+/* Export Panel (PRD 0011 §4) */
+
+.daw-export-bar-input {
+  width: 56px;
+  flex: 0 0 auto;
+  text-align: center;
+}
+
+.daw-export-progress {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.daw-export-progress__bar {
+  flex: 1 1 0;
+  height: 6px;
+  background: var(--bg-0);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--rad-xs);
+  overflow: hidden;
+}
+
+.daw-export-progress__fill {
+  height: 100%;
+  background: var(--sem-mute);
+}
+
+.daw-export-done {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-1);
+  padding: var(--sp-1) var(--sp-2);
+  background: var(--bg-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--rad-xs);
+}
+
+.daw-export-metrics {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  font-size: var(--text-xs);
+}
+
+.daw-export-alert {
+  color: var(--sem-record);
+  font-weight: 600;
+}
+
 /* ─── Right Drawer (280 px) ──────────────────────────────────────────────── */
 
 .daw-drawer {
@@ -1253,6 +1359,76 @@
 
 .daw-input-meter {
   cursor: pointer;
+}
+
+.daw-tuner {
+  --tuner-tone: var(--text-muted);
+  display: grid;
+  grid-template-columns: 44px 1fr;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-2);
+  padding: var(--sp-2);
+  background: var(--bg-0);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--rad-sm);
+}
+
+.daw-tuner[data-tone="in"] {
+  --tuner-tone: var(--sem-healthy);
+}
+
+.daw-tuner[data-tone="near"] {
+  --tuner-tone: var(--sem-solo);
+}
+
+.daw-tuner[data-tone="off"] {
+  --tuner-tone: var(--sem-record);
+}
+
+.daw-tuner__note {
+  height: 24px;
+  line-height: 22px;
+  text-align: center;
+  font-size: var(--text-lcd);
+  border: 1px solid var(--tuner-tone);
+  border-radius: var(--rad-sm);
+  color: var(--tuner-tone);
+}
+
+/* The line is the scale; its gradient tick marks 0 cents. */
+.daw-tuner__scale {
+  position: relative;
+  height: 16px;
+  background:
+    linear-gradient(var(--text-secondary), var(--text-secondary)) center / 1px 100% no-repeat,
+    linear-gradient(var(--border-strong), var(--border-strong)) center / 100% 1px no-repeat;
+}
+
+.daw-tuner__needle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 4px;
+  margin-left: -2px;
+  border-radius: var(--rad-xs);
+  background: var(--tuner-tone);
+}
+
+.daw-tuner[data-tone="none"] .daw-tuner__needle {
+  display: none;
+}
+
+.daw-tuner__readout {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: 44px 1fr auto;
+  align-items: center;
+  column-gap: var(--sp-2);
+  font-size: var(--text-sm);
+}
+
+.daw-tuner__readout > :first-child {
+  text-align: center;
 }
 
 .daw-secret-box {

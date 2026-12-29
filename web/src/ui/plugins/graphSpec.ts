@@ -10,6 +10,8 @@ export interface GraphAxis<K extends string> {
 
 export interface GraphNodeSpec<K extends string> {
   id: string;
+  /** Optional 1-2 char studio node badge (e.g. "HP", "L", "M", "H", "T", "R"). */
+  badge?: string;
   tip: string;
   x?: GraphAxis<K>;
   y?: GraphAxis<K>;
@@ -31,6 +33,7 @@ export interface GraphSpec<K extends string> {
   /** The parameters it needs. A descriptor without all of them gets the generic UI. */
   keys: readonly K[];
   width: number;
+  height?: number;
   /** What never moves, behind and including the `data-part` elements that `draw` fills in. */
   scene: ReactNode;
   nodes: readonly GraphNodeSpec<K>[];

@@ -84,6 +84,7 @@ export class MockAudioEngine implements AudioEnginePort {
     | { ok: false; reason: string };
 
   private hydrationListeners = new Set<(unhydrated: ReadonlySet<AssetHash>) => void>();
+  private tunerListeners = new Set<(hz: number | null) => void>();
   private livePeaksListeners = new Set<(peaks: LivePeaksPacket) => void>();
   private recordingFinalizedListeners = new Set<(ev: RecordingFinalizedEvent) => void>();
   private peaksCache = new Map<AssetHash, Int16Array>();
@@ -332,6 +333,21 @@ export class MockAudioEngine implements AudioEnginePort {
     { ok: true; rtlSamples: number; snrRatio: number } | { ok: false; reason: string }
   > {
     return this.calibrationResult;
+  }
+
+  listenToTuner(cb: (hz: number | null) => void): () => void {
+    this.tunerListeners.add(cb);
+    return () => {
+      this.tunerListeners.delete(cb);
+    };
+  }
+
+  get tunerListening(): boolean {
+    return this.tunerListeners.size > 0;
+  }
+
+  emitTunerPitch(hz: number | null): void {
+    for (const cb of this.tunerListeners) cb(hz);
   }
 
   onLiveRecordingPeaks(cb: (peaks: LivePeaksPacket) => void): () => void {

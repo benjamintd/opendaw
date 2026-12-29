@@ -35,17 +35,21 @@ export const COMP_GRAPH = defineGraph({
       <path className="daw-graph__fill" data-part="fill" />
       <path className="daw-graph__guide" data-part="threshold-guide" />
       <path className="daw-graph__curve daw-graph__curve--faint" data-part="no-makeup" />
+      <path className="daw-graph__curve-glow" data-part="curve-glow" />
       <path className="daw-graph__curve" data-part="curve" />
+      <text className="daw-graph__value" data-part="hud" x={6} y={13} textAnchor="start" />
     </>
   ),
   nodes: [
     {
       id: "threshold",
+      badge: "T",
       tip: "Threshold",
       x: { key: "threshold_db", toPx: (v) => inToX(v.threshold_db), toValue: xToIn },
     },
     {
       id: "ratio",
+      badge: "R",
       tip: "Ratio",
       // Follows the pointer exactly at 100% mix; a lower mix flattens what the ratio does.
       y: {
@@ -63,6 +67,7 @@ export const COMP_GRAPH = defineGraph({
     const trace = (makeup_db: number) => tracePath(0, W, (x) => outToY(compOutputDb({ ...v, makeup_db }, xToIn(x))));
     const curve = trace(v.makeup_db);
     canvas.path("curve", curve);
+    canvas.path("curve-glow", curve);
     canvas.path("fill", `${curve}V${H}H0Z`);
     canvas.path("no-makeup", v.makeup_db === 0 ? "" : trace(0));
     const x = inToX(v.threshold_db);
@@ -71,5 +76,6 @@ export const COMP_GRAPH = defineGraph({
     canvas.path("threshold-guide", `M${x} 0V${H}`);
     canvas.move("threshold", x, nodeY(compOutputDb(v, v.threshold_db)));
     canvas.move("ratio", inToX(RATIO_NODE_IN_DB), nodeY(compOutputDb(v, RATIO_NODE_IN_DB)));
+    canvas.text("hud", `${v.threshold_db.toFixed(0)} dB · ${v.ratio.toFixed(1)}:1`);
   },
 });

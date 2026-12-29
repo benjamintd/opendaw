@@ -21,6 +21,7 @@ pub mod offline;
 pub mod pdc;
 pub mod reverb;
 pub mod utility;
+pub mod wav;
 
 pub use comp::CompNode;
 pub use delay::DelayNode;
@@ -45,7 +46,10 @@ pub use node::test_plugins::{
     DESCRIPTOR_FIXED_LATENCY_64, FIXED_LATENCY_64_SAMPLES, FixedLatency64Node,
 };
 pub use node::{DspNode, SmoothedParam};
-pub use offline::{AssetReader, OfflineRenderer, RenderOutput, TrackTap, align_up_128};
+pub use offline::{
+    AssetReader, OfflineRenderer, OfflineSession, RenderOutput, StepResult, TrackTap, align_up_128,
+};
 pub use pdc::{PDC_RING_LEN, PdcPool, PdcRingBuffer};
 pub use reverb::ReverbNode;
 pub use utility::UtilityNode;
+pub use wav::{TPDF_SEED, WavEncoding, WavStreamEncoder, encode_wav_bytes};

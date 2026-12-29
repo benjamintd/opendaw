@@ -1,0 +1,131 @@
+import { describe, expect, it } from "vitest";
+import { ASSET_CHUNK_SAMPLES, type AudioClipDto } from "../../contracts";
+import { SAMPLE_PACKS } from "../shared/packs";
+import { encodeGraph } from "../testing/graphEncoder";
+import { bootHarness } from "../../state/testHarness";
+import {
+  EXPORT_TAIL_SAMPLES,
+  computeExportChunkNeeds,
+  computeExportWindow,
+  computeExportZoneNeeds,
+  formatExportMetrics,
+  readPdcMasterLatency,
+  sanitizeExportSlug,
+} from "./exportJob";
+
+describe("PRD 0011 Phase 1 — Export window, PDC chunk needs, metrics & permissions", () => {
+  it("computes entire/loop/bars windows and returns null for an empty song", async () => {
+    const { controller } = await bootHarness();
+    const song = controller.getSnapshot().song;
+
+    const entireWithTail = computeExportWindow(song, controller.crdt, {
+      mode: "entire",
+      loopStartSample: 0,
+      loopEndSample: 48_000,
+      barStart: 1,
+      barEnd: 5,
+      tailEnabled: true,
+    });
+    const entireNoTail = computeExportWindow(song, controller.crdt, {
+      mode: "entire",
+      loopStartSample: 0,
+      loopEndSample: 48_000,
+      barStart: 1,
+      barEnd: 5,
+      tailEnabled: false,
+    });
+    expect(entireWithTail).not.toBeNull();
+    expect(entireNoTail).not.toBeNull();
+    expect(entireWithTail!.endSample - entireNoTail!.endSample).toBe(EXPORT_TAIL_SAMPLES);
+
+    const loopWin = computeExportWindow(song, controller.crdt, {
+      mode: "loop",
+      loopStartSample: 24_000,
+      loopEndSample: 96_000,
+      barStart: 1,
+      barEnd: 5,
+      tailEnabled: false,
+    });
+    expect(loopWin).toEqual({ startSample: 24_000, endSample: 96_000 });
+
+    const emptySong = structuredClone(song);
+    for (const clip of Object.values(emptySong.clips)) clip.deleted = true;
+    expect(
+      computeExportWindow(emptySong, controller.crdt, {
+        mode: "entire",
+        loopStartSample: 0,
+        loopEndSample: 0,
+        barStart: 1,
+        barEnd: 2,
+        tailEnabled: true,
+      }),
+    ).toBeNull();
+  });
+
+  it("computes exact PDC-extended chunk needs and fails closed on missing AudioAsset", async () => {
+    const { controller } = await bootHarness();
+    const song = structuredClone(controller.getSnapshot().song);
+    const clip = Object.values(song.clips).find((c): c is AudioClipDto => !c.deleted && c.kind === "audio")!;
+    const asset = song.audio_assets[clip.asset_hash];
+
+    // Place clip spanning right across chunk 0 -> chunk 1 boundary when PDC extends the window
+    const ok = computeExportChunkNeeds(song, controller.crdt, 0, ASSET_CHUNK_SAMPLES, 64, clip.track_id);
+    expect(ok.ok).toBe(true);
+    if (ok.ok) {
+      expect(ok.needs.length).toBeGreaterThanOrEqual(1);
+      expect(ok.needs[0].assetHash).toBe(asset.hash);
+    }
+
+    // Missing AudioAsset descriptor -> fail closed with <= 8-word error
+    delete song.audio_assets[clip.asset_hash];
+    const missing = computeExportChunkNeeds(song, controller.crdt, 0, 48_000, 0, null);
+    expect(missing).toEqual({ ok: false, error: "Missing audio chunk — retry" });
+  });
+
+  it("lists each recording that the piano plays once, and none without a piano", () => {
+    const tracks = [{ id: "00000000-0000-4000-8000-000000000001" }, { id: "00000000-0000-4000-8000-000000000002", kind: "master" as const }];
+    const note = (pitch: number, velocity: number) => ({ track: 0, pitch, velocity });
+    const needs = computeExportZoneNeeds(
+      encodeGraph(tracks, [], { sampler: 0, notes: [note(60, 100), note(60, 100), note(61, 100), note(96, 20)] }),
+    );
+    expect(needs.length).toBeGreaterThanOrEqual(2);
+    expect(new Set(needs.map((n) => n.zone)).size).toBe(needs.length);
+    for (const { pack, zone } of needs) expect(SAMPLE_PACKS[pack].zones[zone]).toBeDefined();
+    expect(computeExportZoneNeeds(encodeGraph(tracks, []))).toEqual([]);
+  });
+
+  it("reads pdc_master_latency from DGRF header, sanitizes slugs, and formats LUFS/dBTP readouts", () => {
+    const hdr = new Uint8Array(16);
+    hdr.set([0x44, 0x47, 0x52, 0x46]); // "DGRF"
+    new DataView(hdr.buffer).setUint32(10, 64, true);
+    expect(readPdcMasterLatency(hdr)).toBe(64);
+    expect(readPdcMasterLatency(new Uint8Array(4))).toBe(0);
+
+    expect(sanitizeExportSlug("My Song (Final Mix v2)!")).toBe("my-song-final-mix-v2");
+    expect(sanitizeExportSlug("   !!!   ", "track")).toBe("track");
+
+    expect(formatExportMetrics({ integratedLufs: null, truePeakDbtp: null, nanGuardFaults: 0 })).toEqual({
+      lufsText: "-- LUFS",
+      dbtpText: "-- dBTP",
+      isClipping: false,
+      faultsText: null,
+    });
+    expect(formatExportMetrics({ integratedLufs: -13.84, truePeakDbtp: 0.25, nanGuardFaults: 3 })).toEqual({
+      lufsText: "-13.8 LUFS",
+      dbtpText: "0.3 dBTP",
+      isClipping: true,
+      faultsText: "3 faults",
+    });
+  });
+
+  it("blocks viewer from opening the Export right-drawer tab while allowing editor", async () => {
+    const editor = await bootHarness({ sync: { role: "editor" } });
+    editor.controller.toggleRightDrawerTab("export");
+    expect(editor.controller.getSnapshot().rightDrawerOpen).toBe(true);
+    expect(editor.controller.getSnapshot().rightDrawerTab).toBe("export");
+
+    const viewer = await bootHarness({ sync: { role: "viewer" } });
+    viewer.controller.toggleRightDrawerTab("export");
+    expect(viewer.controller.getSnapshot().rightDrawerOpen).toBe(false);
+  });
+});
