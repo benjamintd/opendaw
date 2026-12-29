@@ -4,6 +4,8 @@ import { SAMPLE_PACKS } from "../shared/packs";
 import { encodeGraph } from "../testing/graphEncoder";
 import { bootHarness } from "../../state/testHarness";
 import {
+  CHUNK_KEEP_SAMPLES,
+  ChunkWindow,
   EXPORT_TAIL_SAMPLES,
   computeExportChunkNeeds,
   computeExportWindow,
@@ -11,6 +13,7 @@ import {
   formatExportMetrics,
   readPdcMasterLatency,
   sanitizeExportSlug,
+  type ExportChunkNeed,
 } from "./exportJob";
 
 describe("PRD 0011 Phase 1 — Export window, PDC chunk needs, metrics & permissions", () => {
@@ -80,6 +83,58 @@ describe("PRD 0011 Phase 1 — Export window, PDC chunk needs, metrics & permiss
     delete song.audio_assets[clip.asset_hash];
     const missing = computeExportChunkNeeds(song, controller.crdt, 0, 48_000, 0, null);
     expect(missing).toEqual({ ok: false, error: "Missing audio chunk — retry" });
+  });
+
+  it("lists a chunk again only when it plays again much later", async () => {
+    const { controller } = await bootHarness();
+    const song = structuredClone(controller.getSnapshot().song);
+    const [id, clip] = Object.entries(song.clips).find((e): e is [string, AudioClipDto] => e[1].kind === "audio" && !e[1].deleted)!;
+    const at = (start: number): AudioClipDto => ({
+      ...clip,
+      start: { type: "samples", value: start },
+      asset_offset_samples: 1_000,
+      length_samples: ASSET_CHUNK_SAMPLES,
+    });
+    const later = 5_000 + CHUNK_KEEP_SAMPLES * 3;
+    song.clips = { [id]: at(5_000), b: at(5_000 + ASSET_CHUNK_SAMPLES), c: at(later) };
+    const res = computeExportChunkNeeds(song, controller.crdt, 0, later * 2, 0, null);
+    if (!res.ok) throw new Error(res.error);
+    // The clip starts 1,000 samples into chunk 0, so its last 1,000 are in chunk 1.
+    const boundary = 5_000 + ASSET_CHUNK_SAMPLES - 1_000;
+    expect(res.needs.map((n) => [n.chunkIndex, n.fromSample, n.toSample])).toEqual([
+      [0, 5_000, boundary + ASSET_CHUNK_SAMPLES],
+      [1, boundary, 5_000 + 2 * ASSET_CHUNK_SAMPLES],
+      [0, later, later + ASSET_CHUNK_SAMPLES - 1_000],
+      [1, later + ASSET_CHUNK_SAMPLES - 1_000, later + ASSET_CHUNK_SAMPLES],
+    ]);
+  });
+
+  it("holds every chunk while it plays, and few at a time", async () => {
+    const count = 200;
+    const needs = Array.from({ length: count }, (_, i) => ({
+      chunkIndex: i,
+      fromSample: i * ASSET_CHUNK_SAMPLES,
+      toSample: (i + 1) * ASSET_CHUNK_SAMPLES,
+    })) as unknown as ExportChunkNeed[];
+    const held = new Set<ExportChunkNeed>();
+    let most = 0;
+    const chunks = new ChunkWindow(
+      needs,
+      async (need) => {
+        await Promise.resolve();
+        held.add(need);
+        most = Math.max(most, held.size);
+      },
+      (need) => held.delete(need),
+    );
+    const step = 128 * 128;
+    for (let at = 0; at < count * ASSET_CHUNK_SAMPLES; at += step) {
+      await chunks.moveTo(at, at + step);
+      for (const need of needs) {
+        if (need.fromSample < at + step && need.toSample > at) expect(held.has(need)).toBe(true);
+      }
+    }
+    expect(most).toBeLessThanOrEqual(4);
   });
 
   it("lists each recording that the piano plays once, and none without a piano", () => {

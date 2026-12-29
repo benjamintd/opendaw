@@ -31,6 +31,8 @@ struct MemoryAssetReader {
     zones: BTreeMap<(usize, usize), Vec<i16>>,
     /// A note asked for a recording that was not loaded, so the render is wrong.
     missing_zone: Cell<bool>,
+    /// The same for a clip and its audio.
+    missing_chunk: Cell<bool>,
 }
 
 impl MemoryAssetReader {
@@ -93,6 +95,7 @@ impl AssetReader for MemoryAssetReader {
         right: &mut [f32],
     ) -> usize {
         let Some(store) = self.assets.get(&asset_hash) else {
+            self.missing_chunk.set(true);
             return 0;
         };
         if start_sample >= store.total_samples {
@@ -109,6 +112,7 @@ impl AssetReader for MemoryAssetReader {
             let chunk_idx = (pos / chunk_samples) as u32;
             let in_chunk = (pos % chunk_samples) as usize;
             let Some(pcm) = store.chunks.get(&chunk_idx) else {
+                self.missing_chunk.set(true);
                 break;
             };
             let chunk_frames = pcm.len() / store.channels;
@@ -279,6 +283,19 @@ impl OfflineExporter {
             expected_chunk_hash,
             pcm_f32_le_bytes,
         )
+    }
+
+    /// Frees a chunk that no clip plays any more, or not for a while.
+    pub fn drop_chunk(&mut self, asset_hash: AssetHash, chunk_index: u32) {
+        if let Some(store) = self.reader.assets.get_mut(&asset_hash) {
+            store.chunks.remove(&chunk_index);
+        }
+    }
+
+    /// True once a clip played audio that was not loaded, which sounds as silence. Always false
+    /// for a single track, as the audio of the other tracks is not needed then.
+    pub fn is_missing_chunk(&self) -> bool {
+        self.selected_track.is_none() && self.reader.missing_chunk.get()
     }
 
     /// One recording of a sample pack, decoded to interleaved 16-bit stereo.
@@ -473,6 +490,17 @@ impl WasmOfflineExporter {
                 pcm_f32_le_bytes,
             )
             .map_err(|e| JsValue::from_str(&e))
+    }
+
+    pub fn drop_chunk(&mut self, asset_hash_hex: &str, chunk_index: u32) -> Result<(), JsValue> {
+        let asset_hash =
+            AssetHash::from_str(asset_hash_hex).map_err(|e| JsValue::from_str(&e.to_string()))?;
+        self.inner.drop_chunk(asset_hash, chunk_index);
+        Ok(())
+    }
+
+    pub fn is_missing_chunk(&self) -> bool {
+        self.inner.is_missing_chunk()
     }
 
     pub fn load_zone(&mut self, pack: u32, zone: u32, pcm: Vec<i16>) -> Result<(), JsValue> {

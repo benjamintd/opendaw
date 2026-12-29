@@ -215,7 +215,7 @@ So the engine fits, and the simple approach of loading all samples does not: eng
 
 - **One render at a time per isolate.** A second one waits briefly, then gets `429` with `Retry-After`.
 - **Piano zones in a bounded cache** (32 MiB decoded). The notes are known in advance, so zones are loaded between steps, just before they are needed. The engine already reads them through a callback.
-- **Audio chunks are dropped once played.** Today's exporter keeps every chunk it loads. 16 stereo tracks over this song would be 1.2 GB.
+- **Audio chunks are dropped once played.** The browser export does this since 2026-12-29 (`ChunkWindow`): 16 stereo tracks need 58 MiB instead of 380 for one minute, and it no longer grows with the song.
 - **The WAV is streamed to R2**, never held in memory.
 - `limits.cpu_ms = 300000` on the render Worker only.
 - Budget: 37 MiB engine, 32 MiB samples and 24 MiB audio (16 stereo voices, two chunks each) are 93 MiB. A test fails above 100 MiB.

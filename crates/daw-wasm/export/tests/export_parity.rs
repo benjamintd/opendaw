@@ -258,6 +258,7 @@ fn streaming_offline_exporter_matches_golden_fixtures_and_all_wav_formats_byte_f
                 }
             }
             assert!(!exporter.is_missing_zone());
+            assert!(!exporter.is_missing_chunk());
             let metrics = exporter.finish_metrics();
             assert_eq!(metrics.nan_guard_faults, expected_faults);
             assert_eq!(
@@ -322,4 +323,40 @@ fn a_recording_that_was_not_loaded_is_reported() {
     assert!(exporter.load_zone(0, 9_999, Vec::new()).is_err());
     exporter.step(usize::MAX);
     assert!(exporter.is_missing_zone());
+}
+
+#[test]
+fn audio_that_was_not_loaded_or_dropped_too_early_is_reported() {
+    let dir = golden_dir();
+    let manifest: Value =
+        serde_json::from_str(&fs::read_to_string(dir.join("manifest_v1.json")).unwrap()).unwrap();
+    let mut checked = 0;
+    for fx in manifest["fixtures"].as_array().unwrap() {
+        let Some(asset) = fx["assets"].as_array().unwrap().first() else {
+            continue;
+        };
+        if fx["requires_test_plugins"].as_bool().unwrap() && !cfg!(feature = "test-plugins") {
+            continue;
+        }
+        let graph = fs::read(dir.join(fx["compiled_graph_file"].as_str().unwrap())).unwrap();
+        let hash = AssetHash::from_str(asset["hash"].as_str().unwrap()).unwrap();
+        let channels = asset["channels"].as_u64().unwrap() as usize;
+        let total = asset["total_samples"].as_u64().unwrap();
+        let mut exporter = OfflineExporter::from_graph_bytes(
+            &graph,
+            0,
+            fx["end_sample"].as_u64().unwrap(),
+            WavEncoding::Wav24,
+            None,
+        )
+        .unwrap();
+        exporter.register_asset(hash, channels, total).unwrap();
+        let bytes = vec![0; total as usize * channels * 4];
+        exporter.load_chunk(hash, 0, None, &bytes).unwrap();
+        exporter.drop_chunk(hash, 0);
+        exporter.step(usize::MAX);
+        assert!(exporter.is_missing_chunk(), "{}", fx["name"]);
+        checked += 1;
+    }
+    assert!(checked > 0);
 }

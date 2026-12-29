@@ -31,7 +31,16 @@ export interface ExportChunkNeed {
   readonly totalSamples: number;
   readonly chunkIndex: number;
   readonly chunkHash: AssetHash;
+  /** Song samples `[fromSample, toSample)` in which clips play it. */
+  readonly fromSample: number;
+  readonly toSample: number;
 }
+
+/** A chunk that plays again within this time stays in memory. */
+export const CHUNK_KEEP_SAMPLES = CANONICAL_SAMPLE_RATE_HZ * 10;
+/** Chunks are loaded this long before they play, so that a few can load at once. */
+export const CHUNK_LOAD_AHEAD_SAMPLES = CANONICAL_SAMPLE_RATE_HZ * 2;
+const MAX_CHUNK_LOADS = 6;
 
 export interface ExportMetrics {
   readonly integratedLufs: number | null;
@@ -123,6 +132,9 @@ export function computeExportWindow(
  * Computes every chunk required over the exact PDC-extended window (matching `crates/daw-cli/src/audio.rs`):
  * `windowEnd = max(align_up_128(end + pdc), start + align_up_128(end - start + pdc))`.
  *
+ * A chunk is listed once for each time that it plays, in playing order. Uses less than
+ * `CHUNK_KEEP_SAMPLES` apart count as one.
+ *
  * Fails closed with a `<= 8`-word error if any overlapping active audio clip lacks an `AudioAsset` descriptor.
  */
 export function computeExportChunkNeeds(
@@ -139,8 +151,7 @@ export function computeExportChunkNeeds(
     startSample + alignUp128(endSample - startSample + pdc),
   );
 
-  const seen = new Set<string>();
-  const needs: ExportChunkNeed[] = [];
+  const uses: ExportChunkNeed[] = [];
 
   for (const clip of Object.values(song.clips)) {
     if (clip.deleted || clip.mute || clip.kind !== "audio") continue;
@@ -169,20 +180,66 @@ export function computeExportChunkNeeds(
       if (!chunkHash) {
         return { ok: false, error: "Missing audio chunk — retry" };
       }
-      const key = `${asset.hash}:${idx}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      needs.push({
+      const chunkStart = cStart - clip.asset_offset_samples + idx * ASSET_CHUNK_SAMPLES;
+      uses.push({
         assetHash: asset.hash,
         channels: asset.channels,
         totalSamples: asset.total_samples,
         chunkIndex: idx,
         chunkHash,
+        fromSample: Math.max(ovStart, chunkStart),
+        toSample: Math.min(ovEnd, chunkStart + ASSET_CHUNK_SAMPLES),
       });
     }
   }
 
+  uses.sort((a, b) => a.fromSample - b.fromSample);
+  const needs: ExportChunkNeed[] = [];
+  const latest = new Map<string, number>();
+  for (const use of uses) {
+    const key = `${use.assetHash}:${use.chunkIndex}`;
+    const at = latest.get(key);
+    if (at !== undefined && use.fromSample - needs[at].toSample < CHUNK_KEEP_SAMPLES) {
+      needs[at] = { ...needs[at], toSample: Math.max(needs[at].toSample, use.toSample) };
+    } else {
+      latest.set(key, needs.length);
+      needs.push(use);
+    }
+  }
   return { ok: true, needs };
+}
+
+/** Holds only the chunks that play around the render position, so memory doesn't grow with the song. */
+export class ChunkWindow {
+  private next = 0;
+  private held: ExportChunkNeed[] = [];
+
+  constructor(
+    /** In playing order, as `computeExportChunkNeeds` returns them. */
+    private readonly needs: readonly ExportChunkNeed[],
+    private readonly load: (need: ExportChunkNeed) => Promise<void>,
+    private readonly drop: (need: ExportChunkNeed) => void,
+  ) {}
+
+  /** Call before rendering `[fromSample, toSample)`. */
+  async moveTo(fromSample: number, toSample: number): Promise<void> {
+    this.held = this.held.filter((need) => {
+      if (need.toSample > fromSample) return true;
+      this.drop(need);
+      return false;
+    });
+    if (this.next >= this.needs.length || this.needs[this.next].fromSample >= toSample) return;
+    const due: ExportChunkNeed[] = [];
+    while (this.next < this.needs.length && this.needs[this.next].fromSample < toSample + CHUNK_LOAD_AHEAD_SAMPLES) {
+      due.push(this.needs[this.next]);
+      this.next += 1;
+    }
+    this.held.push(...due);
+    const loadNext = async (): Promise<void> => {
+      for (let need = due.shift(); need !== undefined; need = due.shift()) await this.load(need);
+    };
+    await Promise.all(Array.from({ length: MAX_CHUNK_LOADS }, loadNext));
+  }
 }
 
 /** The recordings of sample packs that the graph's notes play. */

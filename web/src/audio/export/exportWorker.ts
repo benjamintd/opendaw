@@ -11,8 +11,9 @@
 import initExportWasm, { WasmOfflineExporter } from "../../wasm/daw_export/daw_export.js";
 import { BlobClient } from "../io/blobClient";
 import { decodeFlac16 } from "../io/flac";
+import { RENDER_QUANTUM_SAMPLES } from "../../contracts";
 import { SAMPLE_PACKS } from "../shared/packs";
-import { computeExportZoneNeeds } from "./exportJob";
+import { ChunkWindow, computeExportZoneNeeds } from "./exportJob";
 import type { ExportChunkNeed, ExportWorkerRequest, ExportWorkerResponse } from "./exportJob";
 
 const QUANTA_PER_BATCH = 128; // ~340 ms of audio per step for responsive cancel & progress
@@ -183,23 +184,16 @@ async function runExport(req: ExportWorkerRequest): Promise<void> {
       getToken: () => Promise.resolve(req.token),
     });
 
-    // 1. Register assets and hydrate + verify every required chunk (fail closed on any mismatch).
-    const registered = new Set<string>();
-    const totalChunks = req.chunkNeeds.length;
-    for (let i = 0; i < totalChunks; i += 1) {
-      if (cancelled) {
-        post({ type: "cancelled" });
-        return;
-      }
-      const need = req.chunkNeeds[i];
-      if (!registered.has(need.assetHash)) {
-        exporter.register_asset(need.assetHash, need.channels, need.totalSamples);
-        registered.add(need.assetHash);
-      }
-      const bytes = await fetchChunkBytes(need, client);
-      exporter.load_chunk(need.assetHash, need.chunkIndex, need.chunkHash, bytes);
-      post({ type: "progress", percent: Math.round(((i + 1) / Math.max(1, totalChunks)) * 10) });
-    }
+    // 1. Audio is loaded and verified just before it plays, and freed after.
+    for (const need of req.chunkNeeds) exporter.register_asset(need.assetHash, need.channels, need.totalSamples);
+    const chunks = new ChunkWindow(
+      req.chunkNeeds,
+      async (need) => {
+        const bytes = await fetchChunkBytes(need, client);
+        exporter!.load_chunk(need.assetHash, need.chunkIndex, need.chunkHash, bytes);
+      },
+      (need) => exporter!.drop_chunk(need.assetHash, need.chunkIndex),
+    );
 
     // The recordings that the notes play, a few at a time.
     const zones = computeExportZoneNeeds(req.graphBytes);
@@ -215,7 +209,8 @@ async function runExport(req: ExportWorkerRequest): Promise<void> {
     await sink.write(exporter.wav_header());
 
     const totalFrames = Math.max(1, req.endSample - req.startSample);
-    while (true) {
+    for (let position = req.startSample; ; position += QUANTA_PER_BATCH * RENDER_QUANTUM_SAMPLES) {
+      await chunks.moveTo(position, position + QUANTA_PER_BATCH * RENDER_QUANTUM_SAMPLES);
       if (cancelled) {
         await sink.abort();
         post({ type: "cancelled" });
@@ -226,12 +221,13 @@ async function runExport(req: ExportWorkerRequest): Promise<void> {
       const done = step.done;
       const framesEmitted = step.frames_emitted;
       step.free();
+      if (exporter.is_missing_chunk()) throw new Error("Missing audio chunk — retry");
       if (exporter.is_missing_zone()) throw new Error("Missing piano sample — retry");
 
       if (chunkBytes.byteLength > 0) {
         await sink.write(chunkBytes);
       }
-      const pct = 10 + Math.min(90, Math.round((framesEmitted / totalFrames) * 90));
+      const pct = Math.min(100, Math.round((framesEmitted / totalFrames) * 100));
       post({ type: "progress", percent: pct });
       if (done) break;
     }
