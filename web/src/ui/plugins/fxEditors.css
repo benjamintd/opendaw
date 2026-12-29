@@ -1,4 +1,4 @@
-/* Editors of the sampler, limiter, gate, drive, modulation and utility. */
+/* Editors in files of their own, on editorKit.tsx. */
 
 .daw-fx__knobs {
   flex: 1 1 0;
@@ -67,6 +67,20 @@
 
 .daw-led-toggle--on .daw-led-toggle__led {
   background: var(--plugin-color);
+}
+
+/* ─── Sidechain ──────────────────────────────────────────────────────────── */
+
+.daw-sidechain__source {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.daw-sidechain__source .daw-select {
+  /* The names of the tracks do not make the card wider. */
+  width: 76px;
+  height: 20px;
 }
 
 /* ─── Sampler ────────────────────────────────────────────────────────────── */

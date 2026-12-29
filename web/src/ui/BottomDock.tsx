@@ -14,7 +14,7 @@ import { compareByRankAndId } from "../state/id";
 import { SAMPLER_URI } from "../state/notes";
 import { isOnLowLatencyPath, orderedTracks, trackAudibility } from "../state/tracks";
 import { keepsNativeMenu, useContextMenu } from "./ContextMenu";
-import { DIAGNOSTIC_LABEL } from "./diagnostics";
+import { diagnosticLabel } from "./diagnostics";
 import { FaderControl, ParamReadout } from "./FaderControl";
 import { Renamable } from "./InlineRename";
 import { pluginMenuItems, trackMenuItems } from "./menus";
@@ -475,7 +475,7 @@ const DeviceCard: React.FC<{
         {diagnostic && (
           <span
             className="daw-diag-badge"
-            data-tip={DIAGNOSTIC_LABEL[diagnostic.kind]}
+            data-tip={diagnosticLabel(controller.getSnapshot().song, diagnostic)}
             data-testid={`plugin-diag-${plugin.id}`}
           >
             !

@@ -21,7 +21,10 @@ export interface EditorProps {
   timeline: TimelineLink | null;
 }
 
-type KnobOptions = Pick<KnobControlProps, "size" | "bipolar" | "formatValue">;
+type KnobOptions = Pick<KnobControlProps, "size" | "bipolar" | "formatValue"> & {
+  /** Set while something else, such as the tempo, sets this: what it is then. */
+  ruledBy?: string | null;
+};
 
 /** Builds the controls of an editor from parameter keys. Unknown keys render nothing. */
 export function editorControls(props: EditorProps) {
@@ -39,9 +42,10 @@ export function editorControls(props: EditorProps) {
         : null,
   });
   return {
-    knob(key: string, shortLabel: string, options: KnobOptions = {}) {
+    knob(key: string, shortLabel: string, { ruledBy, ...options }: KnobOptions = {}) {
       const param = byKey.get(key);
-      return param && <KnobControl key={key} {...shared(param)} shortLabel={shortLabel} {...options} />;
+      const ruled = ruledBy != null && { disabled: true, formatValue: () => ruledBy };
+      return param && <KnobControl key={key} {...shared(param)} shortLabel={shortLabel} {...options} {...ruled} />;
     },
     segments(key: string) {
       const param = byKey.get(key);
@@ -51,14 +55,14 @@ export function editorControls(props: EditorProps) {
       const param = byKey.get(key);
       return param && <ToggleParam key={key} {...shared(param)} label={label} />;
     },
-    graph(spec: GraphSpec<string>) {
+    graph(spec: GraphSpec<string>, context: Record<string, number> = {}) {
       return (
         <PluginGraph
           controller={controller}
           pluginId={pluginId}
           descriptor={descriptor}
           spec={spec}
-          values={Object.fromEntries(descriptor.params.map((p) => [p.key, valueOf(p)]))}
+          values={{ ...Object.fromEntries(descriptor.params.map((p) => [p.key, valueOf(p)])), ...context }}
           disabled={!isEditor}
         />
       );

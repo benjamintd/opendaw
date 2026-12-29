@@ -4,8 +4,8 @@ import type { ReactNode } from "react";
 export interface GraphAxis<K extends string> {
   key: K;
   toPx(v: Record<K, number>): number;
-  /** May leave the parameter's range: the caller clamps. */
-  toValue(px: number, v: Record<K, number>): number;
+  /** May leave the parameter's range: the caller clamps. `null` while the parameter has no effect. */
+  toValue(px: number, v: Record<K, number>): number | null;
 }
 
 export interface GraphNodeSpec<K extends string> {
@@ -34,6 +34,8 @@ export interface GraphSpec<K extends string> {
   id?: string;
   /** The parameters it needs. A descriptor without all of them gets the generic UI. */
   keys: readonly K[];
+  /** What else `draw` needs that is not a parameter, such as the tempo. */
+  context?: readonly K[];
   width: number;
   height?: number;
   /** What never moves, behind and including the `data-part` elements that `draw` fills in. */

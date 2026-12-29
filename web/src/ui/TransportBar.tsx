@@ -3,7 +3,7 @@ import { CANONICAL_SAMPLE_RATE_HZ } from "../contracts";
 import type { DawController, DawUiSnapshot, SnapGrid } from "../state/dawStore";
 import { MAX_KEYS_OCTAVE } from "../state/noteInput";
 import { Icon, Popover } from "./controls";
-import { DIAGNOSTIC_LABEL, diagnosticSubject } from "./diagnostics";
+import { diagnosticLabel, diagnosticSubject } from "./diagnostics";
 import { Renamable } from "./InlineRename";
 import { formatPercent } from "./meters";
 import { TempoPicker, TimeSignaturePicker } from "./TempoControls";
@@ -336,7 +336,7 @@ const HealthPill: React.FC<{ snapshot: DawUiSnapshot; audioLoadRef: React.RefObj
         <span className="daw-mono">{nanGuardFaults}</span>
         {diagnostics.map((d, i) => (
           <React.Fragment key={`${d.kind}:${d.entityId ?? i}`}>
-            <span className="daw-health__diag">{DIAGNOSTIC_LABEL[d.kind]}</span>
+            <span className="daw-health__diag">{diagnosticLabel(song, d)}</span>
             <span className="daw-ellipsis">{diagnosticSubject(song, d)}</span>
           </React.Fragment>
         ))}

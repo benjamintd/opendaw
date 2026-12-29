@@ -74,7 +74,7 @@ describe("studio effects", () => {
     expect([0, 0.3, 0.5, 1].map(createParamTaper(engine).uToValue)).toEqual([0, 1, 2, 3]);
   });
 
-  it.each(["limiter", "gate", "drive", "mod", "utility"])("draws %s at the ends of every range", async (name) => {
+  it.each(["limiter", "gate", "drive", "mod", "utility", "comp", "delay", "filter", "tape"])("draws %s at the ends of every range", async (name) => {
     const { add, controller } = await mount();
     const { id } = await add(name);
     const graph = screen.getByTestId(`device-card-${id}`);
@@ -93,6 +93,10 @@ describe("studio effects", () => {
     ["gate", "range", 0, -30, "range_db"],
     ["drive", "drive", -20, 0, "drive_db"],
     ["mod", "lfo", 20, 0, "rate_hz"],
+    ["filter", "cutoff", 30, 0, "cutoff_hz"],
+    ["filter", "cutoff", 0, -20, "resonance_pct"],
+    ["tape", "drive", -20, 0, "drive_db"],
+    ["tape", "tone", -30, 0, "tone_hz"],
     ["utility", "width", 0, 20, "width_pct"],
     ["utility", "mono", 50, 0, "mono_below_hz"],
   ])("moves the %s node %s with the pointer", async (name, node, dx, dy, key) => {

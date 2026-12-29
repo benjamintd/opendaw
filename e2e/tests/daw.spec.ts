@@ -779,6 +779,106 @@ test("works the sampler's keys and the studio editors by hand", async ({ browser
   expect((await readHealth(page)).nanFaults).toBe(0);
 });
 
+test("ducks a synth under a muted kick, syncs an echo, and adds the filter and the tape", async ({ browser }, info) => {
+  const song = uniqueSong();
+  const page = await join(browser, song, "Alice");
+  for (const name of ["Add drums", "Add synth"]) {
+    await page.getByRole("button", { name: "+ Inst" }).click();
+    await page.getByTestId("context-menu").getByText(name).click();
+  }
+  await trackHeader(page, "Synth 1").click();
+  await page.keyboard.press("2");
+  const chain = page.getByTestId("fx-device-chain");
+  const names = ["Compressor", "Stereo Delay", "Chorus / Tremolo", "Auto-Filter", "Tape / Lo-Fi", "Noise Gate"];
+  const options = await page.getByLabel("Add Plugin").locator("option").allTextContents();
+  for (const [i, name] of names.entries()) {
+    expect(options).toContain(name);
+    await page.getByLabel("Add Plugin").selectOption({ label: name });
+    await expect(chain.locator("article")).toHaveCount(i + 2);
+  }
+  const card = (name: string) => chain.locator("article").filter({ hasText: name });
+
+  const comp = card("Compressor");
+  const source = comp.getByRole("combobox", { name: "Sidechain Source" });
+  await source.selectOption({ label: "Drums 1" });
+  await comp.getByRole("button", { name: "Sidechain Pre-fader" }).click();
+  await expect(comp.getByRole("button", { name: "Sidechain Pre-fader" })).toHaveAttribute("aria-pressed", "true");
+  await card("Stereo Delay").getByRole("radio", { name: "1/8D" }).click();
+  await expect(card("Stereo Delay").getByRole("slider", { name: "Left Time" })).toHaveAttribute("aria-valuetext", "375 ms");
+  await card("Chorus / Tremolo").getByRole("radio", { name: "1/8", exact: true }).click();
+  await card("Auto-Filter").getByRole("radio", { name: "BP" }).click();
+  await expect(card("Auto-Filter").getByRole("radio", { name: "BP" })).toBeChecked();
+  await card("Tape / Lo-Fi").getByRole("combobox", { name: "Preset" }).selectOption({ label: "Broken Deck" });
+
+  for (const size of [{ width: 1440, height: 900 }, { width: 800, height: 700 }]) {
+    await page.setViewportSize(size);
+    for (const [i, article] of (await chain.locator("article").all()).entries()) {
+      await article.scrollIntoViewIfNeeded();
+      await article.screenshot({ path: info.outputPath(`card-${size.width}-${i}.png`) });
+      const cut = await article.evaluate((el) => {
+        const outer = el.getBoundingClientRect();
+        return Array.from(el.querySelectorAll("*"))
+          .filter((child) => {
+            const box = child.getBoundingClientRect();
+            return !child.closest("svg svg, svg > *") && (box.right > outer.right + 0.5 || box.bottom > outer.bottom + 0.5);
+          })
+          .map((child) => child.className);
+      });
+      expect(cut).toEqual([]);
+    }
+    await chain.evaluate((el) => el.scrollTo(0, 0));
+    await page.screenshot({ path: info.outputPath(`chain-${size.width}.png`) });
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  // `daw` shows the sidechain by name, writes a part for both, and renders the same file as the browser.
+  const agent = await agentWorkspace(song, info);
+  agent.daw("pull", song, "--server", new URL(page.url()).origin);
+  const files = readdirSync(path.join(agent.cwd, "tracks")).map((name) => `tracks/${name}`);
+  const [drumsFile, synthFile] = ["drums-1", "synth-1"].map((name) => files.find((file) => file.includes(name))!);
+  const synth = readFileSync(path.join(agent.cwd, synthFile), "utf8");
+  expect(synth).toMatch(/sidechain = .*Drums 1/);
+  expect(synth).toContain('sidechain_tap = "pre"');
+  const drums = readFileSync(path.join(agent.cwd, drumsFile), "utf8");
+  const clip = (notes: string) =>
+    `\n[[clips]]\nname = "Part"\nstart_ticks = 0\nlength_ticks = 3840\nnotes = [\n${notes}\n]\n`;
+  agent.write(synthFile, synth + clip("  { start_tick = 0, length_ticks = 3800, pitch = 48, velocity = 110 },"));
+  agent.write(
+    drumsFile,
+    drums.replace("mute = false", "mute = true") +
+      clip([0, 960, 1920, 2880].map((t) => `  { start_tick = ${t}, length_ticks = 200, pitch = 36, velocity = 120 },`).join("\n")),
+  );
+  agent.daw("push", "-m", "A part for both");
+  agent.daw("render", "--bars", "1..3", "--out", info.outputPath("duck.wav"));
+  await page.getByRole("button", { name: "Play", exact: true }).click();
+  await expect.poll(() => meterIsLit(page, "Synth 1"), { intervals: [50] }).toBe(true);
+  await page.getByRole("button", { name: "Stop" }).click();
+  expect((await readHealth(page)).nanFaults).toBe(0);
+
+  await page.getByRole("button", { name: /^Export/ }).first().click();
+  await page.getByLabel("Export range").selectOption("bars");
+  await page.getByLabel("End bar").fill("3");
+  await page.getByLabel("+2s tail").uncheck();
+  await page.evaluate(() => Reflect.deleteProperty(window, "showSaveFilePicker"));
+  await page.getByTestId("start-export-btn").click();
+  await expect(page.getByTestId("export-progress")).toHaveCount(0, { timeout: 30_000 });
+  await expect(page.getByTestId("export-error")).toHaveCount(0);
+  const [download] = await Promise.all([page.waitForEvent("download"), page.getByTestId("save-export-btn").click()]);
+  await download.saveAs(info.outputPath("browser.wav"));
+  const sha256 = (name: string) => createHash("sha256").update(readFileSync(info.outputPath(name))).digest("hex");
+  expect(sha256("browser.wav")).toBe(sha256("duck.wav"));
+  await page.keyboard.press("Escape");
+
+  // Without its source the compressor listens to itself again, and says so.
+  await trackHeader(page, "Drums 1").click({ button: "right" });
+  await page.getByTestId("context-menu").getByText("Delete track").click();
+  await expect(trackHeader(page, "Drums 1")).toHaveCount(0);
+  await trackHeader(page, "Synth 1").click();
+  await expect(source).toHaveValue(/.+/);
+  await expect(comp.locator("[data-testid^=plugin-diag-]")).toBeVisible();
+  await comp.screenshot({ path: info.outputPath("gone.png") });
+});
+
 test("makes a track from a preset, steps through others, and keeps a preset of one's own", async ({ browser }, info) => {
   const song = uniqueSong();
   const page = await join(browser, song, "Alice");

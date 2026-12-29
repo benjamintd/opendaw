@@ -1,4 +1,4 @@
-import { MOD_MAX, TREMOLO, modAt } from "./fxDsp";
+import { MOD_MAX, TREMOLO, modAt, syncedRateHz } from "./fxDsp";
 import { GRAPH_HEIGHT as H, clamp, defineGraph, tracePath } from "./graphSpec";
 
 const W = 280;
@@ -8,12 +8,15 @@ const MIN_HZ = 0.05;
 const MAX_HZ = 10;
 const SPAN = Math.log(MAX_HZ / MIN_HZ);
 
-const hzToX = (hz: number) => PAD + (Math.log(hz / MIN_HZ) / SPAN) * (W - 2 * PAD);
+const hzToX = (hz: number) => PAD + (Math.log(clamp(hz, MIN_HZ, MAX_HZ) / MIN_HZ) / SPAN) * (W - 2 * PAD);
 const depthToY = (pct: number) => PAD + (1 - pct / 100) * (H - 2 * PAD);
+
+const rateOf = (v: Record<"rate_hz" | "sync" | "bpm", number>) => syncedRateHz(v.sync, v.bpm) ?? v.rate_hz;
 
 /** Two seconds of the LFO, with a node for rate and depth on top. */
 export const MOD_GRAPH = defineGraph({
-  keys: ["mode", "rate_hz", "depth_pct"],
+  keys: ["mode", "rate_hz", "depth_pct", "sync"],
+  context: ["bpm"],
   width: W,
   scene: (
     <>
@@ -37,8 +40,9 @@ export const MOD_GRAPH = defineGraph({
       tip: "Rate and depth",
       x: {
         key: "rate_hz",
-        toPx: (v) => hzToX(v.rate_hz),
-        toValue: (px) => MIN_HZ * Math.exp(((px - PAD) / (W - 2 * PAD)) * SPAN),
+        toPx: (v) => hzToX(rateOf(v)),
+        toValue: (px, v) =>
+          syncedRateHz(v.sync, v.bpm) === null ? MIN_HZ * Math.exp(((px - PAD) / (W - 2 * PAD)) * SPAN) : null,
       },
       y: {
         key: "depth_pct",
@@ -47,7 +51,8 @@ export const MOD_GRAPH = defineGraph({
       },
     },
   ],
-  draw(canvas, v) {
+  draw(canvas, values) {
+    const v = { ...values, rate_hz: rateOf(values) };
     const mode = clamp(Math.round(v.mode), 0, MOD_MAX.length - 1);
     const trace = (channel: "l" | "r") =>
       tracePath(0, W, (x) => depthToY((modAt(v, (x / W) * SECONDS, channel) / MOD_MAX[mode]) * 100));
