@@ -22,6 +22,8 @@ export class ResidentManager {
   private readonly library: Library;
   private readonly loaded = new Map<AssetHash, number>();
   private wanted: AssetHash[] = [];
+  /** Samples on drum pads. Only this pool can play them, so they go before the clips. */
+  private pads: ReadonlySet<AssetHash> = new Set();
   /** Refused by the pool; retried when the wanted set changes. */
   private readonly refused = new Set<AssetHash>();
   private busy = false;
@@ -37,10 +39,11 @@ export class ResidentManager {
     return this.loaded.has(hash);
   }
 
-  setClips(clips: readonly GraphClip[]): void {
+  setAssets(clips: readonly GraphClip[], padAssets: readonly AssetHash[]): void {
+    this.pads = new Set(padAssets);
     const wanted: AssetHash[] = [];
     let bytes = 0;
-    for (const hash of new Set(clips.map((c) => c.assetHash))) {
+    for (const hash of new Set([...padAssets, ...clips.map((c) => c.assetHash)])) {
       const asset = this.library.get(hash);
       if (!asset || asset.total_samples > MAX_RESIDENT_SAMPLES || this.library.channels(hash) === null) continue;
       const size = asset.total_samples * asset.channels * 4;
@@ -71,28 +74,45 @@ export class ResidentManager {
     for (const hash of this.wanted) {
       if (this.loaded.has(hash) || this.refused.has(hash)) continue;
       const samples = await this.library.readWhole(hash);
-      const asset = this.library.get(hash);
-      if (!samples || !asset || !this.wanted.includes(hash)) continue;
+      if (!samples || !this.wanted.includes(hash)) continue;
+      const isPad = this.pads.has(hash);
       const size = samples.byteLength;
       this.makeRoom(size);
-      const reply = await new Promise<ResidentReply>((resolve) => {
-        this.reply = resolve;
-        this.port.postMessage(
-          {
-            type: "load",
-            hashWords: hashToWords(hash),
-            channels: asset.channels,
-            frames: asset.total_samples,
-            samples: samples.buffer,
-          },
-          [samples.buffer],
-        );
-      });
-      if (reply.ok) this.loaded.set(hash, size);
+      let ok = await this.load(hash, isPad ? samples.slice() : samples);
+      if (!ok && isPad) {
+        // The gaps in the pool are too small. Clips can stream until they are loaded again.
+        for (const other of [...this.loaded.keys()]) if (!this.pads.has(other)) this.evict(other);
+        ok = await this.load(hash, samples);
+      }
+      if (ok) this.loaded.set(hash, size);
       else this.refused.add(hash);
       return hash;
     }
     return null;
+  }
+
+  /** Gives `samples` to the audio thread; `false` when its pool has no room. */
+  private async load(hash: AssetHash, samples: Float32Array<ArrayBuffer>): Promise<boolean> {
+    const asset = this.library.get(hash)!;
+    const reply = await new Promise<ResidentReply>((resolve) => {
+      this.reply = resolve;
+      this.port.postMessage(
+        {
+          type: "load",
+          hashWords: hashToWords(hash),
+          channels: asset.channels,
+          frames: asset.total_samples,
+          samples: samples.buffer,
+        },
+        [samples.buffer],
+      );
+    });
+    return reply.ok;
+  }
+
+  private evict(hash: AssetHash): void {
+    this.port.postMessage({ type: "evict", hashWords: hashToWords(hash) }, []);
+    this.loaded.delete(hash);
   }
 
   /** Evicts assets the graph no longer uses, only when space or table entries are needed. */
@@ -102,8 +122,7 @@ export class ResidentManager {
     for (const [hash, bytes] of this.loaded) {
       if (used + size <= MAX_RESIDENT_BYTES && this.loaded.size < MAX_RESIDENT_ASSETS) return;
       if (this.wanted.includes(hash)) continue;
-      this.port.postMessage({ type: "evict", hashWords: hashToWords(hash) }, []);
-      this.loaded.delete(hash);
+      this.evict(hash);
       used -= bytes;
     }
   }

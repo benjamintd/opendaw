@@ -4,6 +4,7 @@
 
 import {
   ASSET_CHUNK_SAMPLES,
+  AudioTooLongError,
   CANONICAL_SAMPLE_RATE_HZ,
   type ActorId,
   type AgentTokenSummaryDto,
@@ -177,6 +178,9 @@ export class MockAudioEngine implements AudioEnginePort {
     for (const cb of this.hydrationListeners) cb(unhydrated);
   }
 
+  /** Length of the next imported file. */
+  importFrames = 192_000;
+
   private packListeners = new Set<(progress: PackProgress) => void>();
   onPackProgress(cb: (progress: PackProgress) => void): () => void {
     this.packListeners.add(cb);
@@ -189,8 +193,9 @@ export class MockAudioEngine implements AudioEnginePort {
     for (const cb of this.packListeners) cb(progress);
   }
 
-  async importAudioFile(_file: File): Promise<AudioAssetDto> {
-    return fakeAsset(192_000, 2);
+  async importAudioFile(_file: File, maxFrames = Infinity): Promise<AudioAssetDto> {
+    if (this.importFrames > maxFrames) throw new AudioTooLongError();
+    return fakeAsset(this.importFrames, 2);
   }
 
   applyCompiledGraph(binaryGraph: Uint8Array, writeSeq: number): void {

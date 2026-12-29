@@ -5,6 +5,7 @@
  */
 
 import {
+  AudioTooLongError,
   AutomationField,
   CANONICAL_SAMPLE_RATE_HZ,
   ClipField,
@@ -68,6 +69,8 @@ import {
   sanitizeAutomationValue,
   type AutomationIndex,
 } from "./automation";
+import { DRUM_PADS, MAX_PAD_SAMPLES_BYTES, MAX_PAD_SAMPLE_FRAMES } from "../audio/shared/drumPads";
+import { padSampleBytes, padSampleKey, padSampleWrite } from "./padSamples";
 import { clipEndSample, clipStartSample, clipStartTick, notesByClip } from "./clips";
 import {
   compareByRankAndId,
@@ -142,7 +145,8 @@ export interface DawUiSnapshot {
   peers: PeerStateDto[];
   unhydratedAssets: ReadonlySet<AssetHash>;
   /** `null` until a track plays a sample pack. */
-  packProgress: PackProgress | null;
+  /** By pack; a pack that nothing plays has none. */
+  packProgress: Readonly<Record<number, PackProgress>>;
   overrunClipIds: ReadonlySet<EntityId>;
 
   // Transport & local session state
@@ -412,7 +416,7 @@ export class DawController {
       diagnostics: [],
       peers: [],
       unhydratedAssets: new Set<AssetHash>(),
-      packProgress: null,
+      packProgress: {},
       overrunClipIds: new Set<EntityId>(),
 
       isPlaying: false,
@@ -589,7 +593,9 @@ export class DawController {
     if (epoch !== this.bootEpoch) return false;
 
     this.unsubscribers.push(
-      this.audio.onPackProgress((packProgress) => this.updateState({ packProgress })),
+      this.audio.onPackProgress((p) =>
+        this.updateState({ packProgress: { ...this.state.packProgress, [p.pack]: p } }),
+      ),
       this.audio.onAssetHydrationChange((unhydrated) => {
         this.updateState({ unhydratedAssets: new Set(unhydrated) });
       }),
@@ -2346,6 +2352,33 @@ export class DawController {
       lengthSamples: asset.total_samples,
     });
     await this.commit(`Import ${name}`, [...(track?.writes ?? []), ...writes], [asset]);
+  }
+
+  /** Puts a sound file on a pad of a drum machine, in place of the kit's sound. */
+  async importPadSample(pluginId: EntityId, pad: number, file: File): Promise<void> {
+    if (this.state.role !== "editor") return;
+    let asset: AudioAssetDto;
+    try {
+      asset = await this.audio.importAudioFile(file, MAX_PAD_SAMPLE_FRAMES);
+    } catch (error) {
+      const tooLong = error instanceof AudioTooLongError;
+      this.notify("error", tooLong ? "Pad samples can be 4 s at most" : "Import failed — unsupported file");
+      return;
+    }
+    const { song } = this.state;
+    if (song.plugins[pluginId]?.deleted !== false) return;
+    if (padSampleBytes(song, padSampleKey(pluginId, pad), asset) > MAX_PAD_SAMPLES_BYTES) {
+      this.notify("error", "Too many pad samples in this song");
+      return;
+    }
+    const name = DRUM_PADS[pad].name;
+    await this.commit(`Sample on ${name}`, [padSampleWrite(pluginId, pad, asset.hash)], [asset]);
+  }
+
+  /** Gives a pad the sound of its kit back. */
+  async clearPadSample(pluginId: EntityId, pad: number): Promise<void> {
+    if (!this.state.song.pad_samples[padSampleKey(pluginId, pad)]) return;
+    await this.commit(`Clear ${DRUM_PADS[pad].name} sample`, [padSampleWrite(pluginId, pad, null)]);
   }
 
   async addPlugin(trackId: EntityId, pluginUri: string): Promise<void> {

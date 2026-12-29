@@ -23,8 +23,8 @@ it("adds a piano track that shows its credit and how far it has loaded", async (
     SAMPLE_PACKS[0].credit,
   );
   expect(screen.queryByRole("status", { name: "" })?.textContent ?? "").not.toMatch(/Loading/);
-  act(() => h.audio.emitPackProgress({ loaded: 30, total: 120 }));
+  act(() => h.audio.emitPackProgress({ pack: 0, loaded: 30, total: 120 }));
   expect(screen.getByText("Loading 25%")).toBeInTheDocument();
-  act(() => h.audio.emitPackProgress({ loaded: 120, total: 120 }));
+  act(() => h.audio.emitPackProgress({ pack: 0, loaded: 120, total: 120 }));
   expect(screen.queryByText(/Loading/)).toBeNull();
 });

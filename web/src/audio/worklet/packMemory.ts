@@ -1,7 +1,7 @@
 /** The module's one import: copies recordings from shared memory into WASM memory. */
 import type { PackMessage } from "./messages.ts";
 
-const MAX_PACKS = 4;
+const MAX_PACKS = 8;
 
 export class PackMemory {
   private readonly flags: (Int32Array | null)[] = new Array(MAX_PACKS).fill(null);

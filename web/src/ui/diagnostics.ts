@@ -14,6 +14,7 @@ export const DIAGNOSTIC_LABEL: Record<CompileDiagnosticKind, string> = {
   FadeClamped: "Fade shortened",
   UnusedInstrument: "Only the first instrument plays",
   MissingInstrument: "No instrument",
+  InvalidPadSample: "Pad sample missing",
 };
 
 /** What the diagnostic is about, by the name the user knows it under. */

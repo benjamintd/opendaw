@@ -116,6 +116,6 @@ export class PackLoader {
   }
 
   private report(): void {
-    this.onProgress({ loaded: this.loaded.size, total: this.pack.zones.length });
+    this.onProgress({ pack: this.packIndex, loaded: this.loaded.size, total: this.pack.zones.length });
   }
 }

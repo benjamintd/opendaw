@@ -1,4 +1,4 @@
-/** Test helper: encodes a small `CompiledGraph` (`crates/daw-graph/src/codec.rs`, format 3). */
+/** Test helper: encodes a small `CompiledGraph` (`crates/daw-graph/src/codec.rs`, format 4). */
 import { hexToBytes, uuidToBytes } from "../shared/ids.ts";
 import {
   CLIP_BYTES,
@@ -26,9 +26,10 @@ export interface TestClip {
 
 const NONE = 0xffff;
 
-/** A sampler on one track, and the song's notes. */
+/** A sampler on one track, or a drum machine there, and the song's notes. */
 export interface TestInstrument {
   sampler: number;
+  drums?: { kit: number; pads: { pad: number; asset: string; frames: number; channels: 1 | 2 }[] };
   notes: { track: number; pitch: number; velocity: number }[];
 }
 
@@ -39,7 +40,7 @@ export function encodeGraph(
   instrument: TestInstrument | null = null,
 ): Uint8Array<ArrayBuffer> {
   const sorted = clips.map((c, rank) => ({ ...c, rank })).sort((a, b) => a.track - b.track);
-  const counts = [tracks.length, 0, clips.length, instrument ? 1 : 0, 0, 0, 0, 0, 1, instrument?.notes.length ?? 0];
+  const counts = [tracks.length, 0, clips.length, instrument ? 1 : 0, instrument?.drums ? 1 : 0, 0, 0, 0, 1, instrument?.notes.length ?? 0, instrument?.drums?.pads.length ?? 0];
   const size = counts.reduce((n, c, i) => n + c * TABLE_RECORD_BYTES[i], GRAPH_HEADER_BYTES);
   const out = new Uint8Array(size);
   const v = new DataView(out.buffer);
@@ -79,8 +80,14 @@ export function encodeGraph(
   if (instrument) {
     out.set(uuidToBytes(uuid(77)), at);
     out[at + 28] = 0; // pool slot
-    out[at + 29] = 13; // `BuiltinPluginKind::Sampler`
+    out[at + 29] = instrument.drums ? 7 : 13; // `BuiltinPluginKind::{Drums, Sampler}`
+    v.setUint32(at + 20, instrument.drums ? 1 : 0, true);
     at += TABLE_RECORD_BYTES[3];
+    if (instrument.drums) {
+      v.setUint32(at, 12, true); // `drum_params::KIT`
+      v.setFloat32(at + 4, instrument.drums.kit, true);
+      at += TABLE_RECORD_BYTES[4];
+    }
   }
   v.setUint32(at + 16, 120_000, true); // one tempo segment at tick 0
   at += TABLE_RECORD_BYTES[8];
@@ -88,6 +95,12 @@ export function encodeGraph(
     v.setUint32(at + 4, 1_000, true);
     out.set([n.track, n.pitch, n.velocity], at + 8);
     at += TABLE_RECORD_BYTES[9];
+  }
+  for (const p of instrument?.drums?.pads ?? []) {
+    out.set(hexToBytes(p.asset), at);
+    v.setUint32(at + 32, p.frames, true);
+    out.set([p.pad, p.channels], at + 38);
+    at += TABLE_RECORD_BYTES[10];
   }
   return out;
 }

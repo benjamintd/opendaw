@@ -3,13 +3,18 @@
  *
  * - Playable 4×4 velocity-sensitive pad matrix (`pitches 36..51`, MPC bottom-to-top layout)
  *   that auditions live through `controller.noteInput.noteOn/Off` and focuses its voice strip.
- * - 4 sculpted drum synthesizer voice strips (Kick, Snare, Hat, Kit/Master) with rotary knobs.
+ * - Kit selector, the settings and sample of the selected pad, and the voice strips of the
+ *   synthesized drums. A sound file dropped on a pad replaces its sound.
  */
 
 import React, { useMemo, useState } from "react";
 import type { EntityId, ParamDescriptorDto, PluginDescriptorDto } from "../../contracts";
 import type { DawController } from "../../state/dawStore";
-import { FIRST_PAD_PITCH, PAD_NAMES } from "../../state/notes";
+import { ACOUSTIC, DRUM_PADS, FIRST_PAD_PITCH } from "../../audio/shared/drumPads";
+import { PAD_NAMES } from "../../state/notes";
+import { padSampleKey } from "../../state/padSamples";
+import { formatPan } from "../meters";
+import { DrumPadPanel } from "./DrumPadPanel";
 import { tracePath } from "./graphSpec";
 import { KnobControl } from "./KnobControl";
 
@@ -145,7 +150,13 @@ export const DrumEditor: React.FC<DrumEditorProps> = ({
     () => Object.fromEntries(descriptor.params.map((p) => [p.key, valueOf(p)])),
     [descriptor.params, valueOf],
   );
-  const [focusedGroup, setFocusedGroup] = useState<VoiceGroup>("kick");
+  const [selectedPad, setSelectedPad] = useState(0);
+  const [dropPad, setDropPad] = useState<number | null>(null);
+  const focusedGroup = padVoiceGroup(selectedPad);
+  const padKey = DRUM_PADS[selectedPad].key;
+  const kitParam = byKey.get("kit")!;
+  const acoustic = Math.round(values.kit) === ACOUSTIC;
+  const samples = controller.getSnapshot().song.pad_samples;
   const [activePads, setActivePads] = useState<ReadonlySet<number>>(() => new Set());
 
   const triggerPadDown = (padIndex: number, e: React.PointerEvent<HTMLButtonElement>) => {
@@ -157,7 +168,7 @@ export const DrumEditor: React.FC<DrumEditorProps> = ({
     const yRatio = rect.height > 0 ? 1 - (e.clientY - rect.top) / rect.height : 0.8;
     const velocity = Math.min(127, Math.max(68, Math.round(68 + yRatio * 59)));
     controller.noteInput.noteOn(`pad:${pluginId}:${pitch}`, pitch, velocity, e.timeStamp, trackId);
-    setFocusedGroup(padVoiceGroup(padIndex));
+    setSelectedPad(padIndex);
     setActivePads((prev) => new Set(prev).add(padIndex));
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
@@ -212,12 +223,12 @@ export const DrumEditor: React.FC<DrumEditorProps> = ({
         {PAD_GRID_INDICES.map((padIndex) => {
           const pitch = FIRST_PAD_PITCH + padIndex;
           const isHit = activePads.has(padIndex);
-          const group = padVoiceGroup(padIndex);
+          const hasSample = samples[padSampleKey(pluginId, padIndex)] !== undefined;
           return (
             <button
               key={pitch}
               type="button"
-              className={`daw-drum-pad ${isHit ? "daw-drum-pad--hit" : ""} ${focusedGroup === group ? "daw-drum-pad--selected" : ""}`}
+              className={`daw-drum-pad ${isHit ? "daw-drum-pad--hit" : ""} ${selectedPad === padIndex ? "daw-drum-pad--selected" : ""} ${dropPad === padIndex ? "daw-drum-pad--drop" : ""}`}
               aria-label={`Pad ${padIndex + 1} ${PAD_NAMES[padIndex]}`}
               data-testid={`drum-pad-${pluginId}-${pitch}`}
               data-tip={`${PAD_NAMES[padIndex]} (MIDI ${pitch})`}
@@ -225,60 +236,105 @@ export const DrumEditor: React.FC<DrumEditorProps> = ({
               onPointerUp={(e) => triggerPadUp(padIndex, e)}
               onPointerCancel={(e) => triggerPadUp(padIndex, e)}
               onLostPointerCapture={(e) => triggerPadUp(padIndex, e)}
+              onDragOver={(e) => {
+                if (!isEditor || !e.dataTransfer.types.includes("Files")) return;
+                e.preventDefault();
+                e.stopPropagation();
+                e.dataTransfer.dropEffect = "copy";
+                setDropPad(padIndex);
+              }}
+              onDragLeave={() => setDropPad(null)}
+              onDrop={(e) => {
+                const file = e.dataTransfer.files[0];
+                setDropPad(null);
+                if (!isEditor || !file) return;
+                e.preventDefault();
+                e.stopPropagation();
+                setSelectedPad(padIndex);
+                void controller.importPadSample(pluginId, padIndex, file);
+              }}
             >
               <span className="daw-drum-pad__idx">{padIndex + 1}</span>
+              {hasSample && <span className="daw-drum-pad__sample" aria-label="Own sample" />}
               <span className="daw-drum-pad__name">{SHORT_PAD_NAME[padIndex]}</span>
             </button>
           );
         })}
       </div>
 
-      {/* 4 Sculpted Drum Synthesizer Voice Strips */}
-      <div className="daw-drum-voices">
-        <div className={`daw-plugin__section ${focusedGroup === "kick" ? "daw-drum-voice--focused" : ""}`}>
-          <div className="daw-plugin__section-head">
-            <span>Kick</span>
-          </div>
-          <div className="daw-plugin__knob-grid-2">
-            {knob("kick_hz", "Pitch")}
-            {knob("kick_decay_pct", "Decay")}
-            {knob("kick_tone_pct", "Tone")}
-          </div>
+      <div className="daw-plugin__section daw-drum-kit">
+        <div className="daw-seg daw-seg--two" role="radiogroup" aria-label="Kit">
+          {(kitParam.enum_labels ?? []).map((label, i) => (
+            <button
+              key={label}
+              type="button"
+              role="radio"
+              aria-checked={(i === ACOUSTIC) === acoustic}
+              className={`daw-seg__btn ${(i === ACOUSTIC) === acoustic ? "daw-seg__btn--active" : ""}`}
+              disabled={!isEditor}
+              onClick={() => void controller.setPluginParam(pluginId, kitParam.param_id, i)}
+            >
+              {label}
+            </button>
+          ))}
         </div>
-
-        <div className={`daw-plugin__section ${focusedGroup === "snare" ? "daw-drum-voice--focused" : ""}`}>
-          <div className="daw-plugin__section-head">
-            <span>Snare</span>
-          </div>
-          <div className="daw-plugin__knob-grid-2">
-            {knob("snare_hz", "Pitch")}
-            {knob("snare_decay_pct", "Decay")}
-            {knob("snare_snap_pct", "Snap")}
-          </div>
-        </div>
-
-        <div className={`daw-plugin__section ${focusedGroup === "hat" ? "daw-drum-voice--focused" : ""}`}>
-          <div className="daw-plugin__section-head">
-            <span>Hat</span>
-          </div>
-          <div className="daw-plugin__knob-grid-2">
-            {knob("hat_hz", "Pitch")}
-            {knob("hat_decay_pct", "Decay")}
-            {knob("hat_tone_pct", "Tone")}
-          </div>
-        </div>
-
-        <div className={`daw-plugin__section ${focusedGroup === "kit" ? "daw-drum-voice--focused" : ""}`}>
-          <div className="daw-plugin__section-head">
-            <span>Voice · Kit</span>
-          </div>
-          <DrumTransientScope group={focusedGroup} values={values} />
-          <div className="daw-plugin__knob-row">
-            {knob("tom_tune_st", "Toms", "md", formatSemitones)}
-            {knob("level_db", "Level", "md")}
-          </div>
+        {!acoustic && <DrumTransientScope group={focusedGroup} values={values} />}
+        <div className="daw-plugin__knob-row">
+          {!acoustic && knob("tom_tune_st", "Toms", "md", formatSemitones)}
+          {knob("level_db", "Level", "md")}
         </div>
       </div>
+
+      <DrumPadPanel
+        controller={controller}
+        pluginId={pluginId}
+        pad={selectedPad}
+        isEditor={isEditor}
+        chokeParam={byKey.get(`${padKey}_choke`)!}
+        choke={values[`${padKey}_choke`]}
+      >
+        {knob(`${padKey}_gain_db`, "Gain")}
+        {knob(`${padKey}_pan`, "Pan", "sm", formatPan)}
+        {knob(`${padKey}_tune_st`, "Tune", "sm", formatSemitones)}
+      </DrumPadPanel>
+
+      {/* The knobs of the synthesized drums do nothing on recordings. */}
+      {!acoustic && (
+        <div className="daw-drum-voices">
+          <div className={`daw-plugin__section ${focusedGroup === "kick" ? "daw-drum-voice--focused" : ""}`}>
+            <div className="daw-plugin__section-head">
+              <span>Kick</span>
+            </div>
+            <div className="daw-plugin__knob-grid-2">
+              {knob("kick_hz", "Pitch")}
+              {knob("kick_decay_pct", "Decay")}
+              {knob("kick_tone_pct", "Tone")}
+            </div>
+          </div>
+
+          <div className={`daw-plugin__section ${focusedGroup === "snare" ? "daw-drum-voice--focused" : ""}`}>
+            <div className="daw-plugin__section-head">
+              <span>Snare</span>
+            </div>
+            <div className="daw-plugin__knob-grid-2">
+              {knob("snare_hz", "Pitch")}
+              {knob("snare_decay_pct", "Decay")}
+              {knob("snare_snap_pct", "Snap")}
+            </div>
+          </div>
+
+          <div className={`daw-plugin__section ${focusedGroup === "hat" ? "daw-drum-voice--focused" : ""}`}>
+            <div className="daw-plugin__section-head">
+              <span>Hat</span>
+            </div>
+            <div className="daw-plugin__knob-grid-2">
+              {knob("hat_hz", "Pitch")}
+              {knob("hat_decay_pct", "Decay")}
+              {knob("hat_tone_pct", "Tone")}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

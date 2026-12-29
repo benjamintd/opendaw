@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { SAMPLE_PACKS } from "../audio/shared/packs";
+import { ACOUSTIC, KIT_PARAM } from "../audio/shared/drumPads";
+import { ACOUSTIC_KIT, ALL_PACKS } from "../audio/shared/packs";
 import {
   pluginParamKey,
   type CompileDiagnosticDto,
@@ -11,7 +12,7 @@ import {
 } from "../contracts";
 import type { DawController, DawUiSnapshot, DockTab } from "../state/dawStore";
 import { compareByRankAndId } from "../state/id";
-import { SAMPLER_URI } from "../state/notes";
+import { DRUMS_URI, SAMPLER_URI } from "../state/notes";
 import { isOnLowLatencyPath, orderedTracks, trackAudibility } from "../state/tracks";
 import { keepsNativeMenu, useContextMenu } from "./ContextMenu";
 import { DIAGNOSTIC_LABEL } from "./diagnostics";
@@ -351,6 +352,12 @@ const DeviceChain: React.FC<BottomDockProps & { track: TrackDto }> = ({ controll
   );
 };
 
+/** The sample pack that a plugin plays, as an index in `ALL_PACKS`. */
+function packOf(uri: string, kit: number | undefined): number | null {
+  if (uri === SAMPLER_URI) return 0;
+  return uri === DRUMS_URI && kit === ACOUSTIC ? ACOUSTIC_KIT : null;
+}
+
 const CATEGORY_TAG: Record<string, string> = {
   eq: "EQ",
   dynamics: "DYN",
@@ -368,7 +375,7 @@ const DeviceCard: React.FC<{
   diagnostic: CompileDiagnosticDto | null;
   params: Record<string, number>;
   colorRgb: number;
-  packProgress: PackProgress | null;
+  packProgress: Readonly<Record<number, PackProgress>>;
   isEditor: boolean;
   lowLatency: boolean;
   showAutoDots: boolean;
@@ -418,6 +425,8 @@ const DeviceCard: React.FC<{
       ))
     : null;
   const dropClass = dropPos === "before" ? "daw-drop-left" : dropPos === "after" ? "daw-drop-right" : "";
+  const pack = packOf(plugin.plugin_uri, params[pluginParamKey(plugin.id, KIT_PARAM)]);
+  const loading = pack === null ? undefined : packProgress[pack];
   const tag = descriptor ? CATEGORY_TAG[descriptor.category] : null;
   return (
     <article
@@ -461,13 +470,13 @@ const DeviceCard: React.FC<{
         />
         <span
           className="daw-device-card__title daw-ellipsis"
-          data-tip={plugin.plugin_uri === SAMPLER_URI ? SAMPLE_PACKS[0].credit : undefined}
+          data-tip={pack === null ? undefined : ALL_PACKS[pack].credit}
         >
           {name}
         </span>
-        {plugin.plugin_uri === SAMPLER_URI && packProgress && packProgress.loaded < packProgress.total && (
+        {loading && loading.loaded < loading.total && (
           <span className="daw-device-card__loading" role="status">
-            {`Loading ${Math.floor((packProgress.loaded / packProgress.total) * 100)}%`}
+            {`Loading ${Math.floor((loading.loaded / loading.total) * 100)}%`}
           </span>
         )}
         {tag && <span className="daw-device-card__tag">{tag}</span>}

@@ -13,10 +13,13 @@ import {
   type EntityId,
   type SongStateDto,
 } from "../../contracts";
-import { readGraph } from "../shared/graphReader";
-import { SAMPLE_PACKS, zoneForNote } from "../shared/packs";
+import { DRUM_PADS, MAX_PAD_SAMPLE_FRAMES, kitNotes } from "../shared/drumPads";
+import { readGraph, type GraphNote } from "../shared/graphReader";
+import { ACOUSTIC_KIT, ALL_PACKS, zoneForNote } from "../shared/packs";
 import { clipEndSample, clipStartSample } from "../../state/clips";
 import { ticksPerBar } from "../../state/dawStore";
+import { DRUMS_URI, instrumentOf } from "../../state/notes";
+import { padSampleKey } from "../../state/padSamples";
 
 export type ExportFormat = "wav24" | "wav16" | "wavf32";
 export type ExportRangeMode = "entire" | "loop" | "bars";
@@ -193,6 +196,32 @@ export function computeExportChunkNeeds(
     }
   }
 
+  // A pad's sample may sound at any time, so all of it stays.
+  for (const track of Object.values(song.tracks)) {
+    if (track.deleted || track.kind !== "midi" || (selectedTrackId !== null && track.id !== selectedTrackId)) continue;
+    const drums = instrumentOf(song, track.id);
+    if (drums?.plugin_uri !== DRUMS_URI || drums.bypass) continue;
+    for (let pad = 0; pad < DRUM_PADS.length; pad += 1) {
+      const hash = song.pad_samples[padSampleKey(drums.id, pad)];
+      if (!hash) continue;
+      const asset = song.audio_assets[hash];
+      if (!asset || asset.total_samples > MAX_PAD_SAMPLE_FRAMES) {
+        return { ok: false, error: `Missing sample on ${DRUM_PADS[pad].name}` };
+      }
+      asset.chunk_hashes.forEach((chunkHash, chunkIndex) =>
+        uses.push({
+          assetHash: hash,
+          channels: asset.channels,
+          totalSamples: asset.total_samples,
+          chunkIndex,
+          chunkHash,
+          fromSample: startSample,
+          toSample: windowEnd,
+        }),
+      );
+    }
+  }
+
   uses.sort((a, b) => a.fromSample - b.fromSample);
   const needs: ExportChunkNeed[] = [];
   const latest = new Map<string, number>();
@@ -244,9 +273,12 @@ export class ChunkWindow {
 
 /** The recordings of sample packs that the graph's notes play. */
 export function computeExportZoneNeeds(binaryGraph: Uint8Array): { pack: number; zone: number }[] {
-  const notes = readGraph(binaryGraph).samplerNotes ?? [];
-  const zones = new Set(notes.map((n) => zoneForNote(SAMPLE_PACKS[0], n.pitch, n.velocity)));
-  return [...zones].map((zone) => ({ pack: 0, zone }));
+  const graph = readGraph(binaryGraph);
+  const zonesOf = (pack: number, notes: readonly GraphNote[]) => {
+    const zones = new Set(notes.map((n) => zoneForNote(ALL_PACKS[pack], n.pitch, n.velocity)));
+    return [...zones].map((zone) => ({ pack, zone }));
+  };
+  return [...zonesOf(0, graph.samplerNotes ?? []), ...zonesOf(ACOUSTIC_KIT, kitNotes(graph.acousticNotes ?? []))];
 }
 
 /** Sanitizes a song/track title into a clean ASCII filename slug (`[a-z0-9-]`, max 48 chars). */
