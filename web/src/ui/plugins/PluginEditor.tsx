@@ -1,22 +1,31 @@
 import React, { useMemo } from "react";
-import type { EntityId, ParamDescriptorDto, PluginDescriptorDto } from "../../contracts";
+import type { EntityId, PackProgress, ParamDescriptorDto, PluginDescriptorDto } from "../../contracts";
 import type { DawController } from "../../state/dawStore";
+import type { TimelineLink } from "../timelineLink";
 import { COLORS, mixRgb24 } from "../tokens";
 import { COMP_GRAPH } from "./compGraph";
 import { DELAY_GRAPH } from "./delayGraph";
 import { DrumEditor } from "./DrumEditor";
 import { EQ4_GRAPH } from "./eq4Graph";
 import { DRIVE_GRAPH } from "./driveGraph";
+import { DriveEditor } from "./DriveEditor";
+import type { EditorProps } from "./editorKit";
 import { GATE_GRAPH } from "./gateGraph";
+import { GateEditor } from "./GateEditor";
 import type { GraphSpec } from "./graphSpec";
 import { KnobControl } from "./KnobControl";
 import { LIMITER_GRAPH } from "./limiterGraph";
+import { LimiterEditor } from "./LimiterEditor";
 import { MOD_GRAPH } from "./modGraph";
+import { ModEditor } from "./ModEditor";
 import { PluginGraph } from "./PluginGraph";
 import { REVERB_GRAPH } from "./reverbGraph";
+import { SamplerEditor } from "./SamplerEditor";
 import { SynthEditor } from "./SynthEditor";
 import { UTILITY_GRAPH } from "./utilityGraph";
+import { UtilityEditor } from "./UtilityEditor";
 import "./plugins.css";
+import "./fxEditors.css";
 
 const GRAPHS: Readonly<Record<string, GraphSpec<string>>> = {
   "daw://builtin/eq4": EQ4_GRAPH,
@@ -30,7 +39,17 @@ const GRAPHS: Readonly<Record<string, GraphSpec<string>>> = {
   "daw://builtin/utility": UTILITY_GRAPH,
 };
 
-const INSTRUMENT_EDITORS = new Set(["daw://builtin/synth", "daw://builtin/drums"]);
+/** Editors in files of their own. Those with a graph above also need its parameters. */
+const EDITORS: Readonly<Record<string, React.FC<EditorProps>>> = {
+  "daw://builtin/sampler": SamplerEditor,
+  "daw://builtin/limiter": LimiterEditor,
+  "daw://builtin/gate": GateEditor,
+  "daw://builtin/drive": DriveEditor,
+  "daw://builtin/mod": ModEditor,
+  "daw://builtin/utility": UtilityEditor,
+};
+
+const INSTRUMENT_EDITORS = new Set(["daw://builtin/synth", "daw://builtin/drums", "daw://builtin/sampler"]);
 
 /** `null` for a plugin without an effect graph, or one whose parameters it does not know. */
 export function graphFor(descriptor: PluginDescriptorDto | null): GraphSpec<string> | null {
@@ -38,7 +57,7 @@ export function graphFor(descriptor: PluginDescriptorDto | null): GraphSpec<stri
   return graph && graph.keys.every((key) => descriptor.params.some((p) => p.key === key)) ? graph : null;
 }
 
-/** True for the plugins with their own editor: every built-in one but the sampler. */
+/** True for the plugins with their own editor: every built-in one. */
 export function hasStudioEditor(descriptor: PluginDescriptorDto | null): boolean {
   if (!descriptor) return false;
   if (graphFor(descriptor) !== null) return true;
@@ -54,6 +73,8 @@ export interface PluginEditorProps {
   colorRgb: number;
   isEditor: boolean;
   showAutoDots: boolean;
+  packProgress?: PackProgress | null;
+  timeline?: TimelineLink | null;
   /** The control of an on/off or multiple-choice parameter. */
   renderSwitch?: (param: ParamDescriptorDto) => React.ReactNode;
 }
@@ -67,15 +88,39 @@ export const PluginEditor: React.FC<PluginEditorProps> = ({
   colorRgb,
   isEditor,
   showAutoDots,
+  packProgress = null,
+  timeline = null,
   renderSwitch,
 }) => {
   const accent = useMemo(() => mixRgb24(colorRgb, COLORS.surface.inkBright, 0.25), [colorRgb]);
   const autoAccent = showAutoDots ? accent : null;
   const graph = graphFor(descriptor);
+  const Editor = EDITORS[descriptor.uri];
 
   return (
-    <div className="daw-plugin" style={{ "--plugin-color": accent } as React.CSSProperties}>
-      {descriptor.uri === "daw://builtin/synth" ? (
+    <div
+      className="daw-plugin"
+      style={{ "--plugin-color": accent } as React.CSSProperties}
+      // The card can be dragged by its header. In here that would cut off the drag of a knob.
+      draggable
+      onDragStart={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      }}
+    >
+      {Editor ? (
+        <Editor
+          controller={controller}
+          trackId={trackId}
+          pluginId={pluginId}
+          descriptor={descriptor}
+          valueOf={valueOf}
+          isEditor={isEditor}
+          autoAccent={autoAccent}
+          packProgress={packProgress}
+          timeline={timeline}
+        />
+      ) : descriptor.uri === "daw://builtin/synth" ? (
         <SynthEditor
           controller={controller}
           pluginId={pluginId}
@@ -236,25 +281,6 @@ const EffectKnobBay: React.FC<{
             {knob("feedback_pct", "Fdbk", "sm")}
             {knob("high_cut_hz", "Hi Cut", "sm")}
             {knob("mix_pct", "Mix", "sm")}
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  if (descriptor.uri !== "daw://builtin/reverb") {
-    const isSwitch = (p: ParamDescriptorDto) => p.unit === "bool" || p.unit === "enum";
-    return (
-      <div className="daw-plugin__bay">
-        <div className="daw-plugin__section">
-          {descriptor.params.filter(isSwitch).map((p) => (
-            <div key={p.param_id} className="daw-plugin__switch">
-              <span>{p.name}</span>
-              {renderSwitch?.(p)}
-            </div>
-          ))}
-          <div className="daw-plugin__knob-grid-3">
-            {descriptor.params.filter((p) => !isSwitch(p)).map((p) => knob(p.key, p.name))}
           </div>
         </div>
       </div>

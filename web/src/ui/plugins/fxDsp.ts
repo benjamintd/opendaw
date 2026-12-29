@@ -4,7 +4,9 @@
  * measured on the Rust nodes.
  */
 
-import { biquadDb, highpass } from "./dsp";
+import { biquadDb, highpass, onePoleLowpassDb, peaking, type Biquad } from "./dsp";
+
+const SAMPLE_RATE = 48_000;
 
 const dbToLinear = (db: number) => 10 ** (db / 20);
 
@@ -51,6 +53,26 @@ export function driveSample(p: { model: number; drive_db: number; mix_pct: numbe
   return x + (wet - x) * (p.mix_pct / 100);
 }
 
+function lowpass(freqHz: number, q: number): Biquad {
+  const w0 = (2 * Math.PI * freqHz) / SAMPLE_RATE;
+  const alpha = Math.sin(w0) / (2 * q);
+  const a0 = 1 + alpha;
+  const b1 = (1 - Math.cos(w0)) / a0;
+  return { b0: b1 / 2, b1, b2: b1 / 2, a1: (-2 * Math.cos(w0)) / a0, a2: (1 - alpha) / a0 };
+}
+
+const DC_BLOCK_POLE = Math.exp((-2 * Math.PI * 10) / SAMPLE_RATE);
+const CABINET = [highpass(80), peaking(2800, 5, 1.2), lowpass(4800, 0.5411961), lowpass(4800, 1.306563)];
+
+/** What the DC blocker, the tone control and the cabinet do to the distorted signal. */
+export function driveToneDb(p: { tone_hz: number; cab_sim: number }, freqHz: number): number {
+  const w = (2 * Math.PI * freqHz) / SAMPLE_RATE;
+  const dcBlock =
+    (DC_BLOCK_POLE * 2 * Math.sin(w / 2)) / Math.hypot(1 - DC_BLOCK_POLE * Math.cos(w), DC_BLOCK_POLE * Math.sin(w));
+  const cabinet = p.cab_sim >= 0.5 ? CABINET.reduce((db, stage) => db + biquadDb(stage, freqHz), 0) : 0;
+  return 20 * Math.log10(dcBlock) + onePoleLowpassDb(p.tone_hz, freqHz) + cabinet;
+}
+
 // ─── modulation.rs ───────────────────────────────────────────────────────────
 
 export const TREMOLO = 2;
@@ -71,7 +93,8 @@ export const MOD_MAX = [21, 6.5, 1] as const;
 
 // ─── utility.rs ──────────────────────────────────────────────────────────────
 
-const MIN_MONO_BELOW_HZ = 10;
+/** The mono bass is off below this. */
+export const MIN_MONO_BELOW_HZ = 10;
 
 /** Gain of the side signal: 0 is mono, 1 leaves the stereo image alone. */
 export function utilitySideGain(p: { width_pct: number; mono_below_hz: number }, freqHz: number): number {

@@ -1,5 +1,4 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { SAMPLE_PACKS } from "../audio/shared/packs";
 import {
   pluginParamKey,
   type CompileDiagnosticDto,
@@ -11,7 +10,6 @@ import {
 } from "../contracts";
 import type { DawController, DawUiSnapshot, DockTab } from "../state/dawStore";
 import { compareByRankAndId } from "../state/id";
-import { SAMPLER_URI } from "../state/notes";
 import { isOnLowLatencyPath, orderedTracks, trackAudibility } from "../state/tracks";
 import { keepsNativeMenu, useContextMenu } from "./ContextMenu";
 import { DIAGNOSTIC_LABEL } from "./diagnostics";
@@ -269,7 +267,7 @@ const MixerStrip: React.FC<
   );
 };
 
-const DeviceChain: React.FC<BottomDockProps & { track: TrackDto }> = ({ controller, snapshot, track }) => {
+const DeviceChain: React.FC<BottomDockProps & { track: TrackDto }> = ({ controller, snapshot, track, timeline }) => {
   const isEditor = snapshot.role === "editor";
   const descriptors = controller.crdt.getBuiltinPlugins();
   const isInstrument = (uri: string) => descriptors.find((d) => d.uri === uri)?.category === "instrument";
@@ -308,6 +306,7 @@ const DeviceChain: React.FC<BottomDockProps & { track: TrackDto }> = ({ controll
             params={snapshot.song.plugin_params}
             colorRgb={track.color_rgb}
             packProgress={snapshot.packProgress}
+            timeline={timeline}
             isEditor={isEditor}
             lowLatency={lowLatency}
             showAutoDots={!snapshot.automationViewOpen}
@@ -369,6 +368,7 @@ const DeviceCard: React.FC<{
   params: Record<string, number>;
   colorRgb: number;
   packProgress: PackProgress | null;
+  timeline: TimelineLink;
   isEditor: boolean;
   lowLatency: boolean;
   showAutoDots: boolean;
@@ -386,6 +386,7 @@ const DeviceCard: React.FC<{
   params,
   colorRgb,
   packProgress,
+  timeline,
   isEditor,
   lowLatency,
   showAutoDots,
@@ -459,17 +460,7 @@ const DeviceCard: React.FC<{
           disabled={!isEditor}
           onClick={() => void controller.togglePluginBypass(plugin.id)}
         />
-        <span
-          className="daw-device-card__title daw-ellipsis"
-          data-tip={plugin.plugin_uri === SAMPLER_URI ? SAMPLE_PACKS[0].credit : undefined}
-        >
-          {name}
-        </span>
-        {plugin.plugin_uri === SAMPLER_URI && packProgress && packProgress.loaded < packProgress.total && (
-          <span className="daw-device-card__loading" role="status">
-            {`Loading ${Math.floor((packProgress.loaded / packProgress.total) * 100)}%`}
-          </span>
-        )}
+        <span className="daw-device-card__title daw-ellipsis">{name}</span>
         {tag && <span className="daw-device-card__tag">{tag}</span>}
         {diagnostic && (
           <span
@@ -512,6 +503,8 @@ const DeviceCard: React.FC<{
           colorRgb={colorRgb}
           isEditor={isEditor}
           showAutoDots={showAutoDots}
+          packProgress={packProgress}
+          timeline={timeline}
           renderSwitch={(param) => {
             const Switch = param.unit === "enum" ? EnumSelect : BoolLed;
             return (

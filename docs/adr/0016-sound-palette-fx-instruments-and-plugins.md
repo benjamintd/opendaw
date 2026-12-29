@@ -1,6 +1,6 @@
 # PRD 0016: Sound Palette — Essential Studio FX, Sampled Instruments & Third-Party Plugins (WebCLAP / VST3 Bridge)
 
-- **Status:** In progress. Built: phase 1 (DSP + basic graphs/select), and of 2b the sampler + Grand Piano pack. Next batches specced below: 1b (AAA UI parity for all 12 built-ins), 1c (Left Pane Preset Browser + full factory/user preset bank), 2a/2b (Acoustic Drum Kit + EP/Bass/Guitar sample packs), 1d (External Sidechain + Tempo-Sync + Auto-Filter & Tape FX), then 3 & 4.
+- **Status:** In progress. Built: phase 1 (DSP + basic graphs/select), batch 1b (editors for all 12 built-ins), and of 2b the sampler + Grand Piano pack. Next batches specced below: 1c (Left Pane Preset Browser + full factory/user preset bank), 2a/2b (Acoustic Drum Kit + EP/Bass/Guitar sample packs), 1d (External Sidechain + Tempo-Sync + Auto-Filter & Tape FX), then 3 & 4.
 - **Date:** 2026-12-29
 - **Builds on:** ADR 0003 (`<= 100 MiB` WASM linear memory gate, `< 100 MB` audio RAM), ADR 0004 (Plugin ABI, WebCLAP, Local VST3 Bridge + `TrackFreeze`), ADR 0008 (UI tokens & `280 px` Right Drawer), ADR 0009 (Phase 5 Acoustic Drum Kit & Instruments), PRD 0015 (FLAC decode)
 
@@ -66,6 +66,14 @@ Musicians tracking guitars, vocals, and beats—and mixing a full song to releas
 - **`Amp & Drive`:** Segmented `CLEAN | CRUNCH | TUBE | FUZZ` selector + `CAB` LED toggle + glowing waveshaper transfer curve + `AMP` (`Drive`, `Tone`) & `OUT` (`Output`, `Mix`) bays.
 - **`Chorus / Flanger / Tremolo` (`Mod`):** Segmented `CHORUS | FLANGER | TREMOLO` selector + glowing LFO/depth visual + hero `Rate` / `Depth` / `Mix` dials.
 - **`Utility`:** Stereo width & mono-bass crossover visual + `L Ø` / `R Ø` phase-invert switches + hero `Gain` / `Width` dials + `Mono <` knob.
+
+**As built, where it differs from the above or adds to it:**
+
+- Each editor is a file of its own, on `editorKit.tsx` (knobs, segments and toggles by parameter key).
+- The sampler's keyboard has 88 keys. The lower a key is hit, the harder it sounds. It marks what is held (pointer, MIDI, computer keys) and, in another way, what the clips play. `Dynamics` and `Width` have knobs too. The pack selector lists `SAMPLE_PACKS`, and stays off until the sampler has a parameter with the key `pack`.
+- `Drive` has a second graph: the DC blocker, `Tone` and the cabinet, against frequency. The waveshaper curve shows neither.
+- No editor shows a gain reduction, a gate state or the position of an LFO: the engine does not report them.
+- The card can only be dragged by its header now. Before, dragging a knob with the mouse began to drag the card after a few pixels, in every editor.
 
 ### 2.1c External Sidechain Routing, Tempo-Sync & Wave 2 Musical FX (Batch 4)
 
@@ -148,7 +156,7 @@ Musicians tracking guitars, vocals, and beats—and mixing a full song to releas
 | # | Phase | Result | Done when |
 | :-- | :--- | :--- | :--- |
 | 1a *(Done)* | `ParamUnit::Enum` + 5 studio built-in FX (`limiter`, `gate`, `drive`, `mod`, `utility`) + base graphs & `<select>` presets (`FORMAT_VERSION = 3`) | Complete mixing & live guitar/vocal tracking DSP toolkit | Zero heap allocs in `zero_alloc`; golden hashes match native ↔ WASM; `limiter` exercises real 64-sample PDC; 32-track WASM benchmark `< 1.2 ms` p95 (`0.51 ms` measured) |
-| 1b *(Batch 1)* | AAA Studio UI parity for all 6 remaining built-ins (`SamplerEditor.tsx` with mini-keyboard, plus bespoke editors/segmented switches/glow graphs/HUDs for `Limiter`, `Gate`, `Drive`, `Mod`, `Utility`) | All 12 built-in plugins share one cohesive FabFilter/Valhalla/Vital/Ableton hardware bar | Zero generic slider fallbacks across all 12 built-ins; passes `tokens.test.ts` + live browser visual verification with zero clipping |
+| 1b *(Done)* | AAA Studio UI parity for all 6 remaining built-ins (`SamplerEditor.tsx` with mini-keyboard, plus bespoke editors/segmented switches/glow graphs/HUDs for `Limiter`, `Gate`, `Drive`, `Mod`, `Utility`) | All 12 built-in plugins share one cohesive FabFilter/Valhalla/Vital/Ableton hardware bar | Zero generic slider fallbacks across all 12 built-ins; passes `tokens.test.ts` + live browser visual verification with zero clipping |
 | 1c *(Batch 2)* | Collapsible `220 px` Left Pane Preset Browser (`Cmd/Ctrl+Opt+B`) + 24 Operator-style Synth presets + Drum/FX factory presets + header `Save` & local `PresetStore` (PRD 0010 §5.7 ready) | Fast Ableton-style preset discovery, hot-swap audition, and personal preset saving | `↑`/`↓` hot-swap commits 1 atomic undo step; saved user presets persist across reloads and copy-on-load cleanly for collaborators |
 | 2a *(Batch 3)* | ADR 0009 Phase 5: CC0 Acoustic Drum Kit on `SharedArrayBuffer`/R2 FLAC pipeline + `DrumEditor` kit mode, per-pad gain/pan/tune/choke, and custom one-shot WAV pad drops | Realistic acoustic & customizable sampled drums out of the box | `worklet_golden.mjs` stays `<= 100 MiB` WASM RAM; second collaborator hears full acoustic kit & custom pads from R2 |
 | 2b *(Grand Piano done; Batch 3 adds remaining packs)* | `daw://builtin/sampler` (`Grand Piano` shipped; add `Electric Piano`, `Fingered Bass`, `Acoustic Guitar` packs) + Left Browser sample pack audition | Complete sampled acoustic instrument suite for browser & `daw-cli` | `daw render` and browser produce bit-exact SHA-256 on a multisampled piano + EP + bass + acoustic drum song |

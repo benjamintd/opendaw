@@ -18,13 +18,13 @@ it("adds a piano track that shows its credit and how far it has loaded", async (
   expect(song.tracks[selectedTrackId!]).toMatchObject({ kind: "midi", name: "Piano 1" });
   expect(instrumentUri(song, selectedTrackId!)).toBe("daw://builtin/sampler");
 
-  expect(screen.getByText("Grand Piano", { selector: ".daw-device-card__title" })).toHaveAttribute(
-    "data-tip",
-    SAMPLE_PACKS[0].credit,
-  );
-  expect(screen.queryByRole("status", { name: "" })?.textContent ?? "").not.toMatch(/Loading/);
+  expect(screen.getByText("Grand Piano", { selector: ".daw-device-card__title" })).toBeInTheDocument();
+  expect(screen.getByText(SAMPLE_PACKS[0].credit)).toBeVisible();
+  const progress = () => screen.queryByRole("progressbar", { name: "Loading samples" });
+  expect(progress()).toBeNull();
   act(() => h.audio.emitPackProgress({ loaded: 30, total: 120 }));
+  expect(progress()).toHaveAttribute("aria-valuenow", "25");
   expect(screen.getByText("Loading 25%")).toBeInTheDocument();
   act(() => h.audio.emitPackProgress({ loaded: 120, total: 120 }));
-  expect(screen.queryByText(/Loading/)).toBeNull();
+  expect(progress()).toBeNull();
 });

@@ -600,8 +600,8 @@ test("adds the studio effects, picks a mode, and plays through them", async ({ b
     await expect(chain.locator("article")).toHaveCount(i + 2);
   }
   const drive = chain.locator("article").filter({ hasText: "Amp & Drive" });
-  await drive.getByRole("combobox", { name: "Model" }).selectOption({ label: "Fuzz" });
-  await expect(drive.getByRole("combobox", { name: "Model" })).toHaveValue("3");
+  await drive.getByRole("radio", { name: "Fuzz" }).click();
+  await expect(drive.getByRole("radio", { name: "Fuzz" })).toBeChecked();
   await page.getByRole("button", { name: "Computer keys" }).click();
   await page.keyboard.down("a");
   await expect.poll(() => meterIsLit(page, "Synth 1"), { intervals: [50] }).toBe(true);
@@ -610,6 +610,94 @@ test("adds the studio effects, picks a mode, and plays through them", async ({ b
   await chain.locator("article").last().scrollIntoViewIfNeeded();
   await page.screenshot({ path: info.outputPath("fx-2.png") });
   await page.keyboard.up("a");
+  expect((await readHealth(page)).nanFaults).toBe(0);
+});
+
+test("works the sampler's keys and the studio editors by hand", async ({ browser }, info) => {
+  const song = uniqueSong();
+  // The recordings are not on this server; what counts here is that the keys send and show notes.
+  const page = await join(browser, song, "Alice", () => {
+    const { fetch } = window;
+    window.fetch = (input, init) =>
+      String(input instanceof Request ? input.url : input).includes("/packs/") ? new Promise(() => {}) : fetch(input, init);
+  });
+  await page.getByRole("button", { name: "+ Inst" }).click();
+  await page.getByTestId("context-menu").getByText("Add piano").click();
+  await page.keyboard.press("2");
+  const chain = page.getByTestId("fx-device-chain");
+  const sampler = chain.locator("article").first();
+  await expect(sampler.getByText("Salamander Grand Piano, Alexander Holm, CC BY 3.0")).toBeVisible();
+  await expect(sampler.getByRole("progressbar", { name: "Loading samples" })).toBeVisible();
+
+  const key = (name: string) => sampler.getByRole("button", { name, exact: true });
+  const c4 = (await key("C4").boundingBox())!;
+  await page.mouse.move(c4.x + c4.width / 2, c4.y + c4.height - 4);
+  await page.mouse.down();
+  await expect(key("C4")).toHaveAttribute("data-lit", "live");
+  await page.screenshot({ path: info.outputPath("sampler.png") });
+  // Sliding goes on to the next key, and never drags the card.
+  await page.mouse.move(c4.x + c4.width * 2.5, c4.y + c4.height - 4, { steps: 6 });
+  await expect(key("E4")).toHaveAttribute("data-lit", "live");
+  await expect(key("C4")).not.toHaveAttribute("data-lit");
+  await page.mouse.up();
+  await expect(key("E4")).not.toHaveAttribute("data-lit");
+  await page.getByRole("button", { name: "Computer keys" }).click();
+  await page.keyboard.down("a");
+  await expect(key("C4")).toHaveAttribute("data-lit", "live");
+  await page.keyboard.up("a");
+  await expect(key("C4")).not.toHaveAttribute("data-lit");
+
+  const names = ["Noise Gate", "Amp & Drive", "Chorus / Tremolo", "Utility", "True-Peak Limiter"];
+  for (const [i, name] of names.entries()) {
+    await page.getByLabel("Add Plugin").selectOption({ label: name });
+    await expect(chain.locator("article")).toHaveCount(i + 2);
+  }
+  const card = (name: string) => chain.locator("article").filter({ hasText: name });
+  await card("Chorus / Tremolo").getByRole("radio", { name: "Flanger" }).click();
+  await expect(card("Chorus / Tremolo").getByRole("radio", { name: "Flanger" })).toBeChecked();
+  // A click leaves the focus alone, so that Space still starts the transport.
+  await card("Chorus / Tremolo").getByRole("radio", { name: "Flanger" }).press("ArrowRight");
+  await expect(card("Chorus / Tremolo").getByRole("radio", { name: "Tremolo" })).toBeChecked();
+  await card("Amp & Drive").getByRole("button", { name: "Cabinet" }).click();
+  await expect(card("Amp & Drive").getByRole("button", { name: "Cabinet" })).toHaveAttribute("aria-pressed", "true");
+  await card("Utility").getByRole("button", { name: "Invert Left" }).click();
+
+  // Dragging a knob and a node of a graph changes the parameter, and not the order of the cards.
+  const threshold = card("Noise Gate").getByRole("slider", { name: "Threshold" });
+  await threshold.scrollIntoViewIfNeeded();
+  const drag = async (box: { x: number; y: number; width: number; height: number }, dx: number, dy: number) => {
+    const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + dx, y + dy, { steps: 8 });
+    await page.mouse.up();
+  };
+  await drag((await threshold.boundingBox())!, 0, -40);
+  await expect(threshold).toHaveAttribute("aria-valuetext", "-18.3 dB");
+  await drag((await card("Noise Gate").locator('[data-node="threshold"]').boundingBox())!, -40, 0);
+  await expect(threshold).toHaveAttribute("aria-valuetext", "-32.9 dB");
+  await expect(chain.locator("article").nth(1)).toContainText("Noise Gate");
+
+  // Nothing is cut off inside a card, however narrow the window.
+  for (const size of [{ width: 1440, height: 900 }, { width: 800, height: 700 }]) {
+    await page.setViewportSize(size);
+    for (const [i, article] of (await chain.locator("article").all()).entries()) {
+      await article.scrollIntoViewIfNeeded();
+      await article.screenshot({ path: info.outputPath(`card-${size.width}-${i}.png`) });
+      const cut = await article.evaluate((el) => {
+        const outer = el.getBoundingClientRect();
+        return [...el.querySelectorAll("*")]
+          .filter((child) => {
+            const box = child.getBoundingClientRect();
+            return !child.closest("svg svg, svg > *") && (box.right > outer.right + 0.5 || box.bottom > outer.bottom + 0.5);
+          })
+          .map((child) => child.className);
+      });
+      expect(cut).toEqual([]);
+    }
+    await chain.evaluate((el) => el.scrollTo(0, 0));
+    await page.screenshot({ path: info.outputPath(`chain-${size.width}.png`) });
+  }
   expect((await readHealth(page)).nanFaults).toBe(0);
 });
 

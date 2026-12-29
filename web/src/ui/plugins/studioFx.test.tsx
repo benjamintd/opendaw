@@ -75,14 +75,15 @@ describe("studio effects", () => {
   it("shows choices by name, and redraws the graph for them", async () => {
     const { add, param } = await mount();
     const { id, card } = await add("drive");
-    const select = card.getByRole("combobox", { name: "Model" });
-    expect(within(select).getAllByRole("option").map((o) => o.textContent)).toEqual(["Clean", "Crunch", "Tube", "Fuzz"]);
-    expect(select).toHaveDisplayValue("Crunch");
+    const model = within(card.getByRole("radiogroup", { name: "Model" }));
+    const choice = (name: string) => model.getByRole("radio", { name });
+    expect(model.getAllByRole("radio").map((o) => o.textContent)).toEqual(["Clean", "Crunch", "Tube", "Fuzz"]);
+    expect(choice("Crunch")).toBeChecked();
     const curve = () => screen.getByTestId(`plugin-graph-${id}`).querySelector('[data-part="curve"]')!.getAttribute("d");
     const crunch = curve();
-    fireEvent.change(select, { target: { value: "3" } });
+    fireEvent.click(choice("Fuzz"));
     await waitFor(() => expect(param(id, paramId("drive", "model"))).toBe(3));
-    expect(select).toHaveDisplayValue("Fuzz");
+    expect(choice("Fuzz")).toBeChecked();
     expect(curve()).not.toBe(crunch);
 
     const engine = descriptor("synth").params.find((p) => p.key === "engine")!;
@@ -94,7 +95,7 @@ describe("studio effects", () => {
   it.each(["limiter", "gate", "drive", "mod", "utility"])("draws %s at the ends of every range", async (name) => {
     const { add, controller } = await mount();
     const { id } = await add(name);
-    const graph = screen.getByTestId(`plugin-graph-${id}`);
+    const graph = screen.getByTestId(`device-card-${id}`);
     for (const p of descriptor(name).params) {
       for (const value of [p.min, p.max]) {
         await act(() => controller.setPluginParam(id, p.param_id, value));

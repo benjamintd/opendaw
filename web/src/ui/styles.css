@@ -1168,12 +1168,6 @@
   font-weight: 600;
 }
 
-.daw-device-card__loading {
-  flex: none;
-  color: var(--text-muted);
-  font-weight: 400;
-}
-
 .daw-device-card__title {
   flex: 1 1 0;
 }
