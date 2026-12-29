@@ -1,6 +1,6 @@
 # PRD 0014: Recording Craft — Tuner, Loop-Punch Comping & In-Browser Audio Quantize
 
-- **Status:** Phase 1 (Tuner) implemented; phases 2 and 3 proposed (v2 — Audited)
+- **Status:** Phase 1 (Tuner) and loop-cycle recording of phase 2 implemented; take lanes and phase 3 proposed (v2 — Audited)
 - **Date:** 2026-12-29
 - **Builds on:** ADR 0001 (quantization & overlaps), ADR 0003 (live overdubbing, `AudioWorklet`, Capture SAB), ADR 0005 (`daw-analysis` onset detection & slice-quantize), ADR 0009 (MIDI overdub/takes)
 
@@ -60,6 +60,19 @@ Live overdubbing already works for single linear passes with sample-accurate RTL
   - Publish monotonic **`Tel.UnwrappedClockOffset = this.clock - frame`** in Telemetry SAB so `heardSampleAt()` never jumps backwards across a loop wrap!
   - Clamp any held notes cleanly at `loop_end` of pass `k` (re-articulating on pass `k + 1` if still held or starting cleanly on next note-on).
   - Respect both modes: `overdub === true` layers notes into **1 clip** over `[loop_start, loop_end)`; `overdub === false` commits separate take clips (prior takes `mute = true`, latest `mute = false`).
+- **As built (differs from the text above where they disagree):**
+  - *Where it starts:* before the loop, the punch-in moves to `loop_start`, after the usual count-in. Inside the loop, pass 0 is partial. At or after `loop_end`, the take is linear as before, because playback from there never wraps either; the loop is then off for the count-in too.
+  - *Frozen loop:* a loop change during recording is kept and applies at Stop.
+  - *Ring header:* no `EndClock` or `LoopActive` word. `EndTransport` is `C + clock`, which is the same as before for a linear take, and `loop_end = 0` means no loop.
+  - *Telemetry:* no new word. `ClockOffset` is now the song position minus `frame` as if the loop never wrapped, so it stays constant across wraps and needs no second read of the transport map.
+  - *Passes:* the IO worker reports them all, at most the last 128, and does not know the tempo. The main thread drops the short last pass and writes the clips. `passes` is absent when the loop never wrapped, so stored takes from before need no migration.
+  - *Length limit:* a loop take ends, and the transport stops, when its asset reaches `MAX_ASSET_SAMPLES` (one hour).
+  - *Too many passes:* the latest ones that fit in one batch with the mutes, and in `MAX_CLIPS`, become clips: 85 for audio, 128 for notes. A notice says `Kept the last 85 takes`. The older audio is still in the asset, and trimming the first kept take to the left reveals it. Older notes are gone.
+  - *Existing clips:* muted under every pass if auto-mute is on. Earlier passes are always muted.
+  - *Notes across a wrap:* cut at `loop_end` and played again at `loop_start`. A part under 1/16 that is the shorter one is left out: it is a downbeat played a bit early, or a last note let go a bit late. With overdub, a note held for a whole loop becomes one note as long as the loop.
+  - *Overdub* keeps the notes of a short last pass, as they make no take of their own. Passes without notes make no clip.
+  - *Undo:* one step. Notes above 1,024 writes still need more than one batch, as in ADR 0009 §2.5; the clips and mutes are in the first.
+  - *Not included:* earlier passes are not heard while later ones are recorded, in either mode.
 - **Expandable Take Lanes & Quick-Swipe Comping (Zero Schema Changes!):**
   - Clicking a clip's existing `2/3▾` take badge (`takes.ts`) expands stacked sub-lanes directly underneath the track showing each overlapping take's waveform/notes.
   - **Minimum swipe width:** Clamp swipe selections to `>= max(2 * crossfade_samples + 1, 1_920)` (`40 ms`) so `8 ms` (`384`-sample) crossfades never cross `takeGroups`'s 50% overlap grouping threshold.
@@ -100,6 +113,8 @@ Live overdubbing already works for single linear passes with sample-accurate RTL
 | 3 | In-Browser Audio Slice-Quantize (streaming IO Worker onset detection + `WasmCrdtEngine` `plan_quantized_slices`) | Press `Q` on an audio clip to tighten timing visually | Matches `daw quantize --mode slice` output bit-for-bit; fails closed cleanly at `> 85` slices |
 
 **Phase 1 checks:** sines from B0 to E6 within 1 cent at 44.1 and 48 kHz, at any phase and detuning; a string with a louder second harmonic; silence, DC, noise and rumble read `--`; 0.16 µs per quantum and no allocations; a browser test in Chrome that tunes a synthetic B0. An estimate takes up to about 4 ms of the IO worker (noise, or the lowest notes). **Not checked:** a real instrument or interface, Safari and Firefox.
+
+**Phase 2 checks, loop recording:** a microphone that hears the engine's own output 500 samples late gets every pass onto the exact sample it was played to, for starts inside, at and before the loop and for a stop just after a wrap; no allocations over 200,000 quanta of loop recording; a browser test that records three to four passes, with one asset and one undo. **Not checked:** a real instrument or interface.
 
 **Deferred to dedicated future ADR (`0017`):** Elastic Audio / Warp Markers (time-stretching), because it introduces CRDT schema changes, CPU overhead, and RAM-budget trade-offs that warrant an independent spec.
 **Out of scope:** Auto-Tune / real-time vocal pitch correction (separate creative FX PRD), polyphonic Melodyne-style pitch editing.

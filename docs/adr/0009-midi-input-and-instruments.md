@@ -121,7 +121,7 @@ using `AudioContext.getOutputTimestamp()` to map between the two clocks. Audio's
 - Raw timing is kept. Quantize is a separate, undoable edit with a strength setting.
 - Notes held at Stop end there. Notes played up to 1/16 before the punch-in are moved to it.
 - Overlapping takes use the same picker as audio takes. MIDI adds a second choice, **overdub**, which adds notes to the clip at the punch-in and makes it longer if needed.
-- A take starts at the playhead and is not looped: loop recording is not supported, for notes as for audio.
+- With Loop on, recording goes round the loop, for notes as for audio (PRD 0014 §2.2). Without overdub each pass with notes is a take; with overdub all passes go into one clip over the loop. While a take runs, positions count on past the loop end, so what was heard never goes back in time.
 - A take without notes makes no clip.
 
 ### 2.6 UI

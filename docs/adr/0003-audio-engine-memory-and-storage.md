@@ -75,7 +75,7 @@ Because `MAX_SONG_SAMPLES = 172_800_000 < i32::MAX` (`2_147_483_647` ≈ 12.4 hr
 #### 2. Capture Ring Buffer SAB (`2.10 MB`)
 Single SPSC ring buffer written by AudioWorklet, drained by IO Worker:
 - Payload: `2 ch × 262_144 f32` (`2^18` samples ≈ `5.46 s`, mask `0x3FFFF`, wrap-safe 2-part copy).
-- Header (`Int32Array`, 16 words): `[0] session_id`, `[1] ack_session_id` (IO Worker echoes once Take N is fully drained before Take N+1 can reuse the ring!), `[2] capture_state` (`0=Idle, 1=CountIn, 2=Recording, 3=TailDrain`), `[3] capture_start_transport_sample: i32` (`C`, signed for Bar 1 count-in), `[4] punch_in_transport_sample: i32` (`S`), `[5] capture_end_transport_sample: i32` (`E`, stamped quantum-accurately by AudioWorklet on Stop!), `[6] rtl_samples: i32`, `[7] channels` (`1 | 2`), `[8] write_pos`, `[9] read_pos`, `[10] overrun_count`.
+- Header (`Int32Array`, 16 words): `[0] session_id`, `[1] ack_session_id` (IO Worker echoes once Take N is fully drained before Take N+1 can reuse the ring!), `[2] capture_state` (`0=Idle, 1=CountIn, 2=Recording, 3=TailDrain`), `[3] capture_start_transport_sample: i32` (`C`, signed for Bar 1 count-in), `[4] punch_in_transport_sample: i32` (`S`), `[5] capture_end_transport_sample: i32` (`E`, stamped quantum-accurately by AudioWorklet on Stop!), `[6] rtl_samples: i32`, `[7] channels` (`1 | 2`), `[8] write_pos`, `[9] read_pos`, `[10] overrun_count`, `[13] loop_start`, `[14] loop_end` (both `0` for a linear take). On a loop take `E` counts on past `loop_end`: it is `C` plus the playback clock.
 
 #### 3. CommandParamSAB (`64 KB`, Main → AudioWorklet)
 Lock-free SPSC ring buffer of fixed **32-byte POD commands** — **every track/plugin/route target is addressed by stable 16-byte `EntityId`, NEVER positional `track_idx`** (`4 B opcode + 16 B EntityId + 4 B param_id + 4 B f32/i32 = 28 B <= 32 B`):
@@ -103,7 +103,7 @@ Header (`Int32Array[4]`): `[0] write_seq`, `[1] read_seq`, `[2] byte_len`, `[3] 
 - **Loopback RTL Calibration:** Fallback baseline `Math.round(((ctx.baseLatency || 0) + (ctx.outputLatency || 0)) * 48_000)`. 1-click chirp cross-correlation requires linear SNR `peak / noise_rms >= 5.0` (rejecting silent/unplugged runs cleanly), bounded `0..=24_000` (500 ms), saved per `(inputDeviceId, outputDeviceId)` in `localStorage`.
 - **4-State Capture FSM & Exact Signed Alignment:**
   - `Idle -> CountIn -> Recording -> TailDrain(remaining = rtl_samples) -> Idle`.
-  - **Edge cases:** `StopRecord` during `CountIn` transitions directly to `Idle` (discard take, no `TailDrain`, no commit). Recording auto-stops cleanly if `transport_sample` reaches `MAX_SONG_SAMPLES`. When Loop is enabled in v0.1, recording runs **linearly past `loop_end`** until Stop (multi-take loop comping deferred to v0.2).
+  - **Edge cases:** `StopRecord` during `CountIn` transitions directly to `Idle` (discard take, no `TailDrain`, no commit). Recording auto-stops cleanly if `transport_sample` reaches `MAX_SONG_SAMPLES`. With Loop on, recording goes round the loop and every pass becomes a take (PRD 0014 §2.2). Recording that starts at or after `loop_end` is linear. The loop cannot change until Stop.
   - Exact signed `i64` offset using AudioWorklet-stamped `C`, `S`, `E`, `rtl_samples`:
     ```rust
     let raw_offset: i64 = (S as i64 - C as i64) + rtl_samples as i64;

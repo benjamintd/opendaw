@@ -78,7 +78,7 @@ Client state is partitioned strictly by durability and update frequency:
    - Arming an `Audio` track calls `AudioEnginePort.openInputStream(deviceId)` (`echoCancellation: false, noiseSuppression: false, autoGainControl: false`) and drives a live pre-record input meter directly from `TelemetrySAB.inputPeaksFixed[0..2]` (works even when `input_monitoring == false`!).
    - Enabling **Monitor** displays a concise inline warning ("Use headphones to prevent feedback") and defaults **Low-Latency Record Mode** ON.
 3. **Recording, Loop Rule & Atomic Take Commit:**
-   - **v0.1 Loop-Recording Rule:** When Loop is enabled during recording, recording runs **linearly past `loop_end`** (bypassing loop wrap until Stop; multi-take loop comping is deferred to v0.2).
+   - **Loop rule:** With Loop on, recording goes round the loop and every pass becomes a take, all in one batch (PRD 0014 §2.2).
    - Hit **Record** (`R`): displays visual count-in (`1 — 2 — 3 — 4` if count-in enabled), draws live red waveform at 60 fps, broadcasts `Presence.recording_range`.
    - Hit **Stop** (`Space`): Chunk 7a completes `TailDrain` + final chunk `PUT` to R2 and emits **`RecordingFinalizedEvent`** (`status: "ready" | "discarded" | "error"`).
    - **Chunk 7b owns the CRDT commit** (never Chunk 7a):

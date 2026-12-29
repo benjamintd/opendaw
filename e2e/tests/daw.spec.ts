@@ -4,6 +4,7 @@ import { expect, test } from "@playwright/test";
 import { agentWorkspace, join, meterIsLit, readHealth, serverSong, trackHeader, uniqueSong, writeToneWav } from "./helpers.ts";
 
 const CLIP_TABLE = 3;
+const ClipField = { Mute: 3, AssetHash: 5, AssetOffsetSamples: 6, LengthSamples: 7, Deleted: 11 };
 
 test("records a take from the microphone, uploads it, and plays it back", async ({ browser }, info) => {
   const song = uniqueSong();
@@ -153,6 +154,51 @@ test("records two takes, picks one, and shares tempo, signature and names", asyn
   await expect(alice.getByRole("button", { name: "Loop" })).toHaveAttribute("aria-pressed", "true");
   await alice.screenshot({ path: info.outputPath("loop.png") });
   expect((await readHealth(alice)).nanFaults).toBe(0);
+});
+
+test("records a take on every pass of the loop, and undoes them together", async ({ browser }, info) => {
+  const song = uniqueSong();
+  const page = await join(browser, song, "Alice");
+  await page.locator('[data-tip="Add Audio Track"]').click();
+  await page.locator("[data-testid^=track-header-]").first().getByRole("button", { name: /arm/i }).click();
+
+  // Shorten the loop from four bars to one, which is 2 s, and turn it on.
+  const ruler = (await page.getByTestId("timeline-canvas").boundingBox())!;
+  await page.mouse.move(ruler.x + 4 * 192, ruler.y + 3);
+  await page.mouse.down();
+  await page.mouse.move(ruler.x + 192, ruler.y + 3, { steps: 8 });
+  await page.mouse.up();
+  await page.getByRole("button", { name: "Loop" }).click();
+  await expect(page.getByRole("button", { name: "Loop" })).toHaveAttribute("aria-pressed", "true");
+
+  await page.getByTestId("transport-record-btn").click();
+  await page.waitForTimeout(2_000 + 7_000); // A one-bar count-in, then three and a half passes.
+  await page.screenshot({ path: info.outputPath("loop-recording.png") });
+  await page.getByRole("button", { name: "Stop" }).click();
+
+  // The latest value of a field of each clip, in the order the clips were made.
+  const clips = async (fieldId: number) =>
+    (await serverSong(song)).cells
+      .filter((c) => c.key.table === CLIP_TABLE && c.key.field_id === fieldId)
+      .sort((a, b) => (a.key.entity_id < b.key.entity_id ? -1 : 1))
+      .map((c) => c.value.value);
+  await expect.poll(async () => (await clips(ClipField.Mute)).length, { timeout: 20_000 }).toBeGreaterThanOrEqual(3);
+  const mutes = await clips(ClipField.Mute);
+  expect(mutes).toEqual(mutes.map((_, i) => i < mutes.length - 1));
+  const { assets } = await serverSong(song);
+  expect(assets).toHaveLength(1);
+  expect(new Set(await clips(ClipField.AssetHash)).size).toBe(1);
+  const lengths = (await clips(ClipField.LengthSamples)) as number[];
+  const offsets = (await clips(ClipField.AssetOffsetSamples)) as number[];
+  console.log("passes", JSON.stringify({ lengths, offsets, total: assets[0].total_samples }));
+  expect(lengths.slice(0, -1).every((n) => n === 96_000)).toBe(true);
+  offsets.slice(1).forEach((at, i) => expect(at - offsets[i]).toBe(96_000));
+  await page.screenshot({ path: info.outputPath("loop-takes.png") });
+
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect.poll(async () => (await clips(ClipField.Deleted)).every((deleted) => deleted === true)).toBe(true);
+  expect(await clips(ClipField.Deleted)).toHaveLength(mutes.length);
+  expect((await readHealth(page)).nanFaults).toBe(0);
 });
 
 test("a beat and a bass line written by an agent show up and play", async ({ browser }, info) => {
