@@ -42,6 +42,7 @@ export interface ShortcutHandlers {
   toggleKeys(): void;
   zoomIn(): void;
   zoomOut(): void;
+  toggleBrowser?(): void;
   toggleDockTab(tab: "mixer" | "fx" | "notes"): void;
 }
 
@@ -72,6 +73,7 @@ export type ShortcutAction =
   | "toggle_keys"
   | "zoom_in"
   | "zoom_out"
+  | "toggle_browser"
   | "dock_mixer"
   | "dock_fx"
   | "dock_notes";
@@ -135,6 +137,15 @@ export function dispatchDawShortcut(
   ctx: ShortcutContext,
   handlers: ShortcutHandlers,
 ): ShortcutAction | null {
+  // By its place on the keyboard: Option turns the letter into another character. Also closes the
+  // pane while its search field has the focus.
+  if ((e.metaKey || e.ctrlKey) && e.altKey && !e.shiftKey && e.code === "KeyB") {
+    if (!handlers.toggleBrowser || e.repeat) return null;
+    e.preventDefault();
+    handlers.toggleBrowser();
+    return "toggle_browser";
+  }
+
   if (isTextInputTarget(e.target)) return null;
 
   const isBare = !e.metaKey && !e.ctrlKey && !e.altKey;

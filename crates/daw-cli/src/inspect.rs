@@ -5,11 +5,12 @@ use crate::diff::Plan;
 use crate::error::Result;
 use crate::output::Output;
 use crate::parse::find_track;
+use crate::preset;
 use crate::project::{self, kind_name, param_key, target_track, unit_label};
 use crate::workspace::{Workspace, require_root};
 use daw_crdt::{MaterializeDiagnostic, materialize};
 use daw_model::limits::CANONICAL_SAMPLE_RATE_HZ;
-use daw_model::{BUILTIN_PLUGINS, ClipKind, EntityId, SongState};
+use daw_model::{BUILTIN_PLUGINS, ClipKind, EntityId, SongState, factory_presets};
 use serde_json::{Map, Value, json};
 use std::path::Path;
 
@@ -222,6 +223,7 @@ pub fn catalog_hash() -> String {
 }
 
 fn descriptors() -> Vec<Value> {
+    let presets = factory_presets();
     BUILTIN_PLUGINS
         .iter()
         .map(|d| {
@@ -244,7 +246,12 @@ fn descriptors() -> Vec<Value> {
                     param
                 })
                 .collect();
-            json!({ "plugin_uri": d.uri, "name": d.name, "params": params })
+            let presets: Vec<Value> = presets
+                .iter()
+                .filter(|p| p.plugin_uri == d.uri)
+                .map(preset::describe)
+                .collect();
+            json!({ "plugin_uri": d.uri, "name": d.name, "params": params, "presets": presets })
         })
         .collect()
 }

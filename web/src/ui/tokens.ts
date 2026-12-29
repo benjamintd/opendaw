@@ -115,6 +115,7 @@ export const LAYOUT = {
   deviceCardWidth: 208,
   deviceCardHeight: 216,
   rightDrawerWidth: 280,
+  presetBrowserWidth: 220,
   trackToggleSize: 20,
   miniMeterChannelWidth: 4,
 } as const;
@@ -312,6 +313,7 @@ export const CSS_TOKEN_MAP: Readonly<Record<string, string>> = {
   "--layout-device-card-w": `${LAYOUT.deviceCardWidth}px`,
   "--layout-device-card-h": `${LAYOUT.deviceCardHeight}px`,
   "--layout-right-drawer-w": `${LAYOUT.rightDrawerWidth}px`,
+  "--layout-preset-browser-w": `${LAYOUT.presetBrowserWidth}px`,
   "--layout-toggle-size": `${LAYOUT.trackToggleSize}px`,
   "--layout-mini-meter-ch-w": `${LAYOUT.miniMeterChannelWidth}px`,
 };

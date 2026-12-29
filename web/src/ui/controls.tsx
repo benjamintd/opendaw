@@ -67,7 +67,7 @@ export interface PopoverProps {
   tip: string;
   className?: string;
   testId?: string;
-  children: React.ReactNode;
+  children: React.ReactNode | ((close: () => void) => React.ReactNode);
 }
 
 /** A button that opens a panel next to it. Closes on Escape or a press elsewhere. */
@@ -115,7 +115,7 @@ export const Popover: React.FC<PopoverProps> = ({ label, tip, className = "daw-b
       </button>
       {open && (
         <div ref={panelRef} id={panelId} className="daw-popover__panel" role="dialog" aria-label={tip}>
-          {children}
+          {typeof children === "function" ? children(() => setOpen(false)) : children}
         </div>
       )}
     </div>
@@ -164,6 +164,8 @@ const ICON_PATHS = {
   stop: <path className="daw-icon__solid" d="M2.5 2.5h7v7h-7z" />,
   play: <path className="daw-icon__solid" d="M3 2l7 4-7 4z" />,
   record: <circle className="daw-icon__solid" cx="6" cy="6" r="4" />,
+  save: <path d="M2 2h6.5L10 3.5V10H2zM4 2v2.5h3.5V2M4 10V7h4v3" />,
+  browser: <path d="M1.5 2h9v8h-9zM4.5 2v8M2.7 4.2h.6M2.7 6h.6" />,
   export: <path d="M6 2v6M3.5 4.5 6 2l2.5 2.5M2 9.5h8" />,
 } as const;
 

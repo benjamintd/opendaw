@@ -230,6 +230,7 @@ Every control exports both `uToValue(u)` and exact inverse `valueToU(v)` in `web
 | `Cmd/Ctrl+A` | Select all notes, when the `Notes` tab is open |
 | `Cmd/Ctrl+Wheel` or `=` / `+` / `-` | Horizontal timeline zoom anchored at playhead/cursor |
 | `1` / `2` / `3` | Toggle Bottom Dock: `Mixer` / `FX Device Chain` / `Notes` (taller, `340 px`) |
+| `Cmd/Ctrl+Opt+B` | Toggle the preset browser, also from its search field. In it: `↑` `↓` step and swap the sound in focus, `Enter` loads, `←` `→` fold, `F2` renames a user preset |
 | `Shift+Drag` / `Double-Click` | `10×` incremental fine drag / Reset fader or knob to default |
 
 ### 2.6 Direct Editing (added after first user testing)

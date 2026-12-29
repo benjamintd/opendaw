@@ -7,6 +7,7 @@ pub mod entities;
 pub mod limits;
 pub mod packs;
 pub mod plugins;
+pub mod presets;
 pub mod quantize;
 pub mod timebase;
 pub mod types;
@@ -19,6 +20,7 @@ pub use entities::{
 pub use plugins::{
     BUILTIN_PLUGINS, ParamDescriptor, ParamUnit, PluginCategory, PluginDescriptor, find_builtin,
 };
+pub use presets::{FactoryPreset, factory_presets};
 pub use quantize::quantize_tick;
 pub use timebase::{TempoMap, TempoSegment, TimebaseError};
 pub use types::{

@@ -21,6 +21,7 @@ import { formatDb, formatPan, formatParamValue } from "./meters";
 import { PianoRoll } from "./PianoRoll";
 import { PluginEditor, hasStudioEditor } from "./plugins/PluginEditor";
 import { PresetSelect } from "./plugins/PresetSelect";
+import { SavePreset } from "./plugins/SavePreset";
 import type { TimelineLink } from "./timelineLink";
 import { createParamTaper } from "./tapers";
 import { COLORS, mixRgb24, rgb24ToHex } from "./tokens";
@@ -308,6 +309,7 @@ const DeviceChain: React.FC<BottomDockProps & { track: TrackDto }> = ({ controll
             packProgress={snapshot.packProgress}
             timeline={timeline}
             isEditor={isEditor}
+            focused={snapshot.browserOpen && snapshot.focusedPluginId === plugin.id}
             lowLatency={lowLatency}
             showAutoDots={!snapshot.automationViewOpen}
             dropPos={dropSlot?.pluginId === plugin.id ? dropSlot.pos : null}
@@ -370,6 +372,8 @@ const DeviceCard: React.FC<{
   packProgress: PackProgress | null;
   timeline: TimelineLink;
   isEditor: boolean;
+  /** Presets of the browser go here. */
+  focused: boolean;
   lowLatency: boolean;
   showAutoDots: boolean;
   dropPos?: "before" | "after" | null;
@@ -388,6 +392,7 @@ const DeviceCard: React.FC<{
   packProgress,
   timeline,
   isEditor,
+  focused,
   lowLatency,
   showAutoDots,
   dropPos = null,
@@ -422,9 +427,10 @@ const DeviceCard: React.FC<{
   const tag = descriptor ? CATEGORY_TAG[descriptor.category] : null;
   return (
     <article
-      className={`daw-device-card ${studio ? "daw-device-card--visual" : ""} ${diagnostic ? "daw-device-card--diag" : ""} ${plugin.bypass ? "daw-device-card--bypassed" : ""} ${dropClass}`}
+      className={`daw-device-card ${studio ? "daw-device-card--visual" : ""} ${diagnostic ? "daw-device-card--diag" : ""} ${plugin.bypass ? "daw-device-card--bypassed" : ""} ${focused ? "daw-device-card--focused" : ""} ${dropClass}`}
       style={studio ? ({ "--plugin-color": autoAccent } as React.CSSProperties) : undefined}
       data-testid={`device-card-${plugin.id}`}
+      onClickCapture={() => controller.focusPlugin(plugin.id)}
       draggable={isEditor}
       onDragStart={(e) => {
         if (!isEditor) return;
@@ -482,6 +488,7 @@ const DeviceCard: React.FC<{
           uri={plugin.plugin_uri}
           disabled={!isEditor}
         />
+        {descriptor && <SavePreset controller={controller} pluginId={plugin.id} uri={plugin.plugin_uri} />}
         <button
           type="button"
           className="daw-btn daw-btn--xs"
