@@ -1,7 +1,7 @@
 # PRD 0011: Audio Export, Stems & Bounce-in-Place
 
-- **Status:** Proposed (v2 — Audited)
-- **Date:** 2026-12-29
+- **Status:** In progress. Built: phase 1 (master mix and selected track, WAV 16/24/32). Next: 2a, export all stems (§3.5). Then 2b and 3.
+- **Date:** 2026-12-29, stems specified 2026-12-30
 - **Builds on:** ADR 0003 (`OfflineRenderer`, `TrackTap`, `daw-worklet`, OPFS cache), ADR 0005 (`daw render`, `daw-analysis` LUFS/True Peak), ADR 0008 (UI rules & Right Drawer), PRD 0010 (Editor/Owner export permission & 10 GB quota)
 
 ---
@@ -10,7 +10,7 @@
 
 Today, an AI agent can render a song to WAV via `daw render`, and the engine already has a bit-exact `OfflineRenderer` with single-pass `TrackTap`. A human in the browser has **no way to get audio out of the DAW**.
 
-Export closes the loop: download a stereo mix (WAV 16/24/32-bit, or FLAC/AAC in Phase 3), export individual stems as a ZIP64 archive, or bounce a track in place to commit a synth or heavy FX chain to audio.
+Export closes the loop: download a stereo mix (WAV 16/24/32-bit, or FLAC/AAC in Phase 3), export individual stems as a ZIP archive, or bounce a track in place to commit a synth or heavy FX chain to audio.
 
 ### Where we are today
 
@@ -27,7 +27,7 @@ Export closes the loop: download a stereo mix (WAV 16/24/32-bit, or FLAC/AAC in 
 ## 2. Principles
 
 1. **Bit-exact engine parity.** Browser export runs the exact same Rust `daw-dsp` offline engine (via a lazy-loaded Web Worker WASM module) and the exact same pure-Rust WAV/TPDF encoder as `daw render`. Same song, same SHA-256 across all 6 golden fixtures (including `instruments`).
-2. **O(1) bounded memory & cancellable streaming.** Rendering streams quantum-by-quantum (`OfflineSession::step`), meters loudness/true-peak incrementally, and spools PCM/WAV/ZIP64 output to OPFS `/export-tmp/<job_id>/` so even a 1-hour mix or 40-track stem export never exhausts `wasm32` or browser JS RAM and cancels cleanly within 1 batch (`<= 256` quanta).
+2. **O(1) bounded memory & cancellable streaming.** Rendering streams quantum-by-quantum (`OfflineSession::step`), meters loudness/true-peak incrementally, and spools PCM/WAV/ZIP output to OPFS `/export-tmp/<job_id>/` so even a 1-hour mix or 40-track stem export never exhausts `wasm32` or browser JS RAM and cancels cleanly within 1 batch (`<= 256` quanta).
 3. **Fail closed on missing audio.** Never silently substitute zeros for an unhydrated R2 chunk or missing `AudioAsset` descriptor during export; hydrate every overlapping chunk over the exact PDC-extended window, verify BLAKE3 + byte length, and abort clearly on any error.
 4. **Honest loudness & headroom.** Show post-render Integrated Loudness (`LUFS`), True Peak (`dBTP`), and any `nan_guard_faults` right in the completion state so clipping or DSP faults are never hidden.
 
@@ -47,12 +47,10 @@ Export closes the loop: download a stereo mix (WAV 16/24/32-bit, or FLAC/AAC in 
 ### 3.2 Mute / Solo, `TrackTap` Safety & Stem Alignment
 
 - **Mute / Solo policy:**
-  - `Master mix` & `All tracks (stems .zip)`: export the currently audible mix — if any track is soloed, only soloed non-Master tracks (and active buses feeding them) are active; muted tracks are omitted from `stems .zip` (zero silent waste files).
-  - `Selected track` & `Bounce-in-Place`: compile a temporary snapshot forcing the target track audible (clearing `mute` on the target track and clearing `solo` across all tracks) so bouncing or solo-exporting a muted track works predictably.
+  - `Master mix` & `All tracks (stems .zip)`: export the currently audible mix — if any track is soloed, only soloed non-Master tracks (and active buses feeding them) are active; muted tracks are omitted from `stems .zip` (zero silent waste files). §3.5 says which files the archive holds.
+  - `Selected track` & `Bounce-in-Place`: compile a temporary snapshot forcing the target track audible (clearing `mute` on the target track and clearing `solo` across all tracks) so bouncing or solo-exporting a muted track works predictably. **Not built yet:** phase 1 exports a muted track as silence. Fixed in 2a.
 - **`TrackTap` NaN/Inf sanitization:** Every sample delivered to `TrackTap` passes through the same non-finite flush + `±2.0` (`+6.02 dBFS`) hard safety clamp as the Master output, incrementing `nan_guard_faults` on any fault.
-- **Stem filename sanitization:** `<02d>-<slug>.wav` (1-indexed track display order, ASCII lowercase `[a-z0-9-]`, max 48 chars, collapsing runs of `-`, fallback `track`).
-- **ZIP64 store-mode archive:** Stems are packed into an uncompressed (`method = 0`) **ZIP64** archive streamed directly into OPFS `/export-tmp/<job_id>/stems.zip` (standard ZIP32 overflows at 4 GiB, which 40 tracks × 6 min × 24-bit exceeds).
-- **Stem null-test scope:** The `< -120 dBFS` stem-sum null test applies strictly to **32-bit float WAV**, for direct-to-Master unity-gain tracks with no send buses, no Master FX, and no clipping/normalization.
+- **Stem files, archive and null test:** see §3.5.
 
 ### 3.3 Exact Normalization & Deterministic 16-bit TPDF Dither
 
@@ -80,6 +78,52 @@ Export closes the loop: download a stereo mix (WAV 16/24/32-bit, or FLAC/AAC in 
      - Registers the `AudioAsset` descriptor and creates the bounced `Clip` aligned to the rendered start sample (`gain_db = 0.0`, `mute = false`).
      - Sets `mute = true` and `solo = false` on the source track (never deletes source).
 - **Quota & limit errors:** Handle PRD 0010 10 GB project storage quota (`413`) and DO `MAX_TOTAL_ASSETS = 4_096` (`400/409`) errors cleanly without partial CRDT commits.
+
+### 3.5 Export All Stems (phase 2a)
+
+**Why:** hand a song to a mixing engineer, or move it to another DAW. Drop every file at bar 1 and it sounds like the song.
+
+**What you get:** one file, `<song>-<bpm>bpm-stems.zip` (no bpm if the tempo changes):
+
+```text
+light-rock-demo-108bpm-stems/
+├── mix.wav                  master mix, with the Master effects
+├── 01-drums.wav             everything that feeds Master directly:
+├── 02-bass.wav              tracks, and buses with their effects
+├── 05-vocal-bus.wav
+└── inside-buses/            tracks already heard in a bus stem
+    ├── 03-lead-vocal.wav
+    └── 04-harmony.wav
+```
+
+**The rule that keeps it honest:** the files at the top level, added together, are the input of the Master. A track that goes into a bus is already in the bus's file, so its own file goes in `inside-buses/`. Loading everything at once must not double it by surprise. A reverb bus fed by sends is its own top-level stem; the tracks that send to it stay dry.
+
+| Question | Answer |
+| :--- | :--- |
+| Where is a stem tapped? | After inserts, fader, pan and automation (`TrackTap`), before the Master's effects |
+| Which tracks? | The audible ones, by the rules for mute and solo in §3.2. A muted track that only keys a sidechain gets no file, but still ducks the others |
+| Which are skipped? | Muted tracks, buses that nothing audible feeds, and tracks with no clip in the range. An empty track whose Tape makes hiss is kept |
+| How long are they? | All exactly as long as `mix.wav`, from the same start, stereo, 48 kHz. Plugin latency is already trimmed per track |
+| Names | `<02d>-<slug>.wav`: number is the track's place on screen, slug is `sanitizeExportSlug` (`track` if nothing is left) |
+| Format | The one chosen in the panel. Never normalized or limited in 2a |
+| Too loud? | A stem can pass 0 dBFS when the mix does not. 16 and 24-bit files clip there, so the result says `2 stems clip` and 32-bit float is the way out. Levels are never changed silently |
+
+**A send straight to Master** is allowed by the model and is not in the track's tap. The export still runs and says `Sends to Master not in stems`.
+
+**How it is made**
+
+- **One pass.** `OfflineSession::step` already calls the tap for every track and yields the Master in the same call. The exporter gets a list of tracks in place of `selected_track`, with one encoder (and dither state) each. No render per track.
+- **Written once.** Every file's size is known before rendering (44 bytes + frames × bytes per frame), so every offset in the archive is too. The Worker writes each stem at its own place in one OPFS file, then fills in the CRC-32s. Nothing is spooled twice, and no stem is held in memory.
+- **ZIP, stored, not compressed.** ZIP64 records are used only when the archive or an offset passes 4 GiB, as some unpackers handle plain ZIP better.
+- **Needs OPFS sync access.** The in-memory fallback of phase 1 would not fit. Without it: `Stems need a newer browser`.
+- **Space is checked first** with `navigator.storage.estimate()`. The panel shows the size before the start.
+- **Missing audio still stops the export** (principle 3): chunks, pad samples and pack recordings of every exported track, and of any muted track that keys a sidechain.
+- **CLI:** `daw render --stems <dir>` writes the same files into a folder, with one SHA-256 per file under `--json`. It excludes `--track` and `--out`.
+- No change to the song format, the sync protocol or the server.
+
+**Panel:** `Source` gets a third choice, `All stems (.zip)`. The line below it reads `6 files · 412 MB`. When done: the LUFS and dBTP of the mix, then `Save`. The range, tail, format and cancel controls stay as they are.
+
+**Not in 2a:** stems without fader or effects (dry), one stem per send, mono files, MIDI files, loudness normalization (2b).
 
 ---
 
@@ -134,7 +178,10 @@ Export lives in the existing **`280 px` Right Drawer** (`Export` tab, never a `P
 | Missing `AudioAsset` descriptor, failed R2 fetch, or BLAKE3 / length mismatch | Render aborts before encoding (`Missing audio chunk — retry`); never exports silent holes |
 | Collaborator edits the song while export is running | Renders the immutable `.dgrf` snapshot captured when Export started |
 | User cancels mid-render | Worker aborts cleanly on the next quantum batch (`<= 256` quanta), closes & deletes `/export-tmp/<job_id>/` |
-| Stems export with 40 tracks (> 4 GiB) | Streams uncompressed **ZIP64** store-mode archive to OPFS with `O(1)` RAM; shows estimated size before starting |
+| Stems export with 40 tracks (> 4 GiB) | One archive in OPFS with ZIP64 records and bounded RAM; the panel shows the size before the start |
+| Not enough browser storage for the stems | Does not start: `Needs 4.1 GB free` |
+| Every track is muted, or none plays in the range | `Export` is disabled (`Nothing to export`) |
+| Two tracks have the same name | The number keeps the files apart |
 | Very long song (1 hour stereo WAV 24-bit ≈ 1.04 GB) | Spools to OPFS `/export-tmp/` in bounded chunks; `Save` streams via `showSaveFilePicker` or OPFS `File` handle with zero JS heap duplication |
 | Bounce-in-Place hits 10 GB quota or `MAX_TOTAL_ASSETS = 4_096` | Aborts cleanly before CRDT commit (`Project storage limit reached` / `Asset limit reached`) |
 
@@ -145,7 +192,16 @@ Export lives in the existing **`280 px` Right Drawer** (`Export` tab, never a `P
 | # | Phase | Result | Done when |
 | :-- | :--- | :--- | :--- |
 | 1 | `OfflineSession::step` + streaming `LufsMeter`/`TruePeakMeter` + shared WAV/TPDF encoder + lazy `crates/daw-wasm/export` + Export Worker + OPFS scratch + Right Drawer `Export` tab (`Master` & `Selected track`, `WAV 16/24/32`, `daw render --format wav16`) | Browser users download bit-exact WAV mixes with honest LUFS/dBTP readouts | Exported WAV SHA-256 matches `daw render` bit-for-bit on all **6** golden fixtures (including `instruments`); 1-hour render stays `< 64 MB` Worker RAM |
-| 2 | Single-pass Stems **ZIP64** export, peak/LUFS normalization (`Off` / `-1 dBTP` / `-14 LUFS`), and Bounce-in-Place (`on_pre_fader` tap + atomic track creation) | Producers export aligned stems and freeze MIDI/FX parts | 32-bit float direct-to-Master stem sum nulls to `< -120 dBFS` against master bounce; Bounce-in-Place undoes in 1 `Cmd+Z` |
+| 2a *(Next)* | Export all stems (§3.5): one-pass archive in the browser, `daw render --stems`, and `Selected track` that works on a muted track | A mixing engineer gets the whole song in one download | See the checks below |
+| 2b | Peak/LUFS normalization (`Off` / `-1 dBTP` / `-14 LUFS`, one gain for the mix and all stems), and Bounce-in-Place (`on_pre_fader` tap + atomic track creation) | Producers match loudness and freeze MIDI/FX parts | Bounce-in-Place undoes in 1 `Cmd+Z` |
 | 3 | Pure-Rust MIT FLAC 24-bit encoder (shared with `daw-cli`) + WebCodecs AAC/Opus (note: avoid LGPL LAME in MIT repo) + 44.1 kHz resample option | Ready-to-share lightweight mixes | Encoded FLAC/AAC play cleanly in Chrome, Safari, and macOS QuickLook |
+
+**2a is done when:**
+
+1. With 32-bit float, unity Master fader, no Master effects and no clipping, the top-level stems add up to `mix.wav` within `-120 dBFS`. The test song has a bus with effects, a reverb send, a muted pre-fader sidechain key and a limiter's latency.
+2. Every WAV in the browser's archive has the same SHA-256 as the one from `daw render --stems`, with sampled instruments and pad samples, and `mix.wav` matches a plain master export.
+3. The archive opens in macOS Archive Utility, Windows Explorer and `unzip -t`, also one above 4 GiB.
+4. 64 tracks over an hour stay below 256 MB of Worker memory, recordings of sample packs not counted.
+5. Cancel leaves nothing in `/export-tmp`, and a missing chunk leaves no archive.
 
 **Out of scope:** DDP/CD mastering images, surround/Atmos stems, server-side cloud rendering (keeps hosting near \$0).
