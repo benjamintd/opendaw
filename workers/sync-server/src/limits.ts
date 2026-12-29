@@ -24,7 +24,8 @@ export const MAX_MIDI_VALUE = 127;
 export const VALID_TIME_SIG_DENS: readonly number[] = [1, 2, 4, 8, 16, 32];
 
 // ADR 0002 (sync protocol)
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
+export const DRUM_PAD_COUNT = 16;
 export const MAX_CLOCK_DRIFT_MS = 60_000;
 export const MAX_WRITES_PER_BATCH = 1_024;
 export const MAX_ASSETS_PER_BATCH = 4;

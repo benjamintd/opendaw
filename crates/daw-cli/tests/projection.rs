@@ -214,6 +214,11 @@ fn random_state(seed: u64) -> SongState {
                 }
             }
         }
+        for pad in 0..16 {
+            if uri == "daw://builtin/drums" && chance(rng, 20) {
+                s.pad_samples.insert((id, pad), assets[1].hash);
+            }
+        }
         if chance(rng, 30) {
             // Ids this version knows nothing about.
             s.plugin_params

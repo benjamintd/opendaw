@@ -805,3 +805,70 @@ fn the_examples_on_the_site_work() {
         assert_eq!(track.output_track_id, Some(master), "{} {id}", track.name);
     }
 }
+
+/// A sample on a drum pad: imported, pushed, pulled by someone else, rendered and taken off.
+#[test]
+fn a_sample_on_a_pad_reaches_everyone_and_the_render() {
+    let (mock, sandbox) = (Mock::start(), Sandbox::new());
+    sandbox.pull(&mock);
+    let wav = sandbox.wav("Boom.wav", 48_000, &[sine(80.0, -6.0, 48_000, 24_000)]);
+    let pad = ["import", &wav, "--track", "Beat", "--pad", "snare"];
+    sandbox.write("tracks/beat.toml", "name = \"Beat\"\nkind = \"midi\"\n");
+    assert_eq!(sandbox.fails(2, &pad)["code"], "no_drum_machine");
+    sandbox.write(
+        "tracks/beat.toml",
+        r#"name = "Beat"
+kind = "midi"
+
+[[plugins]]
+plugin_uri = "daw://builtin/drums"
+
+[[clips]]
+name = "Beat"
+start_ticks = 0
+length_ticks = 3840
+notes = [{ start_tick = 0, length_ticks = 240, pitch = 38, velocity = 110 }]
+"#,
+    );
+    sandbox.ok(&["push", "-m", "Beat"]);
+    let electronic = sandbox.ok(&["render"])["render_sha256"].clone();
+
+    let long = sandbox.wav("Long.wav", 48_000, &[vec![0.0; 192_001]]);
+    let too_long = ["import", &long, "--track", "Beat", "--pad", "snare"];
+    assert_eq!(sandbox.fails(2, &too_long)["code"], "sample_too_long");
+
+    let imported = sandbox.ok(&pad);
+    assert_eq!(imported["pad"], "snare");
+    assert_eq!(imported["clip_id"], Value::Null);
+    let diff = sandbox.ok(&["diff"]);
+    assert_eq!(diff["write_count"], 1);
+    assert_eq!(diff["writes"][0]["field"], "snare");
+    assert_eq!(diff["writes"][0]["after"], imported["asset_hash"]);
+    sandbox.ok(&["push", "-m", "Boom"]);
+    clean(&sandbox);
+    let with_sample = sandbox.ok(&["render"])["render_sha256"].clone();
+    assert_ne!(with_sample, electronic);
+
+    let other = Sandbox::new();
+    other.pull(&mock);
+    let file = other.track_file("beat-");
+    let hash = imported["asset_hash"].as_str().unwrap();
+    let line = format!("[plugins.pad_samples]\nsnare = \"{hash}\"\n");
+    let text = other.read(&file);
+    assert!(text.contains(&line), "{text}");
+    assert_eq!(
+        other.fails(4, &["render", "--offline"])["code"],
+        "chunk_missing"
+    );
+    assert_eq!(other.ok(&["render"])["render_sha256"], with_sample);
+
+    // An unknown sample or pad is refused, and removing the line gives the pad its kit back.
+    other.write(&file, &text.replace(hash, &"ab".repeat(32)));
+    assert_eq!(other.fails(2, &["diff"])["code"], "invalid_workspace");
+    other.write(&file, &text.replace("\nsnare = ", "\nsnair = "));
+    other.fails(2, &["diff"]);
+    other.write(&file, &text.replace(&line, ""));
+    assert_eq!(other.ok(&["diff"])["writes"][0]["after"], Value::Null);
+    other.ok(&["push", "-m", "Kit"]);
+    assert_eq!(other.ok(&["render"])["render_sha256"], electronic);
+}

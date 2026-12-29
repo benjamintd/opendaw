@@ -2,7 +2,7 @@
 
 use crate::audio::bar_start_tick;
 use crate::chunks::{ASSET_CHUNK_SAMPLES, ChunkStore};
-use crate::diff::new_clip_writes;
+use crate::diff::{PAD_SAMPLE_TOO_LONG, Write, new_clip_writes};
 use crate::error::{CliError, Result, truncate_chars};
 use crate::fsio;
 use crate::http::{BlobKind, Client};
@@ -11,10 +11,13 @@ use crate::parse::find_track;
 use crate::project;
 use crate::sync::{check_label, push_locked};
 use crate::workspace::{Workspace, require_root};
-use daw_crdt::{MAX_WRITES_PER_BATCH, compute_asset_hash};
+use daw_crdt::{CellKey, CellValue, MAX_WRITES_PER_BATCH, TableId, compute_asset_hash};
+use daw_model::drum_kit::{DRUM_PADS, MAX_PAD_SAMPLE_FRAMES};
 use daw_model::limits::{CANONICAL_SAMPLE_RATE_HZ, MAX_ASSET_SAMPLES, MAX_NAME_BYTES};
+use daw_model::plugins::URI_BUILTIN_DRUMS;
 use daw_model::{
-    AssetHash, AudioAsset, AudioCodec, Clip, ClipKind, FiniteF32, TimelinePos, TrackKind,
+    AssetHash, AudioAsset, AudioCodec, Clip, ClipKind, EntityId, FiniteF32, SongState, TimelinePos,
+    TrackKind,
 };
 use rubato::{FftFixedIn, Resampler};
 use serde_json::json;
@@ -250,6 +253,33 @@ pub enum ImportAt {
     Ticks(u64),
     Samples(u64),
     Bar(u64),
+    /// Not on the timeline: on this pad of the track's drum machine.
+    Pad(usize),
+}
+
+/// What an import adds to the song.
+struct Placement {
+    /// The new clip, or the drum machine.
+    id: EntityId,
+    writes: Vec<Write>,
+    /// For the message: "clip X", "pad kick".
+    text: String,
+    start: Option<TimelinePos>,
+}
+
+/// The drum machine that plays on `track`.
+fn drums_on(view: &SongState, track: EntityId, name: &str) -> Result<EntityId> {
+    view.plugins
+        .iter()
+        .filter(|(_, p)| p.track_id == track && p.plugin_uri == URI_BUILTIN_DRUMS)
+        .min_by_key(|(id, p)| (p.bypass, &p.slot_rank, **id))
+        .map(|(id, _)| *id)
+        .ok_or_else(|| {
+            CliError::invalid(
+                "no_drum_machine",
+                format!("{name:?} has no plugin {URI_BUILTIN_DRUMS}"),
+            )
+        })
 }
 
 pub struct ImportArgs<'a> {
@@ -279,7 +309,11 @@ pub fn import(start: &Path, args: &ImportArgs<'_>) -> Result<Output> {
     let plan = ws.plan()?;
     let view = project::view(&plan.desired);
     let track_id = find_track(args.track, &view.tracks)?;
-    if view.tracks[&track_id].kind != TrackKind::Audio {
+    let pad = match args.at {
+        ImportAt::Pad(pad) => Some((pad, drums_on(&view, track_id, args.track)?)),
+        _ => None,
+    };
+    if pad.is_none() && view.tracks[&track_id].kind != TrackKind::Audio {
         return Err(CliError::invalid(
             "not_an_audio_track",
             format!(
@@ -292,12 +326,16 @@ pub fn import(start: &Path, args: &ImportArgs<'_>) -> Result<Output> {
         ImportAt::Ticks(t) => TimelinePos::Ticks(t),
         ImportAt::Samples(s) => TimelinePos::Samples(s),
         ImportAt::Bar(bar) => TimelinePos::Ticks(bar_start_tick(&view.meta, bar)?),
+        ImportAt::Pad(_) => TimelinePos::Ticks(0),
     };
 
     let pcm = decode(args.file)?;
     let (source_rate, warning) = (pcm.sample_rate_hz, pcm.warning.clone());
     let packed = pack(&to_canonical_rate(pcm)?);
     let asset = packed.asset.clone();
+    if pad.is_some() && asset.total_samples > MAX_PAD_SAMPLE_FRAMES {
+        return Err(CliError::invalid("sample_too_long", PAD_SAMPLE_TOO_LONG));
+    }
     let clip = Clip {
         track_id,
         name: {
@@ -336,14 +374,34 @@ pub fn import(start: &Path, args: &ImportArgs<'_>) -> Result<Output> {
         client.put_blob(BlobKind::Peaks, asset.peaks_hash, &packed.peaks)?;
     }
 
-    let clip_id = fsio::new_id()?;
-    let writes = new_clip_writes(clip_id, &clip);
-    ws.apply_local_edit(&plan, &writes, Some(asset.clone()), MAX_WRITES_PER_BATCH)?;
+    let placed = if let Some((pad, plugin)) = pad {
+        let key = CellKey::new(TableId::PadSample, plugin, pad as u32);
+        Placement {
+            id: plugin,
+            writes: vec![(key, CellValue::AssetHash(asset.hash))],
+            text: format!("pad {}", DRUM_PADS[pad].key),
+            start: None,
+        }
+    } else {
+        let id = fsio::new_id()?;
+        Placement {
+            id,
+            writes: new_clip_writes(id, &clip),
+            text: format!("clip {id}"),
+            start: Some(clip_start),
+        }
+    };
+    ws.apply_local_edit(
+        &plan,
+        &placed.writes,
+        Some(asset.clone()),
+        MAX_WRITES_PER_BATCH,
+    )?;
 
     let mut data = json!({
-        "clip_id": clip_id,
+        "clip_id": pad.is_none().then_some(placed.id),
         "track_id": track_id,
-        "start": clip_start,
+        "start": placed.start,
         "asset_hash": asset.hash,
         "total_samples": asset.total_samples,
         "channels": asset.channels,
@@ -354,9 +412,14 @@ pub fn import(start: &Path, args: &ImportArgs<'_>) -> Result<Output> {
         "warning": warning,
         "push": null,
     });
+    if let Some((pad, plugin)) = pad {
+        data["plugin_id"] = json!(plugin);
+        data["pad"] = json!(DRUM_PADS[pad].key);
+    }
     let mut text = format!(
-        "Imported {} as clip {clip_id} ({:.2} s, {uploaded} of {} chunks uploaded)",
+        "Imported {} as {} ({:.2} s, {uploaded} of {} chunks uploaded)",
         truncate_chars(&safe(&args.file.display().to_string()), 200),
+        placed.text,
         asset.total_samples as f64 / f64::from(CANONICAL_SAMPLE_RATE_HZ),
         packed.chunks.len(),
     );

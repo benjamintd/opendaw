@@ -1,9 +1,11 @@
 //! Lossless deterministic `SongState` to TOML projection (ADR 0005 §2.2).
 
+use daw_model::drum_kit::{DRUM_PADS, FIRST_PAD_PARAM, pad_setting};
+use daw_model::plugins::URI_BUILTIN_DRUMS;
 use daw_model::{
-    AutomationCurve, AutomationPoint, AutomationTarget, Clip, ClipKind, EntityId, FiniteF32, Note,
-    ParamDescriptor, ParamUnit, PluginInstance, SongState, TempoMap, TimelinePos, Track, TrackKind,
-    find_builtin,
+    AssetHash, AutomationCurve, AutomationPoint, AutomationTarget, Clip, ClipKind, EntityId,
+    FiniteF32, Note, ParamDescriptor, ParamUnit, PluginInstance, SongState, TempoMap, TimelinePos,
+    Track, TrackKind, find_builtin,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -49,6 +51,7 @@ pub fn view(state: &SongState) -> SongState {
     let plugins = &v.plugins;
     v.plugin_params
         .retain(|(id, _), _| plugins.contains_key(id));
+    v.pad_samples.retain(|(id, _), _| plugins.contains_key(id));
     let (tracks, plugins, routes) = (&v.tracks, &v.plugins, &v.routes);
     v.automation_points.retain(|_, a| {
         !a.deleted
@@ -61,6 +64,15 @@ pub fn view(state: &SongState) -> SongState {
             }
     });
     v
+}
+
+/// Assets that the clips and drum pads of a [`view`] play.
+pub fn used_assets(view: &SongState) -> BTreeSet<AssetHash> {
+    let clips = view.clips.values().filter_map(|c| match &c.kind {
+        ClipKind::Audio { asset_hash, .. } => Some(*asset_hash),
+        ClipKind::Midi { .. } => None,
+    });
+    clips.chain(view.pad_samples.values().copied()).collect()
 }
 
 /// TOML basic string; every control character is escaped, so it is also safe in a comment.
@@ -262,6 +274,7 @@ fn plugin_block(o: &mut String, id: EntityId, plugin: &PluginInstance, v: &SongS
         .map(|(&(_, param_id), &value)| (param_id, value))
         .collect();
     let known = find_builtin(uri);
+    let is_pad = |p: &ParamDescriptor| uri == URI_BUILTIN_DRUMS && p.param_id >= FIRST_PAD_PARAM;
     if set.is_empty() && known.is_none() {
         return;
     }
@@ -269,14 +282,16 @@ fn plugin_block(o: &mut String, id: EntityId, plugin: &PluginInstance, v: &SongS
     for p in known.iter().flat_map(|d| d.params.iter()) {
         if let Some((_, value)) = set.iter().find(|(param_id, _)| *param_id == p.param_id) {
             let _ = writeln!(o, "{} = {}", p.key, param_value(p, *value));
-        } else {
-            let default = param_value(p, FiniteF32::new(p.default).unwrap_or_default());
-            let unit = if p.unit == ParamUnit::Enum {
-                p.enum_labels.join(" | ")
-            } else {
-                unit_label(p.unit).to_string()
-            };
-            let _ = writeln!(o, "# {} = {default}  # default ({unit})", p.key);
+        } else if !is_pad(p) {
+            default_line(o, &p.key, p);
+        }
+    }
+    // One line for each setting of a pad, not for each of the 16 pads.
+    if let Some(first) = known.filter(|_| uri == URI_BUILTIN_DRUMS) {
+        let _ = writeln!(o, "# <pad> is one of {}", pad_keys());
+        for p in (0..pad_setting::COUNT).filter_map(|s| first.param_by_id(FIRST_PAD_PARAM + s)) {
+            let setting = p.key.strip_prefix(DRUM_PADS[0].key).unwrap_or(&p.key);
+            default_line(o, &format!("<pad>{setting}"), p);
         }
     }
     for (param_id, value) in set {
@@ -284,6 +299,32 @@ fn plugin_block(o: &mut String, id: EntityId, plugin: &PluginInstance, v: &SongS
             let _ = writeln!(o, "param_{param_id} = {}", toml_f32(value));
         }
     }
+    let mut pads = v
+        .pad_samples
+        .range((id, 0)..=(id, u32::MAX))
+        .filter_map(|(&(_, pad), hash)| Some((DRUM_PADS.get(pad as usize)?.key, hash)))
+        .peekable();
+    if pads.peek().is_some() {
+        let _ = writeln!(o, "\n[plugins.pad_samples]");
+    }
+    for (key, hash) in pads {
+        let _ = writeln!(o, "{key} = \"{hash}\"");
+    }
+}
+
+/// The keys of all drum pads, for messages.
+pub fn pad_keys() -> String {
+    DRUM_PADS.map(|p| p.key).join(", ")
+}
+
+fn default_line(o: &mut String, key: &str, p: &ParamDescriptor) {
+    let default = param_value(p, FiniteF32::new(p.default).unwrap_or_default());
+    let unit = if p.unit == ParamUnit::Enum {
+        p.enum_labels.join(" | ")
+    } else {
+        unit_label(p.unit).to_string()
+    };
+    let _ = writeln!(o, "# {key} = {default}  # default ({unit})");
 }
 
 fn track_file(

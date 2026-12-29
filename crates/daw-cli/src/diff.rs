@@ -12,11 +12,15 @@ use daw_crdt::{
     plugin_field as pf, route_field as rf, song_meta_field as mf, tempo_event_field as ef,
     track_field as tf,
 };
+use daw_model::drum_kit::{
+    DRUM_PADS, MAX_PAD_SAMPLE_FRAMES, MAX_PAD_SAMPLES_BYTES, pad_sample_bytes,
+};
 use daw_model::limits::{
     MAX_AUTOMATION_POINTS, MAX_CLIPS, MAX_NOTES, MAX_NOTES_PER_CLIP, MAX_PAN,
     MAX_PARAMS_PER_PLUGIN, MAX_PLUGINS_PER_TRACK, MAX_ROUTE_GAIN_DB, MAX_ROUTES, MAX_TEMPO_EVENTS,
     MAX_TRACK_GAIN_DB, MAX_TRACKS, MIN_PAN, MIN_ROUTE_GAIN_DB, MIN_TRACK_GAIN_DB,
 };
+use daw_model::plugins::URI_BUILTIN_DRUMS;
 use daw_model::{
     ActorId, AssetHash, AudioAsset, AutomationPoint, AutomationTarget, Clip, ClipKind, EntityId,
     Note, PluginInstance, Route, SongMeta, SongState, TempoEvent, Track, TrackKind,
@@ -28,6 +32,8 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub type Write = (CellKey, CellValue);
+
+pub const PAD_SAMPLE_TOO_LONG: &str = "a sample on a pad can be 4 seconds at most";
 
 /// At most this many validation problems are listed in one error.
 const MAX_REPORTED: usize = 20;
@@ -262,6 +268,17 @@ pub fn diff(base: &SongState, base_view: &SongState, wanted: &SongState) -> Vec<
             w.push((key, CellValue::Unset));
         }
     }
+    let pad_cell = |(plugin, pad)| CellKey::new(TableId::PadSample, plugin, pad);
+    for (&at, hash) in &wanted.pad_samples {
+        if base.pad_samples.get(&at) != Some(hash) {
+            w.push((pad_cell(at), CellValue::AssetHash(*hash)));
+        }
+    }
+    for &at in base.pad_samples.keys() {
+        if wanted.plugins.contains_key(&at.0) && !wanted.pad_samples.contains_key(&at) {
+            w.push((pad_cell(at), CellValue::Unset));
+        }
+    }
     diff_table(
         &mut w,
         TableId::Automation,
@@ -466,6 +483,34 @@ fn problems(v: &SongState, assets: &BTreeMap<AssetHash, AudioAsset>) -> Problems
             add(format!("plugin {id}"), problem);
         }
     }
+    let mut on_pads = BTreeMap::new();
+    for (&(id, pad), hash) in &v.pad_samples {
+        let label = || format!("plugin {id}");
+        let key = DRUM_PADS.get(pad as usize).map_or("?", |p| p.key);
+        if v.plugins.get(&id).map(|p| p.plugin_uri.as_str()) != Some(URI_BUILTIN_DRUMS) {
+            add(label(), "only a drum machine has pad_samples".to_string());
+        }
+        let Some(a) = assets.get(hash) else {
+            add(
+                label(),
+                format!("pad_samples.{key}: {hash} is unknown; add it with `daw import --pad`"),
+            );
+            continue;
+        };
+        if a.total_samples > MAX_PAD_SAMPLE_FRAMES {
+            add(label(), format!("pad_samples.{key}: {PAD_SAMPLE_TOO_LONG}"));
+        }
+        on_pads.insert(hash, pad_sample_bytes(a.total_samples, a.channels));
+    }
+    if on_pads.values().sum::<u64>() > MAX_PAD_SAMPLES_BYTES {
+        add(
+            "drum pads".to_string(),
+            format!(
+                "the samples of the song take more than {} MiB together",
+                MAX_PAD_SAMPLES_BYTES >> 20
+            ),
+        );
+    }
     for (id, a) in &v.automation_points {
         let label = || format!("automation point {id}");
         if let Err(e) = validate_automation_point(a) {
@@ -599,7 +644,7 @@ fn cap_problems(base: &SongState, wanted: &SongState) -> Problems {
 pub struct Plan {
     pub base: SongState,
     pub writes: Vec<Write>,
-    /// Staged assets that a clip uses and the server does not have yet.
+    /// Staged assets that a clip or drum pad uses and the server does not have yet.
     pub assets: Vec<AudioAsset>,
     /// Base plus local edits, tombstones and orphans included.
     pub desired_store: CrdtStore,
@@ -667,14 +712,7 @@ pub fn plan(base_store: &CrdtStore, staged: &[AudioAsset], files: &Files) -> Res
     }
 
     let writes = diff(&base, &base_view, &wanted);
-    let used: BTreeSet<AssetHash> = wanted
-        .clips
-        .values()
-        .filter_map(|c| match &c.kind {
-            ClipKind::Audio { asset_hash, .. } => Some(*asset_hash),
-            ClipKind::Midi { .. } => None,
-        })
-        .collect();
+    let used = project::used_assets(&wanted);
     let mut push_assets: BTreeMap<AssetHash, AudioAsset> = BTreeMap::new();
     for a in staged {
         if used.contains(&a.hash) && !base.audio_assets.contains_key(&a.hash) {
@@ -713,6 +751,7 @@ pub fn table_name(table: TableId) -> &'static str {
         TableId::Automation => "automation_point",
         TableId::Route => "route",
         TableId::Note => "note",
+        TableId::PadSample => "pad_sample",
     }
 }
 
@@ -725,6 +764,9 @@ pub fn field_name(key: &CellKey, state: &SongState) -> String {
                 .get(&key.entity_id)
                 .map_or("", |p| &p.plugin_uri);
             return project::param_key(uri, id);
+        }
+        (TableId::PadSample, pad) if (pad as usize) < DRUM_PADS.len() => {
+            DRUM_PADS[pad as usize].key
         }
         (TableId::SongMeta, mf::TITLE) => "title",
         (TableId::SongMeta, mf::SAMPLE_RATE_HZ) => "sample_rate_hz",
@@ -804,7 +846,7 @@ pub fn entity_name(key: &CellKey, states: [&SongState; 2]) -> String {
         let name = match key.table {
             TableId::Track => s.tracks.get(id).map(|t| t.name.clone()),
             TableId::Clip => s.clips.get(id).map(|c| c.name.clone()),
-            TableId::Plugin | TableId::PluginParam => {
+            TableId::Plugin | TableId::PluginParam | TableId::PadSample => {
                 s.plugins.get(id).map(|p| p.plugin_uri.clone())
             }
             _ => None,
@@ -826,7 +868,7 @@ pub fn describe_write(plan: &Plan, base_store: &CrdtStore, write: &Write) -> Val
         "field": field_name(key, &plan.desired),
         "before": plain_value(key, base_store.cells.get(key).map(|c| &c.value)),
         "after": plain_value(key, Some(value)),
-        "new_entity": key.table != TableId::PluginParam
+        "new_entity": !matches!(key.table, TableId::PluginParam | TableId::PadSample)
             && !base_store.entity_exists(key.table, key.entity_id),
     })
 }

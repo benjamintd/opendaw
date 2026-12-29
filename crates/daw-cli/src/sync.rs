@@ -17,7 +17,7 @@ use daw_crdt::{
     validate_entity_completeness,
 };
 use daw_model::limits::MAX_STRING_BYTES;
-use daw_model::{AssetHash, ClipKind, EntityId, SongState, find_builtin, validate_song_meta};
+use daw_model::{EntityId, SongState, find_builtin, validate_song_meta};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -315,16 +315,9 @@ fn unknown_plugins(state: &SongState) -> BTreeSet<String> {
         .collect()
 }
 
-/// Chunks of every asset used by an active clip.
+/// Chunks of every asset used by an active clip or drum pad.
 fn all_chunks(state: &SongState) -> Result<BTreeSet<ChunkNeed>> {
-    let used: BTreeSet<AssetHash> = project::view(state)
-        .clips
-        .values()
-        .filter_map(|c| match &c.kind {
-            ClipKind::Audio { asset_hash, .. } => Some(*asset_hash),
-            ClipKind::Midi { .. } => None,
-        })
-        .collect();
+    let used = project::used_assets(&project::view(state));
     let mut needs = BTreeSet::new();
     for asset in used.iter().filter_map(|h| state.audio_assets.get(h)) {
         needs.extend(chunk_needs(asset, 0, asset.total_samples)?);
