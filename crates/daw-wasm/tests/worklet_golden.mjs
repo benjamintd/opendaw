@@ -53,8 +53,7 @@ function workletRealm() {
   function boot(module, debugAssertFinite) {
     // The same made-up recordings as `synthetic_pack` in golden_hashes.rs.
     let memory = null;
-    const daw_read_pack = (pack, zone, start, frames, out) => {
-      if (pack !== 0) return 0;
+    const daw_read_pack = (_pack, zone, start, frames, out) => {
       for (let i = 0; i < frames; i += 1) {
         for (let ch = 0; ch < 2; ch += 1) {
           memory[(out >> 1) + 2 * i + ch] = (((start + i) * (97 + zone) + ch * 13000) & 0x7fff) - 0x4000;
@@ -133,7 +132,9 @@ function workletRealm() {
 
   function render(module, fixture, voicePath) {
     const w = boot(module, fixture.debugAssertFinite);
-    if (voicePath === "resident") fixture.assets.forEach((a) => loadResident(w, a));
+    // The samples of drum pads are always resident; no clip uses those.
+    const onPad = (a) => !fixture.clips.some((c) => sameBytes(a.hash, c.assetHash));
+    fixture.assets.filter((a) => voicePath === "resident" || onPad(a)).forEach((a) => loadResident(w, a));
     const code = loadGraph(w, fixture.graph, 1);
     if (code !== 0) throw new Error("daw_decode_graph returned " + code);
     w.wasm.daw_seek(fixture.start);
@@ -229,7 +230,7 @@ function readClips(graph) {
   const view = new DataView(graph.buffer, graph.byteOffset, graph.byteLength);
   const u64 = (at) => view.getUint32(at, true) + view.getUint32(at + 4, true) * 2 ** 32;
   const [tracks, pdcSlots, clips] = [16, 20, 24].map((at) => view.getUint32(at, true));
-  const first = 56 + tracks * 68 + pdcSlots * 21;
+  const first = 60 + tracks * 68 + pdcSlots * 21;
   return Array.from({ length: clips }, (_, i) => {
     const at = first + i * 91;
     return {
@@ -280,7 +281,7 @@ const testPlugins = compile(buildTestPluginsWasm());
 const realm = createRealm();
 const manifest = JSON.parse(readFileSync(path.join(fixtureDir, "manifest_v1.json"), "utf8"));
 assert.equal(manifest.version, 1);
-assert.equal(manifest.fixtures.length, 8);
+assert.equal(manifest.fixtures.length, 9);
 
 for (const entry of manifest.fixtures) {
   const fixture = loadFixture(entry);

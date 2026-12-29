@@ -139,5 +139,6 @@
   "plugin_params": {},
   "automation_points": {},
   "routes": {},
-  "notes": {}
+  "notes": {},
+  "pad_samples": {}
 }

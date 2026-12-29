@@ -32,7 +32,9 @@ pub use engine::{
 };
 pub use eq4::Eq4Node;
 pub use gate::GateNode;
-pub use instruments::{NoteEvent, drums::DrumsNode, sampler::SamplerNode, synth::SynthNode};
+pub use instruments::{
+    NoteEvent, drums::DrumsNode, drums::PadSample, sampler::SamplerNode, synth::SynthNode,
+};
 pub use limiter::LimiterNode;
 pub use math::{
     Sha256, canonical_f32, constant_power_pan, db_to_linear, db_to_linear_unfloored,

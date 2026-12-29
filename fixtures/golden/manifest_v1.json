@@ -167,6 +167,34 @@
       "sha256": "c05a74babd9cfd63641e7b4943f64bccaf149b607e7a757640b252faadc12b0c",
       "song_state_file": "sampler.song.json",
       "start_sample": 0
+    },
+    {
+      "assets": [
+        {
+          "channels": 1,
+          "file": "assets/aa00000000000000000000000000000000000000000000000000000000000008.pcmf32le",
+          "hash": "aa00000000000000000000000000000000000000000000000000000000000008",
+          "total_samples": 9600
+        },
+        {
+          "channels": 2,
+          "file": "assets/aa00000000000000000000000000000000000000000000000000000000000009.pcmf32le",
+          "hash": "aa00000000000000000000000000000000000000000000000000000000000009",
+          "total_samples": 9600
+        }
+      ],
+      "compiled_graph_file": "drum_kit.dgrf",
+      "debug_assert_finite": true,
+      "description": "Acoustic kit over a synthetic pack, with samples on two pads (ADR 0016)",
+      "end_sample": 48000,
+      "expected_nan_guard_faults": 0,
+      "layout": "planar_stereo_f32_le",
+      "name": "drum_kit",
+      "pdc_master_latency": 0,
+      "requires_test_plugins": false,
+      "sha256": "350232e617243276d494427d0e88e150c966c339a2a2dd23f9f6ab1a40a1cbeb",
+      "song_state_file": "drum_kit.song.json",
+      "start_sample": 0
     }
   ],
   "hash_algorithm": "sha256_planar_stereo_f32_le_canonical_zero",

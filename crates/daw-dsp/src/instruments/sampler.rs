@@ -83,14 +83,14 @@ impl Default for SamplerNode {
 }
 
 /// Multiplier per sample that falls by 60 dB in `ms`.
-fn fall(ms: f32) -> f32 {
+pub(super) fn fall(ms: f32) -> f32 {
     const LN_1000: f32 = 6.907_755;
     libm::expf(-LN_1000 / (ms * 0.001 * SAMPLE_RATE))
 }
 
 /// Cubic Hermite interpolation between `b` and `c`.
 #[inline]
-fn hermite(a: f32, b: f32, c: f32, d: f32, x: f32) -> f32 {
+pub(super) fn hermite(a: f32, b: f32, c: f32, d: f32, x: f32) -> f32 {
     let c1 = 0.5 * (c - a);
     let c2 = a - 2.5 * b + 2.0 * c - 0.5 * d;
     let c3 = 0.5 * (d - a) + 1.5 * (b - c);
