@@ -2,6 +2,7 @@ import { env, exports } from "cloudflare:workers";
 import { expect } from "vitest";
 import { toBase64Url, utf8, uuidV7 } from "../src/bytes";
 import { TrackField } from "../src/fields";
+import * as L from "../src/limits";
 import {
   TableId,
   TrackKind,
@@ -190,7 +191,7 @@ export class TestSocket {
   }
 
   async hello(sinceSeq = 0) {
-    this.send("hello", { protocol_version: 1, since_seq: sinceSeq });
+    this.send("hello", { protocol_version: L.PROTOCOL_VERSION, since_seq: sinceSeq });
     const welcome = await this.next("welcome");
     this.actor = new Actor(welcome.assigned_actor_id);
     return { welcome, delta: await this.next("delta") };

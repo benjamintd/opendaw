@@ -642,7 +642,9 @@ export class SongDurableObject extends DurableObject<Env> {
         if (key.field_id === DELETED_FIELD[key.table]) writes.push([key, { type: "bool", value: true }]);
       } else if (prevValue !== null) writes.push([key, prevValue]);
       else if (key.table === TableId.PluginParam) writes.push([key, { type: "unset" }]);
-      else skippedConflicts++;
+      else if (current.value.type === "note") {
+        writes.push([key, { type: "note", value: { ...current.value.value, deleted: true } }]);
+      } else skippedConflicts++;
     }
     // Restored values come from many batches; keep the bucket within one Delta frame.
     if (utf8Length(JSON.stringify(writes)) > L.MAX_BATCH_JSON_BYTES) {

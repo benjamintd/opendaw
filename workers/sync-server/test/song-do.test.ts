@@ -2,7 +2,17 @@ import { evictDurableObject, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { ClipField, SongMetaField, TempoEventField, TrackField } from "../src/fields";
 import * as L from "../src/limits";
-import { NIL_ENTITY_ID, TableId, type BatchAck, type CellEntry, type Delta, type SyncErrorBody } from "../src/protocol";
+import {
+  ClipKindTag,
+  NIL_ENTITY_ID,
+  TableId,
+  type BatchAck,
+  type CellEntry,
+  type CellValue,
+  type CellWrite,
+  type Delta,
+  type SyncErrorBody,
+} from "../src/protocol";
 import { TOTAL_CELLS_KEY, type SocketAttachment } from "../src/song-do";
 import {
   Actor,
@@ -142,6 +152,42 @@ describe("ApplyBatch over HTTP", () => {
     expect((await api(songId, token, "POST", "batches", " ".repeat(L.MAX_BATCH_JSON_BYTES + 1))).status).toBe(413);
     const incomplete = actor.batch([gain(newId(), 0)]);
     expect(await errorOf(await postBatch(songId, token, incomplete))).toMatchObject({ status: 422, code: "invalid_batch" });
+  });
+
+  it("wants the fields of a clip's own kind, and hides a reverted note", async () => {
+    const songId = newSongId();
+    const { token, actor } = await httpActor(songId);
+    const clipId = newId();
+    const write = (field_id: number, value: CellValue): CellWrite => [
+      { table: TableId.Clip, entity_id: clipId, field_id },
+      value,
+    ];
+    const clip: CellWrite[] = [
+      write(ClipField.TrackId, { type: "entity_id", value: newId() }),
+      write(ClipField.Name, { type: "str", value: "Riff" }),
+      write(ClipField.Start, { type: "timeline_pos", value: { type: "ticks", value: 0 } }),
+      write(ClipField.Mute, { type: "bool", value: false }),
+      write(ClipField.KindTag, { type: "enum_tag", value: ClipKindTag.Midi }),
+      write(ClipField.Deleted, { type: "bool", value: false }),
+      write(ClipField.LengthTicks, { type: "u64", value: 3_840 }),
+      write(ClipField.OffsetTicks, { type: "u64", value: 0 }),
+    ];
+    for (const missing of [ClipField.KindTag, ClipField.LengthTicks]) {
+      const partial = actor.batch(clip.filter(([key]) => key.field_id !== missing));
+      expect(await errorOf(await postBatch(songId, token, partial))).toMatchObject({ status: 422, code: "invalid_batch" });
+    }
+    await pushBatch(songId, token, actor.batch(clip));
+
+    const key = { table: TableId.Note, entity_id: newId(), field_id: 0 };
+    const note = { clip_id: clipId, start_tick: 0, length_ticks: 480, pitch: 60, velocity: 100, deleted: false };
+    const create = actor.batch([[key, { type: "note", value: note }]]);
+    await pushBatch(songId, token, create);
+    const undoId = newId();
+    expect(await revert(songId, token, create.batch_id, undoId)).toMatchObject({ applied_count: 1, skipped_conflicts: 0 });
+    const current = async () => (await sync(songId, token)).delta.cells.find((c) => c.key.table === TableId.Note)?.value;
+    expect(await current()).toEqual({ type: "note", value: { ...note, deleted: true } });
+    await revert(songId, token, undoId);
+    expect(await current()).toEqual({ type: "note", value: note });
   });
 
   it("merges assets as a semilattice and bumps only for a larger peaks_hash", async () => {
@@ -422,7 +468,7 @@ describe("WebSocket", () => {
   it("answers bad frames with typed errors and auto-responds to ping", async () => {
     const songId = newSongId();
     const alice = await connect(songId, await human(songId));
-    alice.send("hello", { protocol_version: 2, since_seq: 0 });
+    alice.send("hello", { protocol_version: 1, since_seq: 0 });
     expect((await alice.next("error")).code).toBe("unsupported_protocol");
     alice.send("sync_pull", { since_seq: 99 });
     expect((await alice.next("error")).code).toBe("invalid_cursor");

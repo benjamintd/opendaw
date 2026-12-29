@@ -297,9 +297,9 @@ fn all_chunks(state: &SongState) -> Result<BTreeSet<ChunkNeed>> {
     let used: BTreeSet<AssetHash> = project::view(state)
         .clips
         .values()
-        .map(|c| {
-            let ClipKind::Audio { asset_hash, .. } = &c.kind;
-            *asset_hash
+        .filter_map(|c| match &c.kind {
+            ClipKind::Audio { asset_hash, .. } => Some(*asset_hash),
+            ClipKind::Midi { .. } => None,
         })
         .collect();
     let mut needs = BTreeSet::new();

@@ -9,7 +9,7 @@ export const WEB_PORT = 4187;
 export const WEB_URL = `http://127.0.0.1:${WEB_PORT}`;
 
 /** Only ever given to a throwaway local worker. */
-export const SECRETS = { JWT_SECRET: "e2e-only-jwt-secret-0123456789abcdef", EDGE_TOKEN_SECRET: "e2e-only-edge-secret-0123456789abcdef" };
+export const SECRETS = { JWT_SECRET: "e2e-only-jwt-secret-0123456789abcdef", EDGE_TOKEN_SECRET: "e2e-only-edge-secret-0123456789abcdef", ACCESS_GATE: "off" };
 
 const b64 = (value: string) => Buffer.from(value).toString("base64url");
 

@@ -11,12 +11,13 @@ use daw_dsp::{AudioEngine, EngineConfig, ParamOverrideTarget, QuantumTransport, 
 use daw_graph::{CompileOptions, CompiledClip, CompiledGraph, compile_into, encode_graph_into};
 use daw_model::limits::{CANONICAL_SAMPLE_RATE_HZ, RENDER_QUANTUM_SAMPLES};
 use daw_model::plugins::{
-    URI_BUILTIN_COMP, URI_BUILTIN_DELAY, URI_BUILTIN_EQ4, URI_BUILTIN_REVERB, eq4_params,
+    URI_BUILTIN_COMP, URI_BUILTIN_DELAY, URI_BUILTIN_DRUMS, URI_BUILTIN_EQ4, URI_BUILTIN_REVERB,
+    URI_BUILTIN_SYNTH, eq4_params,
 };
 use daw_model::{
     AssetHash, AudioAsset, AudioCodec, AutomationCurve, AutomationPoint, AutomationTarget, Clip,
-    ClipKind, EntityId, FiniteF32, PluginInstance, Rank, Route, SongMeta, SongState, TimelinePos,
-    Track, TrackKind,
+    ClipKind, EntityId, FiniteF32, Note, PluginInstance, Rank, Route, SongMeta, SongState,
+    TimelinePos, Track, TrackKind,
 };
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -332,6 +333,64 @@ fn build_rich_song(alt_topology: bool) -> (SongState, EntityId, EntityId, Entity
         },
     );
 
+    // Instruments: a synth per topology, so swaps also move held notes between instruments.
+    let mut notes = BTreeMap::new();
+    for (n, uri) in [(0u8, URI_BUILTIN_SYNTH), (1, URI_BUILTIN_DRUMS)] {
+        let (track, clip) = (id(50 + n), id(60 + n));
+        tracks.insert(
+            track,
+            Track {
+                name: "Notes".into(),
+                kind: TrackKind::Midi,
+                rank: Rank::new("X").unwrap(),
+                color_rgb: 0,
+                gain_db: FiniteF32::new(-12.0).unwrap(),
+                pan: FiniteF32::new(0.0).unwrap(),
+                mute: false,
+                solo: false,
+                output_track_id: Some(master_id),
+                deleted: false,
+            },
+        );
+        plugins.insert(
+            id(70 + n + if alt_topology { 5 } else { 0 }),
+            PluginInstance {
+                track_id: track,
+                slot_rank: Rank::first(),
+                plugin_uri: uri.into(),
+                bypass: false,
+                deleted: false,
+            },
+        );
+        clips.insert(
+            clip,
+            Clip {
+                track_id: track,
+                name: "Notes".into(),
+                start: TimelinePos::Ticks(0),
+                mute: false,
+                kind: ClipKind::Midi {
+                    length_ticks: 1920,
+                    offset_ticks: 0,
+                },
+                deleted: false,
+            },
+        );
+        for k in 0..64u8 {
+            notes.insert(
+                id(100 + 64 * n + k),
+                Note {
+                    clip_id: clip,
+                    start_tick: u32::from(k) * 29,
+                    length_ticks: 700,
+                    pitch: 36 + k % 40,
+                    velocity: 100,
+                    deleted: false,
+                },
+            );
+        }
+    }
+
     let state = SongState {
         meta: SongMeta {
             title: "Zero Alloc Gate".into(),
@@ -349,6 +408,7 @@ fn build_rich_song(alt_topology: bool) -> (SongState, EntityId, EntityId, Entity
         plugin_params,
         automation_points,
         routes,
+        notes,
     };
 
     (state, track1_id, eq_id, route_id)
@@ -396,6 +456,7 @@ fn main() {
     let mut out_r = [0.0f32; RENDER_QUANTUM_SAMPLES];
 
     let mut checksum = 0.0f64;
+    let mut most_voices = 0;
 
     // --- Flip strict zero-alloc guard ON ---
     ALLOC_COUNT.store(0, Ordering::SeqCst);
@@ -458,6 +519,7 @@ fn main() {
         let mut out_slices: [&mut [f32]; 2] = [&mut out_l, &mut out_r];
         engine.process_quantum(transport, &input_slices, &voices, &mut out_slices);
 
+        most_voices = most_voices.max(engine.active_instrument_voices());
         checksum += f64::from(out_l[0]) + f64::from(out_r[127]);
     }
 
@@ -467,6 +529,7 @@ fn main() {
     let allocs = ALLOC_COUNT.load(Ordering::SeqCst);
     let deallocs = DEALLOC_COUNT.load(Ordering::SeqCst);
 
+    assert!(most_voices >= 20, "the gate must play notes: {most_voices}");
     assert!(
         checksum.is_finite(),
         "expected finite accumulated output checksum, got {checksum}"

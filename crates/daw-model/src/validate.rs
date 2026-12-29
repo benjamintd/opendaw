@@ -2,16 +2,17 @@
 //! `ValidationError`s (ADR 0001 §2.5.A).
 
 use crate::entities::{
-    AudioAsset, AutomationPoint, Clip, ClipKind, PluginInstance, Route, SongMeta, SongState,
+    AudioAsset, AutomationPoint, Clip, ClipKind, Note, PluginInstance, Route, SongMeta, SongState,
     TempoEvent, Track,
 };
 use crate::limits::{
     ASSET_CHUNK_SAMPLES, CANONICAL_SAMPLE_RATE_HZ, MAX_ASSET_SAMPLES, MAX_AUTOMATION_POINTS,
     MAX_BPM_MILLI, MAX_CHUNKS_PER_ASSET, MAX_CLIP_GAIN_DB, MAX_CLIPS, MAX_COLOR_RGB,
-    MAX_NAME_BYTES, MAX_PARAMS_PER_PLUGIN, MAX_PLUGINS_PER_TRACK, MAX_ROUTE_GAIN_DB, MAX_ROUTES,
-    MAX_SONG_SAMPLES, MAX_SONG_TICKS, MAX_STRING_BYTES, MAX_TEMPO_EVENTS, MAX_TIME_SIG_NUM,
-    MAX_TRACK_GAIN_DB, MAX_TRACKS, MIN_BPM_MILLI, MIN_CLIP_GAIN_DB, MIN_PAN, MIN_ROUTE_GAIN_DB,
-    MIN_TIME_SIG_NUM, MIN_TRACK_GAIN_DB, PPQ, VALID_TIME_SIG_DENS,
+    MAX_MIDI_VALUE, MAX_NAME_BYTES, MAX_NOTES, MAX_NOTES_PER_CLIP, MAX_PARAMS_PER_PLUGIN,
+    MAX_PLUGINS_PER_TRACK, MAX_ROUTE_GAIN_DB, MAX_ROUTES, MAX_SONG_SAMPLES, MAX_SONG_TICKS,
+    MAX_STRING_BYTES, MAX_TEMPO_EVENTS, MAX_TIME_SIG_NUM, MAX_TRACK_GAIN_DB, MAX_TRACKS,
+    MIN_BPM_MILLI, MIN_CLIP_GAIN_DB, MIN_PAN, MIN_ROUTE_GAIN_DB, MIN_TIME_SIG_NUM,
+    MIN_TRACK_GAIN_DB, PPQ, VALID_TIME_SIG_DENS,
 };
 use crate::types::{AssetHash, EntityId, Rank, TimelinePos, TrackKind};
 use std::collections::BTreeMap;
@@ -103,6 +104,11 @@ pub enum ValidationError {
         clip_id: EntityId,
         track_id: EntityId,
     },
+    MidiClipNotInTicks,
+    InvalidNoteClip {
+        note_id: EntityId,
+        clip_id: EntityId,
+    },
     MissingAudioAsset {
         clip_id: EntityId,
         asset_hash: AssetHash,
@@ -159,6 +165,23 @@ fn check_f32_range(v: f32, field: &'static str, min: f32, max: f32) -> Result<()
             value_bits: v.to_bits(),
             min_bits: min.to_bits(),
             max_bits: max.to_bits(),
+        });
+    }
+    Ok(())
+}
+
+fn check_u64_range(
+    value: u64,
+    field: &'static str,
+    min: u64,
+    max: u64,
+) -> Result<(), ValidationError> {
+    if !(min..=max).contains(&value) {
+        return Err(ValidationError::OutOfRangeU64 {
+            field,
+            value,
+            min,
+            max,
         });
     }
     Ok(())
@@ -333,6 +356,40 @@ pub fn validate_clip(clip: &Clip) -> Result<(), ValidationError> {
                 });
             }
         }
+        ClipKind::Midi {
+            length_ticks,
+            offset_ticks,
+        } => {
+            if !matches!(clip.start, TimelinePos::Ticks(_)) {
+                return Err(ValidationError::MidiClipNotInTicks);
+            }
+            check_u64_range(*length_ticks, "clip.length_ticks", 1, MAX_SONG_TICKS)?;
+            check_u64_range(*offset_ticks, "clip.offset_ticks", 0, MAX_SONG_TICKS)?;
+        }
+    }
+    Ok(())
+}
+
+pub fn validate_note(note: &Note) -> Result<(), ValidationError> {
+    check_u64_range(note.start_tick.into(), "note.start_tick", 0, MAX_SONG_TICKS)?;
+    check_u64_range(
+        note.length_ticks.into(),
+        "note.length_ticks",
+        1,
+        MAX_SONG_TICKS,
+    )?;
+    for (field, value, min) in [
+        ("note.pitch", note.pitch, 0),
+        ("note.velocity", note.velocity, 1),
+    ] {
+        if !(min..=MAX_MIDI_VALUE).contains(&value) {
+            return Err(ValidationError::OutOfRangeU8 {
+                field,
+                value,
+                min,
+                max: MAX_MIDI_VALUE,
+            });
+        }
     }
     Ok(())
 }
@@ -476,10 +533,14 @@ pub fn validate_song(song: &SongState) -> Result<(), ValidationError> {
             continue;
         }
         active_clips += 1;
+        let track_kind = match clip.kind {
+            ClipKind::Audio { .. } => TrackKind::Audio,
+            ClipKind::Midi { .. } => TrackKind::Midi,
+        };
         let valid_track = song
             .tracks
             .get(&clip.track_id)
-            .is_some_and(|t| !t.deleted && t.kind == TrackKind::Audio);
+            .is_some_and(|t| !t.deleted && t.kind == track_kind);
         if !valid_track {
             return Err(ValidationError::InvalidClipTrack {
                 clip_id,
@@ -510,6 +571,7 @@ pub fn validate_song(song: &SongState) -> Result<(), ValidationError> {
                     });
                 }
             }
+            ClipKind::Midi { .. } => {}
         }
     }
     if active_clips > MAX_CLIPS {
@@ -517,6 +579,43 @@ pub fn validate_song(song: &SongState) -> Result<(), ValidationError> {
             table: "clips",
             count: active_clips,
             max: MAX_CLIPS,
+        });
+    }
+
+    // Notes. Those of a deleted clip are kept for undo and do not count.
+    let mut active_notes = 0usize;
+    let mut notes_per_clip: BTreeMap<EntityId, usize> = BTreeMap::new();
+    for (&note_id, note) in &song.notes {
+        validate_note(note)?;
+        if note.deleted {
+            continue;
+        }
+        let clip = song.clips.get(&note.clip_id);
+        if clip.is_some_and(|c| c.deleted) {
+            continue;
+        }
+        if !clip.is_some_and(|c| matches!(c.kind, ClipKind::Midi { .. })) {
+            return Err(ValidationError::InvalidNoteClip {
+                note_id,
+                clip_id: note.clip_id,
+            });
+        }
+        active_notes += 1;
+        let count = notes_per_clip.entry(note.clip_id).or_insert(0);
+        *count += 1;
+        if *count > MAX_NOTES_PER_CLIP {
+            return Err(ValidationError::TableLimitExceeded {
+                table: "notes_per_clip",
+                count: *count,
+                max: MAX_NOTES_PER_CLIP,
+            });
+        }
+    }
+    if active_notes > MAX_NOTES {
+        return Err(ValidationError::TableLimitExceeded {
+            table: "notes",
+            count: active_notes,
+            max: MAX_NOTES,
         });
     }
 

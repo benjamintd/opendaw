@@ -1,5 +1,5 @@
 //! `daw-dsp`: Zero-allocation real-time audio engine, pure-Rust `libm` built-in studio
-//! channel strip (`eq4`, `comp`, `delay`, `reverb`), multi-tap PDC pool, sample-accurate
+//! channel strip (`eq4`, `comp`, `delay`, `reverb`), built-in instruments (`synth`, `drums`), multi-tap PDC pool, sample-accurate
 //! metronome, and deterministic `OfflineRenderer`.
 //!
 //! Frozen contracts: ADR 0001 §2.1/§2.3/§2.5.B.5, ADR 0003 §2.6/§3, ADR 0004 §2.1–2.2,
@@ -9,6 +9,7 @@ pub mod comp;
 pub mod delay;
 pub mod engine;
 pub mod eq4;
+pub mod instruments;
 pub mod math;
 pub mod metronome;
 pub mod node;
@@ -19,10 +20,11 @@ pub mod reverb;
 pub use comp::CompNode;
 pub use delay::DelayNode;
 pub use engine::{
-    AudioEngine, EngineConfig, MAX_PARAM_OVERRIDES, ParamOverrideTarget, QuantumTransport,
-    SilenceVoiceSource, VoiceSource, eval_automation_lane,
+    AudioEngine, EngineConfig, MAX_NOTE_ONS_PER_QUANTUM, MAX_PARAM_OVERRIDES, ParamOverrideTarget,
+    QuantumTransport, SilenceVoiceSource, VoiceSource, eval_automation_lane,
 };
 pub use eq4::Eq4Node;
+pub use instruments::{NoteEvent, drums::DrumsNode, synth::SynthNode};
 pub use math::{
     Sha256, canonical_f32, constant_power_pan, db_to_linear, db_to_linear_unfloored,
     equal_power_fade_in, equal_power_fade_out, flush_denormal, hash_planar_stereo_f32,

@@ -12,6 +12,7 @@ import {
   MAX_WRITES_PER_BATCH,
   PROTOCOL_VERSION,
   previewTargetFromWire,
+  previewTargetKey,
   previewTargetToWire,
   type ActorId,
   type AgentTokenSummaryDto,
@@ -183,7 +184,8 @@ export class SyncClient implements SyncClientPort {
   private readonly revertBatchIds = new Map<EntityId, EntityId>();
 
   private lastPreviewSentMs = -Infinity;
-  private pendingPreview: LivePreviewDto | null = null;
+  /** Latest unsent value per target; the one that has waited longest goes first. */
+  private readonly pendingPreviews = new Map<string, LivePreviewDto>();
   private previewTimer: ReturnType<typeof setTimeout> | null = null;
 
   private readonly stateChange = new Emitter<[]>();
@@ -295,7 +297,7 @@ export class SyncClient implements SyncClientPort {
     this.pingTimer = null;
     this.handshakeTimer = null;
     this.previewTimer = null;
-    this.pendingPreview = null;
+    this.pendingPreviews.clear();
     if (this.peers.size > 0) {
       this.peers.clear();
       this.emitPeers();
@@ -561,8 +563,12 @@ export class SyncClient implements SyncClientPort {
 
   sendLivePreview(preview: LivePreviewDto): void {
     if (this.role !== "editor" || !this.isOpen()) return;
-    this.pendingPreview = preview;
-    if (this.previewTimer !== null) return;
+    this.pendingPreviews.set(previewTargetKey(preview.target), preview);
+    this.schedulePreview();
+  }
+
+  private schedulePreview(): void {
+    if (this.previewTimer !== null || this.pendingPreviews.size === 0) return;
     const waitMs = this.lastPreviewSentMs + this.livePreviewIntervalMs - this.nowMs();
     if (waitMs <= 0) this.flushLivePreview();
     else {
@@ -574,14 +580,16 @@ export class SyncClient implements SyncClientPort {
   }
 
   private flushLivePreview(): void {
-    const preview = this.pendingPreview;
-    if (!preview) return;
-    this.pendingPreview = null;
+    const [next] = this.pendingPreviews;
+    if (!next) return;
+    const [key, preview] = next;
+    this.pendingPreviews.delete(key);
     this.lastPreviewSentMs = this.nowMs();
     this.sendEphemeral({
       type: "live_preview",
       value: { target: previewTargetToWire(preview.target), value: preview.value },
     });
+    this.schedulePreview();
   }
 
   private sendEphemeral(msg: ClientMessageDto): void {

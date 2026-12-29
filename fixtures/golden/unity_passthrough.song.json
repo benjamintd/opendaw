@@ -106,5 +106,6 @@
   "plugins": {},
   "plugin_params": {},
   "automation_points": {},
-  "routes": {}
+  "routes": {},
+  "notes": {}
 }

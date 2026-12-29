@@ -36,7 +36,7 @@ export const MAX_TRACK_GAIN_DB = 12;
 export const MAX_ROUTE_GAIN_DB = 12;
 export const MAX_CLIP_GAIN_DB = 24;
 export const MASTER_DEFAULT_COLOR_RGB = 0x7b8794;
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 export const MAX_CLOCK_DRIFT_MS = 60_000;
 export const MAX_WRITES_PER_BATCH = 1_024;
 export const MAX_ASSETS_PER_BATCH = 4;
@@ -51,15 +51,16 @@ export const TableId = {
   PluginParam: 5,
   Automation: 6,
   Route: 7,
+  Note: 8,
 } as const;
 export type TableId = (typeof TableId)[keyof typeof TableId];
 
 /** Frozen `#[repr(u8)]` wire discriminants (ADR 0001 §2.3). */
-export const TrackKindTag = { Audio: 0, Bus: 1, Master: 2 } as const;
+export const TrackKindTag = { Audio: 0, Bus: 1, Master: 2, Midi: 3 } as const;
 export type TrackKindTag = (typeof TrackKindTag)[keyof typeof TrackKindTag];
-export type TrackKind = "audio" | "bus" | "master";
+export type TrackKind = "audio" | "bus" | "master" | "midi";
 
-export const ClipKindTag = { Audio: 0 } as const;
+export const ClipKindTag = { Audio: 0, Midi: 1 } as const;
 export type ClipKindTag = (typeof ClipKindTag)[keyof typeof ClipKindTag];
 
 export const AutomationCurveTag = { Linear: 0, Step: 1 } as const;
@@ -110,6 +111,8 @@ export const ClipField = {
   FadeInSamples: 9,
   FadeOutSamples: 10,
   Deleted: 11,
+  LengthTicks: 12,
+  OffsetTicks: 13,
 } as const;
 
 export const PluginField = {
@@ -127,6 +130,9 @@ export const AutomationField = {
   Curve: 3,
   Deleted: 4,
 } as const;
+
+/** A whole note is one cell. */
+export const NoteField = { Note: 0 } as const;
 
 export const RouteField = {
   SrcTrackId: 0,
@@ -161,6 +167,16 @@ export type AutomationTargetDto =
   | { type: "plugin_param"; value: { plugin_id: EntityId; param_id: number } }
   | { type: "route_gain"; value: EntityId };
 
+/** Ticks count from the start of the clip's content; `offset_ticks` of the clip hides the first ones. */
+export interface NoteValueDto {
+  clip_id: EntityId;
+  start_tick: number;
+  length_ticks: number;
+  pitch: number;
+  velocity: number;
+  deleted: boolean;
+}
+
 export type CellValueDto =
   | { type: "unset" }
   | { type: "bool"; value: boolean }
@@ -175,7 +191,8 @@ export type CellValueDto =
   | { type: "timeline_pos"; value: TimelinePosDto }
   | { type: "automation_target"; value: AutomationTargetDto }
   | { type: "enum_tag"; value: number }
-  | { type: "str"; value: string };
+  | { type: "str"; value: string }
+  | { type: "note"; value: NoteValueDto };
 
 export interface CellEntryDto {
   key: CellKeyDto;
@@ -378,7 +395,7 @@ export type ClientMessageDto =
 
 // ─── Built-In Plugin Descriptors (mirrors `builtin_plugins_v1.json`) ──────────
 
-export type PluginCategory = "eq" | "dynamics" | "delay" | "reverb";
+export type PluginCategory = "eq" | "dynamics" | "delay" | "reverb" | "instrument";
 export type ParamUnit = "db" | "hz" | "ms" | "percent" | "ratio" | "linear" | "bool";
 
 export interface ParamDescriptorDto {
@@ -432,18 +449,43 @@ export interface TrackDto {
   deleted: boolean;
 }
 
-export interface ClipDto {
+export interface AudioClipDto {
   id: EntityId;
   track_id: EntityId;
   name: string;
   start: TimelinePosDto;
   mute: boolean;
+  kind: "audio";
   asset_hash: AssetHash;
   asset_offset_samples: number;
   length_samples: number;
   gain_db: number;
   fade_in_samples: number;
   fade_out_samples: number;
+  deleted: boolean;
+}
+
+export interface MidiClipDto {
+  id: EntityId;
+  track_id: EntityId;
+  name: string;
+  start: TimelinePosDto;
+  mute: boolean;
+  kind: "midi";
+  length_ticks: number;
+  offset_ticks: number;
+  deleted: boolean;
+}
+
+export type ClipDto = AudioClipDto | MidiClipDto;
+
+export interface NoteDto {
+  id: EntityId;
+  clip_id: EntityId;
+  start_tick: number;
+  length_ticks: number;
+  pitch: number;
+  velocity: number;
   deleted: boolean;
 }
 
@@ -486,6 +528,7 @@ export interface SongStateDto {
   plugin_params: Record<string, number>;
   automation_points: Record<EntityId, AutomationPointDto>;
   routes: Record<EntityId, RouteDto>;
+  notes: Record<EntityId, NoteDto>;
 }
 
 export function pluginParamKey(pluginId: EntityId, paramId: number): string {
@@ -503,6 +546,8 @@ export type CompileDiagnosticKind =
   | "ClipOutOfAssetBounds"
   | "ClipPastSongEnd"
   | "FadeClamped"
+  | "UnusedInstrument"
+  | "MissingInstrument"
   | "LimitExceeded";
 
 export interface CompileDiagnosticDto {

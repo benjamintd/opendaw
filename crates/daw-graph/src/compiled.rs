@@ -3,8 +3,8 @@
 
 use crate::diagnostics::PdcTapPoint;
 use daw_model::limits::{
-    MAX_AUTOMATION_POINTS, MAX_CLIPS, MAX_PLUGINS_PER_TRACK, MAX_ROUTES, MAX_TEMPO_EVENTS,
-    MAX_TRACKS,
+    MAX_AUTOMATION_POINTS, MAX_CLIPS, MAX_NOTES, MAX_PLUGINS_PER_TRACK, MAX_ROUTES,
+    MAX_TEMPO_EVENTS, MAX_TRACKS,
 };
 use daw_model::{AssetHash, AutomationCurve, EntityId, TempoSegment, TrackKind};
 use std::mem::MaybeUninit;
@@ -16,7 +16,7 @@ pub const MAX_TOTAL_PLUGINS: usize = MAX_TRACKS * MAX_PLUGINS_PER_TRACK;
 
 /// Maximum total compiled plugin parameters across all plugins (`16_384`).
 /// Covers all built-in plugins (`512 * 9 = 4_608`) plus custom/extended params while
-/// keeping `size_of::<CompiledGraph>() <= 2.0 MB` and encoded binary `<= 2.5 MB`.
+/// keeping `size_of::<CompiledGraph>() <= 2.3 MB` and encoded binary `<= 3 MB`.
 pub const MAX_TOTAL_COMPILED_PARAMS: usize = 16_384;
 
 /// Maximum distinct compiled automation lanes (`4_096`).
@@ -71,6 +71,10 @@ pub enum BuiltinPluginKind {
     /// Feature-gated test plugin `daw://test/fixed_latency_64` (`latency_samples = 64`, 0 params).
     #[cfg(feature = "test-plugins")]
     TestFixedLatency64 = 5,
+    /// `daw://builtin/synth` (consumes 1 slot from `MAX_SYNTH_INSTANCES`)
+    Synth = 6,
+    /// `daw://builtin/drums` (consumes 1 slot from `MAX_DRUM_INSTANCES`)
+    Drums = 7,
 }
 
 impl BuiltinPluginKind {
@@ -83,8 +87,15 @@ impl BuiltinPluginKind {
             4 => Some(Self::Reverb),
             #[cfg(feature = "test-plugins")]
             5 => Some(Self::TestFixedLatency64),
+            6 => Some(Self::Synth),
+            7 => Some(Self::Drums),
             _ => None,
         }
+    }
+
+    /// Whether this plugin plays notes instead of processing its input.
+    pub const fn is_instrument(self) -> bool {
+        matches!(self, Self::Synth | Self::Drums)
     }
 }
 
@@ -306,6 +317,25 @@ impl Default for CompiledAutomationPoint {
     }
 }
 
+/// One audible note, resolved to samples. Sorted by `start_sample` over all tracks, because
+/// the engine looks for the notes that start in the current quantum (ADR 0009 §2.3).
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct CompiledNote {
+    /// `< MAX_SONG_SAMPLES`, which fits in `u32`.
+    pub start_sample: u32,
+    pub length_samples: u32,
+    pub track_idx: u8,
+    pub pitch: u8,
+    pub velocity: u8,
+}
+
+impl CompiledNote {
+    #[inline]
+    pub const fn end_sample(&self) -> u32 {
+        self.start_sample.saturating_add(self.length_samples)
+    }
+}
+
 /// Zero-`Vec`, fixed-capacity POD audio graph snapshot designed to live inside
 /// `Box<CompiledGraph>` or `Box<[CompiledGraph; 2]>` for zero-alloc audio-thread swaps.
 ///
@@ -341,6 +371,9 @@ pub struct CompiledGraph {
 
     pub tempo_segments: [TempoSegment; MAX_TEMPO_EVENTS],
     pub tempo_segment_len: u16,
+
+    pub notes: [CompiledNote; MAX_NOTES],
+    pub note_len: u32,
 
     pub time_sig_num: u8,
     pub time_sig_den: u8,
@@ -411,6 +444,12 @@ unsafe fn init_compiled_graph_in_place(ptr: *mut CompiledGraph) {
             tempo_ptr.add(i).write(default_seg);
         }
         ptr::addr_of_mut!((*ptr).tempo_segment_len).write(0);
+
+        let notes_ptr = ptr::addr_of_mut!((*ptr).notes).cast::<CompiledNote>();
+        for i in 0..MAX_NOTES {
+            notes_ptr.add(i).write(CompiledNote::default());
+        }
+        ptr::addr_of_mut!((*ptr).note_len).write(0);
 
         ptr::addr_of_mut!((*ptr).time_sig_num).write(4);
         ptr::addr_of_mut!((*ptr).time_sig_den).write(4);
@@ -487,6 +526,10 @@ impl CompiledGraph {
         });
         self.tempo_segment_len = 0;
 
+        let n_len = (self.note_len as usize).min(MAX_NOTES);
+        self.notes[..n_len].fill(CompiledNote::default());
+        self.note_len = 0;
+
         self.time_sig_num = 4;
         self.time_sig_den = 4;
     }
@@ -561,6 +604,19 @@ impl CompiledGraph {
         &self.tempo_segments[..self.tempo_segment_len as usize]
     }
 
+    #[inline]
+    pub fn notes(&self) -> &[CompiledNote] {
+        &self.notes[..self.note_len as usize]
+    }
+
+    /// The plugin that plays the notes of `track`, as an index into [`Self::plugins`].
+    #[inline]
+    pub fn track_instrument(&self, track: &CompiledTrack) -> Option<usize> {
+        track.plugin_range.as_range().find(|&i| {
+            self.plugins[i].builtin_kind.is_instrument() && !self.plugins[i].effective_bypass
+        })
+    }
+
     /// Finds a compiled track index by stable `EntityId`.
     pub fn find_track_idx(&self, track_id: EntityId) -> Option<usize> {
         self.tracks().iter().position(|t| t.track_id == track_id)
@@ -587,6 +643,7 @@ impl PartialEq for CompiledGraph {
             && self.automation_lanes() == other.automation_lanes()
             && self.automation_points() == other.automation_points()
             && self.tempo_segments() == other.tempo_segments()
+            && self.notes() == other.notes()
     }
 }
 
@@ -604,6 +661,7 @@ impl std::fmt::Debug for CompiledGraph {
             .field("automation_lane_len", &self.automation_lane_len)
             .field("automation_point_len", &self.automation_point_len)
             .field("tempo_segment_len", &self.tempo_segment_len)
+            .field("note_len", &self.note_len)
             .field("time_sig_num", &self.time_sig_num)
             .field("time_sig_den", &self.time_sig_den)
             .finish()

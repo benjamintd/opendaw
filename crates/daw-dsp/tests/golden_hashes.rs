@@ -12,13 +12,13 @@ use daw_dsp::{
 use daw_graph::{CompileOptions, CompiledGraph, compile_into, encode_graph_into};
 use daw_model::limits::CANONICAL_SAMPLE_RATE_HZ;
 use daw_model::plugins::{
-    URI_BUILTIN_COMP, URI_BUILTIN_DELAY, URI_BUILTIN_EQ4, URI_BUILTIN_REVERB, comp_params,
-    delay_params, eq4_params, reverb_params,
+    URI_BUILTIN_COMP, URI_BUILTIN_DELAY, URI_BUILTIN_DRUMS, URI_BUILTIN_EQ4, URI_BUILTIN_REVERB,
+    URI_BUILTIN_SYNTH, comp_params, delay_params, eq4_params, reverb_params, synth_params,
 };
 use daw_model::{
     AssetHash, AudioAsset, AudioCodec, AutomationCurve, AutomationPoint, AutomationTarget, Clip,
-    ClipKind, EntityId, FiniteF32, PluginInstance, Rank, SongMeta, SongState, TimelinePos, Track,
-    TrackKind,
+    ClipKind, EntityId, FiniteF32, Note, PluginInstance, Rank, SongMeta, SongState, TimelinePos,
+    Track, TrackKind,
 };
 use serde_json::Value;
 #[cfg(feature = "test-plugins")]
@@ -129,6 +129,7 @@ fn base_song(title: &str) -> (SongState, EntityId) {
             plugin_params: BTreeMap::new(),
             automation_points: BTreeMap::new(),
             routes: BTreeMap::new(),
+            notes: BTreeMap::new(),
         },
         master_id,
     )
@@ -820,6 +821,93 @@ fn build_fault_injection() -> GoldenCase {
     }
 }
 
+/// Every sound engine and every drum pad, with overlapping notes and releases.
+fn build_instruments() -> GoldenCase {
+    let (mut song, master_id) = base_song("instruments");
+    for n in 0..5u8 {
+        let (track, plugin, clip) = (id(2 + n), id(20 + n), id(30 + n));
+        let drums = n == 4;
+        song.tracks.insert(
+            track,
+            Track {
+                name: if drums { "Drums" } else { "Synth" }.into(),
+                kind: TrackKind::Midi,
+                rank: Rank::new(["A", "B", "C", "D", "E"][usize::from(n)]).unwrap(),
+                color_rgb: 0x0044_88FF,
+                gain_db: FiniteF32::new(-9.0).unwrap(),
+                pan: FiniteF32::new(0.0).unwrap(),
+                mute: false,
+                solo: false,
+                output_track_id: Some(master_id),
+                deleted: false,
+            },
+        );
+        let uri = if drums {
+            URI_BUILTIN_DRUMS
+        } else {
+            URI_BUILTIN_SYNTH
+        };
+        song.plugins.insert(
+            plugin,
+            PluginInstance {
+                track_id: track,
+                slot_rank: Rank::first(),
+                plugin_uri: uri.into(),
+                bypass: false,
+                deleted: false,
+            },
+        );
+        if !drums {
+            for (param, value) in [
+                (synth_params::ENGINE, f32::from(n)),
+                (synth_params::HARMONICS_PCT, 35.0),
+                (synth_params::TIMBRE_PCT, 62.0),
+                (synth_params::CUTOFF_HZ, 3_000.0),
+            ] {
+                song.plugin_params
+                    .insert((plugin, param), FiniteF32::new(value).unwrap());
+            }
+        }
+        song.clips.insert(
+            clip,
+            Clip {
+                track_id: track,
+                name: "Notes".into(),
+                start: TimelinePos::Ticks(0),
+                mute: false,
+                kind: ClipKind::Midi {
+                    length_ticks: 1920,
+                    offset_ticks: 0,
+                },
+                deleted: false,
+            },
+        );
+        for k in 0..16u8 {
+            song.notes.insert(
+                id(100 + 16 * n + k),
+                Note {
+                    clip_id: clip,
+                    start_tick: u32::from(k) * 61,
+                    length_ticks: 200,
+                    pitch: if drums { 36 + k } else { 38 + 3 * k },
+                    velocity: 60 + 4 * k,
+                    deleted: false,
+                },
+            );
+        }
+    }
+    GoldenCase {
+        name: "instruments",
+        description: "All synth engines and drum pads (ADR 0009)",
+        requires_test_plugins: false,
+        debug_assert_finite: true,
+        start_sample: 0,
+        end_sample: 36_000,
+        song,
+        assets: GoldenAssetStore::new(),
+    }
+}
+
 fn fixtures_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -884,13 +972,14 @@ fn golden_audio_hashes_match_manifest_v1() {
         build_pdc_parallel_bus(),
         build_full_channel_strip(),
         build_fault_injection(),
+        build_instruments(),
     ];
 
     if update {
         #[cfg(not(feature = "test-plugins"))]
         {
             panic!(
-                "UPDATE_GOLDEN=1 requires `--features test-plugins` so all 5 golden fixtures are written"
+                "UPDATE_GOLDEN=1 requires `--features test-plugins` so all golden fixtures are written"
             );
         }
 
@@ -991,8 +1080,8 @@ fn golden_audio_hashes_match_manifest_v1() {
     #[cfg(feature = "test-plugins")]
     assert_eq!(
         manifest_fixtures.len(),
-        5,
-        "manifest_v1.json must contain all 5 ADR 0006 golden fixtures"
+        cases.len(),
+        "manifest_v1.json must contain every golden fixture"
     );
 
     for case in &cases {

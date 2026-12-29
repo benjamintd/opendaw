@@ -24,12 +24,13 @@ export const TableId = {
   PluginParam: 5,
   Automation: 6,
   Route: 7,
+  Note: 8,
 } as const;
 export type TableId = (typeof TableId)[keyof typeof TableId];
 
 /** Frozen `#[repr(u8)]` discriminants (ADR 0001 §2.3). */
-export const TrackKind = { Audio: 0, Bus: 1, Master: 2 } as const;
-export const ClipKindTag = { Audio: 0 } as const;
+export const TrackKind = { Audio: 0, Bus: 1, Master: 2, Midi: 3 } as const;
+export const ClipKindTag = { Audio: 0, Midi: 1 } as const;
 export const AutomationCurve = { Linear: 0, Step: 1 } as const;
 /** `AudioCodec` serializes by name in `AudioAsset`; the tag feeds the hash preimage. */
 export const AUDIO_CODEC_TAGS = { flac: 0, pcm_f32_le: 1 } as const;
@@ -61,6 +62,16 @@ export type AutomationTarget =
   | { type: "plugin_param"; value: { plugin_id: EntityId; param_id: number } }
   | { type: "route_gain"; value: EntityId };
 
+/** A whole note is one cell, so two people cannot half-overwrite it. */
+export interface Note {
+  clip_id: EntityId;
+  start_tick: number;
+  length_ticks: number;
+  pitch: number;
+  velocity: number;
+  deleted: boolean;
+}
+
 export type CellValue =
   | { type: "unset" }
   | { type: "bool"; value: boolean }
@@ -75,7 +86,8 @@ export type CellValue =
   | { type: "timeline_pos"; value: TimelinePos }
   | { type: "automation_target"; value: AutomationTarget }
   | { type: "enum_tag"; value: number }
-  | { type: "str"; value: string };
+  | { type: "str"; value: string }
+  | { type: "note"; value: Note };
 
 export interface CellEntry {
   key: CellKey;

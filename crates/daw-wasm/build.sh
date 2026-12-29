@@ -23,3 +23,6 @@ mkdir -p web/public/wasm web/src/wasm/daw_client
 cp "$release_dir/daw_worklet.wasm" web/public/wasm/daw_worklet.wasm
 "$bindgen" --target web --out-dir web/src/wasm/daw_client --out-name daw_client \
   "$release_dir/daw_client.wasm"
+
+# The MIT license wants its notice next to every copy, and the site serves copies.
+cp THIRD_PARTY_NOTICES.md web/public/wasm/THIRD_PARTY_NOTICES.txt

@@ -9,20 +9,22 @@
 
 use crate::compiled::{
     AutomationTargetKind, BuiltinPluginKind, CompiledAutomationLane, CompiledAutomationPoint,
-    CompiledClip, CompiledGraph, CompiledPdcSlot, CompiledPlugin, CompiledPluginParam,
-    CompiledRoute, CompiledTrack, IndexRange, MAX_AUTOMATION_LANES, MAX_PDC_SLOTS,
-    MAX_TOTAL_COMPILED_PARAMS,
+    CompiledClip, CompiledGraph, CompiledNote, CompiledPdcSlot, CompiledPlugin,
+    CompiledPluginParam, CompiledRoute, CompiledTrack, IndexRange, MAX_AUTOMATION_LANES,
+    MAX_PDC_SLOTS, MAX_TOTAL_COMPILED_PARAMS,
 };
 use crate::diagnostics::{CompileDiagnostic, EdgeId, PdcTapPoint};
 use daw_model::limits::{
-    MAX_AUTOMATION_POINTS, MAX_CLIP_GAIN_DB, MAX_CLIPS, MAX_DELAY_INSTANCES, MAX_PAN,
-    MAX_PARAMS_PER_PLUGIN, MAX_PLUGINS_PER_TRACK, MAX_REVERB_INSTANCES, MAX_ROUTE_GAIN_DB,
-    MAX_ROUTES, MAX_SONG_SAMPLES, MAX_SONG_TICKS, MAX_TEMPO_EVENTS, MAX_TIME_SIG_NUM,
+    MAX_AUTOMATION_POINTS, MAX_CLIP_GAIN_DB, MAX_CLIPS, MAX_DELAY_INSTANCES, MAX_DRUM_INSTANCES,
+    MAX_MIDI_VALUE, MAX_NOTES, MAX_NOTES_PER_CLIP, MAX_PAN, MAX_PARAMS_PER_PLUGIN,
+    MAX_PLUGINS_PER_TRACK, MAX_REVERB_INSTANCES, MAX_ROUTE_GAIN_DB, MAX_ROUTES, MAX_SONG_SAMPLES,
+    MAX_SONG_TICKS, MAX_SYNTH_INSTANCES, MAX_TEMPO_EVENTS, MAX_TIME_SIG_NUM,
     MAX_TOTAL_PDC_LATENCY_SAMPLES, MAX_TRACK_GAIN_DB, MAX_TRACKS, MIN_CLIP_GAIN_DB, MIN_PAN,
     MIN_ROUTE_GAIN_DB, MIN_TIME_SIG_NUM, MIN_TRACK_GAIN_DB, VALID_TIME_SIG_DENS,
 };
 use daw_model::plugins::{
-    URI_BUILTIN_COMP, URI_BUILTIN_DELAY, URI_BUILTIN_EQ4, URI_BUILTIN_REVERB,
+    URI_BUILTIN_COMP, URI_BUILTIN_DELAY, URI_BUILTIN_DRUMS, URI_BUILTIN_EQ4, URI_BUILTIN_REVERB,
+    URI_BUILTIN_SYNTH,
 };
 use daw_model::{
     AutomationCurve, AutomationTarget, ClipKind, EntityId, PluginDescriptor, PluginInstance, Rank,
@@ -67,6 +69,15 @@ struct PendingPlugin<'a> {
     effective_bypass: bool,
     pool_slot: Option<u8>,
     latency_samples: u32,
+}
+
+/// The audible window of a MIDI clip.
+struct MidiClip {
+    topo_track: usize,
+    start_tick: Tick,
+    offset_ticks: Tick,
+    length_ticks: Tick,
+    note_count: usize,
 }
 
 #[inline]
@@ -125,6 +136,8 @@ fn classify_plugin(uri: &str) -> (BuiltinPluginKind, Option<&'static PluginDescr
             let lat = desc.map_or(0, |d| d.latency_samples);
             (BuiltinPluginKind::Reverb, desc, lat)
         }
+        URI_BUILTIN_SYNTH => (BuiltinPluginKind::Synth, find_builtin(uri), 0),
+        URI_BUILTIN_DRUMS => (BuiltinPluginKind::Drums, find_builtin(uri), 0),
         #[cfg(feature = "test-plugins")]
         URI_TEST_FIXED_LATENCY_64 => (BuiltinPluginKind::TestFixedLatency64, None, 64),
         _ => (BuiltinPluginKind::Unavailable, None, 0),
@@ -488,7 +501,7 @@ pub fn compile_into(
     }
 
     // -------------------------------------------------------------------------
-    // 6. Plugins per track, URI resolution & Delay/Reverb 16-slot pool caps
+    // 6. Plugins per track, URI resolution, instrument selection & DSP pool caps
     // -------------------------------------------------------------------------
     let mut plugins_by_topo: Vec<Vec<(EntityId, &PluginInstance)>> = vec![Vec::new(); n];
     for (&plugin_id, plugin) in &state.plugins {
@@ -512,6 +525,8 @@ pub fn compile_into(
             diagnostics.push(CompileDiagnostic::LimitExceeded("plugins_per_track"));
             list.truncate(MAX_PLUGINS_PER_TRACK);
         }
+        // The first active instrument of a MIDI track plays; any other is bypassed.
+        let mut needs_instrument = kept_tracks[topo_raw[topo_u]].effective_kind == TrackKind::Midi;
         for &(plugin_id, plugin) in list.iter() {
             let (builtin_kind, descriptor, latency_samples) = classify_plugin(&plugin.plugin_uri);
             let effective_bypass = if builtin_kind == BuiltinPluginKind::Unavailable {
@@ -520,6 +535,12 @@ pub fn compile_into(
                     plugin_uri: plugin.plugin_uri.clone(),
                 });
                 true
+            } else if builtin_kind.is_instrument() && !plugin.bypass {
+                let unused = !std::mem::take(&mut needs_instrument);
+                if unused {
+                    diagnostics.push(CompileDiagnostic::UnusedInstrument(plugin_id));
+                }
+                unused
             } else {
                 plugin.bypass
             };
@@ -536,16 +557,19 @@ pub fn compile_into(
         }
     }
 
-    // Allocate MAX_DELAY_INSTANCES (16) and MAX_REVERB_INSTANCES (16) deterministically
+    // Allocate the `MAX_*_INSTANCES` DSP pools deterministically
     // in ascending (track.rank, track.id, slot_rank, plugin.id), invariant to mute/solo.
     let mut pool_candidates: Vec<(u16, EntityId, &Rank, EntityId, usize, usize)> = Vec::new();
     for (topo_u, list) in pending_plugins_by_topo.iter().enumerate() {
         let kt = &kept_tracks[topo_raw[topo_u]];
         for (slot_i, p) in list.iter().enumerate() {
-            if !p.bypass
+            if !p.effective_bypass
                 && matches!(
                     p.builtin_kind,
-                    BuiltinPluginKind::Delay | BuiltinPluginKind::Reverb
+                    BuiltinPluginKind::Delay
+                        | BuiltinPluginKind::Reverb
+                        | BuiltinPluginKind::Synth
+                        | BuiltinPluginKind::Drums
                 )
             {
                 pool_candidates.push((
@@ -568,28 +592,23 @@ pub fn compile_into(
 
     let mut next_delay_slot = 0u8;
     let mut next_reverb_slot = 0u8;
+    let mut next_synth_slot = 0u8;
+    let mut next_drum_slot = 0u8;
     for (_, _, _, plugin_id, topo_u, slot_i) in pool_candidates {
         let p = &mut pending_plugins_by_topo[topo_u][slot_i];
-        match p.builtin_kind {
-            BuiltinPluginKind::Delay => {
-                if (next_delay_slot as usize) < MAX_DELAY_INSTANCES {
-                    p.pool_slot = Some(next_delay_slot);
-                    next_delay_slot += 1;
-                } else {
-                    p.effective_bypass = true;
-                    diagnostics.push(CompileDiagnostic::DspPoolExhausted(plugin_id));
-                }
-            }
-            BuiltinPluginKind::Reverb => {
-                if (next_reverb_slot as usize) < MAX_REVERB_INSTANCES {
-                    p.pool_slot = Some(next_reverb_slot);
-                    next_reverb_slot += 1;
-                } else {
-                    p.effective_bypass = true;
-                    diagnostics.push(CompileDiagnostic::DspPoolExhausted(plugin_id));
-                }
-            }
-            _ => {}
+        let (next_slot, max) = match p.builtin_kind {
+            BuiltinPluginKind::Delay => (&mut next_delay_slot, MAX_DELAY_INSTANCES),
+            BuiltinPluginKind::Reverb => (&mut next_reverb_slot, MAX_REVERB_INSTANCES),
+            BuiltinPluginKind::Synth => (&mut next_synth_slot, MAX_SYNTH_INSTANCES),
+            BuiltinPluginKind::Drums => (&mut next_drum_slot, MAX_DRUM_INSTANCES),
+            _ => continue,
+        };
+        if usize::from(*next_slot) < max {
+            p.pool_slot = Some(*next_slot);
+            *next_slot += 1;
+        } else {
+            p.effective_bypass = true;
+            diagnostics.push(CompileDiagnostic::DspPoolExhausted(plugin_id));
         }
     }
 
@@ -880,6 +899,7 @@ pub fn compile_into(
     // 10. Resolve Clips, Cross-Field CRDT Clamping & Voice Priority Rank
     // -------------------------------------------------------------------------
     let mut compiled_clips: Vec<CompiledClip> = Vec::new();
+    let mut midi_clips: BTreeMap<EntityId, MidiClip> = BTreeMap::new();
     let mut active_clip_count = 0usize;
 
     for (&clip_id, clip) in &state.clips {
@@ -899,7 +919,11 @@ pub fn compile_into(
         let Some(&raw_u) = id_to_raw.get(&clip.track_id) else {
             continue;
         };
-        if kept_tracks[raw_u].effective_kind != TrackKind::Audio {
+        let clip_track_kind = match clip.kind {
+            ClipKind::Audio { .. } => TrackKind::Audio,
+            ClipKind::Midi { .. } => TrackKind::Midi,
+        };
+        if kept_tracks[raw_u].effective_kind != clip_track_kind {
             continue;
         }
         let topo_u = raw_to_topo[raw_u];
@@ -978,6 +1002,30 @@ pub fn compile_into(
                     channels: asset.channels,
                 });
             }
+            ClipKind::Midi {
+                length_ticks,
+                offset_ticks,
+            } => {
+                // Validation asks for ticks, but two edits can still combine into samples.
+                let start_tick = match clip.start {
+                    TimelinePos::Ticks(tick) => tick,
+                    TimelinePos::Samples(s) => tempo_map.sample_to_tick(s),
+                };
+                if start_tick >= MAX_SONG_TICKS {
+                    diagnostics.push(CompileDiagnostic::ClipPastSongEnd(clip_id));
+                    continue;
+                }
+                midi_clips.insert(
+                    clip_id,
+                    MidiClip {
+                        topo_track: topo_u,
+                        start_tick,
+                        offset_ticks: *offset_ticks,
+                        length_ticks: *length_ticks,
+                        note_count: 0,
+                    },
+                );
+            }
         }
     }
 
@@ -1020,6 +1068,99 @@ pub fn compile_into(
         track_clip_ranges[t_idx] = IndexRange::new(start as u32, (clip_cursor - start) as u32);
     }
     out.clip_len = compiled_clips.len() as u32;
+
+    // -------------------------------------------------------------------------
+    // 10b. Notes: window, tempo & limits (ADR 0009 §2.1, §2.3)
+    // -------------------------------------------------------------------------
+    let has_instrument: Vec<bool> = pending_plugins_by_topo
+        .iter()
+        .map(|list| {
+            list.iter()
+                .any(|p| p.builtin_kind.is_instrument() && !p.effective_bypass)
+        })
+        .collect();
+    let mut missing_instrument = vec![false; n];
+    // The entity ID breaks ties, so the order never depends on insertion.
+    let mut compiled_notes: Vec<(CompiledNote, EntityId)> = Vec::new();
+    let mut active_note_count = 0usize;
+    let mut clip_notes_truncated = false;
+
+    for (&note_id, note) in &state.notes {
+        if note.deleted {
+            continue;
+        }
+        let Some(clip) = midi_clips.get_mut(&note.clip_id) else {
+            continue;
+        };
+        if active_note_count >= MAX_NOTES {
+            diagnostics.push(CompileDiagnostic::LimitExceeded("notes"));
+            break;
+        }
+        if clip.note_count >= MAX_NOTES_PER_CLIP {
+            if !clip_notes_truncated {
+                diagnostics.push(CompileDiagnostic::LimitExceeded("notes_per_clip"));
+                clip_notes_truncated = true;
+            }
+            continue;
+        }
+        active_note_count += 1;
+        clip.note_count += 1;
+
+        // A note that starts outside the window is silent, even if it reaches into it.
+        let Some(into_clip) = u64::from(note.start_tick).checked_sub(clip.offset_ticks) else {
+            continue;
+        };
+        if into_clip >= clip.length_ticks {
+            continue;
+        }
+        if !has_instrument[clip.topo_track] {
+            missing_instrument[clip.topo_track] = true;
+            continue;
+        }
+        // Muting removes the notes, so the engine releases those that sound (ADR 0009 §2.3).
+        if !audible[clip.topo_track] {
+            continue;
+        }
+        let end_in_clip = into_clip
+            .saturating_add(u64::from(note.length_ticks))
+            .min(clip.length_ticks);
+        let start_tick = clip.start_tick.saturating_add(into_clip);
+        let end_tick = clip
+            .start_tick
+            .saturating_add(end_in_clip)
+            .min(MAX_SONG_TICKS);
+        let (Ok(start), Ok(end)) = (
+            tempo_map.tick_to_sample(start_tick),
+            tempo_map.tick_to_sample(end_tick),
+        ) else {
+            continue;
+        };
+        let end = end.min(MAX_SONG_SAMPLES);
+        if start >= end {
+            continue;
+        }
+        compiled_notes.push((
+            CompiledNote {
+                start_sample: start as u32,
+                length_samples: (end - start) as u32,
+                track_idx: clip.topo_track as u8,
+                pitch: note.pitch.min(MAX_MIDI_VALUE),
+                velocity: note.velocity.clamp(1, MAX_MIDI_VALUE),
+            },
+            note_id,
+        ));
+    }
+    for (topo_u, _) in missing_instrument.iter().enumerate().filter(|(_, m)| **m) {
+        diagnostics.push(CompileDiagnostic::MissingInstrument(
+            kept_tracks[topo_raw[topo_u]].id,
+        ));
+    }
+    compiled_notes
+        .sort_unstable_by_key(|(note, id)| (note.start_sample, note.track_idx, note.pitch, *id));
+    for (slot, (note, _)) in out.notes.iter_mut().zip(&compiled_notes) {
+        *slot = *note;
+    }
+    out.note_len = compiled_notes.len() as u32;
 
     // -------------------------------------------------------------------------
     // 11. Emit CompiledTracks in topological order

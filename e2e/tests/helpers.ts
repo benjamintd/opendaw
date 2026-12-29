@@ -93,6 +93,7 @@ export async function agentWorkspace(songId: string, info: TestInfo) {
       expect(error, `cannot run ${DAW_BIN}`).toBeUndefined();
       expect(status, `daw ${args.join(" ")}: ${stdout}${stderr}`).toBe(0);
     },
+    write: (file: string, text: string) => writeFileSync(path.join(cwd, file), text),
     editTrack(slug: string, from: RegExp, to: string) {
       const dir = path.join(cwd, "tracks");
       const file = path.join(dir, readdirSync(dir).find((name) => name.startsWith(slug))!);

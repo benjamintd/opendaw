@@ -1,24 +1,24 @@
 //! Zero-allocation flat little-endian binary codec for `CompiledGraph`
-//! across `GraphTransferSAB` (`2.5 MB`, ADR 0003 §2.2.4).
+//! across `GraphTransferSAB` (`3 MB`, ADR 0003 §2.2.4, ADR 0009 §2.3).
 
 use crate::compiled::{
     AutomationTargetKind, BuiltinPluginKind, CompiledAutomationLane, CompiledAutomationPoint,
-    CompiledClip, CompiledGraph, CompiledPdcSlot, CompiledPlugin, CompiledPluginParam,
-    CompiledRoute, CompiledTrack, IndexRange, MAX_AUTOMATION_LANES, MAX_PDC_SLOTS,
-    MAX_TOTAL_COMPILED_PARAMS, MAX_TOTAL_PLUGINS,
+    CompiledClip, CompiledGraph, CompiledNote, CompiledPdcSlot, CompiledPlugin,
+    CompiledPluginParam, CompiledRoute, CompiledTrack, IndexRange, MAX_AUTOMATION_LANES,
+    MAX_PDC_SLOTS, MAX_TOTAL_COMPILED_PARAMS, MAX_TOTAL_PLUGINS,
 };
 use crate::diagnostics::PdcTapPoint;
 use daw_model::limits::{
-    MAX_AUTOMATION_POINTS, MAX_CLIPS, MAX_ROUTES, MAX_TEMPO_EVENTS, MAX_TIME_SIG_NUM, MAX_TRACKS,
-    MIN_TIME_SIG_NUM, VALID_TIME_SIG_DENS,
+    MAX_AUTOMATION_POINTS, MAX_CLIPS, MAX_MIDI_VALUE, MAX_NOTES, MAX_ROUTES, MAX_TEMPO_EVENTS,
+    MAX_TIME_SIG_NUM, MAX_TRACKS, MIN_TIME_SIG_NUM, VALID_TIME_SIG_DENS,
 };
 use daw_model::{AssetHash, AutomationCurve, EntityId, TempoSegment, TrackKind};
 use std::fmt;
 
 const MAGIC: [u8; 4] = *b"DGRF";
-const FORMAT_VERSION: u32 = 1;
+const FORMAT_VERSION: u32 = 2;
 
-const HEADER_BYTES: usize = 4 + 4 + 2 + 4 + 1 + 1 + (9 * 4); // 52 bytes
+const HEADER_BYTES: usize = 4 + 4 + 2 + 4 + 1 + 1 + (10 * 4); // 56 bytes
 const TRACK_BYTES: usize = 16 + 8 + 8 + 8 + 4 + 4 + 4 + 4 + 2 + 2 + 2 + 2 + 2 + 1 + 1; // 68 bytes
 const PDC_SLOT_BYTES: usize = 16 + 4 + 1; // 21 bytes
 const CLIP_BYTES: usize = 16 + 32 + 8 + 8 + 8 + 4 + 4 + 4 + 4 + 2 + 1; // 91 bytes
@@ -28,6 +28,7 @@ const ROUTE_BYTES: usize = 16 + 4 + 4 + 2 + 2 + 2 + 1 + 1; // 32 bytes
 const AUTO_LANE_BYTES: usize = 16 + 8 + 4 + 2 + 1; // 31 bytes
 const AUTO_POINT_BYTES: usize = 8 + 4 + 1; // 13 bytes
 const TEMPO_SEG_BYTES: usize = 8 + 8 + 4; // 20 bytes
+const NOTE_BYTES: usize = 4 + 4 + 1 + 1 + 1; // 11 bytes
 
 /// Errors returned by [`encode_graph_into`] and [`decode_graph_into`].
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -88,6 +89,7 @@ pub const fn encoded_size(graph: &CompiledGraph) -> usize {
         + (graph.automation_lane_len as usize) * AUTO_LANE_BYTES
         + (graph.automation_point_len as usize) * AUTO_POINT_BYTES
         + (graph.tempo_segment_len as usize) * TEMPO_SEG_BYTES
+        + (graph.note_len as usize) * NOTE_BYTES
 }
 
 /// Maximum possible encoded size for a completely full `CompiledGraph`.
@@ -100,7 +102,8 @@ pub const MAX_ENCODED_GRAPH_BYTES: usize = HEADER_BYTES
     + MAX_ROUTES * ROUTE_BYTES
     + MAX_AUTOMATION_LANES * AUTO_LANE_BYTES
     + MAX_AUTOMATION_POINTS * AUTO_POINT_BYTES
-    + MAX_TEMPO_EVENTS * TEMPO_SEG_BYTES;
+    + MAX_TEMPO_EVENTS * TEMPO_SEG_BYTES
+    + MAX_NOTES * NOTE_BYTES;
 
 struct Writer<'a> {
     buf: &'a mut [u8],
@@ -313,6 +316,7 @@ pub fn encode_graph_into(graph: &CompiledGraph, buf: &mut [u8]) -> Result<usize,
     w.write_u32(graph.automation_lane_len);
     w.write_u32(graph.automation_point_len);
     w.write_u32(u32::from(graph.tempo_segment_len));
+    w.write_u32(graph.note_len);
 
     for t in graph.tracks() {
         w.write_bytes(t.track_id.as_bytes());
@@ -398,6 +402,14 @@ pub fn encode_graph_into(graph: &CompiledGraph, buf: &mut [u8]) -> Result<usize,
         w.write_u32(seg.bpm_milli);
     }
 
+    for note in graph.notes() {
+        w.write_u32(note.start_sample);
+        w.write_u32(note.length_samples);
+        w.write_u8(note.track_idx);
+        w.write_u8(note.pitch);
+        w.write_u8(note.velocity);
+    }
+
     debug_assert_eq!(w.pos, required);
     Ok(w.pos)
 }
@@ -448,6 +460,7 @@ fn decode_graph_inner(bytes: &[u8], out: &mut CompiledGraph) -> Result<(), Graph
     let automation_lane_len = r.read_u32()? as usize;
     let automation_point_len = r.read_u32()? as usize;
     let tempo_segment_len = r.read_u32()? as usize;
+    let note_len = r.read_u32()? as usize;
 
     check_count("tracks", track_len, MAX_TRACKS)?;
     check_count("pdc_slots", pdc_slot_len, MAX_PDC_SLOTS)?;
@@ -466,6 +479,7 @@ fn decode_graph_inner(bytes: &[u8], out: &mut CompiledGraph) -> Result<(), Graph
         MAX_AUTOMATION_POINTS,
     )?;
     check_count("tempo_segments", tempo_segment_len, MAX_TEMPO_EVENTS)?;
+    check_count("notes", note_len, MAX_NOTES)?;
 
     if track_len > 0 && (master_track_idx as usize) >= track_len {
         return Err(GraphCodecError::InvalidIndex {
@@ -484,7 +498,8 @@ fn decode_graph_inner(bytes: &[u8], out: &mut CompiledGraph) -> Result<(), Graph
         + route_len * ROUTE_BYTES
         + automation_lane_len * AUTO_LANE_BYTES
         + automation_point_len * AUTO_POINT_BYTES
-        + tempo_segment_len * TEMPO_SEG_BYTES;
+        + tempo_segment_len * TEMPO_SEG_BYTES
+        + note_len * NOTE_BYTES;
     if bytes.len() < expected_len {
         return Err(GraphCodecError::UnexpectedEof);
     }
@@ -729,6 +744,43 @@ fn decode_graph_inner(bytes: &[u8], out: &mut CompiledGraph) -> Result<(), Graph
         };
     }
 
+    let mut last_start = 0;
+    for i in 0..note_len {
+        let note = CompiledNote {
+            start_sample: r.read_u32()?,
+            length_samples: r.read_u32()?,
+            track_idx: r.read_u8()?,
+            pitch: r.read_u8()?,
+            velocity: r.read_u8()?,
+        };
+        if (note.track_idx as usize) >= track_len {
+            return Err(GraphCodecError::InvalidIndex {
+                field: "note.track_idx",
+                index: note.track_idx as usize,
+                len: track_len,
+            });
+        }
+        let data = note.pitch.max(note.velocity);
+        if data > MAX_MIDI_VALUE {
+            return Err(GraphCodecError::InvalidIndex {
+                field: "note.pitch_or_velocity",
+                index: data as usize,
+                len: MAX_MIDI_VALUE as usize + 1,
+            });
+        }
+        // The engine finds notes by binary search.
+        if note.start_sample < last_start {
+            return Err(GraphCodecError::InvalidRange {
+                field: "note.start_sample",
+                start: note.start_sample,
+                len: note.length_samples,
+                table_len: note_len,
+            });
+        }
+        last_start = note.start_sample;
+        out.notes[i] = note;
+    }
+
     debug_assert_eq!(r.pos, bytes.len());
 
     out.master_track_idx = master_track_idx;
@@ -744,6 +796,7 @@ fn decode_graph_inner(bytes: &[u8], out: &mut CompiledGraph) -> Result<(), Graph
     out.automation_lane_len = automation_lane_len as u32;
     out.automation_point_len = automation_point_len as u32;
     out.tempo_segment_len = tempo_segment_len as u16;
+    out.note_len = note_len as u32;
 
     Ok(())
 }

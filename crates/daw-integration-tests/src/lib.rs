@@ -72,6 +72,7 @@ pub fn benchmark_song() -> SongState {
         plugin_params: BTreeMap::new(),
         automation_points: BTreeMap::new(),
         routes: BTreeMap::new(),
+        notes: BTreeMap::new(),
     };
     song.tempo_events.insert(
         id(6, 0),

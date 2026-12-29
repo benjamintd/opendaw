@@ -12,6 +12,8 @@ export const DIAGNOSTIC_LABEL: Record<CompileDiagnosticKind, string> = {
   ClipOutOfAssetBounds: "Clip has no audio",
   ClipPastSongEnd: "Clip past song end",
   FadeClamped: "Fade shortened",
+  UnusedInstrument: "Only the first instrument plays",
+  MissingInstrument: "No instrument",
 };
 
 /** What the diagnostic is about, by the name the user knows it under. */

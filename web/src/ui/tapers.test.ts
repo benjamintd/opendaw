@@ -48,7 +48,9 @@ describe("Slider & Knob Taper Laws (ADR 0008 §2.4.3)", () => {
           const v = taper.uToValue(u);
           expect(v).toBeGreaterThanOrEqual(param.min - 1e-6);
           expect(v).toBeLessThanOrEqual(param.max + 1e-6);
-          expect(taper.valueToU(v)).toBeCloseTo(u, 5);
+          // A stepped control lands on a step, so only the value survives the round trip.
+          if (param.step !== null) expect(taper.uToValue(taper.valueToU(v))).toBeCloseTo(v, 6);
+          else expect(taper.valueToU(v)).toBeCloseTo(u, 5);
         }
       }
     }

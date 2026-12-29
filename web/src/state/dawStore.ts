@@ -7,14 +7,19 @@
 import {
   CANONICAL_SAMPLE_RATE_HZ,
   ClipField,
+  MAX_BPM_MILLI,
   MAX_RTL_SAMPLES,
   MAX_SONG_SAMPLES,
   MAX_WRITES_PER_BATCH,
+  MIN_BPM_MILLI,
+  NIL_ENTITY_ID,
   PPQ,
   PluginField,
   RENDER_QUANTUM_SAMPLES,
   RouteField,
+  SongMetaField,
   TableId,
+  TempoEventField,
   TrackField,
   previewTargetKey,
   type ActorId,
@@ -45,9 +50,20 @@ import {
   type TimelinePosDto,
 } from "../contracts";
 import { LAYOUT, TRACK_PALETTE } from "../ui/tokens";
+import { clipEndSample, clipStartSample, clipStartTick, notesByClip } from "./clips";
 import { compareByRankAndId, generateUuidV7, rankAfter, truncateUtf8 } from "./id";
+import { nextTakeName, takeGroups, type TakeGroup } from "./takes";
+import { TempoMap } from "./tempoMap";
 import { orderedTracks } from "./tracks";
-import { cellWrite, newClipWrites, newPluginWrites, newRouteWrites, newTrackWrites } from "./writes";
+import {
+  cellWrite,
+  newClipWrites,
+  newMidiClipWrites,
+  newPluginWrites,
+  newRouteWrites,
+  newTrackWrites,
+  noteWrite,
+} from "./writes";
 
 export type SnapGrid = "off" | "1bar" | "1/4" | "1/8" | "1/16";
 export type LaneHeightMode = "compact" | "default" | "expanded";
@@ -172,6 +188,9 @@ const UNCALIBRATED_RTL_SAMPLES = -1;
 const MIN_LOOPBACK_SNR_RATIO = 5.0;
 const SNR_TOO_LOW = "Loopback SNR too low — check input";
 const MAX_COPY_WORDS = 8;
+const MAX_NAME_BYTES = 64;
+export const MAX_TIME_SIG_NUM = 32;
+export const TIME_SIG_DENS: readonly number[] = [1, 2, 4, 8, 16, 32];
 
 const SNAP_TICKS: Record<Exclude<SnapGrid, "off" | "1bar">, number> = {
   "1/4": PPQ,
@@ -531,22 +550,38 @@ export class DawController {
     this.emitPreview(target, value);
   }
 
+  /** The value a local gesture holds `target` at, or `null` if none has moved it. */
+  draggedParamValue(target: PreviewTarget): number | null {
+    return this.activeDrags.get(previewTargetKey(target))?.value ?? null;
+  }
+
   /**
    * Commits once, whichever of pointerup / pointercancel / lostpointercapture comes first.
    * The commit compiles a new graph synchronously, and swapping it in clears the override.
    */
   async endParamDrag(target: PreviewTarget): Promise<void> {
-    const key = previewTargetKey(target);
-    const drag = this.activeDrags.get(key);
-    this.activeDrags.delete(key);
-    if (!drag || drag.value === null) return; // already ended, or never moved
-    const committed =
-      this.state.role === "editor" &&
-      (await this.commit(this.describeTarget(target), [this.paramWrite(target, drag.value)]));
-    if (committed || this.activeDrags.has(key)) return;
-    this.audio.sendCommand({ kind: "clear_param_override", target });
-    const durable = this.durableValue(target);
-    if (durable !== null) this.emitPreview(target, durable);
+    await this.endParamDrags([target]);
+  }
+
+  /** Ends a gesture over several parameters with one batch, so that it is one undo step. */
+  async endParamDrags(targets: readonly PreviewTarget[]): Promise<void> {
+    const moved: Array<{ target: PreviewTarget; value: number }> = [];
+    for (const target of targets) {
+      const key = previewTargetKey(target);
+      const drag = this.activeDrags.get(key);
+      this.activeDrags.delete(key);
+      if (drag && drag.value !== null) moved.push({ target, value: drag.value });
+    }
+    if (moved.length === 0) return; // already ended, or never moved
+    const label = moved.map(({ target }) => this.describeTarget(target)).join(", ");
+    const writes = moved.map(({ target, value }) => this.paramWrite(target, value));
+    if (this.state.role === "editor" && (await this.commit(label, writes))) return;
+    for (const { target } of moved) {
+      if (this.activeDrags.has(previewTargetKey(target))) continue;
+      this.audio.sendCommand({ kind: "clear_param_override", target });
+      const durable = this.durableValue(target);
+      if (durable !== null) this.emitPreview(target, durable);
+    }
   }
 
   /** A peer that vanishes mid-drag never commits, so its preview has to expire. */
@@ -653,16 +688,16 @@ export class DawController {
     this.updateState({ loopEnabled: next });
   }
 
-  setLoopRange(startSample: number, endSample: number): void {
+  setLoopRange(startSample: number, endSample: number, enabled = this.state.loopEnabled): void {
     const s = Math.max(0, Math.round(startSample));
     const e = Math.max(s + RENDER_QUANTUM_SAMPLES, Math.round(endSample));
     this.audio.sendCommand({
       kind: "set_loop",
-      enabled: this.state.loopEnabled,
+      enabled,
       startSample: s,
       endSample: e,
     });
-    this.updateState({ loopStartSample: s, loopEndSample: e });
+    this.updateState({ loopEnabled: enabled, loopStartSample: s, loopEndSample: e });
   }
 
   toggleMetronome(): void {
@@ -882,7 +917,7 @@ export class DawController {
     const writes = [
       ...newClipWrites(clipId, {
         trackId: ev.trackId,
-        name: "Take",
+        name: nextTakeName(this.state.song, ev.trackId),
         start: { type: "samples", value: start },
         assetHash: ev.asset.hash,
         assetOffsetSamples: ev.assetOffsetSamples,
@@ -906,15 +941,14 @@ export class DawController {
   }
 
   clipStartSample(clip: ClipDto): number {
-    return clip.start.type === "samples" ? clip.start.value : this.crdt.tickToSample(clip.start.value);
+    return clipStartSample(clip, this.crdt);
   }
 
   /** Audible clips whose half-open sample interval intersects `[startSample, endSample)`. */
   private clipsIntersecting(trackId: EntityId, startSample: number, endSample: number): ClipDto[] {
     return Object.values(this.crdt.getSongState().clips).filter((clip) => {
       if (clip.deleted || clip.mute || clip.track_id !== trackId) return false;
-      const clipStart = this.clipStartSample(clip);
-      return clipStart < endSample && startSample < clipStart + clip.length_samples;
+      return clipStartSample(clip, this.crdt) < endSample && startSample < clipEndSample(clip, this.crdt);
     });
   }
 
@@ -939,6 +973,72 @@ export class DawController {
 
   selectClips(clipIds: Iterable<EntityId>): void {
     this.updateState({ selectedClipIds: new Set(clipIds) });
+  }
+
+  renameSong(title: string): Promise<boolean> {
+    return this.rename(title, this.state.song.meta.title, "Rename song", (value) =>
+      cellWrite(TableId.SongMeta, NIL_ENTITY_ID, SongMetaField.Title, value),
+    );
+  }
+
+  renameTrack(trackId: EntityId, name: string): Promise<boolean> {
+    return this.rename(name, this.state.song.tracks[trackId]?.name, "Rename track", (value) =>
+      cellWrite(TableId.Track, trackId, TrackField.Name, value),
+    );
+  }
+
+  renameClip(clipId: EntityId, name: string): Promise<boolean> {
+    return this.rename(name, this.state.song.clips[clipId]?.name, "Rename clip", (value) =>
+      cellWrite(TableId.Clip, clipId, ClipField.Name, value),
+    );
+  }
+
+  /** Empty and unchanged names are ignored. */
+  private async rename(
+    text: string,
+    current: string | undefined,
+    label: string,
+    write: (value: CellValueDto) => CellWriteDto,
+  ): Promise<boolean> {
+    const value = truncateUtf8(text.trim(), MAX_NAME_BYTES);
+    if (!value || current === undefined || value === current) return false;
+    return this.commit(label, [write({ type: "str", value })]);
+  }
+
+  setTrackColor(trackId: EntityId, colorRgb: number): Promise<boolean> {
+    return this.editTrack(trackId, "Color", () => [TrackField.ColorRgb, { type: "u32", value: colorRgb }]);
+  }
+
+  /** Sets the tempo at the start of the song. Audio clips keep their position in time. */
+  async setTempo(bpmMilli: number): Promise<void> {
+    if (!Number.isFinite(bpmMilli) || this.state.recordingPhase !== "idle") return;
+    const value = Math.round(Math.min(MAX_BPM_MILLI, Math.max(MIN_BPM_MILLI, bpmMilli)));
+    const events = Object.values(this.state.song.tempo_events);
+    if (TempoMap.fromEvents(events).getBpmMilliAtTick(0) === value) return;
+    // The same event that `TempoMap` picks when several sit at the start.
+    const first = events
+      .filter((e) => !e.deleted && e.tick === 0)
+      .reduce<EntityId | null>((best, e) => (best === null || e.id > best ? e.id : best), null);
+    const id = first ?? generateUuidV7();
+    const write = (field: number, v: CellValueDto) => cellWrite(TableId.TempoEvent, id, field, v);
+    await this.commit(`Tempo ${value / 1000}`, [
+      ...(first ? [] : [write(TempoEventField.Tick, { type: "u64", value: 0 })]),
+      write(TempoEventField.BpmMilli, { type: "u32", value }),
+      ...(first ? [] : [write(TempoEventField.Deleted, { type: "bool", value: false })]),
+    ]);
+  }
+
+  async setTimeSignature(num: number, den: number): Promise<void> {
+    const { meta } = this.state.song;
+    if (this.state.recordingPhase !== "idle") return;
+    if (!Number.isInteger(num) || num < 1 || num > MAX_TIME_SIG_NUM || !TIME_SIG_DENS.includes(den)) return;
+    if (meta.time_sig_num === num && meta.time_sig_den === den) return;
+    const write = (field: number, value: number) =>
+      cellWrite(TableId.SongMeta, NIL_ENTITY_ID, field, { type: "u8", value });
+    await this.commit(`Time signature ${num}/${den}`, [
+      write(SongMetaField.TimeSigNum, num),
+      write(SongMetaField.TimeSigDen, den),
+    ]);
   }
 
   async addTrack(kind: "audio" | "bus" = "audio"): Promise<void> {
@@ -1006,7 +1106,7 @@ export class DawController {
     const { tracks } = this.state.song;
     const src = tracks[srcTrackId];
     const dst = tracks[dstTrackId];
-    if (!src || !dst || src.kind === "master" || dst.kind === "audio") return;
+    if (!src || !dst || src.kind === "master" || (dst.kind !== "bus" && dst.kind !== "master")) return;
     await this.commit(
       `Send ${src.name} to ${dst.name}`,
       newRouteWrites(generateUuidV7(), { srcTrackId, dstTrackId, gainDb: 0 }),
@@ -1056,34 +1156,171 @@ export class DawController {
     ]);
   }
 
+  takesOf(clipId: EntityId): TakeGroup | null {
+    return takeGroups(this.state.song, this.crdt).get(clipId) ?? null;
+  }
+
+  /** Makes one take audible and mutes the others. */
+  async chooseTake(clipId: EntityId): Promise<void> {
+    const group = this.takesOf(clipId);
+    if (!group || this.state.role !== "editor") return;
+    const writes = group.takes
+      .filter((c) => c.mute === (c.id === clipId))
+      .map((c) => cellWrite(TableId.Clip, c.id, ClipField.Mute, { type: "bool", value: c.id !== clipId }));
+    this.updateState({ selectedClipIds: new Set([clipId]) });
+    if (writes.length > 0) await this.commitChunked(`Choose ${this.state.song.clips[clipId].name}`, writes);
+  }
+
+  /** Moves on to the next take of the selected clip. */
+  async cycleTake(): Promise<void> {
+    const [clipId] = this.state.selectedClipIds;
+    const group = clipId === undefined ? null : this.takesOf(clipId);
+    if (group) await this.chooseTake(group.takes[group.number % group.takes.length].id);
+  }
+
+  /** Mutes the selected clips, or unmutes them when all are muted already. */
+  async toggleSelectedClipsMute(): Promise<void> {
+    const clips = this.selectedClips();
+    const mute = clips.some((c) => !c.mute);
+    const writes = clips
+      .filter((c) => c.mute !== mute)
+      .map((c) => cellWrite(TableId.Clip, c.id, ClipField.Mute, { type: "bool", value: mute }));
+    if (writes.length > 0) await this.commitChunked(mute ? "Mute clips" : "Unmute clips", writes);
+  }
+
+  /** Copies the selected clips to right after the last of them. */
+  async duplicateSelectedClips(): Promise<void> {
+    const clips = this.selectedClips();
+    if (clips.length === 0 || this.state.role !== "editor") return;
+    const { startSample, endSample } = this.extentOf(clips);
+    const shift = this.crdt.sampleToTick(endSample) - this.crdt.sampleToTick(startSample);
+    const ids: EntityId[] = [];
+    const writes = clips.flatMap((clip) => {
+      const id = generateUuidV7();
+      ids.push(id);
+      if (clip.kind === "midi") {
+        return [
+          ...newMidiClipWrites(id, {
+            trackId: clip.track_id,
+            name: clip.name,
+            startTick: clipStartTick(clip, this.crdt) + shift,
+            mute: clip.mute,
+            lengthTicks: clip.length_ticks,
+            offsetTicks: clip.offset_ticks,
+          }),
+          ...this.copyNotes(clip.id, id, 0),
+        ];
+      }
+      return newClipWrites(id, {
+        trackId: clip.track_id,
+        name: clip.name,
+        start:
+          clip.start.type === "ticks"
+            ? { type: "ticks", value: clip.start.value + shift }
+            : { type: "samples", value: clip.start.value + endSample - startSample },
+        mute: clip.mute,
+        assetHash: clip.asset_hash,
+        assetOffsetSamples: clip.asset_offset_samples,
+        lengthSamples: clip.length_samples,
+        gainDb: clip.gain_db,
+        fadeInSamples: clip.fade_in_samples,
+        fadeOutSamples: clip.fade_out_samples,
+      });
+    });
+    const committed = this.commitChunked(clips.length === 1 ? "Duplicate clip" : "Duplicate clips", writes);
+    this.selectClips(ids.filter((id) => this.state.song.clips[id]));
+    await committed;
+  }
+
+  /** Copies the notes that start at or after `fromTick` to another clip. */
+  private copyNotes(from: EntityId, to: EntityId, fromTick: number): CellWriteDto[] {
+    return (notesByClip(this.state.song).get(from) ?? [])
+      .filter((note) => note.start_tick >= fromTick)
+      .map((note) => noteWrite(generateUuidV7(), { ...note, clip_id: to }));
+  }
+
+  loopSelectedClips(): void {
+    const clips = this.selectedClips();
+    if (clips.length === 0) return;
+    const { startSample, endSample } = this.extentOf(clips);
+    this.setLoopRange(startSample, endSample, true);
+  }
+
+  private selectedClips(): ClipDto[] {
+    return [...this.state.selectedClipIds].map((id) => this.state.song.clips[id]).filter((c) => c && !c.deleted);
+  }
+
+  private extentOf(clips: readonly ClipDto[]): { startSample: number; endSample: number } {
+    return {
+      startSample: Math.min(...clips.map((c) => clipStartSample(c, this.crdt))),
+      endSample: Math.max(...clips.map((c) => clipEndSample(c, this.crdt))),
+    };
+  }
+
+  /** The playhead is inside the clip that `splitSelectedClipAtPlayhead` would split. */
+  canSplitSelectedClip(): boolean {
+    const [clip] = this.selectedClips();
+    if (!clip || this.state.role !== "editor") return false;
+    const { startSample, endSample } = this.extentOf([clip]);
+    return this.transportSample > startSample && this.transportSample < endSample;
+  }
+
   /** Splits at the playhead, snapped to the grid when that still lands inside the clip. */
   async splitSelectedClipAtPlayhead(): Promise<void> {
     const [clipId] = this.state.selectedClipIds;
     const clip = clipId === undefined ? undefined : this.state.song.clips[clipId];
     if (!clip || clip.deleted || this.state.role !== "editor") return;
-    const clipStart = this.clipStartSample(clip);
+    const { startSample, endSample } = this.extentOf([clip]);
     const playhead = Math.round(this.transportSample);
     const snapped = this.crdt.tickToSample(this.snapTick(this.crdt.sampleToTick(playhead)));
-    const at = [snapped, playhead].find((s) => s > clipStart && s < clipStart + clip.length_samples);
+    const at = [snapped, playhead].find((s) => s > startSample && s < endSample);
     if (at === undefined) return;
 
-    const offset = at - clipStart;
-    const rightId = generateUuidV7();
-    const committed = this.commit("Split clip", [
-      cellWrite(TableId.Clip, clip.id, ClipField.LengthSamples, { type: "u64", value: offset }),
-      cellWrite(TableId.Clip, clip.id, ClipField.FadeOutSamples, { type: "u32", value: 0 }),
-      ...newClipWrites(rightId, {
-        trackId: clip.track_id,
-        name: clip.name,
-        start: { type: "samples", value: at },
-        mute: clip.mute,
-        assetHash: clip.asset_hash,
-        assetOffsetSamples: clip.asset_offset_samples + offset,
-        lengthSamples: clip.length_samples - offset,
-        gainDb: clip.gain_db,
-        fadeOutSamples: clip.fade_out_samples,
-      }),
-    ]);
+    // The clip's other takes are cut at the same place, so that each part gets its own choice.
+    let rightId: EntityId = clip.id;
+    const writes: CellWriteDto[] = [];
+    for (const take of this.takesOf(clip.id)?.takes ?? [clip]) {
+      const newId = generateUuidV7();
+      if (take.kind === "midi") {
+        const atTick = this.crdt.sampleToTick(at);
+        const offset = atTick - clipStartTick(take, this.crdt);
+        if (offset <= 0 || offset >= take.length_ticks) continue;
+        if (take.id === clip.id) rightId = newId;
+        const offsetTicks = take.offset_ticks + offset;
+        writes.push(
+          cellWrite(TableId.Clip, take.id, ClipField.LengthTicks, { type: "u64", value: offset }),
+          ...newMidiClipWrites(newId, {
+            trackId: take.track_id,
+            name: take.name,
+            startTick: atTick,
+            mute: take.mute,
+            lengthTicks: take.length_ticks - offset,
+            offsetTicks,
+          }),
+          ...this.copyNotes(take.id, newId, offsetTicks),
+        );
+        continue;
+      }
+      const offset = at - clipStartSample(take, this.crdt);
+      if (offset <= 0 || offset >= take.length_samples) continue;
+      if (take.id === clip.id) rightId = newId;
+      writes.push(
+        cellWrite(TableId.Clip, take.id, ClipField.LengthSamples, { type: "u64", value: offset }),
+        cellWrite(TableId.Clip, take.id, ClipField.FadeOutSamples, { type: "u32", value: 0 }),
+        ...newClipWrites(newId, {
+          trackId: take.track_id,
+          name: take.name,
+          start: { type: "samples", value: at },
+          mute: take.mute,
+          assetHash: take.asset_hash,
+          assetOffsetSamples: take.asset_offset_samples + offset,
+          lengthSamples: take.length_samples - offset,
+          gainDb: take.gain_db,
+          fadeOutSamples: take.fade_out_samples,
+        }),
+      );
+    }
+    const committed = this.commitChunked("Split clip", writes);
     if (this.state.song.clips[rightId]) this.updateState({ selectedClipIds: new Set([rightId]) });
     await committed;
   }
@@ -1143,8 +1380,12 @@ export class DawController {
 
   private async commitChunked(label: string, writes: CellWriteDto[]): Promise<void> {
     const commits: Array<Promise<boolean>> = [];
-    for (let at = 0; at < writes.length; at += MAX_WRITES_PER_BATCH) {
-      commits.push(this.commit(label, writes.slice(at, at + MAX_WRITES_PER_BATCH)));
+    for (let at = 0; at < writes.length; ) {
+      let end = Math.min(at + MAX_WRITES_PER_BATCH, writes.length);
+      // The server refuses a new entity whose fields are spread over two batches.
+      while (end < writes.length && writes[end][0].entity_id === writes[end - 1][0].entity_id) end -= 1;
+      commits.push(this.commit(label, writes.slice(at, end)));
+      at = end;
     }
     await Promise.all(commits);
   }
@@ -1337,12 +1578,27 @@ export class DawController {
       this.audio.syncSongAssets(assets);
     }
     const selected = selectedTrackId ? song.tracks[selectedTrackId] : undefined;
+    this.keepLoopOnItsBars(song);
     this.updateState({
       song,
       trackSlotById: compiled.trackSlotById,
       diagnostics: compiled.diagnostics,
       selectedTrackId: selected && !selected.deleted ? selectedTrackId : (orderedTracks(song)[0]?.id ?? null),
     });
+  }
+
+  /** The loop is kept in samples; when the tempo changes, it follows its bars. */
+  private keepLoopOnItsBars(next: SongStateDto): void {
+    const before = TempoMap.fromEvents(Object.values(this.state.song.tempo_events));
+    const after = TempoMap.fromEvents(Object.values(next.tempo_events));
+    const same =
+      before.segments.length === after.segments.length &&
+      before.segments.every(
+        (s, i) => s.startTick === after.segments[i].startTick && s.bpmMilli === after.segments[i].bpmMilli,
+      );
+    if (same) return;
+    const move = (sample: number) => after.tickToSample(before.sampleToTick(sample));
+    this.setLoopRange(move(this.state.loopStartSample), move(this.state.loopEndSample));
   }
 
   private sendParamOverrideCommand(target: PreviewTarget, value: number): void {

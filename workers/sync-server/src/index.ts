@@ -1,9 +1,10 @@
-/** Stateless Worker router: authenticates at the edge, then calls the Song DO or R2. */
+/** Stateless Worker router: authenticates at the edge, then calls the Song DO or R2, or serves the web app. */
 import {
   isAgentToken,
   isRole,
   mintAgentToken,
   mintAssetToken,
+  mintJwt,
   mintTicket,
   verifyAgentToken,
   verifyAssetToken,
@@ -13,7 +14,8 @@ import {
   type HumanIdentity,
 } from "./auth";
 import { blobsExist, getBlob, putBlob } from "./blobs";
-import { parseUuid } from "./bytes";
+import { parseUuid, truncateUtf8 } from "./bytes";
+import { checkGate } from "./gate";
 import { HttpError, errorResponse, readJsonObject, readText } from "./http";
 import * as L from "./limits";
 import { ProtocolError, type Role } from "./protocol";
@@ -22,6 +24,7 @@ import { asText } from "./validator";
 
 export { SongDurableObject } from "./song-do";
 
+const SONG_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const ROUTE_RE = /^\/api\/v1\/songs\/([A-Za-z0-9_-]{1,64})\/(.+)$/;
 
 function bearer(request: Request): string {
@@ -108,10 +111,38 @@ async function upgradeWs(request: Request, env: Env, songId: string, url: URL, s
   return song().fetch("https://song-do/ws", { headers });
 }
 
+/** Everyone who knows the site password may edit every song. Without the gate there is no such route. */
+async function createSession(request: Request, env: Env, name: string | null): Promise<Response> {
+  if (name === null) throw new HttpError(404, "not_found", "no such route");
+  const { song_id: songId } = await readJsonObject(request);
+  if (typeof songId !== "string" || !SONG_ID_RE.test(songId)) {
+    throw new HttpError(400, "bad_request", "song_id must be 1 to 64 characters of A-Z a-z 0-9 _ -");
+  }
+  const userId = truncateUtf8(name.toLowerCase(), L.MAX_USER_ID_BYTES);
+  const identity = { user_id: userId, role: "editor", display_name: name } as const;
+  const token = await mintJwt(env.JWT_SECRET, songId, identity, Date.now());
+  return Response.json({ token }, { headers: { "Cache-Control": "no-store" } });
+}
+
+/** The web app. The isolation headers give it `SharedArrayBuffer`, which the audio engine needs. */
+async function serveApp(request: Request, env: Env): Promise<Response> {
+  const asset = await env.ASSETS.fetch(request);
+  const response = new Response(asset.body, asset);
+  response.headers.set("Cross-Origin-Opener-Policy", "same-origin");
+  response.headers.set("Cross-Origin-Embedder-Policy", "require-corp");
+  response.headers.set("X-Content-Type-Options", "nosniff");
+  response.headers.set("X-Robots-Tag", "noindex");
+  // Never in a shared cache: that would serve it to people without the password.
+  response.headers.set("Cache-Control", "private, no-cache");
+  return response;
+}
+
 type SongStub = () => DurableObjectStub<SongDurableObject>;
 
-async function route(request: Request, env: Env): Promise<Response> {
+async function route(request: Request, env: Env, name: string | null): Promise<Response> {
   const url = new URL(request.url);
+  if (!url.pathname.startsWith("/api/")) return serveApp(request, env);
+  if (request.method === "POST" && url.pathname === "/api/v1/session") return createSession(request, env, name);
   const match = ROUTE_RE.exec(url.pathname);
   if (!match) throw new HttpError(404, "not_found", "no such route");
   const songId = match[1]!;
@@ -188,16 +219,34 @@ async function route(request: Request, env: Env): Promise<Response> {
   }
 }
 
+async function handle(request: Request, env: Env, name: string | null): Promise<Response> {
+  try {
+    return await route(request, env, name);
+  } catch (error) {
+    if (error instanceof HttpError) return errorResponse(error.status, { code: error.code, message: error.message });
+    if (error instanceof ProtocolError) return errorResponse(error.status, error.toBody());
+    return internalError(request, error);
+  }
+}
+
+function internalError(request: Request, error: unknown): Response {
+  const detail = error instanceof Error ? (error.stack ?? error.message) : String(error);
+  console.error(JSON.stringify({ event: "unhandled_error", method: request.method, error: detail }));
+  return errorResponse(500, { code: "internal", message: "internal error" });
+}
+
 export default {
   async fetch(request, env): Promise<Response> {
     try {
-      return await route(request, env);
+      const gate = await checkGate(request, env, Date.now());
+      if (!gate.ok) return gate.response;
+      const response = await handle(request, env, gate.name);
+      if (gate.setCookie === null || response.webSocket) return response;
+      const signedIn = new Response(response.body, response);
+      signedIn.headers.append("Set-Cookie", gate.setCookie);
+      return signedIn;
     } catch (error) {
-      if (error instanceof HttpError) return errorResponse(error.status, { code: error.code, message: error.message });
-      if (error instanceof ProtocolError) return errorResponse(error.status, error.toBody());
-      const detail = error instanceof Error ? (error.stack ?? error.message) : String(error);
-      console.error(JSON.stringify({ event: "unhandled_error", method: request.method, error: detail }));
-      return errorResponse(500, { code: "internal", message: "internal error" });
+      return internalError(request, error);
     }
   },
 } satisfies ExportedHandler<Env>;

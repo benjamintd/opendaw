@@ -1,6 +1,7 @@
 //! Internal zero-alloc `DspNode` trait (ADR 0004 §2.2), per-quantum parameter smoother,
 //! and feature-gated `FixedLatency64Node` test plugin.
 
+use crate::instruments::NoteEvent;
 use daw_model::limits::RENDER_QUANTUM_SAMPLES;
 use daw_model::plugins::PluginDescriptor;
 
@@ -21,6 +22,9 @@ pub trait DspNode: Send {
     /// Sets parameter immediately without smoothing ramp (used on initial hydration,
     /// seeks, and post-reset un-bypass so renders/seeks never emit a 2.67 ms chirp).
     fn set_param_immediate(&mut self, param_id: u32, value: f32);
+
+    /// Starts or ends a note `offset` samples into the next processed quantum. Effects ignore it.
+    fn note_event(&mut self, _offset: u8, _event: NoteEvent) {}
 
     /// Processes one fixed 128-sample stereo quantum in-place with zero heap allocations.
     fn process_stereo(

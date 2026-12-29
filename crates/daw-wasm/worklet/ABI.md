@@ -32,7 +32,7 @@ UUID/hex text.
 | Id | Name | Layout |
 | ---: | :--- | :--- |
 | 0 | `TRANSPORT` | 16 words, below |
-| 1 | `GRAPH` | `2_621_440` bytes, `daw_graph` binary codec |
+| 1 | `GRAPH` | `3_145_728` bytes, `daw_graph` binary codec |
 | 2 | `INPUT` | `f32[2][128]`, after `InputChannelMode` mapping |
 | 3 | `OUTPUT` | `f32[2][128]` |
 | 4 | `VOICES` | `f32[16][2][128]`; frame `i` is quantum offset `i` in playback-clock order |

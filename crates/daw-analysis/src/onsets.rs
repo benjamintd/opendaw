@@ -127,6 +127,7 @@ pub struct SliceQuantizePlan {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum QuantizePlanError {
     ClipDeleted,
+    NotAudio,
     AssetMismatch,
     EmptyClip,
     InvalidGrid {
@@ -149,6 +150,7 @@ impl fmt::Display for QuantizePlanError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::ClipDeleted => write!(f, "cannot quantize a deleted clip"),
+            Self::NotAudio => write!(f, "only audio clips can be sliced"),
             Self::AssetMismatch => write!(f, "clip asset_hash does not match provided AudioAsset"),
             Self::EmptyClip => write!(
                 f,
@@ -607,6 +609,7 @@ pub fn plan_quantized_slices(
             *fade_in_samples,
             *fade_out_samples,
         ),
+        ClipKind::Midi { .. } => return Err(QuantizePlanError::NotAudio),
     };
 
     if asset.hash != asset_hash {

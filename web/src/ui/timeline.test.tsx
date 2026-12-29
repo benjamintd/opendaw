@@ -1,7 +1,8 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createTelemetryView, type TelemetryView } from "../contracts";
+import { createTelemetryView, type SongStateDto, type TelemetryView } from "../contracts";
 import type { DawUiSnapshot } from "../state/dawStore";
+import { createDemoSongState } from "../state/demoSong";
 import { TEST_SESSION, bootHarness, createHarness } from "../state/testHarness";
 import { canvasCalls, type RecordedCall } from "../../vitest.setup";
 import { DawApp } from "./DawApp";
@@ -138,8 +139,8 @@ describe("timeline drawing (ADR 0008 §2.2, §2.4.2)", () => {
 });
 
 describe("timeline interaction", () => {
-  async function mount(role: "editor" | "viewer" = "editor") {
-    const h = createHarness({ sync: { role } });
+  async function mount(role: "editor" | "viewer" = "editor", song?: SongStateDto) {
+    const h = createHarness({ sync: { role }, song });
     render(<DawApp controller={h.controller} session={TEST_SESSION} />);
     await vi.waitFor(() => expect(h.controller.getSnapshot().booted).toBe(true));
     const canvas = screen.getByTestId("timeline-canvas");
@@ -177,6 +178,22 @@ describe("timeline interaction", () => {
     });
   });
 
+  it("keeps notes on MIDI tracks", async () => {
+    // The loop on lane 0 becomes a clip of notes, and only the guitar's lane can take it.
+    const song = createDemoSongState();
+    const guitar = Object.values(song.tracks).find((t) => t.name === "Guitar")!;
+    guitar.kind = "midi";
+    const { id, name, track_id, start, mute, deleted } = Object.values(song.clips).find((c) => c.name === "Kit Loop A")!;
+    song.clips[id] = { id, name, track_id, start, mute, deleted, kind: "midi", length_ticks: 7_680, offset_ticks: 0 };
+    song.notes.n1 = { id: "n1", clip_id: id, start_tick: 0, length_ticks: 960, pitch: 60, velocity: 100, deleted: false };
+    const m = await mount("editor", song);
+    m.drag([60, laneY(0)], [60, laneY(1)]);
+    expect(m.sync.appliedBatches).toHaveLength(0);
+    m.drag([60, laneY(0)], [60, laneY(2)]);
+    await vi.waitFor(() => expect(m.sync.appliedBatches).toHaveLength(1));
+    expect(m.clip("Kit Loop A")).toMatchObject({ kind: "midi", track_id: guitar.id });
+  });
+
   it("does not move a clip onto a bus, or on a mere click", async () => {
     const m = await mount();
     m.drag([60, laneY(0)], [61, laneY(0)]);
@@ -189,7 +206,7 @@ describe("timeline interaction", () => {
     const m = await mount();
     m.drag([m.beat() * 0.2, RULER_PX + 21], [m.beat() * 2, RULER_PX + 21]);
     await vi.waitFor(() => expect(m.sync.appliedBatches).toHaveLength(1));
-    expect(m.clip("Kit Loop A").fade_in_samples).toBe(48_000);
+    expect(m.clip("Kit Loop A")).toMatchObject({ fade_in_samples: 48_000 });
   });
 
   it("marquee-selects, and deletes with the keyboard", async () => {

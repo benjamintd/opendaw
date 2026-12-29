@@ -65,8 +65,9 @@ fn golden_fixtures_render_bit_exactly() {
             state.audio_assets.insert(asset.hash, asset);
         }
         for clip in state.clips.values_mut() {
-            let ClipKind::Audio { asset_hash, .. } = &mut clip.kind;
-            *asset_hash = renamed[asset_hash];
+            if let ClipKind::Audio { asset_hash, .. } = &mut clip.kind {
+                *asset_hash = renamed[asset_hash];
+            }
         }
         offline_workspace(&sandbox, &state);
         let range = format!("{}..{}", f["start_sample"], f["end_sample"]);
@@ -76,7 +77,7 @@ fn golden_fixtures_render_bit_exactly() {
         assert_eq!(data["pdc_master_latency"], f["pdc_master_latency"]);
         checked += 1;
     }
-    assert_eq!(checked, if cfg!(feature = "test-plugins") { 5 } else { 4 });
+    assert_eq!(checked, if cfg!(feature = "test-plugins") { 6 } else { 5 });
 }
 
 /// One stereo clip of noise starting at sample `at`, cached as real chunks.

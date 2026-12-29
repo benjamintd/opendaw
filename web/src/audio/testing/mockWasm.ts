@@ -7,7 +7,7 @@ import { bytesToHex, bytesToUuid } from "../shared/ids.ts";
 import { Region, Tr, type DawWorkletExports } from "../worklet/abi.ts";
 
 const Q = 128;
-const GRAPH_BYTES = 2_621_440;
+const GRAPH_BYTES = 3_145_728;
 const REGION_BYTES = [64, GRAPH_BYTES, Q * 8, Q * 8, 16 * Q * 8, 16 * 32, 32, 512, 16];
 const RESIDENT_BYTES = 8 * 1024 ** 2;
 

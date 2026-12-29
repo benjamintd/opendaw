@@ -280,5 +280,261 @@
         "step": null
       }
     ]
+  },
+  {
+    "uri": "daw://builtin/synth",
+    "name": "Synth",
+    "category": "instrument",
+    "latency_samples": 0,
+    "params": [
+      {
+        "param_id": 1,
+        "key": "engine",
+        "name": "Engine",
+        "unit": "linear",
+        "min": 0.0,
+        "max": 3.0,
+        "default": 0.0,
+        "step": 1.0
+      },
+      {
+        "param_id": 2,
+        "key": "harmonics_pct",
+        "name": "Harmonics",
+        "unit": "percent",
+        "min": 0.0,
+        "max": 100.0,
+        "default": 50.0,
+        "step": null
+      },
+      {
+        "param_id": 3,
+        "key": "timbre_pct",
+        "name": "Timbre",
+        "unit": "percent",
+        "min": 0.0,
+        "max": 100.0,
+        "default": 50.0,
+        "step": null
+      },
+      {
+        "param_id": 4,
+        "key": "morph_pct",
+        "name": "Morph",
+        "unit": "percent",
+        "min": 0.0,
+        "max": 100.0,
+        "default": 50.0,
+        "step": null
+      },
+      {
+        "param_id": 5,
+        "key": "attack_ms",
+        "name": "Attack",
+        "unit": "ms",
+        "min": 1.0,
+        "max": 5000.0,
+        "default": 5.0,
+        "step": null
+      },
+      {
+        "param_id": 6,
+        "key": "decay_ms",
+        "name": "Decay",
+        "unit": "ms",
+        "min": 5.0,
+        "max": 5000.0,
+        "default": 300.0,
+        "step": null
+      },
+      {
+        "param_id": 7,
+        "key": "sustain_pct",
+        "name": "Sustain",
+        "unit": "percent",
+        "min": 0.0,
+        "max": 100.0,
+        "default": 70.0,
+        "step": null
+      },
+      {
+        "param_id": 8,
+        "key": "release_ms",
+        "name": "Release",
+        "unit": "ms",
+        "min": 5.0,
+        "max": 5000.0,
+        "default": 250.0,
+        "step": null
+      },
+      {
+        "param_id": 9,
+        "key": "cutoff_hz",
+        "name": "Cutoff",
+        "unit": "hz",
+        "min": 40.0,
+        "max": 18000.0,
+        "default": 8000.0,
+        "step": null
+      },
+      {
+        "param_id": 10,
+        "key": "resonance_pct",
+        "name": "Resonance",
+        "unit": "percent",
+        "min": 0.0,
+        "max": 100.0,
+        "default": 10.0,
+        "step": null
+      },
+      {
+        "param_id": 11,
+        "key": "filter_env_pct",
+        "name": "Filter Env",
+        "unit": "percent",
+        "min": -100.0,
+        "max": 100.0,
+        "default": 20.0,
+        "step": null
+      },
+      {
+        "param_id": 12,
+        "key": "spread_pct",
+        "name": "Spread",
+        "unit": "percent",
+        "min": 0.0,
+        "max": 100.0,
+        "default": 30.0,
+        "step": null
+      },
+      {
+        "param_id": 13,
+        "key": "level_db",
+        "name": "Level",
+        "unit": "db",
+        "min": -48.0,
+        "max": 12.0,
+        "default": 0.0,
+        "step": null
+      }
+    ]
+  },
+  {
+    "uri": "daw://builtin/drums",
+    "name": "Drum Machine",
+    "category": "instrument",
+    "latency_samples": 0,
+    "params": [
+      {
+        "param_id": 1,
+        "key": "kick_hz",
+        "name": "Kick Pitch",
+        "unit": "hz",
+        "min": 30.0,
+        "max": 120.0,
+        "default": 50.0,
+        "step": null
+      },
+      {
+        "param_id": 2,
+        "key": "kick_decay_pct",
+        "name": "Kick Decay",
+        "unit": "percent",
+        "min": 0.0,
+        "max": 100.0,
+        "default": 50.0,
+        "step": null
+      },
+      {
+        "param_id": 3,
+        "key": "kick_tone_pct",
+        "name": "Kick Tone",
+        "unit": "percent",
+        "min": 0.0,
+        "max": 100.0,
+        "default": 40.0,
+        "step": null
+      },
+      {
+        "param_id": 4,
+        "key": "snare_hz",
+        "name": "Snare Pitch",
+        "unit": "hz",
+        "min": 100.0,
+        "max": 400.0,
+        "default": 180.0,
+        "step": null
+      },
+      {
+        "param_id": 5,
+        "key": "snare_decay_pct",
+        "name": "Snare Decay",
+        "unit": "percent",
+        "min": 0.0,
+        "max": 100.0,
+        "default": 45.0,
+        "step": null
+      },
+      {
+        "param_id": 6,
+        "key": "snare_snap_pct",
+        "name": "Snare Snap",
+        "unit": "percent",
+        "min": 0.0,
+        "max": 100.0,
+        "default": 60.0,
+        "step": null
+      },
+      {
+        "param_id": 7,
+        "key": "hat_hz",
+        "name": "Hat Pitch",
+        "unit": "hz",
+        "min": 200.0,
+        "max": 800.0,
+        "default": 414.0,
+        "step": null
+      },
+      {
+        "param_id": 8,
+        "key": "hat_decay_pct",
+        "name": "Hat Decay",
+        "unit": "percent",
+        "min": 0.0,
+        "max": 100.0,
+        "default": 35.0,
+        "step": null
+      },
+      {
+        "param_id": 9,
+        "key": "hat_tone_pct",
+        "name": "Hat Tone",
+        "unit": "percent",
+        "min": 0.0,
+        "max": 100.0,
+        "default": 60.0,
+        "step": null
+      },
+      {
+        "param_id": 10,
+        "key": "tom_tune_st",
+        "name": "Tom Tune",
+        "unit": "linear",
+        "min": -12.0,
+        "max": 12.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 11,
+        "key": "level_db",
+        "name": "Level",
+        "unit": "db",
+        "min": -48.0,
+        "max": 12.0,
+        "default": 0.0,
+        "step": null
+      }
+    ]
   }
 ]

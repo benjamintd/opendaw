@@ -73,7 +73,7 @@ export const Cmd = { WriteIdx: 0, ReadIdx: 1 } as const;
 // ─── 4. Graph transfer (Main → AudioWorklet) ─────────────────────────────────
 
 export const GRAPH_HEADER_WORDS = 4;
-export const MAX_GRAPH_BYTES = 2_621_440;
+export const MAX_GRAPH_BYTES = 3_145_728;
 export const GRAPH_SAB_BYTES = GRAPH_HEADER_WORDS * 4 + MAX_GRAPH_BYTES;
 export const Graph = { WriteSeq: 0, ReadSeq: 1, ByteLen: 2 } as const;
 

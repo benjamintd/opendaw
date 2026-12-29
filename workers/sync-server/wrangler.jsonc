@@ -8,7 +8,11 @@
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["SongDurableObject"] }],
   "r2_buckets": [{ "binding": "AUDIO_BUCKET", "bucket_name": "daw-audio" }],
-  // Set both with `wrangler secret put <NAME>`; locally use `.dev.vars`.
-  "secrets": { "required": ["JWT_SECRET", "EDGE_TOKEN_SECRET"] },
+  // The web app. The Worker sees every request first, so the password covers the files too.
+  "assets": { "directory": "../../web/dist", "binding": "ASSETS", "run_worker_first": true },
+  // "off" opens the site to everyone (src/gate.ts).
+  "vars": { "ACCESS_GATE": "on" },
+  // Set with `wrangler secret put <NAME>`; locally use `.dev.vars`.
+  "secrets": { "required": ["JWT_SECRET", "EDGE_TOKEN_SECRET", "SITE_PASSWORD"] },
   "observability": { "enabled": true, "head_sampling_rate": 1 }
 }

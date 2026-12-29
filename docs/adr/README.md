@@ -31,6 +31,8 @@ We design **TigerStyle**: safety, performance, and developer experience—in tha
 | [0006](./0006-verification-and-dst.md) | Verification, Deterministic Simulation Testing & Parallel Agent Execution Plan | **Accepted (v2)** |
 | [0007](./0007-web-ui-and-overdubbing-ux.md) | Web UI, Live Overdubbing UX & Client State Architecture | **Accepted (v2)** |
 | [0008](./0008-ui-design-system-and-tokens.md) | UI Design System, Spatial Layout, Tokens & Copy Discipline | **Accepted (v2)** |
+| [0009](./0009-midi-input-and-instruments.md) | MIDI Input, Note Clips & Instruments | **Phase 1 implemented** |
+| [0010](./0010-accounts-projects-and-sharing.md) | PRD: Accounts, Projects & Sharing | **Proposed** |
 
 ---
 

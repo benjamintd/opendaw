@@ -136,6 +136,7 @@ export function createDemoSongState(): SongStateDto {
         name: "Kit Loop A",
         start: { type: "ticks", value: 0 },
         mute: false,
+        kind: "audio",
         asset_hash: drumAssetHash,
         asset_offset_samples: 0,
         length_samples: 384_000,
@@ -150,6 +151,7 @@ export function createDemoSongState(): SongStateDto {
         name: "P-Bass Take 1",
         start: { type: "ticks", value: 0 },
         mute: false,
+        kind: "audio",
         asset_hash: bassAssetHash,
         asset_offset_samples: 0,
         length_samples: 384_000,
@@ -203,5 +205,6 @@ export function createDemoSongState(): SongStateDto {
         deleted: false,
       },
     },
+    notes: {},
   };
 }

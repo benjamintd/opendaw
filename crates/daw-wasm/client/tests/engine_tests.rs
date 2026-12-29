@@ -595,15 +595,20 @@ fn song_with_every_table() -> (Engine, Value) {
         "/../../daw-crdt/tests/vectors/validation_v1.json"
     );
     let vectors: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-    let vector = vectors["vectors"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|v| v["name"] == "valid_create_entities_all_tables")
-        .unwrap();
-    let json = vector["input_json"].as_str().unwrap();
+    let input = |name: &str| {
+        let mut vectors = vectors["vectors"].as_array().unwrap().iter();
+        let vector = vectors.find(|v| v["name"] == name).unwrap();
+        vector["input_json"].as_str().unwrap()
+    };
+    let json = input("valid_create_entities_all_tables");
     let mut engine = Engine::seeded(ME, SERVER, MASTER, TEMPO).unwrap();
     engine.apply_local_batch(json).unwrap();
+    // The vectors share a batch id, a stamp and a clip id.
+    let notes = input("valid_midi_clip_and_note")
+        .replace("0000000000ff", "0000000000fe")
+        .replace("000000000020", "000000000021")
+        .replace("\"counter\":0", "\"counter\":1");
+    engine.apply_local_batch(&notes).unwrap();
     (engine, serde_json::from_str(json).unwrap())
 }
 
@@ -616,14 +621,20 @@ fn song_state_json_matches_the_typescript_interfaces() {
     for (table, interface) in [
         ("tempo_events", "TempoEventDto"),
         ("tracks", "TrackDto"),
-        ("clips", "ClipDto"),
+        ("clips", "clip"),
         ("plugins", "PluginInstanceDto"),
         ("automation_points", "AutomationPointDto"),
         ("routes", "RouteDto"),
+        ("notes", "NoteDto"),
     ] {
         let entities = song[table].as_object().unwrap();
         assert!(!entities.is_empty(), "{table} is empty");
         for (id, entity) in entities {
+            let interface = match entity["kind"].as_str() {
+                Some("audio") if table == "clips" => "AudioClipDto",
+                Some("midi") if table == "clips" => "MidiClipDto",
+                _ => interface,
+            };
             assert_shape(entity, interface);
             assert_eq!(entity["id"], *id);
         }
@@ -658,11 +669,12 @@ fn batches_and_plugins_match_the_typescript_interfaces() {
     assert_shape(&undo["writes"][0][0], "CellKeyDto");
 
     let plugins: Value = serde_json::from_str(&daw_client::builtin_plugins_json()).unwrap();
-    assert_eq!(plugins.as_array().unwrap().len(), 4);
+    assert_eq!(plugins.as_array().unwrap().len(), 6);
     for plugin in plugins.as_array().unwrap() {
         assert_shape(plugin, "PluginDescriptorDto");
         assert!(
-            ["eq", "dynamics", "delay", "reverb"].contains(&plugin["category"].as_str().unwrap())
+            ["eq", "dynamics", "delay", "reverb", "instrument"]
+                .contains(&plugin["category"].as_str().unwrap())
         );
         for param in plugin["params"].as_array().unwrap() {
             assert_shape(param, "ParamDescriptorDto");

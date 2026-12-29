@@ -3,8 +3,8 @@
 
 use crate::store::CrdtStore;
 use crate::types::{
-    CellKey, CellValue, ClipKindTag, TableId, automation_field, clip_field, plugin_field,
-    route_field, song_meta_field, tempo_event_field, track_field,
+    CellKey, CellValue, ClipKindTag, TableId, automation_field, clip_field, note_field,
+    plugin_field, route_field, song_meta_field, tempo_event_field, track_field,
 };
 use daw_model::limits::{CANONICAL_SAMPLE_RATE_HZ, PPQ};
 use daw_model::{
@@ -225,6 +225,10 @@ pub fn materialize(store: &CrdtStore) -> (SongState, Vec<MaterializeDiagnostic>)
                     fade_in_samples: get_u32(&fields, clip_field::FADE_IN_SAMPLES)?,
                     fade_out_samples: get_u32(&fields, clip_field::FADE_OUT_SAMPLES)?,
                 },
+                ClipKindTag::Midi => ClipKind::Midi {
+                    length_ticks: get_u64(&fields, clip_field::LENGTH_TICKS)?,
+                    offset_ticks: get_u64(&fields, clip_field::OFFSET_TICKS)?,
+                },
             };
             Some(Clip {
                 track_id: get_entity_id(&fields, clip_field::TRACK_ID)?,
@@ -237,17 +241,11 @@ pub fn materialize(store: &CrdtStore) -> (SongState, Vec<MaterializeDiagnostic>)
         })();
         match clip {
             Some(v) => {
-                if !v.deleted {
-                    match &v.kind {
-                        ClipKind::Audio { asset_hash, .. } => {
-                            if !audio_assets.contains_key(asset_hash) {
-                                diagnostics.push(MaterializeDiagnostic::MissingAsset(
-                                    entity_id,
-                                    *asset_hash,
-                                ));
-                            }
-                        }
-                    }
+                if !v.deleted
+                    && let ClipKind::Audio { asset_hash, .. } = &v.kind
+                    && !audio_assets.contains_key(asset_hash)
+                {
+                    diagnostics.push(MaterializeDiagnostic::MissingAsset(entity_id, *asset_hash));
                 }
                 clips.insert(entity_id, v);
             }
@@ -330,6 +328,19 @@ pub fn materialize(store: &CrdtStore) -> (SongState, Vec<MaterializeDiagnostic>)
         }
     }
 
+    // 10. Note (one cell each)
+    let mut notes = BTreeMap::new();
+    let note_start = CellKey::new(TableId::Note, EntityId::NIL, 0);
+    let note_end = CellKey::new(TableId::Note, EntityId([0xFF; 16]), u32::MAX);
+    for (key, entry) in store.cells.range(note_start..=note_end) {
+        match (key.field_id, &entry.value) {
+            (note_field::NOTE, CellValue::Note(note)) => {
+                notes.insert(key.entity_id, *note);
+            }
+            _ => diagnostics.push(MaterializeDiagnostic::IncompleteEntity(key.entity_id)),
+        }
+    }
+
     let state = SongState {
         meta,
         tempo_events,
@@ -340,6 +351,7 @@ pub fn materialize(store: &CrdtStore) -> (SongState, Vec<MaterializeDiagnostic>)
         plugin_params,
         automation_points,
         routes,
+        notes,
     };
 
     (state, diagnostics)

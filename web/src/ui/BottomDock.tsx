@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import React, { useMemo, useState } from "react";
 import {
   pluginParamKey,
   type CompileDiagnosticDto,
@@ -10,10 +10,14 @@ import {
 import type { DawController, DawUiSnapshot } from "../state/dawStore";
 import { compareByRankAndId } from "../state/id";
 import { orderedTracks, trackAudibility } from "../state/tracks";
+import { keepsNativeMenu, useContextMenu } from "./ContextMenu";
 import { DIAGNOSTIC_LABEL } from "./diagnostics";
 import { FaderControl, ParamReadout } from "./FaderControl";
+import { Renamable } from "./InlineRename";
+import { pluginMenuItems, trackMenuItems } from "./menus";
 import type { MeterRegistry } from "./meterRegistry";
 import { formatDb, formatPan, formatParamValue } from "./meters";
+import { PluginEditor, graphFor } from "./plugins/PluginEditor";
 import { createParamTaper } from "./tapers";
 import { rgb24ToHex } from "./tokens";
 import { OutputSelect, PAN_TAPER, SendsPopover, TRACK_FADER_TAPER, TrackToggles } from "./trackControls";
@@ -91,12 +95,20 @@ const MixerStrip: React.FC<BottomDockProps & { track: TrackDto }> = ({
   const gainTarget = useMemo(() => ({ kind: "track_gain" as const, trackId: track.id }), [track.id]);
   const panTarget = useMemo(() => ({ kind: "track_pan" as const, trackId: track.id }), [track.id]);
   const controls = { controller, snapshot, track, labelPrefix: "Mixer " };
+  const openMenu = useContextMenu();
+  const [renaming, setRenaming] = useState(false);
   return (
     <div
       className={`daw-mixer-strip ${isMaster ? "daw-mixer-strip--master" : ""} ${snapshot.selectedTrackId === track.id ? "daw-mixer-strip--selected" : ""} ${dimmed ? "daw-dimmed" : ""}`}
       data-testid={`mixer-strip-${track.id}`}
       data-track-kind={track.kind}
       onClick={() => controller.selectTrack(track.id)}
+      onContextMenu={(e) => {
+        if (keepsNativeMenu(e.target)) return;
+        e.preventDefault();
+        controller.selectTrack(track.id);
+        openMenu(e, trackMenuItems(controller, snapshot, track, () => setRenaming(true)));
+      }}
     >
       <div className="daw-mixer-strip__routing daw-dimmable">
         {!isMaster && (
@@ -158,11 +170,18 @@ const MixerStrip: React.FC<BottomDockProps & { track: TrackDto }> = ({
         <ParamReadout controller={controller} target={gainTarget} value={track.gain_db} formatValue={formatDb} />
       </div>
       <div
-        className="daw-mixer-strip__name daw-ellipsis"
+        className="daw-mixer-strip__name"
         style={{ borderTopColor: rgb24ToHex(track.color_rgb) }}
-        data-tip={track.name}
       >
-        {track.name}
+        <Renamable
+          name={track.name}
+          ariaLabel={`Mixer rename ${track.name}`}
+          className="daw-mixer-strip__label"
+          editing={renaming}
+          disabled={!isEditor}
+          onEditingChange={setRenaming}
+          onCommit={(name) => void controller.renameTrack(track.id, name)}
+        />
       </div>
     </div>
   );
@@ -184,6 +203,7 @@ const DeviceChain: React.FC<BottomDockProps & { track: TrackDto }> = ({ controll
           descriptor={descriptors.find((d) => d.uri === plugin.plugin_uri) ?? null}
           diagnostic={snapshot.diagnostics.find((d) => d.entityId === plugin.id) ?? null}
           params={snapshot.song.plugin_params}
+          colorRgb={track.color_rgb}
           isEditor={isEditor}
         />
       ))}
@@ -195,7 +215,7 @@ const DeviceChain: React.FC<BottomDockProps & { track: TrackDto }> = ({ controll
         onChange={(e) => e.target.value && void controller.addPlugin(track.id, e.target.value)}
       >
         <option value="">+ Plugin</option>
-        {descriptors.map((d) => (
+        {descriptors.filter((d) => d.category !== "instrument" || track.kind === "midi").map((d) => (
           <option key={d.uri} value={d.uri}>
             {d.name}
           </option>
@@ -211,18 +231,48 @@ const DeviceCard: React.FC<{
   descriptor: PluginDescriptorDto | null;
   diagnostic: CompileDiagnosticDto | null;
   params: Record<string, number>;
+  colorRgb: number;
   isEditor: boolean;
-}> = ({ controller, plugin, descriptor, diagnostic, params, isEditor }) => {
+}> = ({ controller, plugin, descriptor, diagnostic, params, colorRgb, isEditor }) => {
+  const openMenu = useContextMenu();
   const name = descriptor?.name ?? plugin.plugin_uri;
   const valueOf = (param: ParamDescriptorDto) =>
     params[pluginParamKey(plugin.id, param.param_id)] ?? param.default;
   const all = descriptor?.params ?? [];
   // `hpf_enabled` sits next to `hpf_hz`, so that the 9 eq4 parameters fit in 4 rows.
   const hpfToggle = all.find((p) => p.key === "hpf_enabled") ?? null;
+  const graph = graphFor(descriptor);
+  const sliders = all
+    .filter((p) => p !== hpfToggle)
+    .map((param) => (
+      <DeviceParam
+        key={param.param_id}
+        controller={controller}
+        pluginId={plugin.id}
+        param={param}
+        value={valueOf(param)}
+        isEditor={isEditor}
+        inlineToggle={
+          hpfToggle && param.key === "hpf_hz" ? (
+            <BoolLed
+              controller={controller}
+              pluginId={plugin.id}
+              param={hpfToggle}
+              value={valueOf(hpfToggle)}
+              isEditor={isEditor}
+            />
+          ) : null
+        }
+      />
+    ));
   return (
     <article
-      className={`daw-device-card ${diagnostic ? "daw-device-card--diag" : ""} ${plugin.bypass ? "daw-device-card--bypassed" : ""}`}
+      className={`daw-device-card ${graph ? "daw-device-card--visual" : ""} ${diagnostic ? "daw-device-card--diag" : ""} ${plugin.bypass ? "daw-device-card--bypassed" : ""}`}
       data-testid={`device-card-${plugin.id}`}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        openMenu(e, pluginMenuItems(controller, plugin, isEditor));
+      }}
     >
       <header className="daw-device-card__header">
         <button
@@ -255,31 +305,21 @@ const DeviceCard: React.FC<{
           ×
         </button>
       </header>
-      <div className="daw-device-card__params">
-        {all
-          .filter((p) => p !== hpfToggle)
-          .map((param) => (
-            <DeviceParam
-              key={param.param_id}
-              controller={controller}
-              pluginId={plugin.id}
-              param={param}
-              value={valueOf(param)}
-              isEditor={isEditor}
-              inlineToggle={
-                hpfToggle && param.key === "hpf_hz" ? (
-                  <BoolLed
-                    controller={controller}
-                    pluginId={plugin.id}
-                    param={hpfToggle}
-                    value={valueOf(hpfToggle)}
-                    isEditor={isEditor}
-                  />
-                ) : null
-              }
-            />
-          ))}
-      </div>
+      {descriptor && graph ? (
+        <PluginEditor
+          controller={controller}
+          pluginId={plugin.id}
+          descriptor={descriptor}
+          graph={graph}
+          valueOf={valueOf}
+          colorRgb={colorRgb}
+          isEditor={isEditor}
+        >
+          {sliders}
+        </PluginEditor>
+      ) : (
+        <div className="daw-device-card__params">{sliders}</div>
+      )}
     </article>
   );
 };

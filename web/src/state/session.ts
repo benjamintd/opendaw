@@ -9,8 +9,8 @@ export interface SessionConfig {
   token: string;
 }
 
-const STORAGE_KEY = "garageblood:session";
-const SONG_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+export const STORAGE_KEY = "garageblood:session";
+export const SONG_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
 export interface SessionEnvironment {
   location: Pick<Location, "hash" | "origin" | "pathname" | "search">;

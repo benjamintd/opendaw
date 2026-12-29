@@ -43,7 +43,7 @@ const AGENT_PREFIX = "daw_agent_";
 const ASSET_PREFIX = "daw_asset_";
 const TICKET_PREFIX = "daw_ticket_";
 
-type Purpose = "jwt" | "asset" | "ticket" | "agent";
+type Purpose = "jwt" | "asset" | "ticket" | "agent" | "gate";
 
 async function hmacKey(secret: string): Promise<CryptoKey> {
   // An unset secret must never verify anything.
@@ -121,6 +121,30 @@ export async function verifyJwt(
     role: claims.role,
     display_name: truncateUtf8(displayName, L.MAX_DISPLAY_NAME_BYTES),
   };
+}
+
+/** Same format as the tokens of an outside issuer, for people who signed in at the gate. */
+export async function mintJwt(
+  secret: string,
+  songId: string,
+  identity: Omit<HumanIdentity, "kind">,
+  nowMs: number,
+): Promise<string> {
+  const encode = (value: object) => toBase64Url(utf8(JSON.stringify(value)));
+  const exp = Math.floor((nowMs + L.SESSION_JWT_TTL_MS) / 1_000);
+  const text = `${encode({ alg: "HS256", typ: "JWT" })}.${encode({ song_id: songId, ...identity, exp })}`;
+  return `${text}.${await sign(secret, "jwt", text)}`;
+}
+
+export function mintGateCookie(secret: string, name: string, nowMs: number): Promise<string> {
+  return mint(secret, "gate", "", { name, exp_ms: nowMs + L.GATE_COOKIE_TTL_MS });
+}
+
+/** The name the person signed in with. */
+export async function verifyGateCookie(secret: string, cookie: string, nowMs: number): Promise<string | null> {
+  const claims = await open(secret, "gate", "", cookie);
+  if (typeof claims?.name !== "string" || typeof claims.exp_ms !== "number") return null;
+  return claims.exp_ms > nowMs ? claims.name : null;
 }
 
 export function mintAssetToken(secret: string, songId: string, role: Role, nowMs: number): Promise<string> {

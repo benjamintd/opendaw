@@ -3,6 +3,7 @@
 import {
   ClipField,
   ClipKindTag,
+  NoteField,
   PluginField,
   RouteField,
   TableId,
@@ -12,6 +13,7 @@ import {
   type CellValueDto,
   type CellWriteDto,
   type EntityId,
+  type NoteValueDto,
   type TimelinePosDto,
 } from "../contracts";
 
@@ -54,6 +56,37 @@ export function newClipWrites(
     write(ClipField.FadeOutSamples, { type: "u32", value: clip.fadeOutSamples ?? 0 }),
     write(ClipField.Deleted, { type: "bool", value: false }),
   ];
+}
+
+export function newMidiClipWrites(
+  id: EntityId,
+  clip: {
+    trackId: EntityId;
+    name: string;
+    startTick: number;
+    mute?: boolean;
+    lengthTicks: number;
+    offsetTicks?: number;
+  },
+): CellWriteDto[] {
+  const write = (field: number, value: CellValueDto) => cellWrite(TableId.Clip, id, field, value);
+  return [
+    write(ClipField.TrackId, { type: "entity_id", value: clip.trackId }),
+    write(ClipField.Name, { type: "str", value: clip.name }),
+    write(ClipField.Start, { type: "timeline_pos", value: { type: "ticks", value: clip.startTick } }),
+    write(ClipField.Mute, { type: "bool", value: clip.mute ?? false }),
+    write(ClipField.KindTag, { type: "enum_tag", value: ClipKindTag.Midi }),
+    write(ClipField.Deleted, { type: "bool", value: false }),
+    write(ClipField.LengthTicks, { type: "u64", value: clip.lengthTicks }),
+    write(ClipField.OffsetTicks, { type: "u64", value: clip.offsetTicks ?? 0 }),
+  ];
+}
+
+export function noteWrite(id: EntityId, note: NoteValueDto): CellWriteDto {
+  // Spelled out, so that a `NoteDto` does not send its `id`.
+  const { clip_id, start_tick, length_ticks, pitch, velocity, deleted } = note;
+  const value = { clip_id, start_tick, length_ticks, pitch, velocity, deleted };
+  return cellWrite(TableId.Note, id, NoteField.Note, { type: "note", value });
 }
 
 export function newTrackWrites(

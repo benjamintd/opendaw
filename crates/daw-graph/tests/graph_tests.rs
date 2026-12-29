@@ -1,20 +1,21 @@
 use daw_graph::{
     AutomationTargetKind, BuiltinPluginKind, CompileDiagnostic, CompileOptions, CompiledGraph,
-    EdgeId, GraphCodecError, MAX_ENCODED_GRAPH_BYTES, compile_into, decode_graph_into,
-    encode_graph_into, encoded_size,
+    CompiledNote, EdgeId, GraphCodecError, MAX_ENCODED_GRAPH_BYTES, compile_into,
+    decode_graph_into, encode_graph_into, encoded_size,
 };
 use daw_model::limits::{
-    ASSET_CHUNK_SAMPLES, CANONICAL_SAMPLE_RATE_HZ, MAX_DELAY_INSTANCES, MAX_PARAMS_PER_PLUGIN,
-    MAX_PLUGINS_PER_TRACK, MAX_REVERB_INSTANCES, MAX_SONG_SAMPLES, MAX_SONG_TICKS,
-    MAX_TEMPO_EVENTS, MAX_TRACKS, PPQ,
+    ASSET_CHUNK_SAMPLES, CANONICAL_SAMPLE_RATE_HZ, MAX_DELAY_INSTANCES, MAX_NOTES_PER_CLIP,
+    MAX_PARAMS_PER_PLUGIN, MAX_PLUGINS_PER_TRACK, MAX_REVERB_INSTANCES, MAX_SONG_SAMPLES,
+    MAX_SONG_TICKS, MAX_SYNTH_INSTANCES, MAX_TEMPO_EVENTS, MAX_TRACKS, PPQ,
 };
 use daw_model::plugins::{
-    URI_BUILTIN_COMP, URI_BUILTIN_DELAY, URI_BUILTIN_EQ4, URI_BUILTIN_REVERB, eq4_params,
+    URI_BUILTIN_COMP, URI_BUILTIN_DELAY, URI_BUILTIN_DRUMS, URI_BUILTIN_EQ4, URI_BUILTIN_REVERB,
+    URI_BUILTIN_SYNTH, eq4_params,
 };
 use daw_model::{
     AssetHash, AudioAsset, AudioCodec, AutomationCurve, AutomationPoint, AutomationTarget, Clip,
-    ClipKind, EntityId, FiniteF32, PluginInstance, Rank, Route, SongMeta, SongState, TempoEvent,
-    TimelinePos, Track, TrackKind,
+    ClipKind, EntityId, FiniteF32, Note, PluginInstance, Rank, Route, SongMeta, SongState,
+    TempoEvent, TimelinePos, Track, TrackKind,
 };
 use proptest::prelude::*;
 use proptest::test_runner::{Config as ProptestConfig, RngAlgorithm, TestRng, TestRunner};
@@ -97,6 +98,7 @@ fn base_song() -> (SongState, EntityId) {
         plugin_params: BTreeMap::new(),
         automation_points: BTreeMap::new(),
         routes: BTreeMap::new(),
+        notes: BTreeMap::new(),
     };
     (song, master_id)
 }
@@ -132,13 +134,13 @@ fn assert_strict_topological_dag(graph: &CompiledGraph) {
 fn compiled_graph_size_and_heap_init() {
     let sz = std::mem::size_of::<CompiledGraph>();
     assert!(
-        sz <= 2_100_000,
-        "CompiledGraph size {sz} exceeds 2.1 MB budget"
+        sz <= 2_300_000,
+        "CompiledGraph size {sz} exceeds 2.3 MB budget"
     );
     const {
         assert!(
-            MAX_ENCODED_GRAPH_BYTES <= 2_500_000,
-            "MAX_ENCODED_GRAPH_BYTES exceeds 2.5 MB GraphTransferSAB"
+            MAX_ENCODED_GRAPH_BYTES <= 3 * 1024 * 1024,
+            "MAX_ENCODED_GRAPH_BYTES exceeds 3 MB GraphTransferSAB"
         );
     }
 
@@ -1342,6 +1344,196 @@ fn binary_codec_round_trip_and_error_cases() {
         decode_graph_into(&extra, &mut decoded),
         Err(GraphCodecError::TrailingBytes)
     );
+}
+
+fn insert_plugin(song: &mut SongState, plugin: EntityId, track: EntityId, slot: usize, uri: &str) {
+    song.plugins.insert(
+        plugin,
+        PluginInstance {
+            track_id: track,
+            slot_rank: rank_n(slot),
+            plugin_uri: uri.to_string(),
+            bypass: false,
+            deleted: false,
+        },
+    );
+}
+
+fn insert_note(song: &mut SongState, note: EntityId, clip: EntityId, at: u32, len: u32, pitch: u8) {
+    song.notes.insert(
+        note,
+        Note {
+            clip_id: clip,
+            start_tick: at,
+            length_ticks: len,
+            pitch,
+            velocity: 100,
+            deleted: false,
+        },
+    );
+}
+
+/// One MIDI track (10) with a synth (200) and a clip (100) of `[480, 480 + 1920)` content
+/// ticks at song tick 960. At 120 BPM one tick is 25 samples.
+fn midi_song() -> SongState {
+    let (mut song, master) = base_song();
+    song.tracks
+        .insert(id(10), make_track(TrackKind::Midi, rank_n(1), Some(master)));
+    insert_plugin(&mut song, id(200), id(10), 1, URI_BUILTIN_SYNTH);
+    song.clips.insert(
+        id(100),
+        Clip {
+            track_id: id(10),
+            name: "riff".into(),
+            start: TimelinePos::Ticks(960),
+            mute: false,
+            kind: ClipKind::Midi {
+                length_ticks: 1920,
+                offset_ticks: 480,
+            },
+            deleted: false,
+        },
+    );
+    song
+}
+
+fn compile(song: &SongState) -> (Box<CompiledGraph>, Vec<CompileDiagnostic>) {
+    let mut graph = CompiledGraph::new_boxed();
+    let diags = compile_into(song, CompileOptions::default(), &mut graph);
+    (graph, diags)
+}
+
+#[test]
+fn notes_follow_the_clip_window_tempo_and_order() {
+    let mut song = midi_song();
+    let clip = id(100);
+    insert_note(&mut song, id(1000), clip, 479, 960, 60); // starts before the window: silent
+    insert_note(&mut song, id(1001), clip, 2400, 10, 60); // starts at the window's end: silent
+    insert_note(&mut song, id(1002), clip, 2300, 960, 62); // cut at the clip's end
+    insert_note(&mut song, id(1003), clip, 480, 240, 67); // a chord: ordered by pitch
+    insert_note(&mut song, id(1004), clip, 480, 240, 60);
+    insert_note(&mut song, id(1005), clip, 480, 240, 64);
+    song.notes.get_mut(&id(1005)).unwrap().deleted = true;
+
+    let (graph, diags) = compile(&song);
+    assert_eq!(diags, []);
+    let track_idx = graph.find_track_idx(id(10)).unwrap() as u8;
+    let note = |start_tick: u32, len_ticks: u32, pitch| CompiledNote {
+        start_sample: start_tick * 25,
+        length_samples: len_ticks * 25,
+        track_idx,
+        pitch,
+        velocity: 100,
+    };
+    assert_eq!(
+        graph.notes(),
+        [note(960, 240, 60), note(960, 240, 67), note(2780, 100, 62)]
+    );
+    assert_eq!(graph.clip_len, 0);
+    assert_eq!(
+        graph.track_instrument(&graph.tracks()[track_idx as usize]),
+        Some(0)
+    );
+
+    // Twice the tempo from the clip's start: half the samples.
+    song.tempo_events.insert(
+        id(500),
+        TempoEvent {
+            tick: 960,
+            bpm_milli: 240_000,
+            deleted: false,
+        },
+    );
+    let (graph, _) = compile(&song);
+    assert_eq!(graph.notes()[0].start_sample, 24_000);
+    assert_eq!(graph.notes()[0].length_samples, 3_000);
+
+    // The codec keeps notes, and rejects any that the engine could not trust.
+    let mut buf = vec![0u8; encoded_size(&graph)];
+    encode_graph_into(&graph, &mut buf).unwrap();
+    let mut decoded = CompiledGraph::new_boxed();
+    decode_graph_into(&buf, &mut decoded).unwrap();
+    assert_eq!(&*graph, &*decoded);
+    let last = buf.len() - 11;
+    for (offset, bytes) in [
+        (0, &0u32.to_le_bytes()[..]), // out of order
+        (8, &[200][..]),              // track
+        (9, &[128][..]),              // pitch
+    ] {
+        let mut bad = buf.clone();
+        bad[last + offset..][..bytes.len()].copy_from_slice(bytes);
+        assert!(decode_graph_into(&bad, &mut decoded).is_err(), "{offset}");
+        assert_eq!(decoded.note_len, 0);
+    }
+}
+
+#[test]
+fn muted_tracks_and_clips_have_no_notes() {
+    let mut song = midi_song();
+    insert_note(&mut song, id(1000), id(100), 480, 240, 60);
+    assert_eq!(compile(&song).0.note_len, 1);
+    song.tracks.get_mut(&id(10)).unwrap().mute = true;
+    let (graph, diags) = compile(&song);
+    assert_eq!((graph.note_len, diags), (0, vec![]));
+    song.tracks.get_mut(&id(10)).unwrap().mute = false;
+    song.clips.get_mut(&id(100)).unwrap().mute = true;
+    assert_eq!(compile(&song).0.note_len, 0);
+}
+
+#[test]
+fn only_the_first_active_instrument_of_a_midi_track_plays() {
+    let mut song = midi_song();
+    insert_note(&mut song, id(1000), id(100), 480, 240, 60);
+    insert_plugin(&mut song, id(201), id(10), 2, URI_BUILTIN_DRUMS);
+    let (graph, diags) = compile(&song);
+    assert_eq!(diags, [CompileDiagnostic::UnusedInstrument(id(201))]);
+    assert!(!graph.plugins()[0].effective_bypass);
+    assert!(graph.plugins()[1].effective_bypass);
+    assert_eq!(graph.plugins()[1].pool_slot, None);
+
+    // Bypassing the first one hands the notes to the second.
+    song.plugins.get_mut(&id(200)).unwrap().bypass = true;
+    let (graph, diags) = compile(&song);
+    assert_eq!(diags, []);
+    let track = graph.find_track(id(10)).unwrap();
+    assert_eq!(graph.track_instrument(track), Some(1));
+
+    // No instrument: reported once for the track, and no notes.
+    song.plugins.get_mut(&id(201)).unwrap().deleted = true;
+    insert_note(&mut song, id(1001), id(100), 490, 240, 61);
+    let (graph, diags) = compile(&song);
+    assert_eq!(diags, [CompileDiagnostic::MissingInstrument(id(10))]);
+    assert_eq!(graph.note_len, 0);
+
+    // An instrument on another kind of track is bypassed.
+    let (mut song, master) = base_song();
+    insert_plugin(&mut song, id(200), master, 1, URI_BUILTIN_SYNTH);
+    let (graph, diags) = compile(&song);
+    assert_eq!(diags, [CompileDiagnostic::UnusedInstrument(id(200))]);
+    assert!(graph.plugins()[0].effective_bypass);
+}
+
+#[test]
+fn note_and_instrument_limits_are_reported() {
+    let mut song = midi_song();
+    for i in 0..MAX_NOTES_PER_CLIP as u32 + 5 {
+        insert_note(&mut song, id(10_000 + i), id(100), 480 + i % 1900, 10, 60);
+    }
+    let (graph, diags) = compile(&song);
+    assert_eq!(diags, [CompileDiagnostic::LimitExceeded("notes_per_clip")]);
+    assert_eq!(graph.note_len as usize, MAX_NOTES_PER_CLIP);
+
+    let (mut song, master) = base_song();
+    for i in 0..=MAX_SYNTH_INSTANCES as u32 {
+        song.tracks.insert(
+            id(10 + i),
+            make_track(TrackKind::Midi, rank_n(1 + i as usize), Some(master)),
+        );
+        insert_plugin(&mut song, id(200 + i), id(10 + i), 1, URI_BUILTIN_SYNTH);
+    }
+    let (_, diags) = compile(&song);
+    let last = id(200 + MAX_SYNTH_INSTANCES as u32);
+    assert_eq!(diags, [CompileDiagnostic::DspPoolExhausted(last)]);
 }
 
 #[test]

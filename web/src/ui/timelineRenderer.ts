@@ -5,18 +5,23 @@ import {
   PPQ,
   type ActorId,
   type AssetHash,
+  type MidiClipDto,
+  type NoteDto,
   type PeerStateDto,
   type PresenceDto,
   type TelemetryView,
 } from "../contracts";
+import { notesByClip } from "../state/clips";
 import { ticksPerBar, ticksPerBeat, type DawUiSnapshot } from "../state/dawStore";
 import { orderedTracks, trackAudibility } from "../state/tracks";
 import type { LiveWaveform } from "./liveWaveform";
 import {
   FADE_HANDLE_PX,
   LOOP_BRACE_HEIGHT_PX,
+  TAKE_BADGE_W_PX,
   fadeHandleX,
   hasFadeHandles,
+  hasTakeBadge,
   laneTop,
   layoutClips,
   sampleToX,
@@ -148,6 +153,11 @@ function drawClip(
   const soloDimmed = trackAudibility(snap.song).soloDimmedByTrackId.get(track.id) ?? false;
 
   ctx.save();
+  if (box.take && !clip.mute) {
+    // Clips are translucent; the takes underneath must not show through the chosen one.
+    ctx.fillStyle = COLORS.surface.bg1;
+    ctx.fillRect(x, y, w, h);
+  }
   if (clip.mute || soloDimmed) ctx.globalAlpha = ALPHAS.muted;
   ctx.beginPath();
   ctx.rect(x, y, w, h);
@@ -160,9 +170,13 @@ function drawClip(
   ctx.fillStyle = rgb24ToHex(track.color_rgb);
   ctx.fillRect(x, y, w, 2);
 
-  const asset = snap.song.audio_assets[clip.asset_hash];
+  const asset = clip.kind === "audio" ? snap.song.audio_assets[clip.asset_hash] : undefined;
   const peaks = asset && scene.peaksByHash.get(asset.peaks_hash);
-  if (peaks && bodyH > 4) {
+  if (clip.kind === "midi" && bodyH > 4) {
+    ctx.fillStyle = mixRgb24WithAlpha(track.color_rgb, COLORS.surface.inkBright, 0.25, ALPHAS.primary);
+    drawNotes(ctx, scene.view, box, clip, notesByClip(snap.song).get(clip.id) ?? []);
+  }
+  if (clip.kind === "audio" && asset && peaks && bodyH > 4) {
     ctx.fillStyle = mixRgb24WithAlpha(track.color_rgb, COLORS.surface.inkBright, 0.25, ALPHAS.primary);
     drawPeaks(ctx, peaks, asset.channels, samplesAtPx, box, clip.asset_offset_samples - box.startSample);
   }
@@ -170,14 +184,15 @@ function drawClip(
     drawFade(ctx, x, box.fadeInX, bodyY, bodyH);
     drawFade(ctx, x + w, box.fadeOutX, bodyY, bodyH);
   }
-  if (snap.unhydratedAssets.has(clip.asset_hash)) drawHatch(ctx, box);
+  if (clip.kind === "audio" && snap.unhydratedAssets.has(clip.asset_hash)) drawHatch(ctx, box);
 
   // Keep the name readable while the start of a long clip is scrolled out of view.
   const nameX = Math.max(x, 0) + 4;
   const hasOverrun = snap.overrunClipIds.has(clip.id);
+  const badgesX = x + w - (hasTakeBadge(box) ? TAKE_BADGE_W_PX : 0);
   ctx.save();
   ctx.beginPath();
-  ctx.rect(x, y, Math.max(0, w - (hasOverrun ? 18 : 4)), bodyY - y);
+  ctx.rect(x, y, Math.max(0, badgesX - x - (hasOverrun ? 18 : 4)), bodyY - y);
   ctx.clip();
   ctx.fillStyle = COLORS.surface.inkBright;
   ctx.font = FONT_NAME;
@@ -187,12 +202,21 @@ function drawClip(
   ctx.restore();
   if (hasOverrun) {
     ctx.fillStyle = COLORS.sem.record;
-    ctx.fillRect(x + w - 15, y + 3, 12, 12);
+    ctx.fillRect(badgesX - 15, y + 3, 12, 12);
     ctx.fillStyle = COLORS.surface.inkOnAccent;
     ctx.font = FONT_NAME;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText("!", x + w - 9, y + 9.5);
+    ctx.fillText("!", badgesX - 9, y + 9.5);
+  }
+  if (box.take && hasTakeBadge(box)) {
+    ctx.fillStyle = COLORS.surface.bg0;
+    ctx.fillRect(badgesX, y + 3, TAKE_BADGE_W_PX - 3, 12);
+    ctx.fillStyle = COLORS.surface.inkBright;
+    ctx.font = FONT_RULER;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(`${box.take.number}/${box.take.count}▾`, badgesX + (TAKE_BADGE_W_PX - 3) / 2, y + 9.5);
   }
 
   const canFade = snap.role === "editor" && hasFadeHandles(box);
@@ -209,6 +233,33 @@ function drawClip(
     : hexWithAlpha(COLORS.surface.inkBright, ALPHAS.borderStrong);
   ctx.strokeRect(Math.floor(x) + 0.5, Math.floor(y) + 0.5, Math.max(1, Math.floor(w) - 1), h - 1);
   ctx.restore();
+}
+
+/** One bar per note, with the clip's pitch range spread over its height. */
+function drawNotes(
+  ctx: CanvasRenderingContext2D,
+  view: TimelineView,
+  box: ClipBox,
+  clip: MidiClipDto,
+  notes: readonly NoteDto[],
+): void {
+  const endTick = clip.offset_ticks + clip.length_ticks;
+  const visible = notes.filter((n) => n.start_tick >= clip.offset_ticks && n.start_tick < endTick);
+  let low = 127;
+  let high = 0;
+  for (const { pitch } of visible) {
+    low = Math.min(low, pitch);
+    high = Math.max(high, pitch);
+  }
+  // At least an octave, so that a single note is not a full-height block.
+  const rows = Math.max(12, high - low + 1);
+  const rowH = (box.bodyH - 4) / rows;
+  const top = (low + high) / 2 + rows / 2 - 0.5;
+  for (const note of visible) {
+    const x = box.x + (note.start_tick - clip.offset_ticks) * view.pxPerTick;
+    const ticks = Math.min(note.length_ticks, endTick - note.start_tick);
+    ctx.fillRect(x, box.bodyY + 2 + (top - note.pitch) * rowH, Math.max(1.5, ticks * view.pxPerTick - 0.5), Math.max(1.5, rowH));
+  }
 }
 
 /** One column per pixel, spanning the extremes of every bin and channel under it. */

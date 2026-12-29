@@ -2,7 +2,9 @@
 
 import { PPQ, type ClipDto, type EntityId, type SongStateDto, type TrackDto } from "../contracts";
 import type { LaneHeightMode } from "../state/dawStore";
+import { clipEndSample, clipStartSample } from "../state/clips";
 import { clampEffectiveFades } from "../state/sip";
+import { takeGroups } from "../state/takes";
 import { orderedTracks } from "../state/tracks";
 import { LAYOUT } from "./tokens";
 
@@ -14,6 +16,9 @@ export const LANE_HEIGHT_PX: Record<LaneHeightMode, number> = {
 
 export const FADE_HANDLE_PX = 6;
 export const LOOP_BRACE_HEIGHT_PX = 8;
+export const TAKE_BADGE_W_PX = 34;
+/** Leaves room for some of the name. */
+const MIN_TAKE_BADGE_CLIP_PX = 56;
 const CLIP_INSET_PX = 2;
 const LOOP_EDGE_GRAB_PX = 5;
 /** Narrower clips have no room for two handles and something to drag in between. */
@@ -94,13 +99,18 @@ export interface ClipBox {
   bodyH: number;
   fadeInX: number;
   fadeOutX: number;
+  /** Position among the takes of the same part, if there are others. */
+  take: { number: number; count: number } | null;
 }
 
 /** Boxes of all clips that are at least partly visible, in drawing order. */
 export function layoutClips(view: TimelineView, song: SongStateDto, draft: TimelineDraft): ClipBox[] {
   const lanes = new Map(orderedTracks(song).map((track, index) => [track.id, { track, index }]));
   const boxes: ClipBox[] = [];
-  for (const clip of Object.values(song.clips)) {
+  const groups = takeGroups(song, view.tempo);
+  // Muted clips go underneath, so that the chosen take is the one you see and grab.
+  const clips = Object.values(song.clips).sort((a, b) => Number(b.mute) - Number(a.mute));
+  for (const clip of clips) {
     if (clip.deleted) continue;
     const moved = draft.clips.get(clip.id);
     const lane = lanes.get(moved?.trackId ?? clip.track_id);
@@ -108,22 +118,30 @@ export function layoutClips(view: TimelineView, song: SongStateDto, draft: Timel
     const y = laneTop(view, lane.index) + CLIP_INSET_PX;
     const h = view.laneHeightPx - 2 * CLIP_INSET_PX;
     if (y + h < LAYOUT.rulerHeight || y > view.heightPx) continue;
-    const startSample =
-      moved?.startSample ??
-      (clip.start.type === "samples" ? clip.start.value : view.tempo.tickToSample(clip.start.value));
+    const startSample = moved?.startSample ?? clipStartSample(clip, view.tempo);
+    // A MIDI clip keeps its length in ticks, so it may change in samples where it is dragged to.
+    const endSample =
+      clip.kind === "audio"
+        ? startSample + clip.length_samples
+        : clipEndSample({ ...clip, start: { type: "samples", value: startSample } }, view.tempo);
     const x = sampleToX(view, startSample);
-    const w = Math.max(2, sampleToX(view, startSample + clip.length_samples) - x);
+    const w = Math.max(2, sampleToX(view, endSample) - x);
     if (x + w < 0 || x > view.widthPx) continue;
 
     const fadeDraft = draft.fade?.clipId === clip.id ? draft.fade : null;
-    const { fadeIn, fadeOut } = clampEffectiveFades(
-      fadeDraft?.edge === "in" ? fadeDraft.samples : clip.fade_in_samples,
-      fadeDraft?.edge === "out" ? fadeDraft.samples : clip.fade_out_samples,
-      clip.length_samples,
-    );
+    const { fadeIn, fadeOut } =
+      clip.kind === "audio"
+        ? clampEffectiveFades(
+            fadeDraft?.edge === "in" ? fadeDraft.samples : clip.fade_in_samples,
+            fadeDraft?.edge === "out" ? fadeDraft.samples : clip.fade_out_samples,
+            clip.length_samples,
+          )
+        : { fadeIn: 0, fadeOut: 0 };
     const headerH = Math.min(LAYOUT.clipHeaderHeight, h);
+    const group = groups.get(clip.id);
     boxes.push({
       clip,
+      take: group ? { number: group.number, count: group.takes.length } : null,
       track: lane.track,
       startSample,
       x,
@@ -133,14 +151,18 @@ export function layoutClips(view: TimelineView, song: SongStateDto, draft: Timel
       bodyY: y + headerH,
       bodyH: h - headerH,
       fadeInX: fadeIn > 0 ? sampleToX(view, startSample + fadeIn) : x,
-      fadeOutX: fadeOut > 0 ? sampleToX(view, startSample + clip.length_samples - fadeOut) : x + w,
+      fadeOutX: fadeOut > 0 ? sampleToX(view, endSample - fadeOut) : x + w,
     });
   }
   return boxes;
 }
 
+export function hasTakeBadge(box: ClipBox): boolean {
+  return box.take !== null && box.w >= MIN_TAKE_BADGE_CLIP_PX;
+}
+
 export function hasFadeHandles(box: ClipBox): boolean {
-  return box.w >= MIN_FADE_HANDLE_CLIP_PX && box.bodyH > FADE_HANDLE_PX;
+  return box.clip.kind === "audio" && box.w >= MIN_FADE_HANDLE_CLIP_PX && box.bodyH > FADE_HANDLE_PX;
 }
 
 /** Left edges of the two handles, kept inside the clip. */
@@ -156,6 +178,7 @@ export type TimelineHit =
   | { kind: "loop"; part: "start" | "end" | "body" | "none" }
   | { kind: "ruler" }
   | { kind: "fade"; box: ClipBox; edge: "in" | "out" }
+  | { kind: "takes"; box: ClipBox }
   | { kind: "clip"; box: ClipBox }
   | { kind: "lane"; track: TrackDto | null };
 
@@ -178,6 +201,7 @@ export function hitTest(
   // Topmost first: later boxes are drawn over earlier ones.
   for (const box of layoutClips(view, song, EMPTY_DRAFT).reverse()) {
     if (x < box.x || x > box.x + box.w || y < box.y || y > box.y + box.h) continue;
+    if (hasTakeBadge(box) && y < box.bodyY && x >= box.x + box.w - TAKE_BADGE_W_PX) return { kind: "takes", box };
     if (hasFadeHandles(box) && y >= box.bodyY && y <= box.bodyY + FADE_HANDLE_PX + 2) {
       const handles = fadeHandleX(box);
       const grabs = (left: number) => x >= left - 2 && x <= left + FADE_HANDLE_PX + 2;

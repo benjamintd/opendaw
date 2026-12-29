@@ -20,10 +20,11 @@ export const MAX_CLIP_GAIN_DB = 24;
 export const MAX_COLOR_RGB = 0x00ff_ffff;
 export const MASTER_DEFAULT_COLOR_RGB = 0x7b_8794;
 export const MAX_TIME_SIG_NUM = 32;
+export const MAX_MIDI_VALUE = 127;
 export const VALID_TIME_SIG_DENS: readonly number[] = [1, 2, 4, 8, 16, 32];
 
 // ADR 0002 (sync protocol)
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 export const MAX_CLOCK_DRIFT_MS = 60_000;
 export const MAX_WRITES_PER_BATCH = 1_024;
 export const MAX_ASSETS_PER_BATCH = 4;
@@ -49,6 +50,8 @@ export const MAX_DISPLAY_NAME_BYTES = 64;
 export const MAX_USER_ID_BYTES = 64;
 export const WS_TICKET_TTL_MS = 30_000;
 export const ASSET_TOKEN_TTL_MS = 15 * 60_000;
+export const GATE_COOKIE_TTL_MS = 30 * 24 * 3_600_000;
+export const SESSION_JWT_TTL_MS = 7 * 24 * 3_600_000;
 
 export const MAX_U8 = 0xff;
 export const MAX_U16 = 0xffff;

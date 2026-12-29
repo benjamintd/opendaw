@@ -125,26 +125,41 @@ fn track(v: &SongState, id: EntityId) -> Value {
         .iter()
         .filter(|(_, c)| c.track_id == id)
         .map(|(clip_id, c)| {
-            let ClipKind::Audio {
-                asset_hash,
-                asset_offset_samples,
-                length_samples,
-                gain_db,
-                fade_in_samples,
-                fade_out_samples,
-            } = &c.kind;
-            json!({
+            let mut out = json!({
                 "id": clip_id,
                 "name": c.name,
                 "start": c.start,
                 "mute": c.mute,
-                "asset_hash": asset_hash,
-                "asset_offset_samples": asset_offset_samples,
-                "length_samples": length_samples,
-                "gain_db": gain_db,
-                "fade_in_samples": fade_in_samples,
-                "fade_out_samples": fade_out_samples,
-            })
+            });
+            match &c.kind {
+                ClipKind::Audio {
+                    asset_hash,
+                    asset_offset_samples,
+                    length_samples,
+                    gain_db,
+                    fade_in_samples,
+                    fade_out_samples,
+                } => {
+                    out["kind"] = json!("audio");
+                    out["asset_hash"] = json!(asset_hash);
+                    out["asset_offset_samples"] = json!(asset_offset_samples);
+                    out["length_samples"] = json!(length_samples);
+                    out["gain_db"] = json!(gain_db);
+                    out["fade_in_samples"] = json!(fade_in_samples);
+                    out["fade_out_samples"] = json!(fade_out_samples);
+                }
+                ClipKind::Midi {
+                    length_ticks,
+                    offset_ticks,
+                } => {
+                    out["kind"] = json!("midi");
+                    out["length_ticks"] = json!(length_ticks);
+                    out["offset_ticks"] = json!(offset_ticks);
+                    let notes = v.notes.values().filter(|n| n.clip_id == *clip_id);
+                    out["note_count"] = json!(notes.count());
+                }
+            }
+            out
         })
         .collect();
     let routes: Vec<Value> = v

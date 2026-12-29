@@ -4,7 +4,7 @@ import type { EntityId, SongStateDto, TrackDto } from "../contracts";
 import { compareByRankAndId } from "./id";
 import { computeTrackAudibility, type TrackAudibility } from "./sip";
 
-function memoBySong<T>(derive: (song: SongStateDto) => T): (song: SongStateDto) => T {
+export function memoBySong<T>(derive: (song: SongStateDto) => T): (song: SongStateDto) => T {
   const cache = new WeakMap<SongStateDto, T>();
   return (song) => {
     let value = cache.get(song);
@@ -26,5 +26,5 @@ export const trackAudibility: (song: SongStateDto) => TrackAudibility = memoBySo
 
 /** Tracks that `srcId` may feed: any other Bus, or Master. */
 export function routeTargets(song: SongStateDto, srcId: EntityId): TrackDto[] {
-  return orderedTracks(song).filter((t) => t.kind !== "audio" && t.id !== srcId);
+  return orderedTracks(song).filter((t) => (t.kind === "bus" || t.kind === "master") && t.id !== srcId);
 }

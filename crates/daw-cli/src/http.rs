@@ -98,6 +98,9 @@ struct HistoryPage {
     entries: Vec<Value>,
 }
 
+/// Password of a server that is not public yet.
+pub const SITE_PASSWORD_ENV: &str = "DAW_SITE_PASSWORD";
+
 enum Body<'a> {
     None,
     Json(&'a [u8]),
@@ -109,6 +112,8 @@ pub struct Client {
     /// `<server>/api/v1/songs/<song_id>`
     base: String,
     token: String,
+    /// Password of a site that is not public yet (`workers/sync-server/src/gate.ts`).
+    site_password: Option<String>,
     /// R2 routes reject agent tokens, so they use the short-lived token from `GET /sync`.
     asset_token: RefCell<Option<String>>,
 }
@@ -166,6 +171,18 @@ impl Client {
                 safe(&config.token_env)
             )));
         }
+        let site_password = std::env::var(SITE_PASSWORD_ENV)
+            .ok()
+            .map(|p| p.trim().to_string())
+            .filter(|p| !p.is_empty());
+        if site_password
+            .as_ref()
+            .is_some_and(|p| !p.bytes().all(|b| b.is_ascii_graphic()))
+        {
+            return Err(CliError::auth(format!(
+                "{SITE_PASSWORD_ENV} contains invalid characters"
+            )));
+        }
         let agent = ureq::AgentBuilder::new()
             .timeout_connect(Duration::from_secs(10))
             .timeout_read(Duration::from_secs(60))
@@ -178,6 +195,7 @@ impl Client {
             agent,
             base: format!("{server}/api/v1/songs/{}", config.song_id),
             token: token.to_string(),
+            site_password,
             asset_token: RefCell::new(None),
         })
     }
@@ -198,10 +216,13 @@ impl Client {
             if attempt > 0 {
                 std::thread::sleep(Duration::from_millis(200 << (2 * (attempt - 1))));
             }
-            let request = self
+            let mut request = self
                 .agent
                 .request(method, &url)
                 .set("Authorization", &format!("Bearer {token}"));
+            if let Some(password) = &self.site_password {
+                request = request.set("X-Site-Password", password);
+            }
             let sent = match body {
                 Body::None => request.call(),
                 Body::Json(b) => request

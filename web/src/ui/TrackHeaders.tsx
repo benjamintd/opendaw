@@ -1,8 +1,11 @@
-import React, { useMemo } from "react";
+import React, { useMemo, useState } from "react";
 import type { InputChannelMode, PeerStateDto, TrackDto } from "../contracts";
 import type { DawController, DawUiSnapshot } from "../state/dawStore";
 import { orderedTracks, trackAudibility } from "../state/tracks";
+import { keepsNativeMenu, useContextMenu } from "./ContextMenu";
 import { FaderControl } from "./FaderControl";
+import { Renamable } from "./InlineRename";
+import { addTrackItems, trackMenuItems } from "./menus";
 import type { MeterRegistry } from "./meterRegistry";
 import { formatDb, formatPan } from "./meters";
 import { peerColor } from "./timelineRenderer";
@@ -36,8 +39,14 @@ export const TrackHeaders: React.FC<TrackHeadersProps> = ({
   scrollContainerRef,
 }) => {
   const isEditor = snapshot.role === "editor";
+  const openMenu = useContextMenu();
   return (
-    <aside className="daw-tracks-column" style={{ width: snapshot.headerWidthPx }} data-testid="track-headers">
+    <aside
+      className="daw-tracks-column"
+      style={{ width: snapshot.headerWidthPx }}
+      data-testid="track-headers"
+      onContextMenu={(e) => !e.defaultPrevented && !keepsNativeMenu(e.target) && openMenu(e, addTrackItems(controller, snapshot))}
+    >
       <div className="daw-header-spacer">
         <div className="daw-group">
           <button
@@ -129,6 +138,8 @@ const TrackHeaderRow: React.FC<{
   const gainTarget = useMemo(() => ({ kind: "track_gain" as const, trackId: track.id }), [track.id]);
   const panTarget = useMemo(() => ({ kind: "track_pan" as const, trackId: track.id }), [track.id]);
   const controls = { controller, snapshot, track };
+  const openMenu = useContextMenu();
+  const [renaming, setRenaming] = useState(false);
 
   return (
     <div
@@ -137,13 +148,25 @@ const TrackHeaderRow: React.FC<{
       data-testid={`track-header-${track.id}`}
       data-track-kind={track.kind}
       onClick={() => controller.selectTrack(track.id)}
+      onContextMenu={(e) => {
+        if (keepsNativeMenu(e.target)) return;
+        e.preventDefault();
+        controller.selectTrack(track.id);
+        openMenu(e, trackMenuItems(controller, snapshot, track, () => setRenaming(true)));
+      }}
     >
       <div className="daw-track-header__color" style={{ backgroundColor: rgb24ToHex(track.color_rgb) }} />
       <div className="daw-track-header__body">
         <div className="daw-track-header__row">
-          <span className="daw-track-header__name daw-ellipsis daw-dimmable" data-tip={track.name}>
-            {track.name}
-          </span>
+          <Renamable
+            name={track.name}
+            ariaLabel={`Rename ${track.name}`}
+            className="daw-track-header__name daw-dimmable"
+            editing={renaming}
+            disabled={!isEditor}
+            onEditingChange={setRenaming}
+            onCommit={(name) => void controller.renameTrack(track.id, name)}
+          />
           {armedBy.map((peer) => (
             <PeerArmed key={peer.actor_id} peer={peer} />
           ))}

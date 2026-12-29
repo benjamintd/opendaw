@@ -1,6 +1,13 @@
-/** Test helper: encodes a small `CompiledGraph` (`crates/daw-graph/src/codec.rs`, format 1). */
+/** Test helper: encodes a small `CompiledGraph` (`crates/daw-graph/src/codec.rs`, format 2). */
 import { hexToBytes, uuidToBytes } from "../shared/ids.ts";
-import { CLIP_BYTES, GRAPH_HEADER_BYTES, GRAPH_MAGIC, TABLE_RECORD_BYTES, TRACK_BYTES } from "../shared/graphReader.ts";
+import {
+  CLIP_BYTES,
+  GRAPH_FORMAT_VERSION,
+  GRAPH_HEADER_BYTES,
+  GRAPH_MAGIC,
+  TABLE_RECORD_BYTES,
+  TRACK_BYTES,
+} from "../shared/graphReader.ts";
 
 export interface TestTrack {
   id: string;
@@ -22,12 +29,12 @@ const NONE = 0xffff;
 /** The last track is Master and every other track feeds it. Clip order is priority order. */
 export function encodeGraph(tracks: TestTrack[], clips: TestClip[]): Uint8Array<ArrayBuffer> {
   const sorted = clips.map((c, rank) => ({ ...c, rank })).sort((a, b) => a.track - b.track);
-  const counts = [tracks.length, 0, clips.length, 0, 0, 0, 0, 0, 1];
+  const counts = [tracks.length, 0, clips.length, 0, 0, 0, 0, 0, 1, 0];
   const size = counts.reduce((n, c, i) => n + c * TABLE_RECORD_BYTES[i], GRAPH_HEADER_BYTES);
   const out = new Uint8Array(size);
   const v = new DataView(out.buffer);
   for (let i = 0; i < 4; i++) out[i] = GRAPH_MAGIC.charCodeAt(i);
-  v.setUint32(4, 1, true);
+  v.setUint32(4, GRAPH_FORMAT_VERSION, true);
   v.setUint16(8, tracks.length - 1, true);
   out[14] = 4;
   out[15] = 4;

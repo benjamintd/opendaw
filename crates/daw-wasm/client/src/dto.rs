@@ -3,7 +3,7 @@
 use daw_graph::{CompileDiagnostic, EdgeId};
 use daw_model::{
     AssetHash, AudioAsset, AutomationPoint, BUILTIN_PLUGINS, Clip, ClipKind, EntityId, FiniteF32,
-    PluginInstance, Route, SongMeta, SongState, TempoEvent, TimelinePos, Track,
+    Note, PluginInstance, Route, SongMeta, SongState, TempoEvent, TimelinePos, Track,
 };
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -30,7 +30,7 @@ fn with_ids<T>(map: &BTreeMap<EntityId, T>) -> BTreeMap<EntityId, WithId<'_, T>>
         .collect()
 }
 
-/// `ClipDto` flattens `ClipKind::Audio` into the clip.
+/// `ClipDto` flattens the clip kind into the clip, next to a `kind` that tells them apart.
 #[derive(Serialize)]
 struct ClipDto<'a> {
     id: EntityId,
@@ -38,37 +38,61 @@ struct ClipDto<'a> {
     name: &'a str,
     start: TimelinePos,
     mute: bool,
-    asset_hash: AssetHash,
-    asset_offset_samples: u64,
-    length_samples: u64,
-    gain_db: FiniteF32,
-    fade_in_samples: u32,
-    fade_out_samples: u32,
+    #[serde(flatten)]
+    kind: ClipKindDto,
     deleted: bool,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum ClipKindDto {
+    Audio {
+        asset_hash: AssetHash,
+        asset_offset_samples: u64,
+        length_samples: u64,
+        gain_db: FiniteF32,
+        fade_in_samples: u32,
+        fade_out_samples: u32,
+    },
+    Midi {
+        length_ticks: u64,
+        offset_ticks: u64,
+    },
 }
 
 impl<'a> ClipDto<'a> {
     fn new(id: EntityId, clip: &'a Clip) -> Self {
-        let ClipKind::Audio {
-            asset_hash,
-            asset_offset_samples,
-            length_samples,
-            gain_db,
-            fade_in_samples,
-            fade_out_samples,
-        } = clip.kind;
+        let kind = match clip.kind {
+            ClipKind::Audio {
+                asset_hash,
+                asset_offset_samples,
+                length_samples,
+                gain_db,
+                fade_in_samples,
+                fade_out_samples,
+            } => ClipKindDto::Audio {
+                asset_hash,
+                asset_offset_samples,
+                length_samples,
+                gain_db,
+                fade_in_samples,
+                fade_out_samples,
+            },
+            ClipKind::Midi {
+                length_ticks,
+                offset_ticks,
+            } => ClipKindDto::Midi {
+                length_ticks,
+                offset_ticks,
+            },
+        };
         Self {
             id,
             track_id: clip.track_id,
             name: &clip.name,
             start: clip.start,
             mute: clip.mute,
-            asset_hash,
-            asset_offset_samples,
-            length_samples,
-            gain_db,
-            fade_in_samples,
-            fade_out_samples,
+            kind,
             deleted: clip.deleted,
         }
     }
@@ -85,6 +109,7 @@ struct SongStateDto<'a> {
     plugin_params: BTreeMap<String, FiniteF32>,
     automation_points: BTreeMap<EntityId, WithId<'a, AutomationPoint>>,
     routes: BTreeMap<EntityId, WithId<'a, Route>>,
+    notes: BTreeMap<EntityId, WithId<'a, Note>>,
 }
 
 pub fn song_state_json(song: &SongState) -> String {
@@ -106,6 +131,7 @@ pub fn song_state_json(song: &SongState) -> String {
             .collect(),
         automation_points: with_ids(&song.automation_points),
         routes: with_ids(&song.routes),
+        notes: with_ids(&song.notes),
     })
 }
 
@@ -167,6 +193,16 @@ impl CompileDiagnosticDto {
                 "UnavailablePlugin",
                 Some(*plugin_id),
                 format!("Unknown plugin {plugin_uri}"),
+            ),
+            D::UnusedInstrument(id) => (
+                "UnusedInstrument",
+                Some(*id),
+                "Only the first instrument plays".to_string(),
+            ),
+            D::MissingInstrument(id) => (
+                "MissingInstrument",
+                Some(*id),
+                "Track has no instrument".to_string(),
             ),
         };
         Self {

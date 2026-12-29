@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  PROTOCOL_VERSION,
   TableId,
   TrackField,
   type BatchAckDto,
@@ -167,7 +168,7 @@ describe("SyncClient (ADR 0002 §2.5)", () => {
       expect(url).toBe("https://daw.example.com/api/v1/songs/song-1/ws-ticket");
       expect(init?.headers).toMatchObject({ Authorization: "Bearer jwt-abc" });
       expect(ws.url).toBe("wss://daw.example.com/api/v1/songs/song-1/ws?ticket=ticket%200");
-      expect(JSON.parse(ws.sent[0])).toEqual({ type: "hello", value: { protocol_version: 1, since_seq: 0 } });
+      expect(JSON.parse(ws.sent[0])).toEqual({ type: "hello", value: { protocol_version: PROTOCOL_VERSION, since_seq: 0 } });
       expect(client.getConnectionStatus()).toBe("synced");
       expect(client.getAssignedActorId()).toBe(actor(1));
       expect(client.getRole()).toBe("editor");
@@ -453,6 +454,22 @@ describe("SyncClient (ADR 0002 §2.5)", () => {
         target: { type: "track_gain", value: { track_id: BASS } },
         value: -19,
       });
+    });
+
+    it("takes turns between the parameters of one drag, at the same rate", async () => {
+      const { client, ws } = await connected();
+      for (let i = 0; i < 20; i += 1) {
+        client.sendLivePreview({ target: { kind: "track_gain", trackId: BASS }, value: -i });
+        client.sendLivePreview({ target: { kind: "track_pan", trackId: BASS }, value: i / 100 });
+        await vi.advanceTimersByTimeAsync(16);
+      }
+      await vi.advanceTimersByTimeAsync(100);
+      const previews = ws.messages("live_preview").map((m) => m.value as { target: { type: string }; value: number });
+      expect(previews.length).toBeLessThanOrEqual(12);
+      const of = (type: string) => previews.filter((p) => p.target.type === type).map((p) => p.value);
+      expect(of("track_gain").length).toBeGreaterThanOrEqual(5);
+      expect(of("track_pan").length).toBeGreaterThanOrEqual(5);
+      expect([of("track_gain").at(-1), of("track_pan").at(-1)]).toEqual([-19, 0.19]);
     });
   });
 

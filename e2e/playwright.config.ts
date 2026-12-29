@@ -1,9 +1,11 @@
-import { mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { defineConfig } from "@playwright/test";
 import { REPO, SECRETS, WEB_PORT, WEB_URL, WORKER_PORT } from "./env.ts";
 
+// The Worker also serves the built app, and wrangler wants that directory to exist.
+mkdirSync(path.join(REPO, "web/dist"), { recursive: true });
 const workerUrl = `http://127.0.0.1:${WORKER_PORT}`;
 const state = process.env.E2E_STATE_DIR ?? (process.env.E2E_STATE_DIR = mkdtempSync(path.join(tmpdir(), "daw-e2e-")));
 const vars = Object.entries(SECRETS).map(([key, value]) => `--var ${key}:${value}`).join(" ");

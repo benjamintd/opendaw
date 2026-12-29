@@ -52,7 +52,7 @@ pub struct AudioAsset {
     pub codec: AudioCodec,
 }
 
-/// Clip media payload (audio-only in v0.1; `Midi` cleanly additive in v0.2).
+/// Clip media payload. A track holds clips of its own kind only.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "value", rename_all = "snake_case")]
 pub enum ClipKind {
@@ -64,9 +64,16 @@ pub enum ClipKind {
         fade_in_samples: u32,
         fade_out_samples: u32,
     },
+    /// Window onto the clip's notes; notes outside it are kept but silent (ADR 0009 §2.1).
+    /// The clip must start at `TimelinePos::Ticks`.
+    Midi {
+        length_ticks: Tick,
+        /// Content tick that plays at the clip's start.
+        offset_ticks: Tick,
+    },
 }
 
-/// Non-destructive timeline clip on an audio track.
+/// Non-destructive timeline clip on an audio or MIDI track.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Clip {
     pub track_id: EntityId,
@@ -74,6 +81,19 @@ pub struct Clip {
     pub start: TimelinePos,
     pub mute: bool,
     pub kind: ClipKind,
+    pub deleted: bool,
+}
+
+/// One note of a MIDI clip, stored as a single cell (ADR 0009 §2.1).
+/// A note whose clip is deleted stays as it is, so undoing the deletion brings it back.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Note {
+    pub clip_id: EntityId,
+    /// Relative to the clip's content, not to its visible window.
+    pub start_tick: u32,
+    pub length_ticks: u32,
+    pub pitch: u8,
+    pub velocity: u8,
     pub deleted: bool,
 }
 
@@ -131,6 +151,9 @@ pub struct SongState {
     pub plugin_params: BTreeMap<(EntityId, u32), FiniteF32>,
     pub automation_points: BTreeMap<EntityId, AutomationPoint>,
     pub routes: BTreeMap<EntityId, Route>,
+    /// Absent in snapshots written before ADR 0009.
+    #[serde(default)]
+    pub notes: BTreeMap<EntityId, Note>,
 }
 
 mod plugin_params_serde {

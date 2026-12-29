@@ -64,7 +64,7 @@ function workletRealm() {
       buffer,
       transport: view(Int32Array, TRANSPORT, 16),
       transportF32: view(Float32Array, TRANSPORT, 16),
-      graph: view(Uint8Array, GRAPH, 2621440),
+      graph: view(Uint8Array, GRAPH, 3145728),
       input: view(Float32Array, INPUT, 2 * Q),
       output: view(Float32Array, OUTPUT, 2 * Q),
       voices: view(Float32Array, VOICES, 16 * 2 * Q),
@@ -216,7 +216,7 @@ function readClips(graph) {
   const view = new DataView(graph.buffer, graph.byteOffset, graph.byteLength);
   const u64 = (at) => view.getUint32(at, true) + view.getUint32(at + 4, true) * 2 ** 32;
   const [tracks, pdcSlots, clips] = [16, 20, 24].map((at) => view.getUint32(at, true));
-  const first = 52 + tracks * 68 + pdcSlots * 21;
+  const first = 56 + tracks * 68 + pdcSlots * 21;
   return Array.from({ length: clips }, (_, i) => {
     const at = first + i * 91;
     return {
@@ -267,7 +267,7 @@ const testPlugins = compile(buildTestPluginsWasm());
 const realm = createRealm();
 const manifest = JSON.parse(readFileSync(path.join(fixtureDir, "manifest_v1.json"), "utf8"));
 assert.equal(manifest.version, 1);
-assert.equal(manifest.fixtures.length, 5);
+assert.equal(manifest.fixtures.length, 6);
 
 for (const entry of manifest.fixtures) {
   const fixture = loadFixture(entry);

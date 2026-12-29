@@ -28,6 +28,7 @@ import {
 } from "../contracts";
 import { compareByRankAndId, generateUuidV7, truncateUtf8 } from "./id";
 import { TempoMap } from "./tempoMap";
+import { noteWrite } from "./writes";
 
 type CellType = CellValueDto["type"];
 
@@ -56,7 +57,7 @@ const ENTITY_TABLES = [
     collection: "tracks",
     fields: [
       f("name", "str"),
-      f("kind", "enum_tag", ["audio", "bus", "master"]),
+      f("kind", "enum_tag", ["audio", "bus", "master", "midi"]),
       f("rank", "rank"),
       f("color_rgb", "u32"),
       f("gain_db", "finite_f32"),
@@ -75,7 +76,7 @@ const ENTITY_TABLES = [
       f("name", "str"),
       f("start", "timeline_pos"),
       f("mute", "bool"),
-      f("kind", "enum_tag", ["audio"]),
+      f("kind", "enum_tag", ["audio", "midi"]),
       f("asset_hash", "asset_hash"),
       f("asset_offset_samples", "u64"),
       f("length_samples", "u64"),
@@ -83,6 +84,8 @@ const ENTITY_TABLES = [
       f("fade_in_samples", "u32"),
       f("fade_out_samples", "u32"),
       f("deleted", "bool"),
+      f("length_ticks", "u64"),
+      f("offset_ticks", "u64"),
     ],
   },
   {
@@ -124,6 +127,22 @@ const ENTITY_TABLES = [
   collection: keyof SongStateDto;
   fields: readonly FieldSpec[];
 }>;
+
+const AUDIO_CLIP_FIELDS = new Set([
+  "asset_hash",
+  "asset_offset_samples",
+  "length_samples",
+  "gain_db",
+  "fade_in_samples",
+  "fade_out_samples",
+]);
+const MIDI_CLIP_FIELDS = new Set(["length_ticks", "offset_ticks"]);
+
+/** Clips have only the fields of their kind. */
+function appliesTo(spec: FieldSpec, table: TableId, dto: Record<string, unknown>): boolean {
+  if (table !== TableId.Clip) return true;
+  return !(dto.kind === "midi" ? AUDIO_CLIP_FIELDS : MIDI_CLIP_FIELDS).has(spec.name);
+}
 
 const META_FIELDS = [
   f("title", "str"),
@@ -181,11 +200,13 @@ function songToWrites(song: SongStateDto): CellWriteDto[] {
   ]);
   for (const { table, collection, fields } of ENTITY_TABLES) {
     for (const [entity_id, dto] of Object.entries(song[collection])) {
+      const values = dto as unknown as Record<string, unknown>;
       fields.forEach((spec, field_id) => {
-        writes.push([{ table, entity_id, field_id }, toWire(spec, (dto as unknown as Record<string, unknown>)[spec.name])]);
+        if (appliesTo(spec, table, values)) writes.push([{ table, entity_id, field_id }, toWire(spec, values[spec.name])]);
       });
     }
   }
+  for (const note of Object.values(song.notes)) writes.push(noteWrite(note.id, note));
   for (const [key, value] of Object.entries(song.plugin_params)) {
     const [entity_id, paramId] = key.split(":") as [string, string];
     writes.push([
@@ -214,6 +235,7 @@ export function createEmptySongState(): SongStateDto {
     plugin_params: {},
     automation_points: {},
     routes: {},
+    notes: {},
   };
 }
 
@@ -457,6 +479,7 @@ export class MockCrdtEngine implements CrdtEnginePort {
         if (isDeletedField(key)) writes.push([key, { type: "bool", value: true }]);
       } else if (prev !== null) writes.push([key, prev.value]);
       else if (key.table === TableId.PluginParam) writes.push([key, { type: "unset" }]);
+      else if (current.value.type === "note") writes.push(noteWrite(key.entity_id, { ...current.value.value, deleted: true }));
       else skippedConflicts += 1;
     }
     return { writes, skippedConflicts };
@@ -565,6 +588,10 @@ export class MockCrdtEngine implements CrdtEnginePort {
         if (value.type === "finite_f32") song.plugin_params[pluginParamKey(key.entity_id, key.field_id)] = value.value;
         continue;
       }
+      if (value.type === "note") {
+        song.notes[key.entity_id] = { id: key.entity_id, ...value.value };
+        continue;
+      }
       const spec: FieldSpec | undefined = TABLE_BY_ID.get(key.table)?.fields[key.field_id];
       if (!spec) continue;
       let entities = partial.get(key.table);
@@ -574,7 +601,9 @@ export class MockCrdtEngine implements CrdtEnginePort {
       dto[spec.name] = fromWire(spec, value);
     }
     for (const { table, collection, fields } of ENTITY_TABLES) {
-      const complete = [...(partial.get(table) ?? [])].filter(([, dto]) => fields.every((spec) => dto[spec.name] !== undefined));
+      const complete = [...(partial.get(table) ?? [])].filter(([, dto]) =>
+        fields.every((spec) => dto[spec.name] !== undefined || !appliesTo(spec, table, dto)),
+      );
       Object.assign(song, { [collection]: Object.fromEntries(complete) });
     }
     return song;

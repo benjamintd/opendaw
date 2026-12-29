@@ -19,6 +19,7 @@ function makeHandlers(): ShortcutHandlers {
     undo: vi.fn(),
     redo: vi.fn(),
     splitClip: vi.fn(),
+    cycleTake: vi.fn(),
     deleteSelectedClips: vi.fn(),
     zoomIn: vi.fn(),
     zoomOut: vi.fn(),

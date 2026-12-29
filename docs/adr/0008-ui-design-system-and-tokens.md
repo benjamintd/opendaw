@@ -72,7 +72,7 @@ The viewport is locked to `100vw × 100vh; overflow: hidden` on a strict **`4 px
 │                    │                                                    │  • Auto-mute │
 ├────────────────────┴────────────────────────────────────────────────────┴──────────────┤
 │ BOTTOM DOCK (0 px collapsed | 260 px open — [Mixer | FX] toggle)                       │
-│ • FX Mode: Horizontal Device Chain (208 px cards, 216 px tall; eq4 HPF toggle inline)  │
+│ • FX Mode: Horizontal Device Chain (208 px cards, graphs wider; 216 px tall)           │
 │ • Mixer Mode: 84 px channel strips (2×2 M/S + R/I, >= 100 px fader; Master pinned R)   │
 └────────────────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -89,7 +89,7 @@ The viewport is locked to `100vw × 100vh; overflow: hidden` on a strict **`4 px
 | Clip Header Bar | `16 px` height | `2 px` solid `trackColor` top accent edge + `38%` fill + clip name; remainder draws min/max waveform. |
 | Bottom Dock (`Mixer` / `FX`) | `260 px` height (collapsible to `0 px`) | `28 px` tab header + `232 px` content (`216 px` device cards, `>= 100 px` mixer fader throw). |
 | Mixer Channel Strip | `84 px` width | Vertical fader (`>= 100 px`), dual `5 px` L/R peak meters with `-18`/`-6`/`0` dB ticks + `4 px` clip LED cap, `2×2` `M/S` + `R/I` (`18×18 px`), pan, compact `Snd` popover, output bus selector; `Master` pinned right. |
-| Device Chain Plugin Card | `208 px` width × `216 px` height | Bypass LED + name + `×`; 2-column compact parameter grid (`eq4` places `hpf_enabled` LED inline with `hpf_hz` so all 9 params fit cleanly in 4 rows). |
+| Device Chain Plugin Card | `208 px` width (built-ins with a graph: `398–530 px`) × `216 px` height | Built-ins show an editable graph beside their sliders; its curve uses the DSP's own formulas. Others: Bypass LED + name + `×`; 2-column compact parameter grid (`eq4` places `hpf_enabled` LED inline with `hpf_hz` so all 9 params fit cleanly in 4 rows). |
 | Right Drawer (`Activity` / `Audio`) | `280 px` width (collapsible to `0 px`) | Keeping `Audio Setup & Calibration` in the Right Drawer (reconciling ADR 0007 §2.3.1) leaves the live pre-record meter visible during calibration. Includes Input/Output pickers, `Ch1|Ch2|St`, `48 kHz` badge, RTL readout + `±` nudge + `Calibrate`, and `Auto-mute overlapped clips` toggle (default ON). |
 | Track Header Toggle (`M`/`S`/`R`/`I`) | `20 × 20 px` (`2 px` gap) | `Master` hides Delete, `S`, `R`, `I`, `Ch`, Output Bus; `Bus` hides `R`, `I`, `Ch`; `viewer` disables all mutating controls & drags. |
 | Mini Track Meter (Header) | `4 px` × 2 channels (`1 px` gap) | Right-aligned inside track header; driven by shared 60 Hz `rAF` loop. |
@@ -220,10 +220,19 @@ Every control exports both `uToValue(u)` and exact inverse `valueToU(v)` in `web
 | `M` / `S` | Toggle Mute / Solo on selected track (`editor` only; `S` ignored on `Master`) |
 | `Cmd/Ctrl+Z` / `Cmd/Ctrl+Shift+Z` / `Ctrl+Y` | Local Selective Undo / Redo (`editor` only) |
 | `Cmd/Ctrl+E` | Split selected clip at playhead (`editor` only) |
+| `T` | Next take of the selected clip (`editor` only) |
 | `Delete` / `Backspace` | Tombstone selected clip(s) (`editor` only) |
 | `Cmd/Ctrl+Wheel` or `=` / `+` / `-` | Horizontal timeline zoom anchored at playhead/cursor |
 | `1` / `2` | Toggle Bottom Dock: `Mixer` / `FX Device Chain` |
 | `Shift+Drag` / `Double-Click` | `10×` incremental fine drag / Reset fader or knob to default |
+
+### 2.6 Direct Editing (added after first user testing)
+
+- **Names** (song, track, clip) are edited in place: click a song or track name, double-click a clip's header. `Enter` or leaving the field keeps the text, `Escape` drops it.
+- **Context menus** replace the browser's everywhere except on text fields. They repeat what is on screen and show its shortcut; nothing is available *only* there, apart from track color, clip duplicate and "loop here".
+- **Loop bar:** a click toggles the loop, a drag on it moves or resizes it, a drag beside it draws a new range and turns the loop on. When the tempo changes, the loop stays on its bars.
+- **Tempo and time signature** are popovers on the LCD readouts. The tempo picker edits the tempo at the start of the song; audio clips keep their position in time.
+- **Takes** are derived, not stored: clips on one track that share at least half of the shorter one. The clip header shows `2/3▾`; picking a take unmutes it and mutes the others in one `ChangeBatch`. Splitting a clip splits its takes too, so each part can use a different take. Muted takes are drawn underneath and move with the audible one.
 
 ---
 

@@ -4,8 +4,8 @@ use crate::asset::compute_asset_hash;
 use crate::types::{
     CellKey, CellValue, ChangeBatch, ClipKindTag, MAX_ASSETS_PER_BATCH, MAX_BATCH_JSON_BYTES,
     MAX_CLOCK_DRIFT_MS, MAX_SAFE_JS_INT, MAX_WRITES_PER_BATCH, SyncErrorCode, TableId,
-    automation_field, clip_field, plugin_field, route_field, song_meta_field, tempo_event_field,
-    track_field,
+    automation_field, clip_field, note_field, plugin_field, route_field, song_meta_field,
+    tempo_event_field, track_field,
 };
 use daw_model::limits::{
     MAX_ASSET_SAMPLES, MAX_BPM_MILLI, MAX_CLIP_GAIN_DB, MAX_COLOR_RGB, MAX_NAME_BYTES, MAX_PAN,
@@ -15,7 +15,7 @@ use daw_model::limits::{
 };
 use daw_model::{
     ActorId, AssetHash, AutomationCurve, EntityId, Rank, TimelinePos, TrackKind, ValidationError,
-    validate_audio_asset,
+    validate_audio_asset, validate_note,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -109,6 +109,7 @@ pub enum BatchValidationError {
         computed: AssetHash,
     },
     InvalidAsset(ValidationError),
+    InvalidNote(ValidationError),
     IncompleteNewEntity {
         table: TableId,
         entity_id: EntityId,
@@ -559,6 +560,24 @@ pub fn validate_cell_write(
                     });
                 }
             },
+            clip_field::LENGTH_TICKS => match value {
+                CellValue::U64(v) => check_u64_range(*v, "clip.length_ticks", 1, MAX_SONG_TICKS)?,
+                _ => {
+                    return Err(BatchValidationError::TypeMismatch {
+                        key,
+                        expected: "u64",
+                    });
+                }
+            },
+            clip_field::OFFSET_TICKS => match value {
+                CellValue::U64(v) => check_u64_range(*v, "clip.offset_ticks", 0, MAX_SONG_TICKS)?,
+                _ => {
+                    return Err(BatchValidationError::TypeMismatch {
+                        key,
+                        expected: "u64",
+                    });
+                }
+            },
             clip_field::FADE_IN_SAMPLES | clip_field::FADE_OUT_SAMPLES => match value {
                 CellValue::U32(_) => {}
                 _ => {
@@ -716,6 +735,25 @@ pub fn validate_cell_write(
             },
             _ => return Err(BatchValidationError::UnknownFieldId(key)),
         },
+
+        TableId::Note => match (key.field_id, value) {
+            (note_field::NOTE, CellValue::Note(note)) => {
+                if note.clip_id == EntityId::NIL {
+                    return Err(BatchValidationError::InvalidEntityId {
+                        key,
+                        reason: "note.clip_id must not be EntityId::NIL",
+                    });
+                }
+                validate_note(note).map_err(BatchValidationError::InvalidNote)?;
+            }
+            (note_field::NOTE, _) => {
+                return Err(BatchValidationError::TypeMismatch {
+                    key,
+                    expected: "note",
+                });
+            }
+            _ => return Err(BatchValidationError::UnknownFieldId(key)),
+        },
     }
 
     Ok(())
@@ -795,17 +833,41 @@ pub fn validate_batch(
 
 /// Checks ADR 0002 §2.3 entity-creation completeness: any newly created entity
 /// (where `entity_exists(table, entity_id) == false`) MUST write every field of its table
-/// in the same batch. Assumes `validate_batch` has already verified unique valid keys.
+/// in the same batch; for a clip, every field of its `ClipKindTag`. Assumes `validate_batch` has already verified unique valid keys.
 pub fn validate_entity_completeness(
     batch: &ChangeBatch,
     mut entity_exists: impl FnMut(TableId, EntityId) -> bool,
 ) -> Result<(), BatchValidationError> {
     let mut counts: BTreeMap<(TableId, EntityId), usize> = BTreeMap::new();
+    let mut clip_kinds: BTreeMap<EntityId, ClipKindTag> = BTreeMap::new();
+    for (key, value) in &batch.writes {
+        if let (TableId::Clip, clip_field::KIND_TAG, CellValue::EnumTag(tag)) =
+            (key.table, key.field_id, value)
+            && let Some(kind) = ClipKindTag::from_u8(*tag)
+        {
+            clip_kinds.insert(key.entity_id, kind);
+        }
+    }
     for (key, _) in &batch.writes {
-        *counts.entry((key.table, key.entity_id)).or_insert(0) += 1;
+        let count = counts.entry((key.table, key.entity_id)).or_insert(0);
+        // Fields of the other clip kind are allowed but do not count.
+        let counted = key.table != TableId::Clip
+            || clip_kinds
+                .get(&key.entity_id)
+                .is_none_or(|kind| kind.required_fields().contains(&key.field_id));
+        *count += usize::from(counted);
     }
     for ((table, entity_id), written) in counts {
-        if let Some(required) = table.required_field_count()
+        let required = match table {
+            // Without a kind the clip can never be complete.
+            TableId::Clip => Some(
+                clip_kinds
+                    .get(&entity_id)
+                    .map_or(usize::MAX, |kind| kind.required_fields().len()),
+            ),
+            _ => table.required_field_count(),
+        };
+        if let Some(required) = required
             && written < required
             && !entity_exists(table, entity_id)
         {

@@ -19,13 +19,13 @@ use crate::store::{CrdtStore, UndoRecord};
 use crate::types::{
     ActorKind, BatchAck, CellEntry, CellKey, CellValue, ChangeBatch, ClipKindTag, Delta,
     MAX_CLOCK_DRIFT_MS, MAX_HISTORY_BATCHES, SyncErrorCode, TableId, automation_field, clip_field,
-    plugin_field, route_field, song_meta_field, tempo_event_field, track_field,
+    note_field, plugin_field, route_field, song_meta_field, tempo_event_field, track_field,
 };
 use crate::validate::validate_batch;
 use daw_model::limits::{ASSET_CHUNK_SAMPLES, CANONICAL_SAMPLE_RATE_HZ, MAX_COLOR_RGB};
 use daw_model::{
     ActorId, AssetHash, AudioAsset, AudioCodec, AutomationCurve, AutomationTarget, EntityId,
-    FiniteF32, Rank, SongState, TimelinePos, TrackKind,
+    FiniteF32, Note, Rank, SongState, TimelinePos, TrackKind,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -1046,7 +1046,17 @@ impl SimWorld {
         let plugins = self.known_entities(peer, TableId::Plugin);
         let routes = self.known_entities(peer, TableId::Route);
 
-        let action = self.rng.range_usize(0, 10);
+        let notes: Vec<(EntityId, Note)> = self.peers[peer]
+            .store
+            .cells
+            .values()
+            .filter_map(|cell| match cell.value {
+                CellValue::Note(note) => Some((cell.key.entity_id, note)),
+                _ => None,
+            })
+            .collect();
+
+        let action = self.rng.range_usize(0, 13);
         match action {
             // 0: Create a new Audio or Bus track
             0 => {
@@ -1234,7 +1244,9 @@ impl SimWorld {
                 } else {
                     non_master_tracks[self.rng.range_usize(0, non_master_tracks.len())]
                 };
-                let uri = match self.rng.range_usize(0, 4) {
+                let uri = match self.rng.range_usize(0, 6) {
+                    4 => "daw://builtin/synth",
+                    5 => "daw://builtin/drums",
                     0 => "daw://builtin/eq4",
                     1 => "daw://builtin/comp",
                     2 => "daw://builtin/delay",
@@ -1379,7 +1391,108 @@ impl SimWorld {
                 ));
                 label = "Add tempo marker".to_string();
             }
-            // 9 (and fallthrough): Edit mutable SongMeta.title & Master.gain_db
+            // 9: Create a MIDI track with an instrument, a clip and its notes
+            9 => {
+                let (track, plugin, clip) = (
+                    self.rng.next_entity_id(),
+                    self.rng.next_entity_id(),
+                    self.rng.next_entity_id(),
+                );
+                let uri = if self.rng.chance(1, 2) {
+                    "daw://builtin/synth"
+                } else {
+                    "daw://builtin/drums"
+                };
+                let track_values = [
+                    CellValue::Str(format!("Inst {}", self.tick)),
+                    CellValue::EnumTag(TrackKind::Midi as u8),
+                    CellValue::Rank(Rank::first()),
+                    CellValue::U32(0),
+                    CellValue::FiniteF32(FiniteF32::ZERO),
+                    CellValue::FiniteF32(FiniteF32::ZERO),
+                    CellValue::Bool(false),
+                    CellValue::Bool(false),
+                    CellValue::OptEntityId(Some(master_id)),
+                    CellValue::Bool(false),
+                ];
+                for (field, value) in track_values.into_iter().enumerate() {
+                    writes.push((CellKey::new(TableId::Track, track, field as u32), value));
+                }
+                let plugin_values = [
+                    CellValue::EntityId(track),
+                    CellValue::Rank(Rank::first()),
+                    CellValue::Str(uri.to_string()),
+                    CellValue::Bool(false),
+                    CellValue::Bool(false),
+                ];
+                for (field, value) in plugin_values.into_iter().enumerate() {
+                    writes.push((CellKey::new(TableId::Plugin, plugin, field as u32), value));
+                }
+                for (field, value) in [
+                    (clip_field::TRACK_ID, CellValue::EntityId(track)),
+                    (clip_field::NAME, CellValue::Str("Notes".to_string())),
+                    (
+                        clip_field::START,
+                        CellValue::TimelinePos(TimelinePos::Ticks(self.rng.range_u64(0, 8) * 960)),
+                    ),
+                    (clip_field::MUTE, CellValue::Bool(false)),
+                    (
+                        clip_field::KIND_TAG,
+                        CellValue::EnumTag(ClipKindTag::Midi as u8),
+                    ),
+                    (clip_field::DELETED, CellValue::Bool(false)),
+                    (clip_field::LENGTH_TICKS, CellValue::U64(3_840)),
+                    (clip_field::OFFSET_TICKS, CellValue::U64(0)),
+                ] {
+                    writes.push((CellKey::new(TableId::Clip, clip, field), value));
+                }
+                for _ in 0..self.rng.range_usize(1, 9) {
+                    let note = Note {
+                        clip_id: clip,
+                        start_tick: self.rng.range_u64(0, 4_000) as u32,
+                        length_ticks: self.rng.range_u64(1, 1_920) as u32,
+                        pitch: self.rng.range_u64(30, 80) as u8,
+                        velocity: self.rng.range_u64(1, 127) as u8,
+                        deleted: false,
+                    };
+                    let id = self.rng.next_entity_id();
+                    writes.push((
+                        CellKey::new(TableId::Note, id, note_field::NOTE),
+                        CellValue::Note(note),
+                    ));
+                }
+                label = "Add instrument part".to_string();
+            }
+            // 10: Move or delete notes that others may be editing too
+            10 if !notes.is_empty() => {
+                let (id, mut note) = notes[self.rng.range_usize(0, notes.len())];
+                if self.rng.chance(1, 4) {
+                    note.deleted = !note.deleted;
+                } else {
+                    note.start_tick = self.rng.range_u64(0, 4_000) as u32;
+                    note.pitch = self.rng.range_u64(30, 80) as u8;
+                }
+                writes.push((
+                    CellKey::new(TableId::Note, id, note_field::NOTE),
+                    CellValue::Note(note),
+                ));
+                label = "Edit note".to_string();
+            }
+            // 11: Trim the window of a MIDI clip
+            11 if !notes.is_empty() => {
+                let clip = notes[self.rng.range_usize(0, notes.len())].1.clip_id;
+                for (field, value) in [
+                    (clip_field::LENGTH_TICKS, self.rng.range_u64(1, 7_680)),
+                    (clip_field::OFFSET_TICKS, self.rng.range_u64(0, 1_920)),
+                ] {
+                    writes.push((
+                        CellKey::new(TableId::Clip, clip, field),
+                        CellValue::U64(value),
+                    ));
+                }
+                label = "Trim MIDI clip".to_string();
+            }
+            // 12 (and fallthrough): Edit mutable SongMeta.title & Master.gain_db
             _ => {
                 writes.push((
                     CellKey::new(TableId::SongMeta, EntityId::NIL, song_meta_field::TITLE),

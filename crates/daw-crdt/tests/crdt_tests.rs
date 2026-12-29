@@ -2,20 +2,20 @@
 
 use daw_crdt::dst::{SimReport, run_seed};
 use daw_crdt::{
-    AssetMergeError, BatchValidationError, CLIP_KIND_AUDIO_TAG, CellEntry, CellKey, CellValue,
-    ChangeBatch, ClockError, CrdtStore, Delta, Hlc, HlcClock, MAX_ASSETS_PER_BATCH,
-    MAX_BATCH_JSON_BYTES, MAX_CLOCK_DRIFT_MS, MAX_SAFE_JS_INT, MAX_WRITES_PER_BATCH,
-    MaterializeDiagnostic, SyncErrorCode, TableId, automation_field, clip_field,
-    compute_asset_hash, materialize, merge_asset, merge_cell, plugin_field, route_field,
-    song_meta_field, tempo_event_field, track_field, validate_batch, validate_batch_json,
-    validate_entity_completeness,
+    AssetMergeError, BatchValidationError, CLIP_KIND_AUDIO_TAG, CLIP_KIND_MIDI_TAG, CellEntry,
+    CellKey, CellValue, ChangeBatch, ClockError, CrdtStore, Delta, Hlc, HlcClock,
+    MAX_ASSETS_PER_BATCH, MAX_BATCH_JSON_BYTES, MAX_CLOCK_DRIFT_MS, MAX_SAFE_JS_INT,
+    MAX_WRITES_PER_BATCH, MaterializeDiagnostic, SyncErrorCode, TableId, automation_field,
+    clip_field, compute_asset_hash, materialize, merge_asset, merge_cell, note_field, plugin_field,
+    route_field, song_meta_field, tempo_event_field, track_field, validate_batch,
+    validate_batch_json, validate_entity_completeness,
 };
 use daw_model::limits::{
     CANONICAL_SAMPLE_RATE_HZ, MASTER_DEFAULT_COLOR_RGB, MAX_NAME_BYTES, MAX_STRING_BYTES,
 };
 use daw_model::{
     ActorId, AssetHash, AudioAsset, AudioCodec, AutomationCurve, AutomationTarget, EntityId,
-    FiniteF32, Rank, TimelinePos, TrackKind, validate_song,
+    FiniteF32, Note, Rank, TimelinePos, TrackKind, validate_song,
 };
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -457,6 +457,97 @@ fn unified_selective_undo_and_server_revert_create_undo_redo_and_conflicts() {
 }
 
 #[test]
+fn notes_undo_to_a_tombstone_and_redo() {
+    let actor = aid("01900000-0000-7000-8000-0000000000aa");
+    let other = aid("01900000-0000-7000-8000-0000000000bb");
+    let clip_id = eid("01900000-0000-7000-8000-000000000020");
+    let id = |n: u8| EntityId::from_bytes([n; 16]);
+    let key = |n: u8| CellKey::new(TableId::Note, id(n), note_field::NOTE);
+    let note = Note {
+        clip_id,
+        start_tick: 0,
+        length_ticks: 480,
+        pitch: 60,
+        velocity: 100,
+        deleted: false,
+    };
+    let batch = |n: u8, hlc: Hlc, writes| ChangeBatch {
+        batch_id: id(0x80 + n),
+        hlc,
+        label: "Take".to_string(),
+        assets: Vec::new(),
+        writes,
+    };
+    let mut store = CrdtStore::new();
+    let take = store
+        .apply_batch(&batch(
+            1,
+            Hlc::new(1, 0, actor),
+            vec![
+                (key(1), CellValue::Note(note)),
+                (key(2), CellValue::Note(note)),
+            ],
+        ))
+        .unwrap();
+    // Someone else moves the second note; undoing the take must not take it away from them.
+    let moved = Note { pitch: 62, ..note };
+    store
+        .apply_batch(&batch(
+            2,
+            Hlc::new(2, 0, other),
+            vec![(key(2), CellValue::Note(moved))],
+        ))
+        .unwrap();
+
+    let undo = store.build_selective_undo(&take.undo_record, id(0x90), Hlc::new(3, 0, actor), None);
+    assert_eq!(undo.skipped_conflicts, 1);
+    let undone = store.apply_batch(&undo.batch).unwrap();
+    let (song, diagnostics) = materialize(&store);
+    assert!(song.notes[&id(1)].deleted);
+    assert_eq!(song.notes[&id(2)], moved);
+    assert_eq!(
+        diagnostics,
+        vec![MaterializeDiagnostic::IncompleteEntity(EntityId::NIL)]
+    );
+
+    let redo =
+        store.build_selective_undo(&undone.undo_record, id(0x91), Hlc::new(4, 0, actor), None);
+    store.apply_batch(&redo.batch).unwrap();
+    assert_eq!(materialize(&store).0.notes[&id(1)], note);
+}
+
+#[test]
+fn clip_completeness_depends_on_its_kind() {
+    let clip_id = eid("01900000-0000-7000-8000-000000000020");
+    let batch = |tag: Option<u8>, fields: &[u32]| ChangeBatch {
+        batch_id: clip_id,
+        hlc: Hlc::new(1, 0, aid("01900000-0000-7000-8000-0000000000aa")),
+        label: String::new(),
+        assets: Vec::new(),
+        writes: fields
+            .iter()
+            .filter(|&&f| tag.is_some() || f != clip_field::KIND_TAG)
+            .map(|&f| {
+                let value = match (f, tag) {
+                    (clip_field::KIND_TAG, Some(tag)) => CellValue::EnumTag(tag),
+                    _ => CellValue::Bool(false),
+                };
+                (CellKey::new(TableId::Clip, clip_id, f), value)
+            })
+            .collect(),
+    };
+    let check = |b: &ChangeBatch| validate_entity_completeness(b, |_, _| false).is_ok();
+    let midi = [0, 1, 2, 3, 4, 11, 12, 13];
+    let audio = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+    assert!(check(&batch(Some(CLIP_KIND_MIDI_TAG), &midi)));
+    assert!(check(&batch(Some(CLIP_KIND_AUDIO_TAG), &audio)));
+    // The right number of fields, but of the wrong kind.
+    assert!(!check(&batch(Some(CLIP_KIND_AUDIO_TAG), &midi)));
+    assert!(!check(&batch(Some(CLIP_KIND_MIDI_TAG), &audio)));
+    assert!(!check(&batch(None, &audio)));
+}
+
+#[test]
 fn merge_cell_and_delta_are_commutative_and_idempotent() {
     let a1 = aid("01900000-0000-7000-8000-000000000001");
     let a2 = aid("01900000-0000-7000-8000-000000000002");
@@ -837,6 +928,123 @@ fn build_validation_vectors() -> ValidationVectorFile {
             ],
         },
     ));
+
+    // 2b. MIDI track clip with a note (ADR 0009)
+    let note_id = eid("01900000-0000-7000-8000-000000000070");
+    let note = Note {
+        clip_id,
+        start_tick: 480,
+        length_ticks: 240,
+        pitch: 60,
+        velocity: 100,
+        deleted: false,
+    };
+    let midi_batch = |label: &str, writes: Vec<(CellKey, CellValue)>| ChangeBatch {
+        batch_id,
+        hlc,
+        label: label.to_string(),
+        assets: Vec::new(),
+        writes,
+    };
+    let note_key = CellKey::new(TableId::Note, note_id, note_field::NOTE);
+    vectors.push(ok_vec(
+        "valid_midi_clip_and_note",
+        &midi_batch(
+            "MIDI clip",
+            vec![
+                (
+                    CellKey::new(TableId::Clip, clip_id, clip_field::TRACK_ID),
+                    CellValue::EntityId(track_id),
+                ),
+                (
+                    CellKey::new(TableId::Clip, clip_id, clip_field::NAME),
+                    CellValue::Str("Bass".to_string()),
+                ),
+                (
+                    CellKey::new(TableId::Clip, clip_id, clip_field::START),
+                    CellValue::TimelinePos(TimelinePos::Ticks(0)),
+                ),
+                (
+                    CellKey::new(TableId::Clip, clip_id, clip_field::MUTE),
+                    CellValue::Bool(false),
+                ),
+                (
+                    CellKey::new(TableId::Clip, clip_id, clip_field::KIND_TAG),
+                    CellValue::EnumTag(CLIP_KIND_MIDI_TAG),
+                ),
+                (
+                    CellKey::new(TableId::Clip, clip_id, clip_field::DELETED),
+                    CellValue::Bool(false),
+                ),
+                (
+                    CellKey::new(TableId::Clip, clip_id, clip_field::LENGTH_TICKS),
+                    CellValue::U64(3_840),
+                ),
+                (
+                    CellKey::new(TableId::Clip, clip_id, clip_field::OFFSET_TICKS),
+                    CellValue::U64(0),
+                ),
+                (note_key, CellValue::Note(note)),
+            ],
+        ),
+    ));
+    for (name, key, value) in [
+        (
+            "reject_note_pitch_out_of_range",
+            note_key,
+            CellValue::Note(Note { pitch: 128, ..note }),
+        ),
+        (
+            "reject_note_velocity_zero",
+            note_key,
+            CellValue::Note(Note {
+                velocity: 0,
+                ..note
+            }),
+        ),
+        (
+            "reject_note_without_length",
+            note_key,
+            CellValue::Note(Note {
+                length_ticks: 0,
+                ..note
+            }),
+        ),
+        (
+            "reject_note_without_clip",
+            note_key,
+            CellValue::Note(Note {
+                clip_id: EntityId::NIL,
+                ..note
+            }),
+        ),
+        (
+            "reject_note_unknown_field",
+            CellKey::new(TableId::Note, note_id, 1),
+            CellValue::Note(note),
+        ),
+        (
+            "reject_note_cell_of_other_type",
+            note_key,
+            CellValue::Bool(true),
+        ),
+        (
+            "reject_note_value_in_other_table",
+            CellKey::new(TableId::Clip, clip_id, clip_field::OFFSET_TICKS),
+            CellValue::Note(note),
+        ),
+        (
+            "reject_midi_clip_length_zero",
+            CellKey::new(TableId::Clip, clip_id, clip_field::LENGTH_TICKS),
+            CellValue::U64(0),
+        ),
+    ] {
+        vectors.push(err_vec(
+            name,
+            batch_json(&midi_batch(name, vec![(key, value)])),
+            SyncErrorCode::InvalidBatch,
+        ));
+    }
 
     // 3. -0.0 -> 0.0 canonicalization
     let canonical_zero_batch = ChangeBatch {

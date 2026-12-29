@@ -90,3 +90,98 @@ test("a daw push shows up live, with audio, and can be reverted from the browser
   await expect(gain).toHaveAttribute("aria-valuenow", "0");
   await expect(trackHeader(page, name)).toHaveCount(1);
 });
+
+test("records two takes, picks one, and shares tempo, signature and names", async ({ browser }, info) => {
+  const song = uniqueSong();
+  const alice = await join(browser, song, "Alice");
+  const bob = await join(browser, song, "Bob");
+  await alice.locator('[data-tip="Add Audio Track"]').click();
+  const header = alice.locator("[data-testid^=track-header-]").first();
+
+  await header.locator(".daw-track-header__name").click();
+  await alice.keyboard.type("Vocals");
+  await alice.keyboard.press("Enter");
+  await expect(trackHeader(bob, "Vocals")).toHaveCount(1);
+
+  await alice.getByTestId("tempo-picker").click();
+  await alice.screenshot({ path: info.outputPath("tempo.png") });
+  await alice.getByLabel("Tempo BPM").fill("150");
+  await alice.keyboard.press("Enter");
+  await alice.keyboard.press("Escape");
+  await expect(bob.getByTestId("tempo-picker")).toHaveText("150.00");
+  await alice.getByTestId("time-signature-picker").click();
+  await alice.getByRole("button", { name: "3/4", exact: true }).click();
+  await alice.screenshot({ path: info.outputPath("signature.png") });
+  await alice.keyboard.press("Escape");
+  await expect(bob.getByTestId("time-signature-picker")).toHaveText("3/4");
+
+  await header.getByRole("button", { name: /arm/i }).click();
+  for (const takes of [1, 2]) {
+    await alice.getByRole("button", { name: "Return to Start" }).click();
+    await alice.getByTestId("transport-record-btn").click();
+    await alice.waitForTimeout(4_000); // The count-in is 1.2 s.
+    await alice.getByRole("button", { name: "Stop" }).click();
+    await expect
+      .poll(async () => (await serverSong(song)).cells.filter((c) => /^Take \d$/.test(String(c.value.value))).length, {
+        timeout: 20_000,
+      })
+      .toBe(takes);
+  }
+
+  // One batch swaps which take is muted.
+  const mutes = async () =>
+    (await serverSong(song)).cells
+      .filter((c) => c.key.table === CLIP_TABLE && c.key.field_id === 3)
+      .sort((a, b) => (a.key.entity_id < b.key.entity_id ? -1 : 1))
+      .map((c) => c.value.value);
+  await expect.poll(mutes).toEqual([true, false]);
+  const canvas = alice.getByTestId("timeline-canvas");
+  const at = { x: 60, y: 24 + 36 };
+  await canvas.click({ button: "right", position: at });
+  const menu = alice.getByTestId("context-menu");
+  await alice.screenshot({ path: info.outputPath("clip-menu.png") });
+  await menu.getByText("Take 1").click();
+  await expect.poll(mutes).toEqual([false, true]);
+  await alice.screenshot({ path: info.outputPath("take-1.png") });
+
+  await header.click({ button: "right" });
+  await alice.screenshot({ path: info.outputPath("track-menu.png") });
+  await alice.keyboard.press("Escape");
+  await canvas.click({ position: { x: 40, y: 4 } });
+  await expect(alice.getByRole("button", { name: "Loop" })).toHaveAttribute("aria-pressed", "true");
+  await alice.screenshot({ path: info.outputPath("loop.png") });
+  expect((await readHealth(alice)).nanFaults).toBe(0);
+});
+
+test("a beat and a bass line written by an agent show up and play", async ({ browser }, info) => {
+  const song = uniqueSong();
+  const page = await join(browser, song, "Alice");
+  const agent = await agentWorkspace(song, info);
+  agent.daw("pull", song, "--server", new URL(page.url()).origin);
+
+  const sixteenth = 240;
+  const notes = (hits: [step: number, pitch: number][], length: number) =>
+    hits.map(([step, pitch]) =>
+      `  { start_tick = ${step * sixteenth}, length_ticks = ${length}, pitch = ${pitch}, velocity = 100 },`,
+    ).join("\n");
+  const track = (name: string, plugin: string, body: string) =>
+    `name = "${name}"\nkind = "midi"\n\n[[plugins]]\nplugin_uri = "daw://builtin/${plugin}"\n\n` +
+    `[[clips]]\nname = "${name}"\nstart_ticks = 0\nlength_ticks = 3840\nnotes = [\n${body}\n]\n`;
+  const beat = [0, 4, 8, 12].flatMap((s): [number, number][] => [[s, 36], [s + 2, 42]]).concat([[4, 38], [12, 38]]);
+  agent.write("tracks/beat.toml", track("Beat", "drums", notes(beat, 120)));
+  agent.write("tracks/bass.toml", track("Bass", "synth", notes([[0, 36], [6, 39], [10, 41]], 720)));
+  agent.daw("push", "-m", "Add a groove");
+
+  await expect(trackHeader(page, "Beat")).toHaveCount(1);
+  await page.getByRole("button", { name: "Play" }).click();
+  for (const name of ["Beat", "Bass"]) {
+    await expect.poll(() => meterIsLit(page, name), { intervals: [50] }).toBe(true);
+  }
+  await page.screenshot({ path: info.outputPath("midi.png") });
+  expect((await readHealth(page)).nanFaults).toBe(0);
+
+  // One undo step for the agent's push takes all of it away again.
+  await page.getByRole("button", { name: "Activity" }).click();
+  await page.getByRole("button", { name: "Revert Add a groove" }).click();
+  await expect(trackHeader(page, "Beat")).toHaveCount(0);
+});

@@ -9,21 +9,23 @@ use daw_cli::project::{Files, project, view};
 use daw_crdt::dst::SimRng;
 use daw_crdt::{
     CellKey, CellValue, CrdtStore, TableId, clip_field, compute_asset_hash, materialize,
-    plugin_field, track_field,
+    note_field, plugin_field, track_field,
 };
 use daw_model::{
     AssetHash, AudioAsset, AudioCodec, AutomationCurve, AutomationPoint, AutomationTarget, Clip,
-    ClipKind, EntityId, FiniteF32, PluginInstance, Rank, Route, SongState, TempoEvent, TimelinePos,
-    Track, TrackKind, find_builtin,
+    ClipKind, EntityId, FiniteF32, Note, PluginInstance, Rank, Route, SongState, TempoEvent,
+    TimelinePos, Track, TrackKind, find_builtin,
 };
 use std::collections::BTreeMap;
 
 const MASTER: u32 = 1;
-const URIS: [&str; 5] = [
+const URIS: [&str; 7] = [
     "daw://builtin/eq4",
     "daw://builtin/comp",
     "daw://builtin/delay",
     "daw://builtin/reverb",
+    "daw://builtin/synth",
+    "daw://builtin/drums",
     "vendor://un\"known/π",
 ];
 
@@ -126,7 +128,7 @@ fn random_state(seed: u64) -> SongState {
         };
         let t = Track {
             name: name(rng),
-            kind: pick(rng, &[TrackKind::Audio, TrackKind::Audio, TrackKind::Bus]),
+            kind: pick(rng, &[TrackKind::Audio, TrackKind::Midi, TrackKind::Bus]),
             rank: rank(rng),
             color_rgb: rng.range_u64(0, 0xff_ffff) as u32,
             gain_db: f32_in(rng, -60.0, 12.0),
@@ -157,17 +159,36 @@ fn random_state(seed: u64) -> SongState {
                 TimelinePos::Samples(rng.range_u64(0, 1_000_000))
             },
             mute: chance(rng, 20),
-            kind: ClipKind::Audio {
-                asset_hash: assets[a].hash,
-                asset_offset_samples: rng.range_u64(0, 40_000),
-                length_samples: rng.range_u64(1_000, 50_000),
-                gain_db: f32_in(rng, -60.0, 12.0),
-                fade_in_samples: rng.range_u64(0, 500) as u32,
-                fade_out_samples: rng.range_u64(0, 500) as u32,
+            kind: if chance(rng, 50) {
+                ClipKind::Midi {
+                    length_ticks: rng.range_u64(1, 50_000),
+                    offset_ticks: rng.range_u64(0, 5_000),
+                }
+            } else {
+                ClipKind::Audio {
+                    asset_hash: assets[a].hash,
+                    asset_offset_samples: rng.range_u64(0, 40_000),
+                    length_samples: rng.range_u64(1_000, 50_000),
+                    gain_db: f32_in(rng, -60.0, 12.0),
+                    fade_in_samples: rng.range_u64(0, 500) as u32,
+                    fade_out_samples: rng.range_u64(0, 500) as u32,
+                }
             },
             deleted: chance(rng, 20),
         };
         s.clips.insert(eid(2_000 + i), c);
+    }
+    for i in 0..rng.range_u64(0, 40) as u32 {
+        let n = Note {
+            // The last ids belong to no clip.
+            clip_id: eid(2_000 + rng.range_u64(0, 13) as u32),
+            start_tick: rng.range_u64(0, 60_000) as u32,
+            length_ticks: rng.range_u64(1, 5_000) as u32,
+            pitch: rng.range_u64(0, 127) as u8,
+            velocity: rng.range_u64(1, 127) as u8,
+            deleted: chance(rng, 20),
+        };
+        s.notes.insert(eid(6_000 + i), n);
     }
     let mut plugins = vec![];
     for i in 0..rng.range_u64(0, 12) as u32 {
@@ -273,7 +294,7 @@ fn editing_toml_into_any_other_state_reaches_exactly_that_state() {
         // Same id space, so entities are changed, moved, deleted, restored and created.
         let mut wanted = random_state(seed + 1_000_000);
         // Dangling references are only tolerated when they were there before.
-        let bus = |t: &Track| !t.deleted && t.kind != TrackKind::Audio;
+        let bus = |t: &Track| !t.deleted && matches!(t.kind, TrackKind::Bus | TrackKind::Master);
         let ok_dst: Vec<EntityId> = wanted
             .tracks
             .iter()
@@ -283,13 +304,24 @@ fn editing_toml_into_any_other_state_reaches_exactly_that_state() {
         for t in wanted.tracks.values_mut() {
             t.output_track_id = t.output_track_id.filter(|id| ok_dst.contains(id));
         }
-        let audio: Vec<EntityId> = wanted
+        let kinds: BTreeMap<EntityId, TrackKind> = wanted
             .tracks
             .iter()
-            .filter(|(_, t)| !t.deleted && t.kind == TrackKind::Audio)
-            .map(|(id, _)| *id)
+            .filter(|(_, t)| !t.deleted)
+            .map(|(id, t)| (*id, t.kind))
             .collect();
-        wanted.clips.retain(|_, c| audio.contains(&c.track_id));
+        wanted.clips.retain(|_, c| {
+            let kind = match c.kind {
+                ClipKind::Audio { .. } => TrackKind::Audio,
+                ClipKind::Midi { .. } => TrackKind::Midi,
+            };
+            kinds.get(&c.track_id) == Some(&kind)
+        });
+        for c in wanted.clips.values_mut() {
+            if let (ClipKind::Midi { .. }, TimelinePos::Samples(s)) = (&c.kind, c.start) {
+                c.start = TimelinePos::Ticks(s % 100_000);
+            }
+        }
         wanted
             .routes
             .retain(|_, r| ok_dst.contains(&r.dst_track_id) && r.src_track_id != eid(MASTER));
@@ -312,6 +344,9 @@ fn editing_toml_into_any_other_state_reaches_exactly_that_state() {
         reached
             .clips
             .retain(|id, _| target.clips.contains_key(id) || seen.clips.contains_key(id));
+        reached
+            .notes
+            .retain(|id, _| target.notes.contains_key(id) || seen.notes.contains_key(id));
         reached
             .plugins
             .retain(|id, _| target.plugins.contains_key(id) || seen.plugins.contains_key(id));
@@ -438,6 +473,80 @@ fn gain_edit_is_one_write() {
 }
 
 #[test]
+fn notes_are_one_line_and_one_write_each() {
+    let mut s = demo();
+    let mut keys = s.tracks[&eid(11)].clone();
+    keys.kind = TrackKind::Midi;
+    keys.name = "Keys".into();
+    s.tracks.insert(eid(13), keys);
+    let mut clip = s.clips[&eid(20)].clone();
+    clip.track_id = eid(13);
+    clip.kind = ClipKind::Midi {
+        length_ticks: 3_840,
+        offset_ticks: 0,
+    };
+    s.clips.insert(eid(21), clip);
+    // Ids run against time, so the order in the file has to come from the notes.
+    for i in 0..3u32 {
+        let note = Note {
+            clip_id: eid(21),
+            start_tick: 960 - 240 * i,
+            length_ticks: 240,
+            pitch: 60,
+            velocity: 100,
+            deleted: false,
+        };
+        s.notes.insert(eid(60 + i), note);
+    }
+    let mut files = project(&s);
+    let lines: Vec<String> = file(&mut files, "tracks/keys-")
+        .lines()
+        .filter(|l| l.contains("pitch"))
+        .map(str::to_string)
+        .collect();
+    assert_eq!(lines.len(), 3);
+    assert!(lines[0].contains("start_tick = 480,") && lines[2].contains("start_tick = 960,"));
+
+    let key = |i| CellKey::new(TableId::Note, eid(i), note_field::NOTE);
+    let first = s.notes[&eid(62)];
+    // One edited, one removed.
+    replace(&mut files, "tracks/keys-", "pitch = 60", "pitch = 64");
+    replace(&mut files, "tracks/keys-", &format!("{}\n", lines[2]), "");
+    let last = s.notes[&eid(60)];
+    let edited = Note { pitch: 64, ..first };
+    let removed = Note {
+        deleted: true,
+        ..last
+    };
+    assert_eq!(
+        plan_files(&s, &files).writes,
+        vec![
+            (key(62), CellValue::Note(edited)),
+            (key(60), CellValue::Note(removed)),
+        ]
+    );
+
+    // A new note needs no id. Deleting the clip does not write its notes.
+    let mut files = project(&s);
+    replace(
+        &mut files,
+        "tracks/keys-",
+        "notes = [\n",
+        "notes = [\n  { start_tick = 1, length_ticks = 2, pitch = 3, velocity = 4 },\n",
+    );
+    let plan = plan_files(&s, &files);
+    assert_eq!((plan.minted, plan.writes.len()), (1, 1));
+    let mut files = project(&s);
+    let text = file(&mut files, "tracks/keys-");
+    text.truncate(text.find("\n[[clips]]").unwrap());
+    let deleted = CellKey::new(TableId::Clip, eid(21), clip_field::DELETED);
+    assert_eq!(
+        plan_files(&s, &files).writes,
+        vec![(deleted, CellValue::Bool(true))]
+    );
+}
+
+#[test]
 fn moving_a_clip_between_files_is_one_track_id_write() {
     let s = demo();
     let mut files = project(&s);
@@ -542,7 +651,9 @@ fn identity_ignores_filenames_and_new_entities_get_ids_and_defaults() {
         .values()
         .find(|c| c.track_id == *id)
         .unwrap();
-    let ClipKind::Audio { length_samples, .. } = c.kind;
+    let ClipKind::Audio { length_samples, .. } = c.kind else {
+        panic!("an audio clip");
+    };
     assert_eq!(length_samples, 200_000 - 50);
     let r = plan
         .desired

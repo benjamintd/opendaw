@@ -56,7 +56,13 @@ fn analyze_clip(plan: &Plan, id: EntityId, store: &ChunkStore) -> Result<ClipAud
         asset_offset_samples,
         length_samples,
         ..
-    } = &clip.kind;
+    } = &clip.kind
+    else {
+        return Err(CliError::invalid(
+            "not_an_audio_clip",
+            format!("clip {id} holds notes, not audio"),
+        ));
+    };
     let assets = &plan.desired.audio_assets;
     let asset = assets.get(asset_hash).cloned().ok_or_else(|| {
         CliError::chunk(
@@ -210,7 +216,10 @@ pub fn quantize(start: &Path, args: &QuantizeArgs<'_>) -> Result<Output> {
     for slice in &slices.slices {
         let slice_id = fsio::new_id()?;
         writes.extend(new_clip_writes(slice_id, &slice.clip));
-        let ClipKind::Audio { length_samples, .. } = &slice.clip.kind;
+        let length_samples = match slice.clip.kind {
+            ClipKind::Audio { length_samples, .. } => length_samples,
+            ClipKind::Midi { .. } => 0,
+        };
         created.push(json!({
             "clip_id": slice_id,
             "source_offset_samples": slice.source_onset_offset_samples,

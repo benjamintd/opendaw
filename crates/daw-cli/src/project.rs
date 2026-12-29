@@ -1,7 +1,7 @@
 //! Lossless deterministic `SongState` to TOML projection (ADR 0005 §2.2).
 
 use daw_model::{
-    AutomationCurve, AutomationPoint, AutomationTarget, Clip, ClipKind, EntityId, FiniteF32,
+    AutomationCurve, AutomationPoint, AutomationTarget, Clip, ClipKind, EntityId, FiniteF32, Note,
     ParamUnit, PluginInstance, SongState, TempoMap, TimelinePos, Track, TrackKind, find_builtin,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -38,6 +38,13 @@ pub fn view(state: &SongState) -> SongState {
         .retain(|_, p| !p.deleted && tracks.contains_key(&p.track_id));
     v.routes
         .retain(|_, r| !r.deleted && tracks.contains_key(&r.src_track_id));
+    let clips = &v.clips;
+    v.notes.retain(|_, n| {
+        !n.deleted
+            && clips
+                .get(&n.clip_id)
+                .is_some_and(|c| matches!(c.kind, ClipKind::Midi { .. }))
+    });
     let plugins = &v.plugins;
     v.plugin_params
         .retain(|(id, _), _| plugins.contains_key(id));
@@ -111,6 +118,7 @@ pub fn kind_name(kind: TrackKind) -> &'static str {
         TrackKind::Audio => "audio",
         TrackKind::Bus => "bus",
         TrackKind::Master => "master",
+        TrackKind::Midi => "midi",
     }
 }
 
@@ -175,15 +183,21 @@ fn song_file(v: &SongState) -> String {
     o
 }
 
-fn clip_block(o: &mut String, id: EntityId, clip: &Clip) {
-    let ClipKind::Audio {
-        asset_hash,
-        asset_offset_samples,
-        length_samples,
-        gain_db,
-        fade_in_samples,
-        fade_out_samples,
-    } = &clip.kind;
+/// Notes of each clip, in playing order.
+type NotesByClip<'a> = BTreeMap<EntityId, Vec<(EntityId, &'a Note)>>;
+
+fn notes_by_clip(v: &SongState) -> NotesByClip<'_> {
+    let mut out = NotesByClip::new();
+    for (&id, note) in &v.notes {
+        out.entry(note.clip_id).or_default().push((id, note));
+    }
+    for notes in out.values_mut() {
+        notes.sort_by_key(|(id, n)| (n.start_tick, n.pitch, *id));
+    }
+    out
+}
+
+fn clip_block(o: &mut String, id: EntityId, clip: &Clip, notes: &NotesByClip<'_>) {
     let _ = writeln!(o, "\n[[clips]]\nid = \"{id}\"");
     let _ = writeln!(o, "name = {}", toml_string(&clip.name));
     let _ = match clip.start {
@@ -191,12 +205,39 @@ fn clip_block(o: &mut String, id: EntityId, clip: &Clip) {
         TimelinePos::Samples(s) => writeln!(o, "start_samples = {s}"),
     };
     let _ = writeln!(o, "mute = {}", clip.mute);
-    let _ = writeln!(o, "asset_hash = \"{asset_hash}\"");
-    let _ = writeln!(o, "asset_offset_samples = {asset_offset_samples}");
-    let _ = writeln!(o, "length_samples = {length_samples}");
-    let _ = writeln!(o, "gain_db = {}", toml_f32(*gain_db));
-    let _ = writeln!(o, "fade_in_samples = {fade_in_samples}");
-    let _ = writeln!(o, "fade_out_samples = {fade_out_samples}");
+    match &clip.kind {
+        ClipKind::Audio {
+            asset_hash,
+            asset_offset_samples,
+            length_samples,
+            gain_db,
+            fade_in_samples,
+            fade_out_samples,
+        } => {
+            let _ = writeln!(o, "asset_hash = \"{asset_hash}\"");
+            let _ = writeln!(o, "asset_offset_samples = {asset_offset_samples}");
+            let _ = writeln!(o, "length_samples = {length_samples}");
+            let _ = writeln!(o, "gain_db = {}", toml_f32(*gain_db));
+            let _ = writeln!(o, "fade_in_samples = {fade_in_samples}");
+            let _ = writeln!(o, "fade_out_samples = {fade_out_samples}");
+        }
+        ClipKind::Midi {
+            length_ticks,
+            offset_ticks,
+        } => {
+            let _ = writeln!(o, "length_ticks = {length_ticks}");
+            let _ = writeln!(o, "offset_ticks = {offset_ticks}");
+            let _ = writeln!(o, "notes = [");
+            for (note_id, n) in notes.get(&id).into_iter().flatten() {
+                let _ = writeln!(
+                    o,
+                    "  {{ start_tick = {}, length_ticks = {}, pitch = {}, velocity = {}, id = \"{note_id}\" }},",
+                    n.start_tick, n.length_ticks, n.pitch, n.velocity
+                );
+            }
+            let _ = writeln!(o, "]");
+        }
+    }
 }
 
 fn plugin_block(o: &mut String, id: EntityId, plugin: &PluginInstance, v: &SongState) {
@@ -230,7 +271,13 @@ fn plugin_block(o: &mut String, id: EntityId, plugin: &PluginInstance, v: &SongS
     }
 }
 
-fn track_file(id: EntityId, track: &Track, v: &SongState, tempo: &TempoMap) -> String {
+fn track_file(
+    id: EntityId,
+    track: &Track,
+    v: &SongState,
+    tempo: &TempoMap,
+    notes: &NotesByClip<'_>,
+) -> String {
     let mut o = String::new();
     let _ = writeln!(o, "id = \"{id}\"");
     let _ = writeln!(o, "name = {}", toml_string(&track.name));
@@ -253,7 +300,7 @@ fn track_file(id: EntityId, track: &Track, v: &SongState, tempo: &TempoMap) -> S
         (start, **clip_id)
     });
     for (clip_id, clip) in clips {
-        clip_block(&mut o, *clip_id, clip);
+        clip_block(&mut o, *clip_id, clip, notes);
     }
 
     let mut plugins: Vec<_> = v.plugins.iter().filter(|(_, p)| p.track_id == id).collect();
@@ -309,11 +356,12 @@ pub fn project(state: &SongState) -> Files {
     let v = view(state);
     let tempo = TempoMap::from_events(&v.tempo_events);
     let stems = stems(&v);
+    let notes = notes_by_clip(&v);
     let mut files = Files::new();
     files.insert(SONG_FILE.to_string(), song_file(&v));
     for (&id, track) in &v.tracks {
         let path = format!("tracks/{}.toml", stems[&id]);
-        files.insert(path, track_file(id, track, &v, &tempo));
+        files.insert(path, track_file(id, track, &v, &tempo, &notes));
     }
     let mut by_track: BTreeMap<EntityId, Vec<(EntityId, &AutomationPoint)>> = BTreeMap::new();
     for (&id, point) in &v.automation_points {

@@ -7,20 +7,22 @@ use crate::output::safe;
 use crate::parse::{Parsed, parse_workspace};
 use crate::project::{self, Files};
 use daw_crdt::{
-    CLIP_KIND_AUDIO_TAG, CellEntry, CellKey, CellValue, CrdtStore, Hlc, MAX_SAFE_JS_INT, TableId,
-    automation_field as af, clip_field as cf, materialize, plugin_field as pf, route_field as rf,
-    song_meta_field as mf, tempo_event_field as ef, track_field as tf,
+    CLIP_KIND_AUDIO_TAG, CLIP_KIND_MIDI_TAG, CellEntry, CellKey, CellValue, CrdtStore, Hlc,
+    MAX_SAFE_JS_INT, TableId, automation_field as af, clip_field as cf, materialize, note_field,
+    plugin_field as pf, route_field as rf, song_meta_field as mf, tempo_event_field as ef,
+    track_field as tf,
 };
 use daw_model::limits::{
-    MAX_AUTOMATION_POINTS, MAX_CLIPS, MAX_PAN, MAX_PARAMS_PER_PLUGIN, MAX_PLUGINS_PER_TRACK,
-    MAX_ROUTE_GAIN_DB, MAX_ROUTES, MAX_TEMPO_EVENTS, MAX_TRACK_GAIN_DB, MAX_TRACKS, MIN_PAN,
-    MIN_ROUTE_GAIN_DB, MIN_TRACK_GAIN_DB,
+    MAX_AUTOMATION_POINTS, MAX_CLIPS, MAX_NOTES, MAX_NOTES_PER_CLIP, MAX_PAN,
+    MAX_PARAMS_PER_PLUGIN, MAX_PLUGINS_PER_TRACK, MAX_ROUTE_GAIN_DB, MAX_ROUTES, MAX_TEMPO_EVENTS,
+    MAX_TRACK_GAIN_DB, MAX_TRACKS, MIN_PAN, MIN_ROUTE_GAIN_DB, MIN_TRACK_GAIN_DB,
 };
 use daw_model::{
     ActorId, AssetHash, AudioAsset, AutomationPoint, AutomationTarget, Clip, ClipKind, EntityId,
-    PluginInstance, Route, SongMeta, SongState, TempoEvent, Track, TrackKind, ValidationError,
-    find_builtin, validate_automation_point, validate_clip, validate_plugin_instance,
-    validate_route, validate_song_meta, validate_tempo_event, validate_track,
+    Note, PluginInstance, Route, SongMeta, SongState, TempoEvent, Track, TrackKind,
+    ValidationError, find_builtin, validate_automation_point, validate_clip, validate_note,
+    validate_plugin_instance, validate_route, validate_song_meta, validate_tempo_event,
+    validate_track,
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -31,6 +33,7 @@ pub type Write = (CellKey, CellValue);
 const MAX_REPORTED: usize = 20;
 
 // Every `*_fields` list is ordered by field id and complete, so a new entity can write it whole.
+// Ids are the positions in the list, except for clips, whose fields depend on the kind.
 
 fn meta_fields(m: &SongMeta) -> Vec<CellValue> {
     vec![
@@ -66,29 +69,52 @@ fn track_fields(t: &Track) -> Vec<CellValue> {
     ]
 }
 
-fn clip_fields(c: &Clip) -> Vec<CellValue> {
-    let ClipKind::Audio {
-        asset_hash,
-        asset_offset_samples,
-        length_samples,
-        gain_db,
-        fade_in_samples,
-        fade_out_samples,
-    } = &c.kind;
-    vec![
-        CellValue::EntityId(c.track_id),
-        CellValue::Str(c.name.clone()),
-        CellValue::TimelinePos(c.start),
-        CellValue::Bool(c.mute),
-        CellValue::EnumTag(CLIP_KIND_AUDIO_TAG),
-        CellValue::AssetHash(*asset_hash),
-        CellValue::U64(*asset_offset_samples),
-        CellValue::U64(*length_samples),
-        CellValue::FiniteF32(*gain_db),
-        CellValue::U32(*fade_in_samples),
-        CellValue::U32(*fade_out_samples),
-        CellValue::Bool(c.deleted),
-    ]
+fn clip_fields(c: &Clip) -> Vec<(u32, CellValue)> {
+    let kind_tag = match c.kind {
+        ClipKind::Audio { .. } => CLIP_KIND_AUDIO_TAG,
+        ClipKind::Midi { .. } => CLIP_KIND_MIDI_TAG,
+    };
+    let mut fields = vec![
+        (cf::TRACK_ID, CellValue::EntityId(c.track_id)),
+        (cf::NAME, CellValue::Str(c.name.clone())),
+        (cf::START, CellValue::TimelinePos(c.start)),
+        (cf::MUTE, CellValue::Bool(c.mute)),
+        (cf::KIND_TAG, CellValue::EnumTag(kind_tag)),
+    ];
+    match &c.kind {
+        ClipKind::Audio {
+            asset_hash,
+            asset_offset_samples,
+            length_samples,
+            gain_db,
+            fade_in_samples,
+            fade_out_samples,
+        } => fields.extend([
+            (cf::ASSET_HASH, CellValue::AssetHash(*asset_hash)),
+            (
+                cf::ASSET_OFFSET_SAMPLES,
+                CellValue::U64(*asset_offset_samples),
+            ),
+            (cf::LENGTH_SAMPLES, CellValue::U64(*length_samples)),
+            (cf::GAIN_DB, CellValue::FiniteF32(*gain_db)),
+            (cf::FADE_IN_SAMPLES, CellValue::U32(*fade_in_samples)),
+            (cf::FADE_OUT_SAMPLES, CellValue::U32(*fade_out_samples)),
+            (cf::DELETED, CellValue::Bool(c.deleted)),
+        ]),
+        ClipKind::Midi {
+            length_ticks,
+            offset_ticks,
+        } => fields.extend([
+            (cf::DELETED, CellValue::Bool(c.deleted)),
+            (cf::LENGTH_TICKS, CellValue::U64(*length_ticks)),
+            (cf::OFFSET_TICKS, CellValue::U64(*offset_ticks)),
+        ]),
+    }
+    fields
+}
+
+fn numbered<T>(fields: impl Fn(&T) -> Vec<CellValue>) -> impl Fn(&T) -> Vec<(u32, CellValue)> {
+    move |entity| (0..).zip(fields(entity)).collect()
 }
 
 fn plugin_fields(p: &PluginInstance) -> Vec<CellValue> {
@@ -124,11 +150,9 @@ fn route_fields(r: &Route) -> Vec<CellValue> {
 
 /// All cells of a brand-new clip.
 pub fn new_clip_writes(id: EntityId, clip: &Clip) -> Vec<Write> {
-    let key = |i: usize| CellKey::new(TableId::Clip, id, i as u32);
     clip_fields(clip)
         .into_iter()
-        .enumerate()
-        .map(|(i, v)| (key(i), v))
+        .map(|(field, value)| (CellKey::new(TableId::Clip, id, field), value))
         .collect()
 }
 
@@ -138,13 +162,13 @@ fn diff_table<T>(
     base_all: &BTreeMap<EntityId, T>,
     base_view: &BTreeMap<EntityId, T>,
     wanted: &BTreeMap<EntityId, T>,
-    fields: impl Fn(&T) -> Vec<CellValue>,
+    fields: impl Fn(&T) -> Vec<(u32, CellValue)>,
 ) {
     for (&id, entity) in wanted {
         let old = base_all.get(&id).map(&fields);
-        for (i, value) in fields(entity).into_iter().enumerate() {
-            if old.as_ref().is_none_or(|old| old[i] != value) {
-                writes.push((CellKey::new(table, id, i as u32), value));
+        for field in fields(entity) {
+            if old.as_ref().is_none_or(|old| !old.contains(&field)) {
+                writes.push((CellKey::new(table, id, field.0), field.1));
             }
         }
     }
@@ -172,7 +196,7 @@ pub fn diff(base: &SongState, base_view: &SongState, wanted: &SongState) -> Vec<
         &base.tempo_events,
         &base_view.tempo_events,
         &wanted.tempo_events,
-        tempo_fields,
+        numbered(tempo_fields),
     );
     diff_table(
         &mut w,
@@ -180,7 +204,7 @@ pub fn diff(base: &SongState, base_view: &SongState, wanted: &SongState) -> Vec<
         &base.tracks,
         &base_view.tracks,
         &wanted.tracks,
-        track_fields,
+        numbered(track_fields),
     );
     diff_table(
         &mut w,
@@ -190,13 +214,38 @@ pub fn diff(base: &SongState, base_view: &SongState, wanted: &SongState) -> Vec<
         &wanted.clips,
         clip_fields,
     );
+    let note_write = |id, note| {
+        let key = CellKey::new(TableId::Note, id, note_field::NOTE);
+        (key, CellValue::Note(note))
+    };
+    for (&id, note) in &wanted.notes {
+        if base.notes.get(&id) != Some(note) {
+            w.push(note_write(id, *note));
+        }
+    }
+    for (&id, note) in &base_view.notes {
+        // The notes of a deleted clip go with it, without a write each.
+        let clip_stays = wanted
+            .clips
+            .get(&note.clip_id)
+            .is_some_and(|c| matches!(c.kind, ClipKind::Midi { .. }));
+        if clip_stays && !wanted.notes.contains_key(&id) {
+            w.push(note_write(
+                id,
+                Note {
+                    deleted: true,
+                    ..*note
+                },
+            ));
+        }
+    }
     diff_table(
         &mut w,
         TableId::Plugin,
         &base.plugins,
         &base_view.plugins,
         &wanted.plugins,
-        plugin_fields,
+        numbered(plugin_fields),
     );
     for (&(plugin, param), &value) in &wanted.plugin_params {
         if base.plugin_params.get(&(plugin, param)) != Some(&value) {
@@ -218,7 +267,7 @@ pub fn diff(base: &SongState, base_view: &SongState, wanted: &SongState) -> Vec<
         &base.automation_points,
         &base_view.automation_points,
         &wanted.automation_points,
-        automation_fields,
+        numbered(automation_fields),
     );
     diff_table(
         &mut w,
@@ -226,7 +275,7 @@ pub fn diff(base: &SongState, base_view: &SongState, wanted: &SongState) -> Vec<
         &base.routes,
         &base_view.routes,
         &wanted.routes,
-        route_fields,
+        numbered(route_fields),
     );
     w
 }
@@ -290,6 +339,7 @@ fn describe(e: &ValidationError) -> String {
         V::InvalidTimeSigDen { value } => {
             format!("time_sig_den = {value} must be 1, 2, 4, 8, 16 or 32")
         }
+        V::MidiClipNotInTicks => "a clip with notes needs start_ticks, not start_samples".into(),
         other => other.to_string(),
     }
 }
@@ -354,13 +404,21 @@ fn problems(v: &SongState, assets: &BTreeMap<AssetHash, AudioAsset>) -> Problems
         if let Err(e) = validate_clip(c) {
             add(label(), describe(&e));
         }
+        let (track_kind, article) = match c.kind {
+            ClipKind::Audio { .. } => (TrackKind::Audio, "an"),
+            ClipKind::Midi { .. } => (TrackKind::Midi, "a"),
+        };
         if v.tracks
             .get(&c.track_id)
-            .is_none_or(|t| t.kind != TrackKind::Audio)
+            .is_none_or(|t| t.kind != track_kind)
         {
             add(
                 label(),
-                format!("track {} is not an audio track", c.track_id),
+                format!(
+                    "track {} is not {article} {} track",
+                    c.track_id,
+                    project::kind_name(track_kind)
+                ),
             );
         }
         let ClipKind::Audio {
@@ -368,7 +426,10 @@ fn problems(v: &SongState, assets: &BTreeMap<AssetHash, AudioAsset>) -> Problems
             asset_offset_samples,
             length_samples,
             ..
-        } = &c.kind;
+        } = &c.kind
+        else {
+            continue;
+        };
         match assets.get(asset_hash) {
             None => add(
                 label(),
@@ -386,6 +447,11 @@ fn problems(v: &SongState, assets: &BTreeMap<AssetHash, AudioAsset>) -> Problems
                     );
                 }
             }
+        }
+    }
+    for (id, n) in &v.notes {
+        if let Err(e) = validate_note(n) {
+            add(format!("note {id}"), describe(&e));
         }
     }
     for (id, p) in &v.plugins {
@@ -458,10 +524,11 @@ fn cap_problems(base: &SongState, wanted: &SongState) -> Problems {
         }
     };
     type Count = fn(&SongState) -> usize;
-    let tables: [(&str, Count, usize); 5] = [
+    let tables: [(&str, Count, usize); 6] = [
         ("tempo events", |s| s.tempo_events.len(), MAX_TEMPO_EVENTS),
         ("tracks", |s| s.tracks.len(), MAX_TRACKS),
         ("clips", |s| s.clips.len(), MAX_CLIPS),
+        ("notes", |s| s.notes.len(), MAX_NOTES),
         ("routes", |s| s.routes.len(), MAX_ROUTES),
         (
             "automation points",
@@ -487,6 +554,23 @@ fn cap_problems(base: &SongState, wanted: &SongState) -> Problems {
             before,
             after,
             MAX_PLUGINS_PER_TRACK,
+        );
+    }
+    let per_clip = |s: &SongState| {
+        let mut n: BTreeMap<EntityId, usize> = BTreeMap::new();
+        for note in s.notes.values() {
+            *n.entry(note.clip_id).or_default() += 1;
+        }
+        n
+    };
+    let before = per_clip(base);
+    for (id, after) in per_clip(wanted) {
+        let before = before.get(&id).copied().unwrap_or(0);
+        check(
+            format!("notes in clip {id}"),
+            before,
+            after,
+            MAX_NOTES_PER_CLIP,
         );
     }
     let per_plugin = |s: &SongState| {
@@ -585,9 +669,9 @@ pub fn plan(base_store: &CrdtStore, staged: &[AudioAsset], files: &Files) -> Res
     let used: BTreeSet<AssetHash> = wanted
         .clips
         .values()
-        .map(|c| {
-            let ClipKind::Audio { asset_hash, .. } = &c.kind;
-            *asset_hash
+        .filter_map(|c| match &c.kind {
+            ClipKind::Audio { asset_hash, .. } => Some(*asset_hash),
+            ClipKind::Midi { .. } => None,
         })
         .collect();
     let mut push_assets: BTreeMap<AssetHash, AudioAsset> = BTreeMap::new();
@@ -627,6 +711,7 @@ pub fn table_name(table: TableId) -> &'static str {
         TableId::PluginParam => "plugin_param",
         TableId::Automation => "automation_point",
         TableId::Route => "route",
+        TableId::Note => "note",
     }
 }
 
@@ -666,6 +751,9 @@ pub fn field_name(key: &CellKey, state: &SongState) -> String {
         (TableId::Clip, cf::ASSET_HASH) => "asset_hash",
         (TableId::Clip, cf::ASSET_OFFSET_SAMPLES) => "asset_offset_samples",
         (TableId::Clip, cf::LENGTH_SAMPLES) => "length_samples",
+        (TableId::Clip, cf::LENGTH_TICKS) => "length_ticks",
+        (TableId::Clip, cf::OFFSET_TICKS) => "offset_ticks",
+        (TableId::Note, note_field::NOTE) => "note",
         (TableId::Clip, cf::FADE_IN_SAMPLES) => "fade_in_samples",
         (TableId::Clip, cf::FADE_OUT_SAMPLES) => "fade_out_samples",
         (TableId::Plugin, pf::SLOT_RANK) => "slot_rank",
@@ -693,7 +781,11 @@ pub fn plain_value(key: &CellKey, value: Option<&CellValue>) -> Value {
             TableId::Automation => {
                 daw_model::AutomationCurve::from_u8(*tag).map_or(json!(tag), |c| json!(c))
             }
-            _ => json!("audio"),
+            _ => json!(if *tag == CLIP_KIND_MIDI_TAG {
+                "midi"
+            } else {
+                "audio"
+            }),
         },
         Some(CellValue::TimelinePos(pos)) => json!(pos),
         Some(CellValue::AutomationTarget(target)) => json!(target),

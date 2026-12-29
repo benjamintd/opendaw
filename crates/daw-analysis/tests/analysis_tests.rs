@@ -473,7 +473,10 @@ fn slice_quantize_plan_crossfades_dedup_validation_and_batch_limit() {
             fade_in_samples,
             fade_out_samples,
             ..
-        } = slice.clip.kind;
+        } = slice.clip.kind
+        else {
+            panic!("an audio clip");
+        };
 
         assert_eq!(asset_offset_samples, expected_offsets[i]);
         assert!(length_samples >= 1);
@@ -515,7 +518,10 @@ fn slice_quantize_plan_crossfades_dedup_validation_and_batch_limit() {
             fade_in_samples,
             fade_out_samples,
             ..
-        } = s.clip.kind;
+        } = s.clip.kind
+        else {
+            panic!("an audio clip");
+        };
         assert!(asset_offset_samples + length_samples <= tight_asset.total_samples);
         assert!(u64::from(fade_in_samples) + u64::from(fade_out_samples) <= length_samples);
     }

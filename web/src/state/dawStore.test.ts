@@ -177,7 +177,7 @@ describe("DawController & Three-Tier Client State (ADR 0007 §2.1–2.4)", () =>
       lengthSamples: 48_000,
       overrunCount: 0,
     });
-    const take = Object.values(crdt.getSongState().clips).find((c) => c.name === "Take");
+    const take = Object.values(crdt.getSongState().clips).find((c) => c.name.startsWith("Take "));
     expect(take?.track_id).toBe(track("Guitar").id);
     expect(controller.getSnapshot()).toMatchObject({ recordingPhase: "recording", liveTakeTrackId: track("Bass").id });
     controller.togglePlayStop();
@@ -256,8 +256,8 @@ describe("DawController & Three-Tier Client State (ADR 0007 §2.1–2.4)", () =>
     await controller.splitSelectedClipAtPlayhead();
     expect(sync.appliedBatches).toHaveLength(1);
     const [left, right] = Object.values(crdt.getSongState().clips)
-      .filter((c) => c.name === "Kit Loop A")
-      .sort((a, b) => a.asset_offset_samples - b.asset_offset_samples);
+      .filter((c) => c.kind === "audio" && c.name === "Kit Loop A")
+      .sort((a, b) => controller.clipStartSample(a) - controller.clipStartSample(b));
     expect(left).toMatchObject({ length_samples: 96_000, fade_in_samples: 4_800, fade_out_samples: 0 });
     expect(right).toMatchObject({
       start: { type: "samples", value: 96_000 },
@@ -325,6 +325,7 @@ describe("DawController & Three-Tier Client State (ADR 0007 §2.1–2.4)", () =>
       name: "Touching",
       start: { type: "samples", value: 0 },
       mute: false,
+      kind: "audio",
       asset_hash: assetHash,
       asset_offset_samples: 0,
       length_samples: 48_000, // half-open [0, 48_000) does NOT overlap [48_000, 144_000)
@@ -342,6 +343,7 @@ describe("DawController & Three-Tier Client State (ADR 0007 §2.1–2.4)", () =>
         name: `Overlap ${i}`,
         start: { type: "samples", value: 48_000 + (i % 100) },
         mute: false,
+        kind: "audio",
         asset_hash: assetHash,
         asset_offset_samples: 0,
         length_samples: 24_000,

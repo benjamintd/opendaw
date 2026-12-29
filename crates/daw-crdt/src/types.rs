@@ -4,7 +4,7 @@
 
 use crate::hlc::Hlc;
 use daw_model::{
-    ActorId, AssetHash, AudioAsset, AutomationTarget, EntityId, FiniteF32, Rank, TimelinePos,
+    ActorId, AssetHash, AudioAsset, AutomationTarget, EntityId, FiniteF32, Note, Rank, TimelinePos,
 };
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use std::fmt;
@@ -68,7 +68,7 @@ pub use limits::{
 };
 
 /// Frozen `#[repr(u8)]` CRDT table discriminants (ADR 0002 §2.1).
-/// Serializes on the wire as a numeric `u8` (`0..=7`).
+/// Serializes on the wire as a numeric `u8` (`0..=8`).
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u8)]
 pub enum TableId {
@@ -80,6 +80,8 @@ pub enum TableId {
     PluginParam = 5,
     Automation = 6,
     Route = 7,
+    /// One cell per note, tombstone included (ADR 0009 §2.1).
+    Note = 8,
 }
 
 impl TableId {
@@ -93,14 +95,16 @@ impl TableId {
             5 => Some(Self::PluginParam),
             6 => Some(Self::Automation),
             7 => Some(Self::Route),
+            8 => Some(Self::Note),
             _ => None,
         }
     }
 
-    /// Returns the canonical `Deleted` field ID if this table supports tombstones.
+    /// Returns the canonical `Deleted` field ID if this table has a separate tombstone cell.
+    /// A `Note` carries its tombstone inside its only cell instead.
     pub const fn deleted_field_id(self) -> Option<u32> {
         match self {
-            Self::SongMeta | Self::PluginParam => None,
+            Self::SongMeta | Self::PluginParam | Self::Note => None,
             Self::TempoEvent => Some(tempo_event_field::DELETED),
             Self::Track => Some(track_field::DELETED),
             Self::Clip => Some(clip_field::DELETED),
@@ -110,18 +114,18 @@ impl TableId {
         }
     }
 
-    /// Returns the fixed number of required fields for complete entity creation,
-    /// or `None` for open-keyed `PluginParam`.
+    /// Returns the fixed number of required fields for complete entity creation, or `None` for
+    /// open-keyed `PluginParam` and for `Clip`, where it depends on the `ClipKindTag`.
     pub const fn required_field_count(self) -> Option<usize> {
         match self {
             Self::SongMeta => Some(song_meta_field::COUNT),
             Self::TempoEvent => Some(tempo_event_field::COUNT),
             Self::Track => Some(track_field::COUNT),
-            Self::Clip => Some(clip_field::COUNT),
             Self::Plugin => Some(plugin_field::COUNT),
-            Self::PluginParam => None,
+            Self::PluginParam | Self::Clip => None,
             Self::Automation => Some(automation_field::COUNT),
             Self::Route => Some(route_field::COUNT),
+            Self::Note => Some(note_field::COUNT),
         }
     }
 }
@@ -173,7 +177,8 @@ pub mod track_field {
     pub const COUNT: usize = 10;
 }
 
-/// Canonical `FieldId` constants for `TableId::Clip` (with `ClipKind::Audio` flattened).
+/// Canonical `FieldId` constants for `TableId::Clip`, with every `ClipKind` flattened.
+/// `ClipKindTag::required_fields` lists those that a clip of each kind has.
 pub mod clip_field {
     pub const TRACK_ID: u32 = 0;
     pub const NAME: u32 = 1;
@@ -187,7 +192,8 @@ pub mod clip_field {
     pub const FADE_IN_SAMPLES: u32 = 9;
     pub const FADE_OUT_SAMPLES: u32 = 10;
     pub const DELETED: u32 = 11;
-    pub const COUNT: usize = 12;
+    pub const LENGTH_TICKS: u32 = 12;
+    pub const OFFSET_TICKS: u32 = 13;
 }
 
 /// Canonical `FieldId` constants for `TableId::Plugin`.
@@ -221,21 +227,49 @@ pub mod route_field {
     pub const COUNT: usize = 6;
 }
 
+/// Canonical `FieldId` constants for `TableId::Note`.
+pub mod note_field {
+    pub const NOTE: u32 = 0;
+    pub const COUNT: usize = 1;
+}
+
 /// Frozen `#[repr(u8)]` wire tag for `ClipField::KIND_TAG`.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum ClipKindTag {
     Audio = 0,
+    Midi = 1,
 }
 
 /// Wire discriminant value for `ClipKind::Audio`.
 pub const CLIP_KIND_AUDIO_TAG: u8 = ClipKindTag::Audio as u8;
 
+/// Wire discriminant value for `ClipKind::Midi`.
+pub const CLIP_KIND_MIDI_TAG: u8 = ClipKindTag::Midi as u8;
+
 impl ClipKindTag {
     pub const fn from_u8(v: u8) -> Option<Self> {
         match v {
             0 => Some(Self::Audio),
+            1 => Some(Self::Midi),
             _ => None,
+        }
+    }
+
+    /// Fields that a new clip of this kind must write.
+    pub const fn required_fields(self) -> &'static [u32] {
+        match self {
+            Self::Audio => &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+            Self::Midi => &[
+                clip_field::TRACK_ID,
+                clip_field::NAME,
+                clip_field::START,
+                clip_field::MUTE,
+                clip_field::KIND_TAG,
+                clip_field::DELETED,
+                clip_field::LENGTH_TICKS,
+                clip_field::OFFSET_TICKS,
+            ],
         }
     }
 }
@@ -276,6 +310,7 @@ pub enum CellValue {
     AutomationTarget(AutomationTarget),
     EnumTag(u8),
     Str(String),
+    Note(Note),
 }
 
 /// Single LWW register entry with its winning HLC timestamp.

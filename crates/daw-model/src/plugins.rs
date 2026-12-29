@@ -12,6 +12,8 @@ pub enum PluginCategory {
     Delay,
     Reverb,
     Utility,
+    /// Turns the notes of a MIDI track into sound (ADR 0009 §2.2).
+    Instrument,
     Other,
 }
 
@@ -62,6 +64,8 @@ pub const URI_BUILTIN_EQ4: &str = "daw://builtin/eq4";
 pub const URI_BUILTIN_COMP: &str = "daw://builtin/comp";
 pub const URI_BUILTIN_DELAY: &str = "daw://builtin/delay";
 pub const URI_BUILTIN_REVERB: &str = "daw://builtin/reverb";
+pub const URI_BUILTIN_SYNTH: &str = "daw://builtin/synth";
+pub const URI_BUILTIN_DRUMS: &str = "daw://builtin/drums";
 
 pub mod eq4_params {
     pub const HPF_ENABLED: u32 = 1;
@@ -98,6 +102,90 @@ pub mod reverb_params {
     pub const DAMPING_HZ: u32 = 2;
     pub const PRE_DELAY_MS: u32 = 3;
     pub const MIX_PCT: u32 = 4;
+}
+
+pub mod synth_params {
+    pub const ENGINE: u32 = 1;
+    pub const HARMONICS_PCT: u32 = 2;
+    pub const TIMBRE_PCT: u32 = 3;
+    pub const MORPH_PCT: u32 = 4;
+    pub const ATTACK_MS: u32 = 5;
+    pub const DECAY_MS: u32 = 6;
+    pub const SUSTAIN_PCT: u32 = 7;
+    pub const RELEASE_MS: u32 = 8;
+    pub const CUTOFF_HZ: u32 = 9;
+    pub const RESONANCE_PCT: u32 = 10;
+    pub const FILTER_ENV_PCT: u32 = 11;
+    pub const SPREAD_PCT: u32 = 12;
+    pub const LEVEL_DB: u32 = 13;
+}
+
+/// Values of `synth_params::ENGINE`.
+pub mod synth_engine {
+    pub const ANALOG: u32 = 0;
+    pub const FM: u32 = 1;
+    pub const WAVESHAPER: u32 = 2;
+    pub const STRINGS: u32 = 3;
+}
+
+pub mod drum_params {
+    pub const KICK_HZ: u32 = 1;
+    pub const KICK_DECAY_PCT: u32 = 2;
+    pub const KICK_TONE_PCT: u32 = 3;
+    pub const SNARE_HZ: u32 = 4;
+    pub const SNARE_DECAY_PCT: u32 = 5;
+    pub const SNARE_SNAP_PCT: u32 = 6;
+    pub const HAT_HZ: u32 = 7;
+    pub const HAT_DECAY_PCT: u32 = 8;
+    pub const HAT_TONE_PCT: u32 = 9;
+    pub const TOM_TUNE_ST: u32 = 10;
+    pub const LEVEL_DB: u32 = 11;
+}
+
+/// Pads of `daw://builtin/drums` as MIDI pitches (General MIDI percussion, `36..=51`).
+pub mod drum_pad {
+    pub const FIRST_PITCH: u8 = 36;
+    pub const COUNT: usize = 16;
+
+    pub const KICK: u8 = 36;
+    pub const RIM: u8 = 37;
+    pub const SNARE: u8 = 38;
+    pub const CLAP: u8 = 39;
+    pub const SNARE_2: u8 = 40;
+    pub const TOM_1: u8 = 41;
+    pub const HAT_CLOSED: u8 = 42;
+    pub const TOM_2: u8 = 43;
+    pub const HAT_PEDAL: u8 = 44;
+    pub const TOM_3: u8 = 45;
+    pub const HAT_OPEN: u8 = 46;
+    pub const TOM_4: u8 = 47;
+    pub const TOM_5: u8 = 48;
+    pub const CRASH: u8 = 49;
+    pub const TOM_6: u8 = 50;
+    pub const RIDE: u8 = 51;
+}
+
+#[allow(clippy::too_many_arguments)]
+const fn param(
+    param_id: u32,
+    key: &'static str,
+    name: &'static str,
+    unit: ParamUnit,
+    min: f32,
+    max: f32,
+    default: f32,
+    step: Option<f32>,
+) -> ParamDescriptor {
+    ParamDescriptor {
+        param_id,
+        key: Cow::Borrowed(key),
+        name: Cow::Borrowed(name),
+        unit,
+        min,
+        max,
+        default,
+        step,
+    }
 }
 
 const EQ4_PARAMS: &[ParamDescriptor] = &[
@@ -362,6 +450,252 @@ const REVERB_PARAMS: &[ParamDescriptor] = &[
     },
 ];
 
+const SYNTH_PARAMS: &[ParamDescriptor] = &[
+    param(
+        synth_params::ENGINE,
+        "engine",
+        "Engine",
+        ParamUnit::Linear,
+        0.0,
+        3.0,
+        0.0,
+        Some(1.0),
+    ),
+    param(
+        synth_params::HARMONICS_PCT,
+        "harmonics_pct",
+        "Harmonics",
+        ParamUnit::Percent,
+        0.0,
+        100.0,
+        50.0,
+        None,
+    ),
+    param(
+        synth_params::TIMBRE_PCT,
+        "timbre_pct",
+        "Timbre",
+        ParamUnit::Percent,
+        0.0,
+        100.0,
+        50.0,
+        None,
+    ),
+    param(
+        synth_params::MORPH_PCT,
+        "morph_pct",
+        "Morph",
+        ParamUnit::Percent,
+        0.0,
+        100.0,
+        50.0,
+        None,
+    ),
+    param(
+        synth_params::ATTACK_MS,
+        "attack_ms",
+        "Attack",
+        ParamUnit::Ms,
+        1.0,
+        5000.0,
+        5.0,
+        None,
+    ),
+    param(
+        synth_params::DECAY_MS,
+        "decay_ms",
+        "Decay",
+        ParamUnit::Ms,
+        5.0,
+        5000.0,
+        300.0,
+        None,
+    ),
+    param(
+        synth_params::SUSTAIN_PCT,
+        "sustain_pct",
+        "Sustain",
+        ParamUnit::Percent,
+        0.0,
+        100.0,
+        70.0,
+        None,
+    ),
+    param(
+        synth_params::RELEASE_MS,
+        "release_ms",
+        "Release",
+        ParamUnit::Ms,
+        5.0,
+        5000.0,
+        250.0,
+        None,
+    ),
+    param(
+        synth_params::CUTOFF_HZ,
+        "cutoff_hz",
+        "Cutoff",
+        ParamUnit::Hz,
+        40.0,
+        18000.0,
+        8000.0,
+        None,
+    ),
+    param(
+        synth_params::RESONANCE_PCT,
+        "resonance_pct",
+        "Resonance",
+        ParamUnit::Percent,
+        0.0,
+        100.0,
+        10.0,
+        None,
+    ),
+    param(
+        synth_params::FILTER_ENV_PCT,
+        "filter_env_pct",
+        "Filter Env",
+        ParamUnit::Percent,
+        -100.0,
+        100.0,
+        20.0,
+        None,
+    ),
+    param(
+        synth_params::SPREAD_PCT,
+        "spread_pct",
+        "Spread",
+        ParamUnit::Percent,
+        0.0,
+        100.0,
+        30.0,
+        None,
+    ),
+    param(
+        synth_params::LEVEL_DB,
+        "level_db",
+        "Level",
+        ParamUnit::Db,
+        -48.0,
+        12.0,
+        0.0,
+        None,
+    ),
+];
+
+const DRUM_PARAMS: &[ParamDescriptor] = &[
+    param(
+        drum_params::KICK_HZ,
+        "kick_hz",
+        "Kick Pitch",
+        ParamUnit::Hz,
+        30.0,
+        120.0,
+        50.0,
+        None,
+    ),
+    param(
+        drum_params::KICK_DECAY_PCT,
+        "kick_decay_pct",
+        "Kick Decay",
+        ParamUnit::Percent,
+        0.0,
+        100.0,
+        50.0,
+        None,
+    ),
+    param(
+        drum_params::KICK_TONE_PCT,
+        "kick_tone_pct",
+        "Kick Tone",
+        ParamUnit::Percent,
+        0.0,
+        100.0,
+        40.0,
+        None,
+    ),
+    param(
+        drum_params::SNARE_HZ,
+        "snare_hz",
+        "Snare Pitch",
+        ParamUnit::Hz,
+        100.0,
+        400.0,
+        180.0,
+        None,
+    ),
+    param(
+        drum_params::SNARE_DECAY_PCT,
+        "snare_decay_pct",
+        "Snare Decay",
+        ParamUnit::Percent,
+        0.0,
+        100.0,
+        45.0,
+        None,
+    ),
+    param(
+        drum_params::SNARE_SNAP_PCT,
+        "snare_snap_pct",
+        "Snare Snap",
+        ParamUnit::Percent,
+        0.0,
+        100.0,
+        60.0,
+        None,
+    ),
+    param(
+        drum_params::HAT_HZ,
+        "hat_hz",
+        "Hat Pitch",
+        ParamUnit::Hz,
+        200.0,
+        800.0,
+        414.0,
+        None,
+    ),
+    param(
+        drum_params::HAT_DECAY_PCT,
+        "hat_decay_pct",
+        "Hat Decay",
+        ParamUnit::Percent,
+        0.0,
+        100.0,
+        35.0,
+        None,
+    ),
+    param(
+        drum_params::HAT_TONE_PCT,
+        "hat_tone_pct",
+        "Hat Tone",
+        ParamUnit::Percent,
+        0.0,
+        100.0,
+        60.0,
+        None,
+    ),
+    param(
+        drum_params::TOM_TUNE_ST,
+        "tom_tune_st",
+        "Tom Tune",
+        ParamUnit::Linear,
+        -12.0,
+        12.0,
+        0.0,
+        None,
+    ),
+    param(
+        drum_params::LEVEL_DB,
+        "level_db",
+        "Level",
+        ParamUnit::Db,
+        -48.0,
+        12.0,
+        0.0,
+        None,
+    ),
+];
+
 /// Canonical v0.1 built-in studio plugin registry (single source of truth across all crates).
 pub const BUILTIN_PLUGINS: &[PluginDescriptor] = &[
     PluginDescriptor {
@@ -391,6 +725,20 @@ pub const BUILTIN_PLUGINS: &[PluginDescriptor] = &[
         category: PluginCategory::Reverb,
         latency_samples: 0,
         params: Cow::Borrowed(REVERB_PARAMS),
+    },
+    PluginDescriptor {
+        uri: Cow::Borrowed(URI_BUILTIN_SYNTH),
+        name: Cow::Borrowed("Synth"),
+        category: PluginCategory::Instrument,
+        latency_samples: 0,
+        params: Cow::Borrowed(SYNTH_PARAMS),
+    },
+    PluginDescriptor {
+        uri: Cow::Borrowed(URI_BUILTIN_DRUMS),
+        name: Cow::Borrowed("Drum Machine"),
+        category: PluginCategory::Instrument,
+        latency_samples: 0,
+        params: Cow::Borrowed(DRUM_PARAMS),
     },
 ];
 

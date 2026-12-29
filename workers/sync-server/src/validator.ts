@@ -6,7 +6,7 @@
  */
 import { blake3 } from "@noble/hashes/blake3.js";
 import { bytesToHex, hexToBytes, parseHash, parseUuid, utf8, utf8Length } from "./bytes";
-import { SongMetaField, TABLE_FIELDS, TrackField } from "./fields";
+import { ClipField, REQUIRED_CLIP_FIELDS, SongMetaField, TABLE_FIELDS, TrackField } from "./fields";
 import * as L from "./limits";
 import {
   AUDIO_CODEC_TAGS,
@@ -27,6 +27,7 @@ import {
   type Hlc,
   type HlcStamp,
   type LivePreview,
+  type Note,
   type Presence,
   type PreviewTarget,
   type TimelinePos,
@@ -149,6 +150,18 @@ function parseAutomationTarget(raw: unknown, path: string): AutomationTarget {
   }
 }
 
+function parseNote(raw: unknown, path: string): Note {
+  const note = asObject(raw, path);
+  return {
+    clip_id: asId(note.clip_id, `${path}.clip_id`),
+    start_tick: asUint(note.start_tick, L.MAX_U32, `${path}.start_tick`),
+    length_ticks: asUint(note.length_ticks, L.MAX_U32, `${path}.length_ticks`),
+    pitch: asUint(note.pitch, L.MAX_U8, `${path}.pitch`),
+    velocity: asUint(note.velocity, L.MAX_U8, `${path}.velocity`),
+    deleted: asBool(note.deleted, `${path}.deleted`),
+  };
+}
+
 function parseCellValue(raw: unknown, path: string): CellValue {
   const { type, value } = asObject(raw, path);
   switch (type) {
@@ -180,6 +193,8 @@ function parseCellValue(raw: unknown, path: string): CellValue {
       return { type, value: parseAutomationTarget(value, path) };
     case "str":
       return { type, value: asText(value, L.MAX_STRING_BYTES, path) };
+    case "note":
+      return { type, value: parseNote(value, path) };
     default:
       return invalid(`${path} has an unknown type`);
   }
@@ -187,7 +202,7 @@ function parseCellValue(raw: unknown, path: string): CellValue {
 
 function parseCellKey(raw: unknown, path: string): CellKey {
   const key = asObject(raw, path);
-  const table = asUint(key.table, TableId.Route, `${path}.table`) as TableId;
+  const table = asUint(key.table, TableId.Note, `${path}.table`) as TableId;
   const entityId = asId(key.entity_id, `${path}.entity_id`);
   if ((table === TableId.SongMeta) !== (entityId === NIL_ENTITY_ID)) {
     invalid(`${path}.entity_id must be NIL for SongMeta and only for SongMeta`);
@@ -234,13 +249,22 @@ export function cellKeyString(key: CellKey): string {
   return `${key.table}/${key.entity_id}/${key.field_id}`;
 }
 
+/** Whether `written` has every field that a new entity needs. */
+function isComplete(table: TableId, written: ReadonlyMap<number, CellValue>): boolean {
+  // Keys are unique and known, so an equal count means every field is present.
+  if (table !== TableId.Clip) return written.size >= (TABLE_FIELDS[table]?.length ?? 0);
+  const kind = written.get(ClipField.KindTag);
+  const required = kind?.type === "enum_tag" ? REQUIRED_CLIP_FIELDS[kind.value] : undefined;
+  return required !== undefined && [...required].every((field) => written.has(field));
+}
+
 function parseWrites(raw: unknown, ctx: BatchContext): CellWrite[] {
   const rows = asArray(raw, "writes");
   if (rows.length > L.MAX_WRITES_PER_BATCH) {
     throw new ProtocolError("limit_exceeded", `writes exceeds ${L.MAX_WRITES_PER_BATCH} entries`);
   }
   const seen = new Set<string>();
-  const fieldCounts = new Map<string, { table: TableId; entityId: EntityId; count: number }>();
+  const entities = new Map<string, { table: TableId; entityId: EntityId; written: Map<number, CellValue> }>();
   const writes = rows.map((row, i): CellWrite => {
     const path = `writes[${i}]`;
     const pair = asArray(row, path);
@@ -253,16 +277,14 @@ function parseWrites(raw: unknown, ctx: BatchContext): CellWrite[] {
     if (seen.has(id)) invalid(`${path} duplicates an earlier CellKey`);
     seen.add(id);
     const entity = `${key.table}/${key.entity_id}`;
-    const counted = fieldCounts.get(entity);
-    if (counted) counted.count++;
-    else fieldCounts.set(entity, { table: key.table, entityId: key.entity_id, count: 1 });
+    const known = entities.get(entity);
+    if (known) known.written.set(key.field_id, value);
+    else entities.set(entity, { table: key.table, entityId: key.entity_id, written: new Map([[key.field_id, value]]) });
     return [key, value];
   });
-  for (const { table, entityId, count } of fieldCounts.values()) {
-    const required = TABLE_FIELDS[table]?.length ?? 0;
-    // Keys are unique and known, so an equal count means every field is present.
-    if (count < required && ctx.entity_exists?.(table, entityId) === false) {
-      invalid(`new entity ${entityId} writes ${count} of ${required} required fields`);
+  for (const { table, entityId, written } of entities.values()) {
+    if (!isComplete(table, written) && ctx.entity_exists?.(table, entityId) === false) {
+      invalid(`new entity ${entityId} is missing required fields`);
     }
   }
   return writes;

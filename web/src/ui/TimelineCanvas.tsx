@@ -3,16 +3,20 @@
  * loop, which also drives the LCD, the audio-load readout and every meter (ADR 0007 §2.1).
  */
 
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { createTelemetryView, type AssetHash, type EntityId, type TimelinePosDto } from "../contracts";
 import type { ClipMove, DawController, DawUiSnapshot } from "../state/dawStore";
 import { orderedTracks } from "../state/tracks";
+import { useContextMenu } from "./ContextMenu";
+import { RenameInput } from "./InlineRename";
 import { LiveWaveform } from "./liveWaveform";
+import { addTrackItems, clipMenuItems, rulerMenuItems, takeItems } from "./menus";
 import type { MeterRegistry } from "./meterRegistry";
 import { formatAudioLoad, formatLcdTime } from "./meters";
 import { drawTimeline } from "./timelineRenderer";
 import {
   EMPTY_DRAFT,
+  TAKE_BADGE_W_PX,
   createView,
   hitTest,
   layoutClips,
@@ -58,6 +62,10 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
   lcdTimeRef,
   audioLoadRef,
 }) => {
+  const openMenu = useContextMenu();
+  const [renaming, setRenaming] = useState<{ clipId: EntityId; style: React.CSSProperties } | null>(null);
+  const importAtRef = useRef<{ trackId: EntityId | null; sample: number } | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const snapshotRef = useRef(snapshot);
   snapshotRef.current = snapshot;
@@ -189,6 +197,7 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
     if (!canvas) return;
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
+      setRenaming(null);
       const unit = e.deltaMode === 1 ? WHEEL_LINE_PX : 1;
       let dx = e.deltaX * unit;
       let dy = e.deltaY * unit;
@@ -238,13 +247,19 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
       setDraft({ loop: range });
     };
     const end = (moved: boolean) => {
-      if (moved && range.endSample > range.startSample) controller.setLoopRange(range.startSample, range.endSample);
+      if (!moved) controller.toggleLoop();
+      else if (range.endSample > range.startSample) {
+        // Drawing a new range is asking for a loop; adjusting one is not.
+        const enabled = part === "none" || snapshotRef.current.loopEnabled;
+        controller.setLoopRange(range.startSample, range.endSample, enabled);
+      }
     };
     return { move, end };
   };
 
   const beginFadeDrag = ({ clip, startSample }: ClipBox, edge: "in" | "out") => {
     let samples: number | null = null;
+    if (clip.kind !== "audio") return { move: () => {}, end: () => {} };
     const other = edge === "in" ? clip.fade_out_samples : clip.fade_in_samples;
     const move = (x: number) => {
       const at = xToSample(currentView(), x) - startSample;
@@ -262,7 +277,13 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
     const wasSelected = snapshotRef.current.selectedClipIds.has(box.clip.id);
     if (!wasSelected || shiftKey) controller.selectClip(box.clip.id, shiftKey);
     const { song, selectedClipIds, role } = controller.getSnapshot();
-    const clips = [...selectedClipIds].map((id) => song.clips[id]).filter((c) => c && !c.deleted);
+    // Muted takes lie underneath the audible one and go where it goes.
+    const movedIds = new Set(selectedClipIds);
+    for (const id of selectedClipIds) {
+      if (song.clips[id]?.mute) continue;
+      for (const take of controller.takesOf(id)?.takes ?? []) if (take.mute) movedIds.add(take.id);
+    }
+    const clips = [...movedIds].map((id) => song.clips[id]).filter((c) => c && !c.deleted);
     const lanes = orderedTracks(song);
     const { crdt } = controller;
     const originTick = crdt.sampleToTick(box.startSample);
@@ -282,14 +303,15 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
       const deltaTicks = Math.max(-firstTick, snapped - originTick);
       const target = trackAtY(view, song, y);
       const laneDelta = target ? lanes.indexOf(target) - originLane : 0;
-      const allOnAudio = origins.every((o) => lanes[o.lane + laneDelta]?.kind === "audio");
+      // Audio stays on audio tracks and notes on MIDI tracks.
+      const allFit = origins.every((o) => lanes[o.lane + laneDelta]?.kind === o.clip.kind);
       moves = origins.map(({ clip, tick, lane }) => {
         const newTick = tick + deltaTicks;
         const start: TimelinePosDto =
           clip.start.type === "ticks"
             ? { type: "ticks", value: Math.round(newTick) }
             : { type: "samples", value: deltaTicks === 0 ? clip.start.value : Math.round(crdt.tickToSample(newTick)) };
-        return { clipId: clip.id, start, trackId: allOnAudio ? lanes[lane + laneDelta].id : clip.track_id };
+        return { clipId: clip.id, start, trackId: allFit ? lanes[lane + laneDelta].id : clip.track_id };
       });
       setDraft({
         clips: new Map(
@@ -327,6 +349,59 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
     return { move, end: () => undefined };
   };
 
+  /** Pressing the badge opens the picker; dragging it drags the clip. */
+  const beginTakesPress = (box: ClipBox, x: number, shiftKey: boolean) => {
+    const drag = beginClipDrag(box, x, shiftKey);
+    const end = (moved: boolean) => {
+      if (moved) return drag.end(true);
+      const rect = canvasRef.current!.getBoundingClientRect();
+      openMenu(
+        { clientX: rect.left + box.x + box.w - TAKE_BADGE_W_PX, clientY: rect.top + box.bodyY },
+        takeItems(controller, controller.getSnapshot(), box.clip),
+      );
+    };
+    return { move: drag.move, end };
+  };
+
+  const renameClip = (box: ClipBox) => {
+    if (snapshotRef.current.role !== "editor") return;
+    const left = Math.max(0, box.x);
+    setRenaming({ clipId: box.clip.id, style: { left, top: box.y, width: Math.max(96, Math.min(240, box.x + box.w - left)) } });
+  };
+
+  const handleContextMenu = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    e.preventDefault();
+    if (dragRef.current) return;
+    const [x, y] = localPoint(e);
+    const hit = hitAt(currentView(), x, y);
+    const at = snapSample(x);
+    if (hit.kind === "loop" || hit.kind === "ruler") {
+      openMenu(e, rulerMenuItems(controller, snapshotRef.current, at));
+      return;
+    }
+    if (hit.kind === "lane") {
+      const { track } = hit;
+      if (track) controller.selectTrack(track.id);
+      const snap = controller.getSnapshot();
+      openMenu(e, [
+        {
+          label: "Import audio…",
+          disabled: snap.role !== "editor",
+          onSelect: () => {
+            importAtRef.current = { trackId: track?.id ?? null, sample: at };
+            fileInputRef.current?.click();
+          },
+        },
+        { kind: "separator" },
+        ...addTrackItems(controller, snap),
+      ]);
+      return;
+    }
+    const { box } = hit;
+    if (!snapshotRef.current.selectedClipIds.has(box.clip.id)) controller.selectClip(box.clip.id);
+    openMenu(e, clipMenuItems(controller, controller.getSnapshot(), box.clip, () => renameClip(box)));
+  };
+
   const beginDrag = (
     hit: TimelineHit,
     x: number,
@@ -342,6 +417,8 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
       case "fade":
         if (snapshotRef.current.role === "editor") return beginFadeDrag(hit.box, hit.edge);
         return beginClipDrag(hit.box, x, shiftKey);
+      case "takes":
+        return beginTakesPress(hit.box, x, shiftKey);
       case "clip":
         return beginClipDrag(hit.box, x, shiftKey);
       case "lane":
@@ -356,7 +433,8 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (e.button !== 0 || dragRef.current) return;
+    // On a Mac, Ctrl+click is a right click.
+    if (e.button !== 0 || e.ctrlKey || dragRef.current) return;
     const [x, y] = localPoint(e);
     const hit = hitAt(currentView(), x, y);
     dragRef.current = {
@@ -378,7 +456,7 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
     const drag = dragRef.current;
     if (!drag) {
       const hit = hitAt(currentView(), x, y);
-      hoveredClipIdRef.current = hit.kind === "clip" || hit.kind === "fade" ? hit.box.clip.id : null;
+      hoveredClipIdRef.current = "box" in hit ? hit.box.clip.id : null;
       e.currentTarget.style.cursor = cursorFor(hit, snapshotRef.current.role === "editor");
       return;
     }
@@ -404,6 +482,7 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
     void controller.importAudioFile(file, track?.id ?? null, snapSample(x));
   };
 
+  const renamedClip = renaming ? snapshot.song.clips[renaming.clipId] : undefined;
   return (
     <div
       className="daw-timeline-column"
@@ -417,6 +496,12 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
         data-testid="timeline-canvas"
         role="img"
         aria-label="Timeline"
+        onContextMenu={handleContextMenu}
+        onDoubleClick={(e) => {
+          const [x, y] = localPoint(e);
+          const hit = hitAt(currentView(), x, y);
+          if (hit.kind === "clip" && y < hit.box.bodyY) renameClip(hit.box);
+        }}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={(e) => finishDrag(e, true)}
@@ -426,12 +511,37 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
           hoveredClipIdRef.current = null;
         }}
       />
+      {renamedClip && !renamedClip.deleted && (
+        <RenameInput
+          key={renamedClip.id}
+          value={renamedClip.name}
+          ariaLabel="Clip name"
+          className="daw-clip-rename"
+          style={renaming!.style}
+          onCommit={(name) => void controller.renameClip(renamedClip.id, name)}
+          onClose={() => setRenaming(null)}
+        />
+      )}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="audio/*"
+        hidden
+        aria-label="Audio file"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          const at = importAtRef.current;
+          e.target.value = "";
+          if (file && at) void controller.importAudioFile(file, at.trackId, at.sample);
+        }}
+      />
     </div>
   );
 };
 
 function cursorFor(hit: TimelineHit, isEditor: boolean): string {
   if (hit.kind === "loop") return hit.part === "start" || hit.part === "end" ? "ew-resize" : "pointer";
+  if (hit.kind === "takes") return "pointer";
   if (hit.kind === "fade" && isEditor) return "ew-resize";
   if (hit.kind === "clip" && isEditor) return "grab";
   return "default";

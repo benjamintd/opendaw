@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState, useSyncExternalStore } from "react"
 import type { DawController } from "../state/dawStore";
 import type { SessionConfig } from "../state/session";
 import { BottomDock } from "./BottomDock";
+import { ContextMenuProvider, keepsNativeMenu } from "./ContextMenu";
 import { TooltipLayer } from "./controls";
 import { MeterRegistry } from "./meterRegistry";
 import { RightDrawer } from "./RightDrawer";
@@ -49,6 +50,7 @@ export const DawApp: React.FC<DawAppProps> = ({ controller, session }) => {
       undo: () => void controller.undo(),
       redo: () => void controller.redo(),
       splitClip: () => void controller.splitSelectedClipAtPlayhead(),
+      cycleTake: () => void controller.cycleTake(),
       deleteSelectedClips: () => void controller.deleteSelectedClips(),
       zoomIn: () => controller.zoomIn(),
       zoomOut: () => controller.zoomOut(),
@@ -90,25 +92,30 @@ export const DawApp: React.FC<DawAppProps> = ({ controller, session }) => {
         e.preventDefault();
         if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
       }}
+      onContextMenu={(e) => {
+        if (!keepsNativeMenu(e.target)) e.preventDefault();
+      }}
       onChange={(e) => {
         if (e.target instanceof HTMLSelectElement && !e.target.matches(":focus-visible")) e.target.blur();
       }}
     >
-      <TransportBar controller={controller} snapshot={snapshot} lcdTimeRef={lcdTimeRef} audioLoadRef={audioLoadRef} />
-      <main className="daw-workspace">
-        <TrackHeaders {...common} scrollContainerRef={trackHeadersScrollRef} />
-        <div className="daw-timeline-area">
-          <TimelineCanvas
-            {...common}
-            trackHeadersScrollRef={trackHeadersScrollRef}
-            lcdTimeRef={lcdTimeRef}
-            audioLoadRef={audioLoadRef}
-          />
-          <Banners controller={controller} />
-        </div>
-        <RightDrawer {...common} />
-      </main>
-      <BottomDock {...common} />
+      <ContextMenuProvider>
+        <TransportBar controller={controller} snapshot={snapshot} lcdTimeRef={lcdTimeRef} audioLoadRef={audioLoadRef} />
+        <main className="daw-workspace">
+          <TrackHeaders {...common} scrollContainerRef={trackHeadersScrollRef} />
+          <div className="daw-timeline-area">
+            <TimelineCanvas
+              {...common}
+              trackHeadersScrollRef={trackHeadersScrollRef}
+              lcdTimeRef={lcdTimeRef}
+              audioLoadRef={audioLoadRef}
+            />
+            <Banners controller={controller} />
+          </div>
+          <RightDrawer {...common} />
+        </main>
+        <BottomDock {...common} />
+      </ContextMenuProvider>
       <TooltipLayer />
     </div>
   );

@@ -69,6 +69,24 @@ pub const MAX_ROUTES: usize = 256;
 /// Maximum active automation points per song.
 pub const MAX_AUTOMATION_POINTS: usize = 65_536;
 
+/// Maximum active notes per song (ADR 0009 §2.1).
+pub const MAX_NOTES: usize = 16_384;
+
+/// Maximum active notes in one MIDI clip.
+pub const MAX_NOTES_PER_CLIP: usize = 4_096;
+
+/// Highest MIDI pitch and velocity.
+pub const MAX_MIDI_VALUE: u8 = 127;
+
+/// Hard cap on instrument voices sounding at once, over all tracks (ADR 0009 §2.3).
+pub const MAX_INSTRUMENT_VOICES: usize = 64;
+
+/// Maximum active non-bypassed `daw://builtin/synth` instances.
+pub const MAX_SYNTH_INSTANCES: usize = 16;
+
+/// Maximum active non-bypassed `daw://builtin/drums` instances.
+pub const MAX_DRUM_INSTANCES: usize = 8;
+
 /// Maximum canonical tempo events per song.
 pub const MAX_TEMPO_EVENTS: usize = 256;
 

@@ -10,7 +10,7 @@ use crate::types::{
 use daw_model::limits::{
     CANONICAL_SAMPLE_RATE_HZ, DEFAULT_BPM_MILLI, MASTER_DEFAULT_COLOR_RGB, MAX_STRING_BYTES, PPQ,
 };
-use daw_model::{ActorId, AssetHash, AudioAsset, EntityId, FiniteF32, Rank, TrackKind};
+use daw_model::{ActorId, AssetHash, AudioAsset, EntityId, FiniteF32, Note, Rank, TrackKind};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -416,8 +416,9 @@ impl CrdtStore {
     ///    emit **only** `(entity, Deleted) = Bool(true)` if its current HLC still equals `target.hlc`.
     /// 2. Newly written `PluginParam` (`prev_value == None`): emit `CellValue::Unset`.
     /// 3. Modified existing field (`prev_value == Some(v)`): restore `v`.
+    ///    Newly written `Note` (`prev_value == None`): emit the same note with `deleted = true`.
     /// 4. Overwritten by another collaborator (`current_hlc != target.hlc`) or unexpected
-    ///    `prev_value == None` on a non-`PluginParam`, non-create cell: skip and increment
+    ///    `prev_value == None` on any other non-create cell: skip and increment
     ///    `skipped_conflicts`.
     ///
     /// `AudioAsset` G-Set entries are never removed.
@@ -435,15 +436,14 @@ impl CrdtStore {
         let mut skipped_conflicts: u32 = 0;
 
         for snap in &target.cells {
-            let current_matches = self
+            let Some(current) = self
                 .cells
                 .get(&snap.key)
-                .is_some_and(|entry| entry.hlc == target.hlc);
-
-            if !current_matches {
+                .filter(|entry| entry.hlc == target.hlc)
+            else {
                 skipped_conflicts = skipped_conflicts.saturating_add(1);
                 continue;
-            }
+            };
 
             if newly_created.contains(&(snap.key.table, snap.key.entity_id)) {
                 // Newly created entity: emit ONLY Deleted = true so Redo resurrects a complete entity.
@@ -453,15 +453,22 @@ impl CrdtStore {
                 continue;
             }
 
-            match &snap.prev_value {
-                Some(prev) => {
+            match (&snap.prev_value, &current.value) {
+                (Some(prev), _) => {
                     writes.push((snap.key, prev.clone()));
                 }
-                None if snap.key.table == TableId::PluginParam => {
+                (None, _) if snap.key.table == TableId::PluginParam => {
                     writes.push((snap.key, CellValue::Unset));
                 }
-                None => {
-                    // Unexpected prev_value == None on a non-PluginParam, non-create cell.
+                (None, CellValue::Note(note)) => {
+                    let deleted = Note {
+                        deleted: true,
+                        ..*note
+                    };
+                    writes.push((snap.key, CellValue::Note(deleted)));
+                }
+                (None, _) => {
+                    // Unexpected prev_value == None on any other non-create cell.
                     skipped_conflicts = skipped_conflicts.saturating_add(1);
                 }
             }

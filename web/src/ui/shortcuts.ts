@@ -23,6 +23,7 @@ export interface ShortcutHandlers {
   undo(): void;
   redo(): void;
   splitClip(): void;
+  cycleTake(): void;
   deleteSelectedClips(): void;
   zoomIn(): void;
   zoomOut(): void;
@@ -41,6 +42,7 @@ export type ShortcutAction =
   | "undo"
   | "redo"
   | "split_clip"
+  | "cycle_take"
   | "delete_selected_clips"
   | "zoom_in"
   | "zoom_out"
@@ -196,6 +198,13 @@ export function dispatchDawShortcut(
     e.preventDefault();
     handlers.toggleSolo();
     return "toggle_solo";
+  }
+
+  if (keyLower === "t" && !e.shiftKey) {
+    if (ctx.role !== "editor" || !ctx.hasSelectedClip) return null;
+    e.preventDefault();
+    handlers.cycleTake();
+    return "cycle_take";
   }
 
   if ((e.key === "Delete" || e.key === "Backspace") && !e.shiftKey) {

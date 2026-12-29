@@ -7,6 +7,7 @@
 use crate::comp::CompNode;
 use crate::delay::DelayNode;
 use crate::eq4::Eq4Node;
+use crate::instruments::{NoteEvent, drums::DrumsNode, synth::SynthNode};
 use crate::math::{
     canonical_f32, constant_power_pan, db_to_linear, equal_power_fade_in, equal_power_fade_out,
     stereo_balance_pan,
@@ -18,13 +19,14 @@ use crate::node::test_plugins::FixedLatency64Node;
 use crate::pdc::PdcPool;
 use daw_graph::{
     AutomationTargetKind, BuiltinPluginKind, CompiledAutomationLane, CompiledClip, CompiledGraph,
-    CompiledPlugin, CompiledRoute, CompiledTrack, GraphCodecError, MAX_AUTOMATION_LANES,
-    MAX_TOTAL_PLUGINS, decode_graph_into,
+    CompiledNote, CompiledPlugin, CompiledRoute, CompiledTrack, GraphCodecError,
+    MAX_AUTOMATION_LANES, MAX_TOTAL_PLUGINS, decode_graph_into,
 };
 use daw_model::limits::{
-    MASTER_SAFETY_CEILING_LINEAR, MAX_DELAY_INSTANCES, MAX_PAN, MAX_REVERB_INSTANCES,
-    MAX_ROUTE_GAIN_DB, MAX_ROUTES, MAX_SIMULTANEOUS_VOICES, MAX_SONG_SAMPLES, MAX_TRACK_GAIN_DB,
-    MAX_TRACKS, MIN_PAN, MIN_ROUTE_GAIN_DB, MIN_TRACK_GAIN_DB, RENDER_QUANTUM_SAMPLES,
+    MASTER_SAFETY_CEILING_LINEAR, MAX_DELAY_INSTANCES, MAX_DRUM_INSTANCES, MAX_INSTRUMENT_VOICES,
+    MAX_PAN, MAX_REVERB_INSTANCES, MAX_ROUTE_GAIN_DB, MAX_ROUTES, MAX_SIMULTANEOUS_VOICES,
+    MAX_SONG_SAMPLES, MAX_SYNTH_INSTANCES, MAX_TRACK_GAIN_DB, MAX_TRACKS, MIN_PAN,
+    MIN_ROUTE_GAIN_DB, MIN_TRACK_GAIN_DB, RENDER_QUANTUM_SAMPLES,
 };
 use daw_model::{AutomationCurve, EntityId, TrackKind};
 use std::mem::MaybeUninit;
@@ -34,6 +36,12 @@ const INV_QUANTUM: f32 = 1.0 / RENDER_QUANTUM_SAMPLES as f32;
 
 /// Maximum simultaneous 60 Hz live parameter overrides held by the engine.
 pub const MAX_PARAM_OVERRIDES: usize = 256;
+
+/// Notes that can start in one quantum. Any further ones are dropped.
+pub const MAX_NOTE_ONS_PER_QUANTUM: usize = 64;
+
+/// One more than the highest `BuiltinPluginKind`.
+const PLUGIN_KINDS: usize = 8;
 
 #[cfg(feature = "test-plugins")]
 const MAX_TEST_FIXED_LATENCY_INSTANCES: usize = 16;
@@ -179,6 +187,56 @@ struct PlaybackSegment {
     start_sample: i64,
 }
 
+/// A note between its note-on and its note-off.
+#[derive(Copy, Clone, Debug)]
+struct HeldNote {
+    note_id: u32,
+    track_id: EntityId,
+    plugin_id: EntityId,
+    plugin_kind: BuiltinPluginKind,
+    pitch: u8,
+    start_sample: u32,
+    end_sample: u32,
+}
+
+/// Runs `$body` with the DSP pool of a plugin kind, or yields `$unavailable`.
+macro_rules! with_pool {
+    ($engine:expr, $kind:expr, $pool:ident => $body:expr, $unavailable:expr) => {
+        match $kind {
+            BuiltinPluginKind::Eq4 => {
+                let $pool = &mut *$engine.eq4_pool;
+                $body
+            }
+            BuiltinPluginKind::Comp => {
+                let $pool = &mut *$engine.comp_pool;
+                $body
+            }
+            BuiltinPluginKind::Delay => {
+                let $pool = &mut *$engine.delay_pool;
+                $body
+            }
+            BuiltinPluginKind::Reverb => {
+                let $pool = &mut *$engine.reverb_pool;
+                $body
+            }
+            BuiltinPluginKind::Synth => {
+                let $pool = &mut *$engine.synth_pool;
+                $body
+            }
+            BuiltinPluginKind::Drums => {
+                let $pool = &mut *$engine.drums_pool;
+                $body
+            }
+            #[cfg(feature = "test-plugins")]
+            BuiltinPluginKind::TestFixedLatency64 => {
+                let $pool = &mut *$engine.fixed_lat64_pool;
+                $body
+            }
+            BuiltinPluginKind::Unavailable => $unavailable,
+        }
+    };
+}
+
 /// Fixed-capacity `EntityId`-keyed pool for pre-allocated DSP plugin instances.
 struct EntityPool<T, const N: usize> {
     keys: [Option<EntityId>; N],
@@ -211,6 +269,35 @@ impl<T, const N: usize> EntityPool<T, N> {
         let idx = self.keys.iter().position(|k| k.is_none())?;
         self.keys[idx] = Some(id);
         Some(idx)
+    }
+
+    fn release(&mut self, slot: usize)
+    where
+        T: DspNode,
+    {
+        self.keys[slot] = None;
+        self.items[slot].reset();
+    }
+
+    /// Resets and frees every slot that is not marked in `used`.
+    fn release_unused(&mut self, used: &[bool])
+    where
+        T: DspNode,
+    {
+        for ((key, item), used) in self.keys.iter_mut().zip(&mut self.items).zip(used) {
+            if !used && key.take().is_some() {
+                item.reset();
+            }
+        }
+    }
+
+    /// Items in use.
+    fn occupied(&mut self) -> impl Iterator<Item = &mut T> {
+        self.keys
+            .iter()
+            .zip(&mut self.items)
+            .filter(|(key, _)| key.is_some())
+            .map(|(_, item)| item)
     }
 
     fn reset_all(&mut self)
@@ -272,6 +359,8 @@ pub struct AudioEngine {
     comp_pool: Box<EntityPool<CompNode, MAX_TOTAL_PLUGINS>>,
     delay_pool: Box<EntityPool<DelayNode, MAX_DELAY_INSTANCES>>,
     reverb_pool: Box<EntityPool<crate::reverb::ReverbNode, MAX_REVERB_INSTANCES>>,
+    synth_pool: Box<EntityPool<SynthNode, MAX_SYNTH_INSTANCES>>,
+    drums_pool: Box<EntityPool<DrumsNode, MAX_DRUM_INSTANCES>>,
     #[cfg(feature = "test-plugins")]
     fixed_lat64_pool: Box<EntityPool<FixedLatency64Node, MAX_TEST_FIXED_LATENCY_INSTANCES>>,
 
@@ -296,6 +385,11 @@ pub struct AudioEngine {
     // Fixed-capacity 60 Hz live parameter override table
     overrides: [Option<ParamOverrideEntry>; MAX_PARAM_OVERRIDES],
     override_write_cursor: usize,
+
+    // Notes that sound, and where the timeline continues if nobody seeks
+    held_notes: [Option<HeldNote>; MAX_INSTRUMENT_VOICES],
+    next_note_id: u32,
+    next_song_sample: Option<i64>,
 
     // Internal sample-accurate metronome
     metronome: Metronome,
@@ -322,6 +416,8 @@ impl AudioEngine {
         let comp_pool = EntityPool::new_boxed_with(init_comp_in_place);
         let delay_pool = EntityPool::new_boxed_with(DelayNode::init_in_place);
         let reverb_pool = EntityPool::new_boxed_with(crate::reverb::ReverbNode::init_in_place);
+        let synth_pool = EntityPool::new_boxed_with(SynthNode::init_in_place);
+        let drums_pool = EntityPool::new_boxed_with(DrumsNode::init_in_place);
         #[cfg(feature = "test-plugins")]
         let fixed_lat64_pool = EntityPool::new_boxed_with(init_fixed_lat64_in_place);
 
@@ -343,6 +439,8 @@ impl AudioEngine {
             ptr::addr_of_mut!((*dst).comp_pool).write(comp_pool);
             ptr::addr_of_mut!((*dst).delay_pool).write(delay_pool);
             ptr::addr_of_mut!((*dst).reverb_pool).write(reverb_pool);
+            ptr::addr_of_mut!((*dst).synth_pool).write(synth_pool);
+            ptr::addr_of_mut!((*dst).drums_pool).write(drums_pool);
             #[cfg(feature = "test-plugins")]
             ptr::addr_of_mut!((*dst).fixed_lat64_pool).write(fixed_lat64_pool);
             ptr::addr_of_mut!((*dst).plugin_pool_slot).write([None; MAX_TOTAL_PLUGINS]);
@@ -360,6 +458,9 @@ impl AudioEngine {
             ptr::addr_of_mut!((*dst).plugin_auto_lane_len).write(0);
             ptr::addr_of_mut!((*dst).overrides).write([None; MAX_PARAM_OVERRIDES]);
             ptr::addr_of_mut!((*dst).override_write_cursor).write(0);
+            ptr::addr_of_mut!((*dst).held_notes).write([None; MAX_INSTRUMENT_VOICES]);
+            ptr::addr_of_mut!((*dst).next_note_id).write(0);
+            ptr::addr_of_mut!((*dst).next_song_sample).write(None);
             ptr::addr_of_mut!((*dst).metronome).write(Metronome::new());
             ptr::addr_of_mut!((*dst).has_processed_quantum).write(false);
             ptr::addr_of_mut!((*dst).topology_declick_pending).write(false);
@@ -451,6 +552,7 @@ impl AudioEngine {
         }
 
         self.reconcile_active_graph(false, 0);
+        self.reconcile_held_notes();
 
         if self.has_processed_quantum {
             self.topology_declick_pending = true;
@@ -483,6 +585,10 @@ impl AudioEngine {
         self.comp_pool.reset_all();
         self.delay_pool.reset_all();
         self.reverb_pool.reset_all();
+        self.synth_pool.reset_all();
+        self.drums_pool.reset_all();
+        self.held_notes.fill(None);
+        self.next_song_sample = None;
         #[cfg(feature = "test-plugins")]
         self.fixed_lat64_pool.reset_all();
         self.prev_plugin_states.fill(None);
@@ -499,6 +605,10 @@ impl AudioEngine {
         self.comp_pool.reset_all();
         self.delay_pool.reset_all();
         self.reverb_pool.reset_all();
+        self.synth_pool.reset_all();
+        self.drums_pool.reset_all();
+        self.held_notes.fill(None);
+        self.next_song_sample = None;
         #[cfg(feature = "test-plugins")]
         self.fixed_lat64_pool.reset_all();
         self.prev_plugin_states.fill(None);
@@ -554,6 +664,10 @@ impl AudioEngine {
         let ts_len = src.tempo_segment_len as usize;
         dst.tempo_segments[..ts_len].copy_from_slice(&src.tempo_segments[..ts_len]);
         dst.tempo_segment_len = src.tempo_segment_len;
+
+        let n_len = src.note_len as usize;
+        dst.notes[..n_len].copy_from_slice(&src.notes[..n_len]);
+        dst.note_len = src.note_len;
 
         dst.time_sig_num = src.time_sig_num;
         dst.time_sig_den = src.time_sig_den;
@@ -687,12 +801,7 @@ impl AudioEngine {
         self.plugin_transitions
             .fill(PluginTransition::SteadyBypassed);
 
-        let mut eq4_used = [false; MAX_TOTAL_PLUGINS];
-        let mut comp_used = [false; MAX_TOTAL_PLUGINS];
-        let mut delay_used = [false; MAX_DELAY_INSTANCES];
-        let mut reverb_used = [false; MAX_REVERB_INSTANCES];
-        #[cfg(feature = "test-plugins")]
-        let mut flat64_used = [false; MAX_TEST_FIXED_LATENCY_INSTANCES];
+        let mut used = [[false; MAX_TOTAL_PLUGINS]; PLUGIN_KINDS];
 
         let mut needs_alloc = [false; MAX_TOTAL_PLUGINS];
         let mut needs_immediate_hydrate = [false; MAX_TOTAL_PLUGINS];
@@ -714,30 +823,14 @@ impl AudioEngine {
 
             let is_active = !plugin.effective_bypass;
 
-            let existing_slot: Option<usize> = match plugin.builtin_kind {
-                BuiltinPluginKind::Eq4 => self.eq4_pool.find_slot(plugin.plugin_id),
-                BuiltinPluginKind::Comp => self.comp_pool.find_slot(plugin.plugin_id),
-                BuiltinPluginKind::Delay => self.delay_pool.find_slot(plugin.plugin_id),
-                BuiltinPluginKind::Reverb => self.reverb_pool.find_slot(plugin.plugin_id),
-                #[cfg(feature = "test-plugins")]
-                BuiltinPluginKind::TestFixedLatency64 => {
-                    self.fixed_lat64_pool.find_slot(plugin.plugin_id)
-                }
-                BuiltinPluginKind::Unavailable => None,
-            };
+            let existing_slot: Option<usize> = with_pool!(
+                self, plugin.builtin_kind, pool => pool.find_slot(plugin.plugin_id), None
+            );
 
             if is_active {
                 if let Some(slot) = existing_slot {
                     self.plugin_pool_slot[p_idx] = Some(slot as u16);
-                    match plugin.builtin_kind {
-                        BuiltinPluginKind::Eq4 => eq4_used[slot] = true,
-                        BuiltinPluginKind::Comp => comp_used[slot] = true,
-                        BuiltinPluginKind::Delay => delay_used[slot] = true,
-                        BuiltinPluginKind::Reverb => reverb_used[slot] = true,
-                        #[cfg(feature = "test-plugins")]
-                        BuiltinPluginKind::TestFixedLatency64 => flat64_used[slot] = true,
-                        BuiltinPluginKind::Unavailable => {}
-                    }
+                    used[plugin.builtin_kind as usize][slot] = true;
                     if !immediate_hydrate && prev_was_active == Some(false) {
                         self.plugin_transitions[p_idx] = PluginTransition::FadeInFromBypass;
                         needs_immediate_hydrate[p_idx] = true;
@@ -760,42 +853,20 @@ impl AudioEngine {
                 && prev_was_active == Some(true)
                 && let Some(slot) = existing_slot
             {
-                // Active -> bypassed transition: retain existing slot for 1 wet->dry crossfade quantum
-                // (unless Delay/Reverb pool needs the slot for a newly active plugin, handled cleanly
-                // by reserving active plugins first; here we keep it if no conflict).
-                let can_keep_for_fadeout = match plugin.builtin_kind {
-                    BuiltinPluginKind::Delay => {
-                        // Only keep slot for fade-out if active delays won't exceed pool cap.
-                        let active_delays = (0..p_len)
-                            .filter(|&i| {
-                                let p = self.graphs[g_idx].plugins[i];
-                                p.builtin_kind == BuiltinPluginKind::Delay && !p.effective_bypass
-                            })
-                            .count();
-                        active_delays < MAX_DELAY_INSTANCES
-                    }
-                    BuiltinPluginKind::Reverb => {
-                        let active_reverbs = (0..p_len)
-                            .filter(|&i| {
-                                let p = self.graphs[g_idx].plugins[i];
-                                p.builtin_kind == BuiltinPluginKind::Reverb && !p.effective_bypass
-                            })
-                            .count();
-                        active_reverbs < MAX_REVERB_INSTANCES
-                    }
-                    _ => true,
-                };
+                // Active -> bypassed transition: retain the slot for 1 wet->dry crossfade quantum,
+                // unless the pool needs it for the active plugins.
+                let capacity = with_pool!(
+                    self, plugin.builtin_kind, pool => pool.keys.len(), 0
+                );
+                let active = self.graphs[g_idx]
+                    .plugins()
+                    .iter()
+                    .filter(|p| p.builtin_kind == plugin.builtin_kind && !p.effective_bypass)
+                    .count();
+                let can_keep_for_fadeout = active < capacity;
                 if can_keep_for_fadeout {
                     self.plugin_pool_slot[p_idx] = Some(slot as u16);
-                    match plugin.builtin_kind {
-                        BuiltinPluginKind::Eq4 => eq4_used[slot] = true,
-                        BuiltinPluginKind::Comp => comp_used[slot] = true,
-                        BuiltinPluginKind::Delay => delay_used[slot] = true,
-                        BuiltinPluginKind::Reverb => reverb_used[slot] = true,
-                        #[cfg(feature = "test-plugins")]
-                        BuiltinPluginKind::TestFixedLatency64 => flat64_used[slot] = true,
-                        BuiltinPluginKind::Unavailable => {}
-                    }
+                    used[plugin.builtin_kind as usize][slot] = true;
                     self.plugin_transitions[p_idx] = PluginTransition::FadeOutToBypass;
                 } else {
                     self.plugin_transitions[p_idx] = PluginTransition::SteadyBypassed;
@@ -806,35 +877,9 @@ impl AudioEngine {
         }
 
         // Release unused pool slots so newly inserted plugins can acquire them.
-        for (i, &u) in eq4_used.iter().enumerate() {
-            if !u && self.eq4_pool.keys[i].is_some() {
-                self.eq4_pool.keys[i] = None;
-                self.eq4_pool.items[i].reset();
-            }
-        }
-        for (i, &u) in comp_used.iter().enumerate() {
-            if !u && self.comp_pool.keys[i].is_some() {
-                self.comp_pool.keys[i] = None;
-                self.comp_pool.items[i].reset();
-            }
-        }
-        for (i, &u) in delay_used.iter().enumerate() {
-            if !u && self.delay_pool.keys[i].is_some() {
-                self.delay_pool.keys[i] = None;
-                self.delay_pool.items[i].reset();
-            }
-        }
-        for (i, &u) in reverb_used.iter().enumerate() {
-            if !u && self.reverb_pool.keys[i].is_some() {
-                self.reverb_pool.keys[i] = None;
-                self.reverb_pool.items[i].reset();
-            }
-        }
-        #[cfg(feature = "test-plugins")]
-        for (i, &u) in flat64_used.iter().enumerate() {
-            if !u && self.fixed_lat64_pool.keys[i].is_some() {
-                self.fixed_lat64_pool.keys[i] = None;
-                self.fixed_lat64_pool.items[i].reset();
+        for (kind, used) in used.iter().enumerate() {
+            if let Some(kind) = BuiltinPluginKind::from_u8(kind as u8) {
+                with_pool!(self, kind, pool => pool.release_unused(used), ());
             }
         }
 
@@ -842,17 +887,9 @@ impl AudioEngine {
         for p_idx in 0..p_len {
             let plugin = self.graphs[g_idx].plugins[p_idx];
             if needs_alloc[p_idx] {
-                let slot = match plugin.builtin_kind {
-                    BuiltinPluginKind::Eq4 => self.eq4_pool.alloc_free_slot(plugin.plugin_id),
-                    BuiltinPluginKind::Comp => self.comp_pool.alloc_free_slot(plugin.plugin_id),
-                    BuiltinPluginKind::Delay => self.delay_pool.alloc_free_slot(plugin.plugin_id),
-                    BuiltinPluginKind::Reverb => self.reverb_pool.alloc_free_slot(plugin.plugin_id),
-                    #[cfg(feature = "test-plugins")]
-                    BuiltinPluginKind::TestFixedLatency64 => {
-                        self.fixed_lat64_pool.alloc_free_slot(plugin.plugin_id)
-                    }
-                    BuiltinPluginKind::Unavailable => None,
-                };
+                let slot = with_pool!(
+                    self, plugin.builtin_kind, pool => pool.alloc_free_slot(plugin.plugin_id), None
+                );
                 match slot {
                     Some(s) => self.plugin_pool_slot[p_idx] = Some(s as u16),
                     None => {
@@ -973,15 +1010,7 @@ impl AudioEngine {
         let param_range = plugin.param_range.as_range();
 
         // First reset the node, then apply compiled defaults + automation + overrides immediately.
-        match plugin.builtin_kind {
-            BuiltinPluginKind::Eq4 => self.eq4_pool.items[slot].reset(),
-            BuiltinPluginKind::Comp => self.comp_pool.items[slot].reset(),
-            BuiltinPluginKind::Delay => self.delay_pool.items[slot].reset(),
-            BuiltinPluginKind::Reverb => self.reverb_pool.items[slot].reset(),
-            #[cfg(feature = "test-plugins")]
-            BuiltinPluginKind::TestFixedLatency64 => self.fixed_lat64_pool.items[slot].reset(),
-            BuiltinPluginKind::Unavailable => return,
-        }
+        with_pool!(self, plugin.builtin_kind, pool => pool.items[slot].reset(), return);
 
         for pp_idx in param_range {
             let pp = self.graphs[g_idx].plugin_params[pp_idx];
@@ -1019,41 +1048,13 @@ impl AudioEngine {
         value: f32,
         immediate: bool,
     ) {
-        if immediate {
-            match kind {
-                BuiltinPluginKind::Eq4 => {
-                    self.eq4_pool.items[slot].set_param_immediate(param_id, value)
-                }
-                BuiltinPluginKind::Comp => {
-                    self.comp_pool.items[slot].set_param_immediate(param_id, value)
-                }
-                BuiltinPluginKind::Delay => {
-                    self.delay_pool.items[slot].set_param_immediate(param_id, value)
-                }
-                BuiltinPluginKind::Reverb => {
-                    self.reverb_pool.items[slot].set_param_immediate(param_id, value)
-                }
-                #[cfg(feature = "test-plugins")]
-                BuiltinPluginKind::TestFixedLatency64 => {
-                    self.fixed_lat64_pool.items[slot].set_param_immediate(param_id, value)
-                }
-                BuiltinPluginKind::Unavailable => {}
+        with_pool!(self, kind, pool => {
+            if immediate {
+                pool.items[slot].set_param_immediate(param_id, value);
+            } else {
+                pool.items[slot].set_param(param_id, value);
             }
-        } else {
-            match kind {
-                BuiltinPluginKind::Eq4 => self.eq4_pool.items[slot].set_param(param_id, value),
-                BuiltinPluginKind::Comp => self.comp_pool.items[slot].set_param(param_id, value),
-                BuiltinPluginKind::Delay => self.delay_pool.items[slot].set_param(param_id, value),
-                BuiltinPluginKind::Reverb => {
-                    self.reverb_pool.items[slot].set_param(param_id, value)
-                }
-                #[cfg(feature = "test-plugins")]
-                BuiltinPluginKind::TestFixedLatency64 => {
-                    self.fixed_lat64_pool.items[slot].set_param(param_id, value)
-                }
-                BuiltinPluginKind::Unavailable => {}
-            }
-        }
+        }, ());
     }
 
     #[inline]
@@ -1121,7 +1122,7 @@ impl AudioEngine {
         }
 
         let (pan_l, pan_r) = match trk.kind {
-            TrackKind::Audio => constant_power_pan(pan),
+            TrackKind::Audio | TrackKind::Midi => constant_power_pan(pan),
             TrackKind::Bus | TrackKind::Master => stereo_balance_pan(pan),
         };
         (gain_lin * pan_l, gain_lin * pan_r)
@@ -1213,8 +1214,11 @@ impl AudioEngine {
             for seg in &segments[..seg_count] {
                 self.mix_clips_for_segment(g_idx, *seg, voices);
             }
+            self.play_notes(g_idx, &segments[..seg_count]);
         } else {
             self.metronome.reset();
+            self.release_held_notes(0, |_| true);
+            self.next_song_sample = None;
         }
 
         // 4. Same-quantum live input monitoring on armed track.
@@ -1425,6 +1429,202 @@ impl AudioEngine {
         canonical_f32(clamped)
     }
 
+    /// Sends the note-ons and note-offs of one quantum. No note may hang: every note that
+    /// starts is held until its end, the next jump of the timeline, or Stop.
+    fn play_notes(&mut self, g_idx: usize, segments: &[PlaybackSegment]) {
+        let mut note_ons = 0usize;
+        for seg in segments {
+            let offset_of = |sample: i64| (seg.offset as i64 + sample - seg.start_sample) as u8;
+            // A seek or a loop wrap.
+            if self.next_song_sample.is_some_and(|s| s != seg.start_sample) {
+                self.release_held_notes(seg.offset as u8, |_| true);
+            }
+            let end = seg.start_sample + seg.len as i64;
+            self.next_song_sample = Some(end);
+
+            let notes = self.graphs[g_idx].notes();
+            let first = notes.partition_point(|n| i64::from(n.start_sample) < seg.start_sample);
+            let last = notes.partition_point(|n| i64::from(n.start_sample) < end);
+            for i in first..last {
+                if note_ons >= MAX_NOTE_ONS_PER_QUANTUM {
+                    break;
+                }
+                note_ons += 1;
+                let note = self.graphs[g_idx].notes[i];
+                let start = i64::from(note.start_sample);
+                self.release_ended_notes(seg.start_sample, start, offset_of);
+                self.start_note(g_idx, note, offset_of(start));
+            }
+            self.release_ended_notes(seg.start_sample, end - 1, offset_of);
+        }
+    }
+
+    /// Releases the held notes that end at or before `until`.
+    fn release_ended_notes(
+        &mut self,
+        segment_start: i64,
+        until: i64,
+        offset_of: impl Fn(i64) -> u8,
+    ) {
+        for i in 0..self.held_notes.len() {
+            if let Some(note) = self.held_notes[i]
+                && i64::from(note.end_sample) <= until
+            {
+                let end = i64::from(note.end_sample).max(segment_start);
+                self.held_notes[i] = None;
+                self.send_note(
+                    note,
+                    offset_of(end),
+                    NoteEvent::Off {
+                        note_id: note.note_id,
+                    },
+                );
+            }
+        }
+    }
+
+    fn release_held_notes(&mut self, offset: u8, which: impl Fn(&HeldNote) -> bool) {
+        for i in 0..self.held_notes.len() {
+            if let Some(note) = self.held_notes[i]
+                && which(&note)
+            {
+                self.held_notes[i] = None;
+                self.send_note(
+                    note,
+                    offset,
+                    NoteEvent::Off {
+                        note_id: note.note_id,
+                    },
+                );
+            }
+        }
+    }
+
+    fn start_note(&mut self, g_idx: usize, note: CompiledNote, offset: u8) {
+        let graph = &self.graphs[g_idx];
+        let track = &graph.tracks[usize::from(note.track_idx)];
+        let Some(p_idx) = graph.track_instrument(track) else {
+            return;
+        };
+        let plugin = &graph.plugins[p_idx];
+        let held = HeldNote {
+            note_id: self.next_note_id,
+            track_id: track.track_id,
+            plugin_id: plugin.plugin_id,
+            plugin_kind: plugin.builtin_kind,
+            pitch: note.pitch,
+            start_sample: note.start_sample,
+            end_sample: note.end_sample(),
+        };
+        self.next_note_id = self.next_note_id.wrapping_add(1);
+
+        self.make_room_for_voice();
+        let slot = match self.held_notes.iter().position(Option::is_none) {
+            Some(free) => free,
+            None => {
+                let oldest = self.held_notes.iter().flatten().map(|n| n.note_id).min();
+                self.release_held_notes(offset, |n| Some(n.note_id) == oldest);
+                match self.held_notes.iter().position(Option::is_none) {
+                    Some(free) => free,
+                    None => return,
+                }
+            }
+        };
+        self.held_notes[slot] = Some(held);
+        self.send_note(
+            held,
+            offset,
+            NoteEvent::On {
+                note_id: held.note_id,
+                pitch: note.pitch,
+                velocity: note.velocity,
+            },
+        );
+    }
+
+    /// Keeps all instruments together within `MAX_INSTRUMENT_VOICES`: released voices go
+    /// first, then the oldest.
+    fn make_room_for_voice(&mut self) {
+        let voices = self.active_instrument_voices();
+        if voices < MAX_INSTRUMENT_VOICES {
+            return;
+        }
+        let synths = self
+            .synth_pool
+            .occupied()
+            .filter_map(|s| s.first_to_steal());
+        let drums = self
+            .drums_pool
+            .occupied()
+            .filter_map(|d| d.first_to_steal());
+        if let Some((_, note_id)) = synths.chain(drums).min() {
+            self.synth_pool.occupied().for_each(|s| s.kill(note_id));
+            self.drums_pool.occupied().for_each(|d| d.kill(note_id));
+        }
+    }
+
+    /// Voices that sound in all instruments, released ones included.
+    pub fn active_instrument_voices(&mut self) -> usize {
+        self.synth_pool
+            .occupied()
+            .map(|s| s.active_voices())
+            .chain(self.drums_pool.occupied().map(|d| d.active_voices()))
+            .sum()
+    }
+
+    /// Notes between their note-on and their note-off.
+    pub fn held_note_count(&self) -> usize {
+        self.held_notes.iter().flatten().count()
+    }
+
+    fn send_note(&mut self, note: HeldNote, offset: u8, event: NoteEvent) {
+        with_pool!(self, note.plugin_kind, pool => {
+            if let Some(slot) = pool.find_slot(note.plugin_id) {
+                pool.items[slot].note_event(offset, event);
+            }
+        }, ());
+    }
+
+    /// After a graph swap: a held note goes on if it is still there, with its new end.
+    /// Otherwise it was deleted, moved, muted or lost its instrument, and is released.
+    fn reconcile_held_notes(&mut self) {
+        for i in 0..self.held_notes.len() {
+            let Some(held) = self.held_notes[i] else {
+                continue;
+            };
+            let graph = &self.graphs[self.active_graph_idx];
+            let end_sample = graph
+                .find_track_idx(held.track_id)
+                .filter(|&t| {
+                    graph
+                        .track_instrument(&graph.tracks[t])
+                        .is_some_and(|p| graph.plugins[p].plugin_id == held.plugin_id)
+                })
+                .and_then(|t| {
+                    let notes = graph.notes();
+                    let first = notes.partition_point(|n| n.start_sample < held.start_sample);
+                    notes[first..]
+                        .iter()
+                        .take_while(|n| n.start_sample == held.start_sample)
+                        .find(|n| usize::from(n.track_idx) == t && n.pitch == held.pitch)
+                        .map(|n| n.end_sample())
+                });
+            match end_sample {
+                Some(end_sample) => self.held_notes[i] = Some(HeldNote { end_sample, ..held }),
+                None => {
+                    self.held_notes[i] = None;
+                    self.send_note(
+                        held,
+                        0,
+                        NoteEvent::Off {
+                            note_id: held.note_id,
+                        },
+                    );
+                }
+            }
+        }
+    }
+
     fn mix_clips_for_segment(
         &mut self,
         g_idx: usize,
@@ -1609,7 +1809,11 @@ impl AudioEngine {
                     self.track_r[t_idx][i] =
                         self.scratch_r[i] * dry_w + self.track_r[t_idx][i] * wet_w;
                 }
+                // Nothing may stay frozen in a bypassed plugin: voices would count as sounding,
+                // and an old tail would come back with the plugin.
                 self.plugin_transitions[p_idx] = PluginTransition::SteadyBypassed;
+                self.plugin_pool_slot[p_idx] = None;
+                with_pool!(self, plugin.builtin_kind, pool => pool.release(slot), ());
             }
         }
     }
@@ -1618,17 +1822,7 @@ impl AudioEngine {
     fn run_pool_dsp(&mut self, kind: BuiltinPluginKind, slot: usize, t_idx: usize) {
         let left = &mut self.track_l[t_idx];
         let right = &mut self.track_r[t_idx];
-        match kind {
-            BuiltinPluginKind::Eq4 => self.eq4_pool.items[slot].process_stereo(left, right),
-            BuiltinPluginKind::Comp => self.comp_pool.items[slot].process_stereo(left, right),
-            BuiltinPluginKind::Delay => self.delay_pool.items[slot].process_stereo(left, right),
-            BuiltinPluginKind::Reverb => self.reverb_pool.items[slot].process_stereo(left, right),
-            #[cfg(feature = "test-plugins")]
-            BuiltinPluginKind::TestFixedLatency64 => {
-                self.fixed_lat64_pool.items[slot].process_stereo(left, right)
-            }
-            BuiltinPluginKind::Unavailable => {}
-        }
+        with_pool!(self, kind, pool => pool.items[slot].process_stereo(left, right), ());
     }
 
     fn process_send_route(

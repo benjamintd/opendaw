@@ -34,6 +34,8 @@ fn diagnostic_code(d: &CompileDiagnostic) -> &'static str {
         CompileDiagnostic::DspPoolExhausted(_) => "dsp_pool_exhausted",
         CompileDiagnostic::PdcPoolExhausted(..) => "pdc_pool_exhausted",
         CompileDiagnostic::UnavailablePlugin { .. } => "unavailable_plugin",
+        CompileDiagnostic::UnusedInstrument(_) => "unused_instrument",
+        CompileDiagnostic::MissingInstrument(_) => "missing_instrument",
     }
 }
 
@@ -99,12 +101,24 @@ pub fn song_end(state: &SongState) -> u64 {
     v.clips
         .values()
         .map(|c| {
-            let ClipKind::Audio { length_samples, .. } = &c.kind;
-            let start = match c.start {
-                TimelinePos::Samples(s) => s,
-                TimelinePos::Ticks(t) => tempo.tick_to_sample(t).unwrap_or(MAX_SONG_SAMPLES),
+            let to_sample = |tick| tempo.tick_to_sample(tick).unwrap_or(MAX_SONG_SAMPLES);
+            let end = match &c.kind {
+                ClipKind::Audio { length_samples, .. } => {
+                    let start = match c.start {
+                        TimelinePos::Samples(s) => s,
+                        TimelinePos::Ticks(t) => to_sample(t),
+                    };
+                    start.saturating_add(*length_samples)
+                }
+                ClipKind::Midi { length_ticks, .. } => {
+                    let start = match c.start {
+                        TimelinePos::Samples(s) => tempo.sample_to_tick(s),
+                        TimelinePos::Ticks(t) => t,
+                    };
+                    to_sample(start.saturating_add(*length_ticks))
+                }
             };
-            start.saturating_add(*length_samples).min(MAX_SONG_SAMPLES)
+            end.min(MAX_SONG_SAMPLES)
         })
         .max()
         .unwrap_or(0)
@@ -213,7 +227,10 @@ pub fn render(
             asset_hash,
             length_samples,
             ..
-        } = &clip.kind;
+        } = &clip.kind
+        else {
+            continue;
+        };
         if clip.mute || state.audio_assets.contains_key(asset_hash) {
             continue;
         }

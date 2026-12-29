@@ -1,10 +1,11 @@
-import React from "react";
+import React, { useState } from "react";
 import { CANONICAL_SAMPLE_RATE_HZ } from "../contracts";
 import type { DawController, DawUiSnapshot, SnapGrid } from "../state/dawStore";
-import { TempoMap } from "../state/tempoMap";
 import { Icon, Popover } from "./controls";
 import { DIAGNOSTIC_LABEL, diagnosticSubject } from "./diagnostics";
+import { Renamable } from "./InlineRename";
 import { formatPercent } from "./meters";
+import { TempoPicker, TimeSignaturePicker } from "./TempoControls";
 import { peerColor } from "./timelineRenderer";
 
 const SNAP_OPTIONS: ReadonlyArray<[SnapGrid, string]> = [
@@ -33,14 +34,20 @@ export const TransportBar: React.FC<TransportBarProps> = ({ controller, snapshot
   const { song, isPlaying, recordingPhase } = snapshot;
   const isRecording = recordingPhase === "recording";
   const rateMismatch = rateMismatchText(snapshot.sampleRateHz);
-  const bpm = (TempoMap.fromEvents(Object.values(song.tempo_events)).getBpmMilliAtTick(0) / 1000).toFixed(2);
+  const [renaming, setRenaming] = useState(false);
 
   return (
     <header className="daw-transport" data-testid="transport-bar">
       <div className="daw-transport__left">
-        <span className="daw-title daw-ellipsis" data-tip={song.meta.title}>
-          {song.meta.title}
-        </span>
+        <Renamable
+          name={song.meta.title}
+          ariaLabel="Song title"
+          className="daw-title"
+          editing={renaming}
+          disabled={snapshot.role !== "editor"}
+          onEditingChange={setRenaming}
+          onCommit={(title) => void controller.renameSong(title)}
+        />
         <button
           type="button"
           className="daw-btn daw-btn--icon"
@@ -111,10 +118,8 @@ export const TransportBar: React.FC<TransportBarProps> = ({ controller, snapshot
           <span ref={lcdTimeRef} className="daw-lcd__time" data-testid="lcd-time">
             001.1.000
           </span>
-          <span className="daw-lcd__meta">{bpm}</span>
-          <span className="daw-lcd__meta">
-            {song.meta.time_sig_num}/{song.meta.time_sig_den}
-          </span>
+          <TempoPicker controller={controller} snapshot={snapshot} />
+          <TimeSignaturePicker controller={controller} snapshot={snapshot} />
         </div>
 
         <div className="daw-group">

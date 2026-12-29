@@ -686,7 +686,7 @@ fn onsets_and_slice_quantize() {
 fn inspect_topics() {
     let (mock, sandbox) = (Mock::start(), Sandbox::new());
     let plugins = sandbox.ok(&["inspect", "plugins"]);
-    assert_eq!(plugins["available"].as_array().unwrap().len(), 4);
+    assert_eq!(plugins["available"].as_array().unwrap().len(), 6);
     let lead = with_track(&mock, &sandbox);
     let plugin = "\n[[plugins]]\nplugin_uri = \"daw://builtin/eq4\"\n[plugins.params]\n";
     let key = plugins["available"][0]["params"][0]["key"]

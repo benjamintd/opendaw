@@ -1,18 +1,18 @@
 /**
  * Reads the clip table out of a binary `CompiledGraph` (`crates/daw-graph/src/codec.rs`,
- * format 1). The IO worker needs only what stream scheduling needs; the WASM decoder remains
+ * format 2). The IO worker needs only what stream scheduling needs; the WASM decoder remains
  * the authority on validity.
  */
 import { bytesToHex, bytesToUuid } from "./ids.ts";
 
 export const GRAPH_MAGIC = "DGRF";
-export const GRAPH_FORMAT_VERSION = 1;
-export const GRAPH_HEADER_BYTES = 52;
+export const GRAPH_FORMAT_VERSION = 2;
+export const GRAPH_HEADER_BYTES = 56;
 export const TRACK_BYTES = 68;
 export const PDC_SLOT_BYTES = 21;
 export const CLIP_BYTES = 91;
-/** Record sizes in table order: tracks, PDC slots, clips, plugins, params, routes, lanes, points, tempo. */
-export const TABLE_RECORD_BYTES = [TRACK_BYTES, PDC_SLOT_BYTES, CLIP_BYTES, 32, 8, 32, 31, 13, 20] as const;
+/** Record sizes in table order: tracks, PDC slots, clips, plugins, params, routes, lanes, points, tempo, notes. */
+export const TABLE_RECORD_BYTES = [TRACK_BYTES, PDC_SLOT_BYTES, CLIP_BYTES, 32, 8, 32, 31, 13, 20, 11] as const;
 
 const TRACK_AUDIBLE_OFFSET = 67;
 

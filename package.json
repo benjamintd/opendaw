@@ -3,7 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "dev:local": "node scripts/dev-local.mjs",
     "build:wasm": "crates/daw-wasm/build.sh",
+    "deploy:site": "pnpm build:wasm && pnpm --filter ./web build && pnpm --filter ./workers/sync-server run deploy",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test"
   }

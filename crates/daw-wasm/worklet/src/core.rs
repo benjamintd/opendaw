@@ -7,7 +7,7 @@ use daw_model::limits::{MAX_STREAMING_VOICES, MAX_TRACKS, RENDER_QUANTUM_SAMPLES
 use daw_model::{AssetHash, EntityId};
 
 pub const ABI_VERSION: i32 = 1;
-pub const GRAPH_REGION_BYTES: usize = 2_621_440;
+pub const GRAPH_REGION_BYTES: usize = 3_145_728;
 const _: () = assert!(MAX_ENCODED_GRAPH_BYTES <= GRAPH_REGION_BYTES);
 
 /// Peaks are clamped to this before scaling so the fixed-point value fits in an `i32`.

@@ -5,7 +5,7 @@ use daw_model::plugins::{
 };
 use daw_model::{
     ActorId, AssetHash, AudioAsset, AudioCodec, AutomationCurve, AutomationPoint, AutomationTarget,
-    Clip, ClipKind, EntityId, FiniteF32, PluginInstance, Rank, Route, SongMeta, SongState,
+    Clip, ClipKind, EntityId, FiniteF32, Note, PluginInstance, Rank, Route, SongMeta, SongState,
     TempoEvent, TempoMap, TimebaseError, TimelinePos, Track, TrackKind, ValidationError,
     quantize_tick, validate_song,
 };
@@ -70,6 +70,7 @@ fn minimal_valid_song() -> SongState {
         plugin_params: BTreeMap::new(),
         automation_points: BTreeMap::new(),
         routes: BTreeMap::new(),
+        notes: BTreeMap::new(),
     }
 }
 
@@ -104,7 +105,9 @@ fn repr_u8_discriminants_frozen() {
     assert_eq!(TrackKind::from_u8(0), Some(TrackKind::Audio));
     assert_eq!(TrackKind::from_u8(1), Some(TrackKind::Bus));
     assert_eq!(TrackKind::from_u8(2), Some(TrackKind::Master));
-    assert_eq!(TrackKind::from_u8(3), None);
+    assert_eq!(TrackKind::Midi as u8, 3);
+    assert_eq!(TrackKind::from_u8(3), Some(TrackKind::Midi));
+    assert_eq!(TrackKind::from_u8(4), None);
 
     assert_eq!(AudioCodec::Flac as u8, 0);
     assert_eq!(AudioCodec::PcmF32Le as u8, 1);
@@ -345,7 +348,10 @@ fn validate_song_catches_invariants() {
         fade_in_samples,
         fade_out_samples,
         ..
-    } = &mut slice_song.clips.get_mut(&make_id(20)).unwrap().kind;
+    } = &mut slice_song.clips.get_mut(&make_id(20)).unwrap().kind
+    else {
+        panic!("audio clip")
+    };
     *fade_in_samples = 0;
     *fade_out_samples = 0;
     *asset_offset_samples = 50_000;
@@ -432,11 +438,13 @@ fn validate_song_catches_invariants() {
 
 #[test]
 fn builtin_plugins_self_validate_and_match_vector_file() {
-    assert_eq!(BUILTIN_PLUGINS.len(), 4);
+    assert_eq!(BUILTIN_PLUGINS.len(), 6);
     assert!(find_builtin(URI_BUILTIN_EQ4).is_some());
     assert!(find_builtin(URI_BUILTIN_COMP).is_some());
     assert!(find_builtin(URI_BUILTIN_DELAY).is_some());
     assert!(find_builtin(URI_BUILTIN_REVERB).is_some());
+    assert!(find_builtin(daw_model::plugins::URI_BUILTIN_SYNTH).is_some());
+    assert!(find_builtin(daw_model::plugins::URI_BUILTIN_DRUMS).is_some());
     assert!(find_builtin("daw://builtin/nonexistent").is_none());
 
     let mut seen_uris = BTreeSet::new();
@@ -510,6 +518,90 @@ fn builtin_plugins_self_validate_and_match_vector_file() {
             "builtin_plugins_v1.json drifted from BUILTIN_PLUGINS"
         );
     }
+}
+
+#[test]
+fn validate_song_checks_midi_clips_and_notes() {
+    let mut song = minimal_valid_song();
+    let (track_id, clip_id, note_id) = (make_id(20), make_id(21), make_id(22));
+    let mut track = song.tracks[&make_id(1)].clone();
+    track.kind = TrackKind::Midi;
+    track.output_track_id = Some(make_id(1));
+    song.tracks.insert(track_id, track);
+    let clip = Clip {
+        track_id,
+        name: "Bass".to_string(),
+        start: TimelinePos::Ticks(960),
+        mute: false,
+        kind: ClipKind::Midi {
+            length_ticks: 3_840,
+            offset_ticks: 0,
+        },
+        deleted: false,
+    };
+    let note = Note {
+        clip_id,
+        start_tick: 0,
+        length_ticks: 480,
+        pitch: 36,
+        velocity: 100,
+        deleted: false,
+    };
+    song.clips.insert(clip_id, clip.clone());
+    song.notes.insert(note_id, note);
+    assert_eq!(validate_song(&song), Ok(()));
+
+    // Snapshots from before notes existed still load.
+    let mut json = serde_json::to_value(&song).unwrap();
+    json.as_object_mut().unwrap().remove("notes");
+    let old: SongState = serde_json::from_value(json).unwrap();
+    assert!(old.notes.is_empty());
+
+    for bad in [
+        Note {
+            length_ticks: 0,
+            ..note
+        },
+        Note { pitch: 128, ..note },
+        Note {
+            velocity: 0,
+            ..note
+        },
+    ] {
+        let mut s = song.clone();
+        s.notes.insert(note_id, bad);
+        assert!(validate_song(&s).is_err(), "{bad:?}");
+    }
+
+    let mut in_samples = song.clone();
+    in_samples.clips.get_mut(&clip_id).unwrap().start = TimelinePos::Samples(0);
+    assert_eq!(
+        validate_song(&in_samples),
+        Err(ValidationError::MidiClipNotInTicks)
+    );
+
+    let mut wrong_track = song.clone();
+    wrong_track.tracks.get_mut(&track_id).unwrap().kind = TrackKind::Audio;
+    assert_eq!(
+        validate_song(&wrong_track),
+        Err(ValidationError::InvalidClipTrack { clip_id, track_id })
+    );
+
+    let mut orphan = song.clone();
+    orphan.clips.remove(&clip_id);
+    assert_eq!(
+        validate_song(&orphan),
+        Err(ValidationError::InvalidNoteClip { note_id, clip_id })
+    );
+    // The notes of a deleted clip stay for undo.
+    orphan.clips.insert(
+        clip_id,
+        Clip {
+            deleted: true,
+            ..clip
+        },
+    );
+    assert_eq!(validate_song(&orphan), Ok(()));
 }
 
 fn arb_rank() -> impl Strategy<Value = Rank> {

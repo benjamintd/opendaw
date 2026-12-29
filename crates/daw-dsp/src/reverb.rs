@@ -131,7 +131,7 @@ impl ReverbNode {
 
 #[inline]
 fn room_size_to_rt60_sec(room_size_pct: f32) -> f32 {
-    // Smooth perceptual mapping: 5% -> ~0.20 s, 50% -> ~1.65 s, 100% -> ~5.00 s.
+    // Smooth perceptual mapping: 5% -> ~0.20 s, 50% -> ~1.28 s, 100% -> ~5.00 s.
     let norm = ((room_size_pct - 5.0) / 95.0).clamp(0.0, 1.0);
     0.20 + 4.80 * (norm * norm)
 }

@@ -1,16 +1,19 @@
 // Worst-case engine benchmark in WASM (ADR 0006 Pillar 3.2). Usage:
 //   node crates/daw-integration-tests/perf_wasm.mjs <daw_worklet.wasm built with test-plugins> <graph file>
-// The graph file comes from the `perf` example. ABI: crates/daw-wasm/worklet/ABI.md.
+// The graph file comes from the `perf` example, or from the `voice_cost` test of daw-dsp:
+//   VOICE_GRAPH_DIR=<dir> cargo test --release -p daw-dsp --test instrument_tests -- --ignored
+//   node … <graph file> 100 1000   (warmup and measured quanta, as the notes end after 3 s)
+// ABI: crates/daw-wasm/worklet/ABI.md.
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-const [wasmFile, graphFile] = process.argv.slice(2);
-assert(wasmFile && graphFile, "usage: perf_wasm.mjs <wasm> <graph>");
+const [wasmFile, graphFile, warmup, measured] = process.argv.slice(2);
+assert(wasmFile && graphFile, "usage: perf_wasm.mjs <wasm> <graph> [warmup measured]");
 
 const Q = 128;
-const WARMUP = 2_000;
-const MEASURED = 18_000;
+const WARMUP = Number(warmup ?? 2_000);
+const MEASURED = Number(measured ?? 18_000);
 const TARGET_US = 1_000;
 const RESIDENT_FRAMES = 96_000;
 const id = (kind, n) => {

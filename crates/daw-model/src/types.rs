@@ -565,6 +565,8 @@ pub enum TrackKind {
     Audio = 0,
     Bus = 1,
     Master = 2,
+    /// Plays its MIDI clips through the first active instrument in its plugin chain.
+    Midi = 3,
 }
 
 impl TrackKind {
@@ -573,6 +575,7 @@ impl TrackKind {
             0 => Some(Self::Audio),
             1 => Some(Self::Bus),
             2 => Some(Self::Master),
+            3 => Some(Self::Midi),
             _ => None,
         }
     }

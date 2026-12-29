@@ -41,9 +41,9 @@ fn compile(song: &SongState, graph: &mut CompiledGraph) -> (Vec<u8>, Vec<Compile
 }
 
 fn render(graph: &CompiledGraph) -> Option<(String, bool)> {
-    let first = (0..graph.clip_len as usize)
-        .map(|i| graph.clips[i].start_sample)
-        .min()?;
+    let clips = graph.clips().iter().map(|c| c.start_sample);
+    let notes = graph.notes().iter().map(|n| u64::from(n.start_sample));
+    let first = clips.chain(notes).min()?;
     let out = OfflineRenderer::render_range(
         graph,
         &NoiseAssets,
@@ -69,8 +69,26 @@ struct Outcome {
     audio: Option<(String, bool)>,
 }
 
-/// Returns (graph has clips, render is audible).
-fn check_seed(seed: u64) -> (bool, bool) {
+/// What one seed exercised.
+#[derive(Copy, Clone, Default)]
+struct Coverage {
+    /// The graph has clips or notes.
+    playable: u64,
+    with_notes: u64,
+    audible: u64,
+}
+
+impl Coverage {
+    fn plus(self, other: Self) -> Self {
+        Self {
+            playable: self.playable + other.playable,
+            with_notes: self.with_notes + other.with_notes,
+            audible: self.audible + other.audible,
+        }
+    }
+}
+
+fn check_seed(seed: u64) -> Coverage {
     let (_, stores) = SimWorld::new(seed).run_into_stores();
     let mut graph = CompiledGraph::new_boxed();
     let mut decoded = CompiledGraph::new_boxed();
@@ -94,7 +112,11 @@ fn check_seed(seed: u64) -> (bool, bool) {
         }
     }
     let audio = hub.expect("at least the hub").audio;
-    (audio.is_some(), audio.is_some_and(|(_, audible)| audible))
+    Coverage {
+        playable: audio.is_some().into(),
+        with_notes: (!decoded.notes().is_empty()).into(),
+        audible: audio.is_some_and(|(_, audible)| audible).into(),
+    }
 }
 
 #[test]
@@ -104,29 +126,33 @@ fn converged_peers_compile_and_render_identically() {
         .and_then(|s| s.parse().ok())
         .unwrap_or(500);
     let threads = std::thread::available_parallelism().map_or(4, usize::from) as u64;
-    let (with_clips, audible) = std::thread::scope(|scope| {
+    let total = std::thread::scope(|scope| {
         let workers: Vec<_> = (0..threads)
             .map(|t| {
                 scope.spawn(move || {
                     (t..seeds)
                         .step_by(threads as usize)
                         .map(check_seed)
-                        .fold((0u64, 0u64), |acc, (clips, heard)| {
-                            (acc.0 + u64::from(clips), acc.1 + u64::from(heard))
-                        })
+                        .fold(Coverage::default(), Coverage::plus)
                 })
             })
             .collect();
-        workers.into_iter().fold((0, 0), |acc, worker| {
-            let (clips, heard) = worker.join().expect("a seed failed, see above");
-            (acc.0 + clips, acc.1 + heard)
-        })
+        workers
+            .into_iter()
+            .map(|worker| worker.join().expect("a seed failed, see above"))
+            .fold(Coverage::default(), Coverage::plus)
     });
-    println!("{seeds} seeds: {with_clips} with clips, {audible} audible");
+    let Coverage {
+        playable,
+        with_notes,
+        audible,
+    } = total;
+    println!("{seeds} seeds: {playable} playable, {with_notes} with notes, {audible} audible");
     // Guards against the comparison silently becoming empty-vs-empty.
+    assert!(playable * 20 >= seeds, "too few simulated songs have clips");
     assert!(
-        with_clips * 20 >= seeds,
-        "too few simulated songs have clips"
+        with_notes * 100 >= seeds,
+        "too few simulated songs play notes"
     );
     assert!(
         audible * 40 >= seeds,

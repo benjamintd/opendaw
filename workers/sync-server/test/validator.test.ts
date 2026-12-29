@@ -121,8 +121,8 @@ describe("cell values", () => {
 
   it.each<[string, number, number, unknown, string]>([
     ["track kind bus", TableId.Track, TrackField.Kind, { type: "enum_tag", value: 1 }, "accepted"],
-    ["track kind 3", TableId.Track, TrackField.Kind, { type: "enum_tag", value: 3 }, "invalid_batch"],
-    ["clip kind 1", TableId.Clip, ClipField.KindTag, { type: "enum_tag", value: 1 }, "invalid_batch"],
+    ["track kind 4", TableId.Track, TrackField.Kind, { type: "enum_tag", value: 4 }, "invalid_batch"],
+    ["clip kind 2", TableId.Clip, ClipField.KindTag, { type: "enum_tag", value: 2 }, "invalid_batch"],
     ["curve step", TableId.Automation, AutomationField.Curve, { type: "enum_tag", value: 1 }, "accepted"],
     ["curve 2", TableId.Automation, AutomationField.Curve, { type: "enum_tag", value: 2 }, "invalid_batch"],
     ["color max", TableId.Track, TrackField.ColorRgb, { type: "u32", value: 0xffffff }, "accepted"],

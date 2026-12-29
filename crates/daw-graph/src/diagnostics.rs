@@ -52,7 +52,7 @@ pub enum CompileDiagnostic {
     FadeClamped(EntityId),
     /// A static `MAX_*` table or latency bound was exceeded and deterministically truncated/clamped.
     LimitExceeded(&'static str),
-    /// A non-bypassed Delay or Reverb exceeded `MAX_DELAY_INSTANCES` / `MAX_REVERB_INSTANCES`
+    /// A non-bypassed Delay, Reverb, Synth or Drums exceeded its `MAX_*_INSTANCES`
     /// and was deterministically bypassed.
     DspPoolExhausted(EntityId),
     /// The 64-slot multi-tap PDC pool was exhausted; the tap was left uncompensated (`0` delay).
@@ -62,6 +62,11 @@ pub enum CompileDiagnostic {
         plugin_id: EntityId,
         plugin_uri: String,
     },
+    /// An active instrument that cannot play: it is not on a MIDI track, or not the first
+    /// active instrument there. Compiled as a bypass.
+    UnusedInstrument(EntityId),
+    /// A MIDI track has notes but no active instrument to play them.
+    MissingInstrument(EntityId),
 }
 
 impl fmt::Display for CompileDiagnostic {
@@ -81,6 +86,11 @@ impl fmt::Display for CompileDiagnostic {
                 plugin_id,
                 plugin_uri,
             } => write!(f, "unavailable plugin {plugin_id} ({plugin_uri})"),
+            Self::UnusedInstrument(id) => write!(
+                f,
+                "instrument {id} is unused; only the first one on a MIDI track plays"
+            ),
+            Self::MissingInstrument(id) => write!(f, "MIDI track {id} has no instrument"),
         }
     }
 }

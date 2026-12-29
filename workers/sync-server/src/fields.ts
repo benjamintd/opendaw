@@ -2,11 +2,11 @@
  * Canonical per-table `FieldId` registry.
  *
  * Mirrors the `*_field` modules in `crates/daw-crdt/src/types.rs`: ADR 0001 §2.3
- * declaration order from 0, with `ClipKind::Audio` flattened in place.
+ * declaration order from 0, with `ClipKind::Audio` flattened in place and `ClipKind::Midi` after it.
  */
 import * as L from "./limits";
 import { utf8Length } from "./bytes";
-import { AutomationCurve, ClipKindTag, TableId, TrackKind, type CellValue } from "./protocol";
+import { AutomationCurve, ClipKindTag, NIL_ENTITY_ID, TableId, TrackKind, type CellValue } from "./protocol";
 
 export const SongMetaField = {
   Title: 0,
@@ -42,7 +42,15 @@ export const ClipField = {
   FadeInSamples: 9,
   FadeOutSamples: 10,
   Deleted: 11,
+  LengthTicks: 12,
+  OffsetTicks: 13,
 } as const;
+const SHARED_CLIP_FIELDS = [0, 1, 2, 3, 4, 11];
+/** Fields that a new clip of each kind must write. */
+export const REQUIRED_CLIP_FIELDS: Readonly<Record<number, ReadonlySet<number>>> = {
+  [ClipKindTag.Audio]: new Set([...SHARED_CLIP_FIELDS, 5, 6, 7, 8, 9, 10]),
+  [ClipKindTag.Midi]: new Set([...SHARED_CLIP_FIELDS, 12, 13]),
+};
 export const PluginField = { TrackId: 0, SlotRank: 1, PluginUri: 2, Bypass: 3, Deleted: 4 } as const;
 export const AutomationField = { Target: 0, Tick: 1, Value: 2, Curve: 3, Deleted: 4 } as const;
 export const RouteField = {
@@ -122,6 +130,8 @@ export const TABLE_FIELDS: Record<TableId, readonly FieldSpec[] | null> = {
     field("u32"),
     field("u32"),
     bool,
+    field("u64", inRange(1, L.MAX_SONG_TICKS)),
+    field("u64", inRange(0, L.MAX_SONG_TICKS)),
   ],
   [TableId.Plugin]: [entity, field("rank"), text(1, L.MAX_STRING_BYTES), bool, bool],
   [TableId.PluginParam]: null,
@@ -140,9 +150,20 @@ export const TABLE_FIELDS: Record<TableId, readonly FieldSpec[] | null> = {
     bool,
     bool,
   ],
+  [TableId.Note]: [
+    field(
+      "note",
+      (n) =>
+        n.clip_id !== NIL_ENTITY_ID &&
+        inRange(0, L.MAX_SONG_TICKS)(n.start_tick) &&
+        inRange(1, L.MAX_SONG_TICKS)(n.length_ticks) &&
+        inRange(0, L.MAX_MIDI_VALUE)(n.pitch) &&
+        inRange(1, L.MAX_MIDI_VALUE)(n.velocity),
+    ),
+  ],
 };
 
-/** `Field::Deleted` per table; absent for tables without tombstones. */
+/** `Field::Deleted` per table; absent for tables without tombstones. A `Note` has its flag inside the value. */
 export const DELETED_FIELD: Partial<Record<TableId, number>> = {
   [TableId.TempoEvent]: TempoEventField.Deleted,
   [TableId.Track]: TrackField.Deleted,

@@ -83,11 +83,11 @@ Lock-free SPSC ring buffer of fixed **32-byte POD commands** — **every track/p
 - Recording: `ArmTrack(track_id, input_mode, monitor_enabled, low_latency_mode)`, `StartRecord(punch_in_i32, count_in_samples_i32, auto_punch_out_i32, rtl_samples_i32)`, `StopRecord`, `RunLoopbackChirp`.
 - **60 Hz Live Parameter Overrides:** `SetTrackGain(track_id, db)`, `SetTrackPan(track_id, pan)`, `SetRouteGain(route_id, db)`, `SetPluginParam(plugin_id, param_id, val)`, and **`ClearParamOverride(target_kind, entity_id, param_id)`**. Additionally, `daw-dsp` atomically clears all active overrides whose `override_graph_seq <= swapped_graph_seq` whenever a new `CompiledGraph` swaps in (zero snap-back, zero stuck overrides!).
 
-#### 4. GraphTransferSAB (`2.5 MB`, Main → AudioWorklet — Single-Slot SPSC)
+#### 4. GraphTransferSAB (`3 MB`, Main → AudioWorklet — Single-Slot SPSC)
 Header (`Int32Array[4]`): `[0] write_seq`, `[1] read_seq`, `[2] byte_len`, `[3] reserved`.
 - **Torn-read protection:** Main Thread writes encoded `CompiledGraph` bytes ONLY when `Atomics.load(read_seq) === write_seq`; if AudioWorklet is mid-decode, Main Thread sets a dirty flag and coalesces on the next frame!
 - AudioWorklet sees `write_seq !== read_seq`, calls `wasm.decode_graph_into_inactive(ptr, byte_len)`, swaps active graph slot, sets `active_graph_seq = write_seq` in `TelemetrySAB`, and publishes `Atomics.store(read_seq, write_seq)`.
-- *(Sized at `2.5 MB` to cover worst-case ADR 0001 limits: `65_536` automation points + `4_096` clips + `512 × 128` plugin params + `256` routes ≈ `~1.9–2.2 MB`.)*
+- *(Sized at `3 MB` to cover worst-case ADR 0001 limits: `65_536` automation points + `4_096` clips + `512 × 128` plugin params + `256` routes + `16_384` notes (ADR 0009) ≈ `~2.1–2.4 MB`.)*
 
 #### 5. TelemetrySAB (`4 KB`, AudioWorklet → Main Thread, `Int32Array` only)
 - `[0] worklet_running` (`0 | 1`), `[1] transport_sample: i32`, `[2] playback_clock: i32`, `[3] is_playing`, `[4] capture_state`, `[5] active_graph_seq`, `[6] quantum_us_max` (**`-1` sentinel** when `typeof globalThis.performance?.now !== "function"` in Safari!), `[7] xrun_count`, `[8] nan_guard_faults`, `[9] capture_overrun_count`.
@@ -163,7 +163,7 @@ Header (`Int32Array[4]`): `[0] write_seq`, `[1] read_seq`, `[2] byte_len`, `[3] 
 | :--- | :--- | ---: |
 | Track mix buffers | `64 × 2 ch × 128 f32` (+ scratch) | 0.07 MB |
 | Double-buffered fixed-POD `CompiledGraph` | `2 × (~2.0 MB)` (worst-case 65k auto + 4k clips + params) | 4.00 MB |
-| `GraphTransferSAB` + `CommandParamSAB` + `TelemetrySAB` | `2.5 MB + 64 KB + 4 KB` | 2.60 MB |
+| `GraphTransferSAB` + `CommandParamSAB` + `TelemetrySAB` | `3 MB + 64 KB + 4 KB` | 3.07 MB |
 | Multi-tap PDC delay pool | `64 × 2 ch × 16_512 f32` (`16_384 + 128`) | 8.45 MB |
 | Built-in DSP memory pool | `16 delays (12.29 MB) + 16 FDN reverbs (4.10 MB)` | 16.38 MB |
 | Playback SAB ring buffers | `16 voices × 2 ch × 131_072 f32` | 16.78 MB |

@@ -113,6 +113,7 @@ fn make_base_song() -> (SongState, EntityId) {
         plugin_params: BTreeMap::new(),
         automation_points: BTreeMap::new(),
         routes: BTreeMap::new(),
+        notes: BTreeMap::new(),
     };
     (state, master_id)
 }

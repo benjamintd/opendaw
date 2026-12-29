@@ -9,8 +9,8 @@ use crate::project::{Files, SONG_FILE, kind_name};
 use daw_model::limits::MAX_COLOR_RGB;
 use daw_model::{
     AssetHash, AudioAsset, AutomationCurve, AutomationPoint, AutomationTarget, Clip, ClipKind,
-    EntityId, FiniteF32, ParamUnit, PluginInstance, Rank, Route, SongMeta, SongState, TempoEvent,
-    TimelinePos, Track, TrackKind, find_builtin,
+    EntityId, FiniteF32, Note, ParamUnit, PluginInstance, Rank, Route, SongMeta, SongState,
+    TempoEvent, TimelinePos, Track, TrackKind, find_builtin,
 };
 use serde_json::json;
 use std::cell::RefCell;
@@ -275,6 +275,31 @@ impl<'a> Parser<'a> {
             }
             (None, None) => return Err(t.err("", "needs start_ticks or start_samples")),
         };
+        // The length tells the kinds apart; a clip cannot have the fields of both.
+        let kind = match t.uint("length_ticks")? {
+            Some(length_ticks) => self.midi_clip(t, id, new, length_ticks)?,
+            None => self.audio_clip(t, new)?,
+        };
+        let clip = Clip {
+            track_id,
+            name: t.or(
+                "name",
+                t.string("name")?.map(str::to_string),
+                new.then(String::new),
+            )?,
+            start,
+            mute: t.or("mute", t.boolean("mute")?, new.then_some(false))?,
+            kind,
+            deleted: false,
+        };
+        t.finish()?;
+        if self.view.clips.insert(id, clip).is_some() {
+            return Err(duplicate(t, "clip", id));
+        }
+        Ok(())
+    }
+
+    fn audio_clip(&self, t: &Tbl<'_>, new: bool) -> Result<ClipKind> {
         let asset_hash = t.or("asset_hash", t.parsed("asset_hash", "BLAKE3 hash")?, None)?;
         let asset_offset_samples = t.or(
             "asset_offset_samples",
@@ -286,42 +311,54 @@ impl<'a> Parser<'a> {
             .get(&asset_hash)
             .and_then(|a| a.total_samples.checked_sub(asset_offset_samples))
             .filter(|_| new);
-        let clip = Clip {
-            track_id,
-            name: t.or(
-                "name",
-                t.string("name")?.map(str::to_string),
-                new.then(String::new),
+        Ok(ClipKind::Audio {
+            asset_hash,
+            asset_offset_samples,
+            length_samples: t.or("length_samples", t.uint("length_samples")?, rest_of_asset)?,
+            gain_db: t.or(
+                "gain_db",
+                t.float("gain_db")?,
+                new.then_some(FiniteF32::ZERO),
             )?,
-            start,
-            mute: t.or("mute", t.boolean("mute")?, new.then_some(false))?,
-            kind: ClipKind::Audio {
-                asset_hash,
-                asset_offset_samples,
-                length_samples: t.or("length_samples", t.uint("length_samples")?, rest_of_asset)?,
-                gain_db: t.or(
-                    "gain_db",
-                    t.float("gain_db")?,
-                    new.then_some(FiniteF32::ZERO),
-                )?,
-                fade_in_samples: t.or(
-                    "fade_in_samples",
-                    t.uint("fade_in_samples")?,
-                    new.then_some(0),
-                )?,
-                fade_out_samples: t.or(
-                    "fade_out_samples",
-                    t.uint("fade_out_samples")?,
-                    new.then_some(0),
-                )?,
-            },
-            deleted: false,
-        };
-        t.finish()?;
-        if self.view.clips.insert(id, clip).is_some() {
-            return Err(duplicate(t, "clip", id));
+            fade_in_samples: t.or(
+                "fade_in_samples",
+                t.uint("fade_in_samples")?,
+                new.then_some(0),
+            )?,
+            fade_out_samples: t.or(
+                "fade_out_samples",
+                t.uint("fade_out_samples")?,
+                new.then_some(0),
+            )?,
+        })
+    }
+
+    fn midi_clip(
+        &mut self,
+        t: &Tbl<'_>,
+        clip_id: EntityId,
+        new: bool,
+        length_ticks: u64,
+    ) -> Result<ClipKind> {
+        for n in t.tables("notes")? {
+            let (id, _) = self.id(&n)?;
+            let note = Note {
+                clip_id,
+                start_tick: n.or("start_tick", n.uint("start_tick")?, None)?,
+                length_ticks: n.or("length_ticks", n.uint("length_ticks")?, None)?,
+                pitch: n.or("pitch", n.uint("pitch")?, None)?,
+                velocity: n.or("velocity", n.uint("velocity")?, None)?,
+                deleted: false,
+            };
+            n.finish()?;
+            if self.view.notes.insert(id, note).is_some() {
+                return Err(duplicate(&n, "note", id));
+            }
         }
-        Ok(())
+        Ok(ClipKind::Midi {
+            length_ticks,
+            offset_ticks: t.or("offset_ticks", t.uint("offset_ticks")?, new.then_some(0))?,
+        })
     }
 
     fn plugin(&mut self, t: &Tbl<'_>, track_id: EntityId) -> Result<EntityId> {
@@ -389,7 +426,10 @@ impl<'a> Parser<'a> {
             Some("audio") => Some(TrackKind::Audio),
             Some("bus") => Some(TrackKind::Bus),
             Some("master") => Some(TrackKind::Master),
-            Some(_) => return Err(t.err("kind", "must be \"audio\", \"bus\" or \"master\"")),
+            Some("midi") => Some(TrackKind::Midi),
+            Some(_) => {
+                return Err(t.err("kind", "must be \"audio\", \"midi\", \"bus\" or \"master\""));
+            }
             None => None,
         };
         let color = t
@@ -681,6 +721,7 @@ pub fn parse_workspace(
             plugin_params: BTreeMap::new(),
             automation_points: BTreeMap::new(),
             routes: BTreeMap::new(),
+            notes: BTreeMap::new(),
         },
         minted: 0,
     };
