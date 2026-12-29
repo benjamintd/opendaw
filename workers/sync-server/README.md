@@ -21,6 +21,10 @@ Secrets (`wrangler secret put <NAME>`, or `.dev.vars` locally):
 
 ## Deploy
 
+A push to `main` on GitHub runs all tests and then deploys (`.github/workflows/main.yml`). It reads
+`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` and `SITE_URL` from the `production` environment.
+By hand:
+
 `pnpm deploy:site` in the repository root builds the web app and `daw` (macOS arm64 and Linux x64)
 and deploys them with this Worker. It needs `rustup target add x86_64-unknown-linux-musl` once.
 Add `--dry-run` to build everything without deploying.
