@@ -193,12 +193,90 @@ test("records a take on every pass of the loop, and undoes them together", async
   console.log("passes", JSON.stringify({ lengths, offsets, total: assets[0].total_samples }));
   expect(lengths.slice(0, -1).every((n) => n === 96_000)).toBe(true);
   offsets.slice(1).forEach((at, i) => expect(at - offsets[i]).toBe(96_000));
+  await page.keyboard.press("Shift+T"); // One lane for each pass.
+  await expect(page.locator("[data-testid^=take-header-]")).toHaveCount(mutes.length);
+  await page.waitForTimeout(200);
   await page.screenshot({ path: info.outputPath("loop-takes.png") });
 
   await page.getByRole("button", { name: "Undo" }).click();
   await expect.poll(async () => (await clips(ClipField.Deleted)).every((deleted) => deleted === true)).toBe(true);
   expect(await clips(ClipField.Deleted)).toHaveLength(mutes.length);
   expect((await readHealth(page)).nanFaults).toBe(0);
+});
+
+test("comps two takes with a swipe, and undoes it in one step", async ({ browser }, info) => {
+  const song = uniqueSong();
+  const alice = await join(browser, song, "Alice");
+  const bob = await join(browser, song, "Bob");
+  await alice.locator('[data-tip="Add Audio Track"]').click();
+  await alice.locator('[data-tip="Add Audio Track"]').click();
+  const header = alice.locator("[data-testid^=track-header-]").first();
+  const below = alice.locator("[data-testid^=track-header-]").nth(1);
+  await header.getByRole("button", { name: /arm/i }).click();
+
+  /** The live clips on the server, by start. */
+  const clips = async () => {
+    const byId = new Map<string, Record<number, unknown>>();
+    for (const { key, value } of (await serverSong(song)).cells) {
+      if (key.table === CLIP_TABLE) byId.set(key.entity_id, { ...byId.get(key.entity_id), [key.field_id]: value.value });
+    }
+    return [...byId.values()]
+      .filter((c) => c[11] === false)
+      .map((c) => ({ name: c[1], start: (c[2] as { value: number }).value, mute: c[3], length: c[7], fadeIn: c[9], fadeOut: c[10] }))
+      .sort((a, b) => a.start - b.start);
+  };
+  const heard = async () => (await clips()).filter((c) => !c.mute).map((c) => c.name);
+  for (const takes of [1, 2]) {
+    await alice.getByRole("button", { name: "Return to Start" }).click();
+    await alice.getByTestId("transport-record-btn").click();
+    await alice.waitForTimeout(6_500); // The count-in is 2 s.
+    await alice.getByRole("button", { name: "Stop" }).click();
+    await expect.poll(async () => (await clips()).length, { timeout: 20_000 }).toBe(takes);
+  }
+  expect(await heard()).toEqual(["Take 2"]);
+
+  const canvas = alice.getByTestId("timeline-canvas");
+  const canvasBox = (await canvas.boundingBox())!;
+  const takeHeaders = alice.locator("[data-testid^=take-header-]");
+  const belowY = (await below.boundingBox())!.y;
+  // The badge is at the right end of the clip on top.
+  const beatPx = 48;
+  const top = (await clips()).find((c) => !c.mute)!;
+  await canvas.click({ position: { x: ((top.start + Number(top.length)) / 24_000) * beatPx - 16, y: 24 + 10 } });
+  await expect(takeHeaders).toHaveText([/1\s*Take 1/, /2\s*Take 2/]);
+  await expect(bob.locator("[data-testid^=take-header-]")).toHaveCount(0); // Only this user's view.
+  await alice.waitForTimeout(200);
+  await alice.screenshot({ path: info.outputPath("take-lanes.png") });
+  expect((await below.boundingBox())!.y).toBe(belowY + 80);
+
+  const laneY = (await takeHeaders.first().boundingBox())!.y + 20;
+  await alice.mouse.move(canvasBox.x + 2 * beatPx, laneY);
+  await alice.mouse.down();
+  await alice.mouse.move(canvasBox.x + 5 * beatPx, laneY, { steps: 8 });
+  await alice.waitForTimeout(100);
+  await alice.screenshot({ path: info.outputPath("swiping.png") });
+  await alice.mouse.up();
+  await expect.poll(heard).toEqual(["Take 2", "Take 1", "Take 2"]);
+  await alice.waitForTimeout(200);
+  await alice.screenshot({ path: info.outputPath("comped.png") });
+  const [before, middle, after] = (await clips()).filter((c) => !c.mute);
+  expect([before.fadeOut, middle.fadeIn, middle.fadeOut, after.fadeIn]).toEqual([384, 384, 384, 384]);
+  expect(before.start + Number(before.length)).toBe(middle.start + 384);
+  expect(middle.start + Number(middle.length)).toBe(after.start + 384);
+
+  await alice.getByRole("button", { name: "Return to Start" }).click();
+  await alice.getByRole("button", { name: "Play" }).click();
+  const name = (await header.locator(".daw-track-header__name").textContent())!;
+  await expect.poll(() => meterIsLit(alice, name), { intervals: [50] }).toBe(true);
+  await alice.getByRole("button", { name: "Stop" }).click();
+
+  await alice.getByRole("button", { name: "Undo" }).click();
+  await expect.poll(async () => (await clips()).map((c) => [c.name, c.mute]).sort()).toEqual([
+    ["Take 1", true],
+    ["Take 2", false],
+  ]);
+  await expect(takeHeaders).toHaveCount(2);
+  expect((await readHealth(alice)).nanFaults).toBe(0);
 });
 
 test("a beat and a bass line written by an agent show up and play", async ({ browser }, info) => {

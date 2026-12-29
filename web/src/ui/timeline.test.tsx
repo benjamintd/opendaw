@@ -6,6 +6,8 @@ import { createDemoSongState } from "../state/demoSong";
 import { tempoChanges } from "../state/tempoChanges";
 import { TEST_SESSION, bootHarness, createHarness } from "../state/testHarness";
 import { canvasCalls, type RecordedCall } from "../../vitest.setup";
+import { generateUuidV7 } from "../state/id";
+import { resolveVisibleAutomationLanes } from "./automationLane";
 import { DawApp } from "./DawApp";
 import { LiveWaveform } from "./liveWaveform";
 import { drawTempoLane, isTempoLaneOpen } from "./tempoLane";
@@ -386,5 +388,185 @@ describe("timeline interaction", () => {
     // Close Automation View -> 4px track-accent dot appears on the automated Gain fader
     fireEvent.click(screen.getByTestId("toggle-automation"));
     expect(screen.getByTestId(`header-gain-${drums.id}-auto-dot`)).toBeTruthy();
+  });
+});
+
+describe("take lanes", () => {
+  const TAKE_PX = 40;
+  /** The demo song, with two more takes over the bass clip on lane 1. */
+  function songWithTakes() {
+    const song = createDemoSongState();
+    const bass = Object.values(song.clips).find((c) => c.name === "P-Bass Take 1")!;
+    bass.name = "Take 1";
+    bass.mute = true;
+    const ids = [bass.id];
+    for (const [n, mute] of [[2, true], [3, false]] as const) {
+      const id = generateUuidV7();
+      song.clips[id] = { ...bass, id, name: `Take ${n}`, mute };
+      ids.push(id);
+    }
+    return { song, ids };
+  }
+  async function mount(role: "editor" | "viewer" = "editor") {
+    const { song, ids } = songWithTakes();
+    const h = createHarness({ sync: { role }, song });
+    render(<DawApp controller={h.controller} session={TEST_SESSION} />);
+    await vi.waitFor(() => expect(h.controller.getSnapshot().booted).toBe(true));
+    const canvas = screen.getByTestId("timeline-canvas");
+    const at = (x: number, y: number) => ({ pointerId: 1, button: 0, clientX: x, clientY: y });
+    const drag = (from: [number, number], to: [number, number], init: object = {}) => {
+      fireEvent.pointerDown(canvas, { ...at(...from), ...init });
+      fireEvent.pointerMove(canvas, { ...at((from[0] + to[0]) / 2, (from[1] + to[1]) / 2), ...init });
+      fireEvent.pointerMove(canvas, { ...at(...to), ...init });
+      fireEvent.pointerUp(canvas, { ...at(...to), ...init });
+    };
+    const snap = () => h.controller.getSnapshot();
+    const view = () => createView({ widthPx: 800, heightPx: 400 }, { x: 0, y: 0 }, snap(), h.crdt);
+    const box = () => layoutClips(view(), snap().song, EMPTY_DRAFT).find((b) => b.clip.id === ids[2])!;
+    const pressBadge = () => {
+      const { x, w, y } = box();
+      drag([x + w - 10, y + 8], [x + w - 10, y + 8]);
+    };
+    const heard = () =>
+      Object.values(snap().song.clips)
+        .filter((c) => !c.deleted && !c.mute && c.track_id === h.track("Bass").id)
+        .sort((a, b) => h.controller.clipStartSample(a) - h.controller.clipStartSample(b))
+        .map((c) => c.name);
+    return { ...h, ids, canvas, drag, snap, view, box, pressBadge, heard, beat: snap().zoomPxPerBeat };
+  }
+  const BASS_Y = RULER_PX + LANE_PX;
+  /** Middle of the row of take `n`. */
+  const takeY = (n: number) => BASS_Y + LANE_PX + (n - 0.5) * TAKE_PX;
+
+  it("opens below the track from the badge, in the headers and on the canvas alike", async () => {
+    const m = await mount();
+    const bassId = m.track("Bass").id;
+    m.pressBadge();
+    expect([1, 2, 3].map((n) => screen.getByTestId(`take-header-${bassId}-${n}`).textContent)).toEqual(["1Take 1×", "2Take 2", "3Take 3"]);
+    expect(m.sync.appliedBatches).toHaveLength(0);
+    const scroller = screen.getByTestId(`take-header-${bassId}-1`).parentElement!;
+    const heights = [...scroller.children].map((el) => parseFloat((el as HTMLElement).style.height));
+    const { rows } = m.view();
+    expect(heights).toEqual(rows.tracks.flatMap((t) => [t.heightPx, ...t.subRows.map((s) => s.heightPx)]));
+    expect(rows.heightPx).toBe(heights.reduce((a, b) => a + b, 0));
+    m.pressBadge();
+    expect(screen.queryByTestId(`take-header-${bassId}-1`)).toBeNull();
+    // Also with the keyboard, and from the header.
+    fireEvent.keyDown(window, { key: "T", shiftKey: true });
+    expect(screen.getByTestId(`take-header-${bassId}-1`)).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("Hide Bass take lanes"));
+    expect(m.snap().takeLaneTrackIds.size).toBe(0);
+  });
+
+  it("chooses what is swiped, and takes it back in one step", async () => {
+    const m = await mount();
+    m.pressBadge();
+    const x = m.box().x;
+    m.drag([x + m.beat * 4 + 2, takeY(1)], [x + m.beat * 8 - 2, takeY(1)]);
+    await vi.waitFor(() => expect(m.sync.appliedBatches).toHaveLength(1));
+    expect(m.heard()).toEqual(["Take 3", "Take 1", "Take 3"]);
+    const [clipId] = m.snap().selectedClipIds;
+    expect(m.controller.takesOf(clipId)).toMatchObject({ number: 1, count: 3 });
+    await m.controller.undo();
+    expect(m.heard()).toEqual(["Take 3"]);
+    // Within one grid step, that step.
+    m.drag([x + m.beat * 4 + 14, takeY(2)], [x + m.beat * 4 + 19, takeY(2)]);
+    await vi.waitFor(() => expect(m.heard()).toEqual(["Take 3", "Take 2", "Take 3"]));
+    const chosen = Object.values(m.snap().song.clips).find((c) => c.name === "Take 2" && !c.mute && !c.deleted)!;
+    expect(chosen).toMatchObject({ length_samples: 6_000 + 384 });
+  });
+
+  it("selects on a click, and offers the clip menu", async () => {
+    const m = await mount();
+    m.pressBadge();
+    const x = m.box().x + 40;
+    m.drag([x, takeY(2)], [x, takeY(2)]);
+    expect([...m.snap().selectedClipIds]).toEqual([m.ids[1]]);
+    fireEvent.contextMenu(m.canvas, { clientX: x, clientY: takeY(1) });
+    const menu = within(screen.getByTestId("context-menu"));
+    expect(menu.queryByText("Rename")).toBeNull();
+    fireEvent.click(menu.getByText("1 Take 1", { normalizer: (t) => t.replace(/\s+/g, " ") }));
+    await vi.waitFor(() => expect(m.heard()).toEqual(["Take 1"]));
+  });
+
+  it("lets a viewer look but not swipe", async () => {
+    const m = await mount("viewer");
+    m.pressBadge();
+    expect(m.snap().takeLaneTrackIds.size).toBe(1);
+    m.drag([m.box().x + 10, takeY(1)], [m.box().x + 200, takeY(1)]);
+    expect(m.sync.appliedBatches).toHaveLength(0);
+    expect(m.heard()).toEqual(["Take 3"]);
+  });
+
+  it("finds the tracks below: dragging, dropping, marquee and automation", async () => {
+    const m = await mount();
+    m.pressBadge();
+    const guitarY = BASS_Y + LANE_PX + 3 * TAKE_PX;
+    const guitar = m.track("Guitar").id;
+    expect(m.view().rows.tracks[2].topPx + RULER_PX).toBe(guitarY);
+
+    // A whole comp moves, with every take.
+    const { x } = m.box();
+    m.drag([x + 40, BASS_Y + 8], [x + 40, guitarY + 8]);
+    await vi.waitFor(() => expect(m.sync.appliedBatches).toHaveLength(1));
+    expect(m.ids.map((id) => m.snap().song.clips[id].track_id)).toEqual([guitar, guitar, guitar]);
+    await m.controller.undo();
+
+    // The rows of the takes belong to their track.
+    for (const [y, track] of [[takeY(2), m.track("Bass").id], [guitarY + 30, guitar]] as const) {
+      const before = m.sync.appliedBatches.length;
+      fireEvent.drop(screen.getByTestId("timeline-container"), {
+        clientX: 600,
+        clientY: y,
+        dataTransfer: { files: [new File(["x"], `riff${y}.wav`)] },
+      });
+      await vi.waitFor(() => expect(m.sync.appliedBatches).toHaveLength(before + 1));
+      expect(Object.values(m.snap().song.clips).find((c) => c.name === `riff${y}`)!.track_id).toBe(track);
+      await m.controller.undo();
+    }
+
+    m.controller.selectClip(null);
+    m.drag([790, guitarY + 60], [2, guitarY + 2]);
+    const selected = [...m.snap().selectedClipIds].map((id) => m.snap().song.clips[id].track_id);
+    expect(selected.every((id) => id === guitar)).toBe(true);
+
+    fireEvent.keyDown(window, { key: "a" });
+    const lanes = resolveVisibleAutomationLanes(
+      m.view(), m.snap().song, {}, m.crdt.getBuiltinPlugins(), m.controller.getAutomationIndex(), null,
+    );
+    expect(lanes.find((l) => l.track.id === guitar)).toMatchObject({ topPx: guitarY, heightPx: LANE_PX });
+    // Takes can still be swiped.
+    const before = m.sync.appliedBatches.length;
+    m.drag([x + m.beat * 4, takeY(1)], [x + m.beat * 8, takeY(1)]);
+    await vi.waitFor(() => expect(m.sync.appliedBatches).toHaveLength(before + 1));
+    expect(m.heard()).toEqual(["Take 3", "Take 1", "Take 3"]);
+  });
+
+  it("draws the heard parts brighter, and the swipe over them", async () => {
+    const { song, ids } = songWithTakes();
+    const h = await bootHarness({ song });
+    const bass = song.clips[ids[0]].track_id;
+    h.controller.toggleTakeLanes(bass);
+    const snap = h.controller.getSnapshot();
+    const view = createView({ widthPx: 800, heightPx: 400 }, { x: 0, y: 0 }, snap, h.crdt);
+    const canvas = document.createElement("canvas");
+    const [row] = view.rows.tracks[1].subRows;
+    drawTimeline(canvas.getContext("2d")!, {
+      snap,
+      view,
+      draft: { ...EMPTY_DRAFT, swipe: { row, startSample: 96_000, endSample: 144_000 } },
+      telemetry: createTelemetryView(),
+      peaksByHash: new Map(),
+      live: new LiveWaveform(),
+      liveNotes: [],
+      peerPresence: new Map(),
+      hoveredClipId: null,
+      hoveredTempoTick: null,
+      nowMs: 0,
+    });
+    const calls = canvasCalls(canvas);
+    const filled = (n: number) => calls.filter((c) => c.op === "fillRect" && c.args[1] === takeY(n) - TAKE_PX / 2 + 2 && c.args[3] === 35);
+    expect([1, 2, 3].map((n) => filled(n).length)).toEqual([1, 0, 1]);
+    expect(filled(1)[0].args[0]).toBeCloseTo(sampleToX(view, 96_000), 3);
   });
 });

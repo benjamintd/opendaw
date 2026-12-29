@@ -7,6 +7,8 @@ import React, { useEffect, useRef, useState } from "react";
 import { createTelemetryView, type AssetHash, type EntityId, type TimelinePosDto } from "../contracts";
 import { clampAutomationTick, sanitizeAutomationValue } from "../state/automation";
 import type { ClipMove, DawController, DawUiSnapshot } from "../state/dawStore";
+import { MIN_SWIPE_SAMPLES } from "../state/comp";
+import { movesWith, type TakePiece } from "../state/takes";
 import { orderedTracks } from "../state/tracks";
 import {
   hitTestAutomation,
@@ -22,8 +24,9 @@ import {
 import { useContextMenu } from "./ContextMenu";
 import { RenameInput } from "./InlineRename";
 import { LiveWaveform } from "./liveWaveform";
-import { addTrackItems, automationMenuItems, clipMenuItems, rulerMenuItems, takeItems, tempoMenuItems } from "./menus";
+import { addTrackItems, automationMenuItems, clipMenuItems, rulerMenuItems, tempoMenuItems } from "./menus";
 import type { MeterRegistry } from "./meterRegistry";
+import { takesInRow, type SubRow } from "./rowLayout";
 import { formatAudioLoad, formatLcdTime } from "./meters";
 import { tempoChangeAt, tempoMapOf } from "../state/tempoChanges";
 import { stepDragNorm } from "./tapers";
@@ -33,7 +36,6 @@ import { drawTimeline } from "./timelineRenderer";
 import {
   CLIP_GAIN_TAPER,
   EMPTY_DRAFT,
-  TAKE_BADGE_W_PX,
   createView,
   hitTest,
   layoutClips,
@@ -232,7 +234,7 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
   const hitAt = (view: TimelineView, x: number, y: number): TimelineHit | AutomationHit => {
     const { song, loopStartSample, loopEndSample, automationViewOpen, automationLaneByTrack } = snapshotRef.current;
     const base = hitTest(view, song, { startSample: loopStartSample, endSample: loopEndSample }, x, y);
-    if (!automationViewOpen) return base;
+    if (!automationViewOpen || base.kind === "take-lane") return base;
     if (base.kind === "loop" || base.kind === "ruler" || base.kind === "tempo") return base;
     return hitTestAutomation(
       view,
@@ -456,7 +458,8 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
     const movedIds = new Set(selectedClipIds);
     for (const id of selectedClipIds) {
       if (song.clips[id]?.mute) continue;
-      for (const take of controller.takesOf(id)?.takes ?? []) if (take.mute) movedIds.add(take.id);
+      const takes = controller.takesOf(id);
+      if (takes) for (const clip of movesWith(takes)) movedIds.add(clip.id);
     }
     const clips = [...movedIds].map((id) => song.clips[id]).filter((c) => c && !c.deleted);
     const lanes = orderedTracks(song);
@@ -476,7 +479,7 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
       const view = currentView();
       const snapped = controller.snapTick(originTick + xToTick(view, x) - grabTick);
       const deltaTicks = Math.max(-firstTick, snapped - originTick);
-      const target = trackAtY(view, song, y);
+      const target = trackAtY(view, y);
       const laneDelta = target ? lanes.indexOf(target) - originLane : 0;
       // Audio stays on audio tracks and notes on MIDI tracks.
       const allFit = origins.every((o) => lanes[o.lane + laneDelta]?.kind === o.clip.kind);
@@ -524,18 +527,47 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
     return { move, end: () => undefined };
   };
 
-  /** Pressing the badge opens the picker; dragging it drags the clip. */
+  /** Pressing the badge shows or hides the takes; dragging it drags the clip. */
   const beginTakesPress = (box: ClipBox, x: number, shiftKey: boolean) => {
     const drag = beginClipDrag(box, x, shiftKey);
     const end = (moved: boolean) => {
       if (moved) return drag.end(true);
-      const rect = canvasRef.current!.getBoundingClientRect();
-      openMenu(
-        { clientX: rect.left + box.x + box.w - TAKE_BADGE_W_PX, clientY: rect.top + box.bodyY },
-        takeItems(controller, controller.getSnapshot(), box.clip),
-      );
+      controller.toggleTakeLanes(box.clip.track_id);
     };
     return { move: drag.move, end };
+  };
+
+  /** Chooses the part of a take that the pointer goes over. A click only selects. */
+  const beginSwipe = (row: SubRow, piece: TakePiece | null, startX: number, rawTick: boolean) => {
+    controller.selectTrack(row.track.id);
+    const { role } = snapshotRef.current;
+    const sampleAt = (x: number, raw: boolean) => (raw ? xToSample(currentView(), x) : snapSample(x));
+    let range: { startSample: number; endSample: number } | null = null;
+    const move = (x: number, _y: number, mods: { rawTick: boolean }) => {
+      if (role !== "editor") return;
+      const from = sampleAt(startX, rawTick || mods.rawTick);
+      const to = sampleAt(x, mods.rawTick);
+      // Within one grid step the swipe is not empty, but that step.
+      range = { startSample: Math.min(from, to), endSample: Math.max(from, to) };
+      if (from === to && !mods.rawTick) {
+        const at = xToSample(currentView(), x);
+        const [before, after] = controller.gridStepAt(at);
+        range = { startSample: before, endSample: Math.max(after, before + MIN_SWIPE_SAMPLES) };
+      }
+      setDraft({ swipe: { row, ...range } });
+    };
+    const end = (moved: boolean) => {
+      if (!moved) {
+        controller.selectClip(piece?.clip.id ?? null);
+        return;
+      }
+      if (!range) return;
+      const { startSample, endSample } = range;
+      // Parts of the song further along have their takes in the same rows.
+      const takes = takesInRow(controller.getSnapshot().song, controller.crdt, row);
+      void controller.swipeTakes(takes.map(({ lane }) => lane.pieces[0].clip.id), startSample, endSample);
+    };
+    return { move, end };
   };
 
   const beginAutoPointDrag = (
@@ -761,6 +793,14 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
     if (hit.kind === "auto-baseline" || hit.kind === "auto-lane") {
       return;
     }
+    if (hit.kind === "take-lane") {
+      controller.selectTrack(hit.row.track.id);
+      if (!hit.piece) return;
+      const { clip } = hit.piece;
+      if (!snapshotRef.current.selectedClipIds.has(clip.id)) controller.selectClip(clip.id);
+      openMenu(e, clipMenuItems(controller, controller.getSnapshot(), clip, null));
+      return;
+    }
     if (hit.kind === "lane") {
       const { track } = hit;
       if (track) controller.selectTrack(track.id);
@@ -831,6 +871,8 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
       case "clip-end":
         if (snapshotRef.current.role === "editor") return beginClipEndDrag(hit.box);
         return beginClipDrag(hit.box, x, shiftKey);
+      case "take-lane":
+        return beginSwipe(hit.row, hit.piece, x, rawTick);
       case "takes":
         return beginTakesPress(hit.box, x, shiftKey);
       case "clip":
@@ -900,7 +942,7 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
     const file = e.dataTransfer.files[0];
     if (!file) return;
     const [x, y] = localPoint(e);
-    const track = trackAtY(currentView(), snapshotRef.current.song, y);
+    const track = trackAtY(currentView(), y);
     void controller.importAudioFile(file, track?.id ?? null, snapSample(x));
   };
 
@@ -976,6 +1018,7 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
 function cursorFor(hit: TimelineHit | AutomationHit, isEditor: boolean): string {
   if (hit.kind === "loop") return hit.part === "start" || hit.part === "end" ? "ew-resize" : "pointer";
   if (hit.kind === "takes") return "pointer";
+  if (hit.kind === "take-lane") return isEditor ? "crosshair" : "default";
   if (hit.kind === "tempo" && isEditor) return hit.tick === null ? "copy" : "ns-resize";
   if (hit.kind === "auto-point" && isEditor) return "grab";
   if (hit.kind === "auto-segment" && isEditor) return "ns-resize";

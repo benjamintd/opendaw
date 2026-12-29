@@ -9,6 +9,7 @@ import {
   CANONICAL_SAMPLE_RATE_HZ,
   ClipField,
   MAX_ASSET_SAMPLES,
+  MAX_CLIPS,
   MAX_CLIP_GAIN_DB,
   MAX_NOTES_PER_CLIP,
   MAX_RTL_SAMPLES,
@@ -68,12 +69,22 @@ import {
   type AutomationIndex,
 } from "./automation";
 import { clipEndSample, clipStartSample, clipStartTick, notesByClip } from "./clips";
-import { compareByRankAndId, generateUuidV7, planReorderRanks, rankAfter, rankBefore, rankBetween, truncateUtf8 } from "./id";
+import {
+  compareByRankAndId,
+  generateUuidV7,
+  planReorderRanks,
+  rankAfter,
+  rankBefore,
+  rankBetween,
+  siblingId,
+  truncateUtf8,
+} from "./id";
 import { audioTakeWrites, droppedNotice, heardTick, takeLoopAt, type TakeLoop } from "./loopTakes";
 import { NoteEditor } from "./noteEditor";
 import { ALL_MIDI_INPUTS, DEFAULT_KEYS_OCTAVE, NoteInput, type MidiInputInfo, type MidiStatus } from "./noteInput";
 import { DRUMS_URI, SAMPLER_URI, SYNTH_URI, instrumentUri, pitchRangeOf, trackNotes } from "./notes";
-import { takeGroups, type TakeGroup } from "./takes";
+import { MIN_SWIPE_SAMPLES, crossfadeOf, fragmentWrites, planSwipe } from "./comp";
+import { alternativesOf, areAlternatives, isWholeTakes, takeGroups, type TakeGroup } from "./takes";
 import { curveTag } from "./curves";
 import { clampBpmMilli, clampTempoTick, tempoChangeAt, tempoChanges } from "./tempoChanges";
 import { TempoMap } from "./tempoMap";
@@ -154,6 +165,8 @@ export interface DawUiSnapshot {
   selectedClipIds: ReadonlySet<EntityId>;
   selectedAutomationIds: ReadonlySet<EntityId>;
   automationViewOpen: boolean;
+  /** Tracks that show a lane per take. */
+  takeLaneTrackIds: ReadonlySet<EntityId>;
   /** Per-track selected automation target key (`previewTargetKey`); missing defaults to Gain. */
   automationLaneByTrack: Readonly<Record<EntityId, string>>;
   armedTrackId: EntityId | null;
@@ -409,6 +422,7 @@ export class DawController {
       selectedClipIds: new Set<EntityId>(),
       selectedAutomationIds: new Set<EntityId>(),
       automationViewOpen: false,
+      takeLaneTrackIds: new Set(),
       automationLaneByTrack: {},
       armedTrackId: null,
       inputMonitorEnabled: false,
@@ -863,6 +877,14 @@ export class DawController {
   snapTick(tick: number): number {
     const grid = this.gridTicks();
     return grid === null ? Math.round(tick) : Math.round(tick / grid) * grid;
+  }
+
+  /** The grid step around a sample, in samples; empty while snap is off. */
+  gridStepAt(sample: number): [start: number, end: number] {
+    const grid = this.gridTicks();
+    if (grid === null) return [sample, sample];
+    const step = Math.floor(this.crdt.sampleToTick(sample) / grid);
+    return [this.crdt.tickToSample(step * grid), this.crdt.tickToSample((step + 1) * grid)];
   }
 
   private gridTicks(): number | null {
@@ -1430,9 +1452,12 @@ export class DawController {
   }
 
   renameClip(clipId: EntityId, name: string): Promise<boolean> {
-    return this.rename(name, this.state.song.clips[clipId]?.name, "Rename clip", (value) =>
-      cellWrite(TableId.Clip, clipId, ClipField.Name, value),
-    );
+    const old = this.state.song.clips[clipId]?.name;
+    // The fragments of a take keep one name.
+    const ids = this.takesOf(clipId)?.lane.pieces.filter((p) => p.clip.name === old).map((p) => p.clip.id) ?? [clipId];
+    return this.rename(name, old, "Rename clip", ...ids.map((id) => (value: CellValueDto) =>
+      cellWrite(TableId.Clip, id, ClipField.Name, value),
+    ));
   }
 
   /** Empty and unchanged names are ignored. */
@@ -1440,11 +1465,11 @@ export class DawController {
     text: string,
     current: string | undefined,
     label: string,
-    write: (value: CellValueDto) => CellWriteDto,
+    ...writes: Array<(value: CellValueDto) => CellWriteDto>
   ): Promise<boolean> {
     const value = truncateUtf8(text.trim(), MAX_NAME_BYTES);
     if (!value || current === undefined || value === current) return false;
-    return this.commit(label, [write({ type: "str", value })]);
+    return this.commit(label, writes.slice(0, MAX_WRITES_PER_BATCH).map((write) => write({ type: "str", value })));
   }
 
   setTrackColor(trackId: EntityId, colorRgb: number): Promise<boolean> {
@@ -2039,22 +2064,100 @@ export class DawController {
     return takeGroups(this.state.song, this.crdt).get(clipId) ?? null;
   }
 
-  /** Makes one take audible and mutes the others. */
-  async chooseTake(clipId: EntityId): Promise<void> {
+  /**
+   * Makes the take that `clipId` is part of the audible one, over the range of `overClipId`.
+   * Whole takes are only muted and unmuted, so that clips the user has cut stay cut.
+   */
+  async chooseTake(clipId: EntityId, overClipId: EntityId = clipId): Promise<void> {
     const group = this.takesOf(clipId);
-    if (!group || this.state.role !== "editor") return;
-    const writes = group.takes
+    const over = this.takesOf(overClipId);
+    if (!group || !over || this.state.role !== "editor") return;
+    if (!isWholeTakes(group)) {
+      const { start, end } = over.piece;
+      await this.comp(`Choose ${group.lane.name}`, [{ group, start, end, minLength: 1 }]);
+      return;
+    }
+    const writes = group.section
+      .filter((p) => p === group.piece || areAlternatives(p, group.piece))
+      .map((p) => p.clip)
       .filter((c) => c.mute === (c.id === clipId))
       .map((c) => cellWrite(TableId.Clip, c.id, ClipField.Mute, { type: "bool", value: c.id !== clipId }));
     this.updateState({ selectedClipIds: new Set([clipId]) });
-    if (writes.length > 0) await this.commitChunked(`Choose ${this.state.song.clips[clipId].name}`, writes);
+    if (writes.length > 0) await this.commitChunked(`Choose ${group.lane.name}`, writes);
   }
 
   /** Moves on to the next take of the selected clip. */
   async cycleTake(): Promise<void> {
     const [clipId] = this.state.selectedClipIds;
     const group = clipId === undefined ? null : this.takesOf(clipId);
-    if (group) await this.chooseTake(group.takes[group.number % group.takes.length].id);
+    if (!group) return;
+    const takes = alternativesOf(group);
+    const next = takes[(takes.findIndex((t) => t.lane === group.lane) + 1) % takes.length];
+    await this.chooseTake(next.piece.clip.id, clipId);
+  }
+
+  /**
+   * Makes the takes that these clips are part of audible between two samples. Several clips are
+   * takes of different parts, one after the other.
+   */
+  async swipeTakes(clipIds: readonly EntityId[], fromSample: number, toSample: number): Promise<void> {
+    const start = Math.round(Math.min(fromSample, toSample));
+    const end = Math.max(start + MIN_SWIPE_SAMPLES, Math.round(Math.max(fromSample, toSample)));
+    const swipes = clipIds.flatMap((clipId) => {
+      const group = this.takesOf(clipId);
+      if (!group) return [];
+      if (group.stack.kind === "audio") return [{ group, start, end, minLength: MIN_SWIPE_SAMPLES }];
+      const at = (sample: number) => this.crdt.sampleToTick(sample);
+      return [{ group, start: at(start), end: at(end), minLength: at(start + MIN_SWIPE_SAMPLES) - at(start) }];
+    });
+    if (swipes.length > 0) await this.comp(`Comp ${swipes[0].group.lane.name}`, swipes);
+  }
+
+  /** One batch, so that one undo takes it back; refused if it does not fit in one. */
+  private async comp(
+    label: string,
+    swipes: readonly { group: TakeGroup; start: number; end: number; minLength: number }[],
+  ): Promise<void> {
+    if (this.state.role !== "editor") return;
+    const { song } = this.state;
+    const maxLength = (clip: ClipDto) => {
+      if (clip.kind === "midi") return clip.length_ticks;
+      const asset = song.audio_assets[clip.asset_hash];
+      return asset ? asset.total_samples - clip.asset_offset_samples : clip.length_samples;
+    };
+    const writes: CellWriteDto[] = [];
+    const chosenIds: EntityId[] = [];
+    let added = 0;
+    for (const { group, start, end, minLength } of swipes) {
+      const { stack, lane } = group;
+      const fragments = planSwipe(stack, lane, start, end, { crossfade: crossfadeOf(stack), minLength, maxLength });
+      if (!fragments) continue;
+      const planned = fragmentWrites(fragments, song, this.crdt);
+      writes.push(...planned.writes);
+      added += planned.added;
+      const heard = fragments.filter((f) => f.lane === lane && !f.mute && f.end > start && f.start < end);
+      const middle = (start + end) / 2;
+      const chosen = heard.find((f) => f.start <= middle && f.end > middle) ?? heard[0];
+      if (chosen) chosenIds.push(planned.idOf.get(chosen)!);
+    }
+    if (writes.length > MAX_WRITES_PER_BATCH) {
+      this.notify("error", "Too many changes — swipe a shorter part");
+      return;
+    }
+    if (added > 0 && Object.values(song.clips).filter((c) => !c.deleted).length + added > MAX_CLIPS) {
+      this.notify("error", "Too many clips");
+      return;
+    }
+    const committed = writes.length > 0 ? this.commit(label, writes) : null;
+    const selected = chosenIds.filter((id) => this.state.song.clips[id]);
+    if (selected.length > 0) this.updateState({ selectedClipIds: new Set(selected) });
+    await committed;
+  }
+
+  toggleTakeLanes(trackId: EntityId): void {
+    const next = new Set(this.state.takeLaneTrackIds);
+    if (!next.delete(trackId)) next.add(trackId);
+    this.updateState({ takeLaneTrackIds: next });
   }
 
   /** Mutes the selected clips, or unmutes them when all are muted already. */
@@ -2158,8 +2261,8 @@ export class DawController {
     // The clip's other takes are cut at the same place, so that each part gets its own choice.
     let rightId: EntityId = clip.id;
     const writes: CellWriteDto[] = [];
-    for (const take of this.takesOf(clip.id)?.takes ?? [clip]) {
-      const newId = generateUuidV7();
+    for (const take of this.takesOf(clip.id)?.section.map((p) => p.clip) ?? [clip]) {
+      const newId = siblingId(take.id);
       if (take.kind === "midi") {
         const atTick = this.crdt.sampleToTick(at);
         const offset = atTick - clipStartTick(take, this.crdt);

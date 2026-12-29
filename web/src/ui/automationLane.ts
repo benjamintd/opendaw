@@ -13,9 +13,8 @@ import {
   type AutomationLaneMeta,
   type CompiledAutomationPoint,
 } from "../state/automation";
-import { orderedTracks } from "../state/tracks";
 import type { TaperCurve } from "./tapers";
-import { laneTop, sampleToX, xToSample, type TimelineView } from "./timelineView";
+import { rowY, sampleToX, xToSample, type TimelineView } from "./timelineView";
 import { ALPHAS, COLORS, TYPOGRAPHY, hexWithAlpha, mixRgb24, mixRgb24WithAlpha } from "./tokens";
 
 export const AUTO_LANE_PAD_Y_PX = 5;
@@ -108,17 +107,15 @@ export function resolveVisibleAutomationLanes(
   index: AutomationIndex,
   draft: AutomationDraft | null,
 ): AutomationLaneLayout[] {
-  const tracks = orderedTracks(song);
   const layouts: AutomationLaneLayout[] = [];
-  for (let i = 0; i < tracks.length; i += 1) {
-    const track = tracks[i];
-    const topPx = laneTop(view, i);
-    if (topPx + view.laneHeightPx < view.lanesTopPx || topPx > view.heightPx) continue;
+  for (const { track, index: laneIndex, topPx: rowTopPx, heightPx } of view.rows.tracks) {
+    const topPx = rowY(view, rowTopPx);
+    if (topPx + heightPx < view.lanesTopPx || topPx > view.heightPx) continue;
     const meta = resolveTrackAutomationLane(song, track.id, laneByTrack[track.id], descriptors, index.automatedKeys);
     if (!meta) continue;
     const rawPoints = index.lanesByKey.get(meta.key) ?? [];
     const points = effectiveLanePoints(rawPoints, draft, meta.key, view);
-    layouts.push({ track, laneIndex: i, topPx, heightPx: view.laneHeightPx, meta, points });
+    layouts.push({ track, laneIndex, topPx, heightPx, meta, points });
   }
   return layouts;
 }

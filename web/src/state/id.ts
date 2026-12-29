@@ -56,6 +56,27 @@ export function generateUuidV7(nowMs = Date.now()): EntityId {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
+const UUID_V7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-/;
+
+/** The timestamp and counter of a UUIDv7, which fragments of one take share. */
+export function siblingPrefix(id: EntityId): string | null {
+  return UUID_V7.test(id) ? id.slice(0, 18) : null;
+}
+
+const LAST_SUFFIX = 0xbfff_ffff_ffff_ffffn;
+
+/** A new ID that sorts after `id` and before the next one made, for a fragment cut from it. */
+export function siblingId(id: EntityId): EntityId {
+  const fresh = generateUuidV7();
+  const prefix = siblingPrefix(id);
+  if (prefix === null) return fresh;
+  const suffixOf = (uuid: EntityId) => BigInt(`0x${uuid.slice(18).replaceAll("-", "")}`);
+  const from = suffixOf(id);
+  if (from >= LAST_SUFFIX) return fresh;
+  const hex = (from + 1n + (suffixOf(fresh) % (LAST_SUFFIX - from))).toString(16).padStart(16, "0");
+  return `${prefix}-${hex.slice(0, 4)}-${hex.slice(4)}`;
+}
+
 function digitAt(rank: string, idx: number): number {
   if (idx >= rank.length) return 0;
   const d = BASE62.indexOf(rank[idx]);

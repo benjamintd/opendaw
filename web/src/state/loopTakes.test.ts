@@ -48,7 +48,7 @@ describe("recording audio round the loop", () => {
     expect(takes.map((c) => c.kind === "audio" && [c.asset_offset_samples, c.length_samples])).toEqual(
       passes(3, BAR_SAMPLES).map((p) => [p.assetOffsetSamples, p.lengthSamples]),
     );
-    expect(h.controller.takesOf(takes[0].id)?.takes).toHaveLength(5);
+    expect(h.controller.takesOf(takes[0].id)?.count).toBe(5);
     await h.controller.undo();
     expect(h.clips().map((c) => [c.name, c.mute])).toEqual([["Take 1", false]]);
   });

@@ -16,9 +16,10 @@ import type { AutomationIndex } from "../state/automation";
 import { notesByClip } from "../state/clips";
 import { ticksPerBar, ticksPerBeat, type DawUiSnapshot } from "../state/dawStore";
 import type { TakenNote } from "../state/notes";
-import { orderedTracks, trackAudibility } from "../state/tracks";
+import { trackAudibility } from "../state/tracks";
 import { drawAutomationLanes } from "./automationLane";
 import type { LiveWaveform } from "./liveWaveform";
+import type { SubRow } from "./rowLayout";
 import { formatDb } from "./meters";
 import { drawTempoLane } from "./tempoLane";
 import {
@@ -30,8 +31,9 @@ import {
   hasClipGainLine,
   hasFadeHandles,
   hasTakeBadge,
-  laneTop,
   layoutClips,
+  layoutTakeRow,
+  rowY,
   sampleToX,
   xToSample,
   type ClipBox,
@@ -99,6 +101,7 @@ export function drawTimeline(ctx: CanvasRenderingContext2D, scene: TimelineScene
   drawGrid(ctx, scene, view.lanesTopPx, h);
   const samplesAtPx = sampleColumns(view);
   for (const box of layoutClips(view, snap.song, scene.draft)) drawClip(ctx, scene, box, samplesAtPx);
+  for (const { subRows } of view.rows.tracks) for (const row of subRows) drawTakeRow(ctx, scene, row, samplesAtPx);
   drawLiveTake(ctx, scene, samplesAtPx);
   if (snap.automationViewOpen && scene.automationIndex && scene.pluginDescriptors) {
     drawAutomationLanes(ctx, {
@@ -144,19 +147,26 @@ function vline(ctx: CanvasRenderingContext2D, x: number, y1: number, y2: number)
   ctx.stroke();
 }
 
-function drawLanes(ctx: CanvasRenderingContext2D, { view, snap }: TimelineScene): void {
-  orderedTracks(snap.song).forEach((_track, index) => {
-    const y = laneTop(view, index);
-    if (y + view.laneHeightPx < view.lanesTopPx || y > view.heightPx) return;
+function drawLanes(ctx: CanvasRenderingContext2D, { view }: TimelineScene): void {
+  for (const { index, topPx, heightPx, bottomPx, subRows } of view.rows.tracks) {
+    const y = rowY(view, topPx);
+    if (rowY(view, bottomPx) < view.lanesTopPx || y > view.heightPx) continue;
     ctx.fillStyle = COLORS.surface.bg1;
-    ctx.fillRect(0, y, view.widthPx, view.laneHeightPx);
+    ctx.fillRect(0, y, view.widthPx, heightPx);
     if (index % 2 === 1) {
       ctx.fillStyle = hexWithAlpha(COLORS.surface.inkBright, ALPHAS.hairline);
-      ctx.fillRect(0, y, view.widthPx, view.laneHeightPx);
+      ctx.fillRect(0, y, view.widthPx, heightPx);
     }
     ctx.fillStyle = hexWithAlpha(COLORS.surface.inkBright, ALPHAS.border);
-    ctx.fillRect(0, Math.floor(y + view.laneHeightPx) - 1, view.widthPx, 1);
-  });
+    ctx.fillRect(0, Math.floor(y + heightPx) - 1, view.widthPx, 1);
+    for (const row of subRows) {
+      const rowTop = rowY(view, row.topPx);
+      ctx.fillStyle = COLORS.surface.bg0;
+      ctx.fillRect(0, rowTop, view.widthPx, row.heightPx);
+      ctx.fillStyle = hexWithAlpha(COLORS.surface.inkBright, ALPHAS.border);
+      ctx.fillRect(0, Math.floor(rowTop + row.heightPx) - 1, view.widthPx, 1);
+    }
+  }
 }
 
 /** The visible grid lines, stronger on beats and bars. */
@@ -302,8 +312,10 @@ function drawClip(
     ctx.fillText(`${box.take.number}/${box.take.count}▾`, badgesX + (TAKE_BADGE_W_PX - 3) / 2, y + 9.5);
   }
 
+  // Every cut of a comp has a fade of 8 ms, which needs no handle until you point at it.
+  const hasVisibleFade = box.fadeInX > x + 2 || box.fadeOutX < x + w - 2;
   const canFade = snap.role === "editor" && hasFadeHandles(box);
-  if (canFade && (isSelected || scene.hoveredClipId === clip.id || box.fadeInX > x || box.fadeOutX < x + w)) {
+  if (canFade && (isSelected || scene.hoveredClipId === clip.id || hasVisibleFade)) {
     const handles = fadeHandleX(box);
     ctx.fillStyle = COLORS.surface.inkBright;
     ctx.fillRect(handles.in, bodyY, FADE_HANDLE_PX, FADE_HANDLE_PX);
@@ -318,18 +330,90 @@ function drawClip(
   ctx.restore();
 }
 
-/** One bar per note, with the pitch range spread over the height. */
-function drawNotes(
+/** A take's own row: all of its material, bright where it is the one that is heard. */
+function drawTakeRow(
   ctx: CanvasRenderingContext2D,
-  box: { bodyY: number; bodyH: number },
-  notes: ReadonlyArray<{ pitch: number; x: number; w: number }>,
+  scene: TimelineScene,
+  row: SubRow,
+  samplesAtPx: Float64Array,
 ): void {
+  const { snap, view, draft } = scene;
+  const top = rowY(view, row.topPx);
+  if (top + row.heightPx < view.lanesTopPx || top > view.heightPx) return;
+  const color = row.track.color_rgb;
+  const [y, h] = [top + 2, row.heightPx - 5];
+  const boxes = layoutTakeRow(view, snap.song, row, draft);
+  const notes = notesByClip(snap.song);
+  const notesOf = (clipId: string) => notes.get(clipId) ?? [];
+  const pitches = pitchRange(boxes.flatMap(({ piece }) => notesOf(piece.clip.id)));
+
+  for (const { piece, startSample, x, w } of boxes) {
+    const { clip } = piece;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x, y, w, h);
+    ctx.clip();
+    if (!clip.mute) {
+      ctx.fillStyle = rgb24WithAlpha(color, ALPHAS.muted);
+      ctx.fillRect(x, y, w, h);
+      ctx.fillStyle = rgb24ToHex(color);
+      ctx.fillRect(x, y, w, 2);
+    }
+    ctx.fillStyle = mixRgb24WithAlpha(color, COLORS.surface.inkBright, 0.25, clip.mute ? ALPHAS.muted : ALPHAS.primary);
+    if (clip.kind === "midi") {
+      const from = clip.offset_ticks;
+      const to = from + clip.length_ticks;
+      const visible = notesOf(clip.id)
+        .filter((n) => n.start_tick >= from && n.start_tick < to)
+        .map((n) => ({
+          pitch: n.pitch,
+          x: x + (n.start_tick - from) * view.pxPerTick,
+          w: Math.min(n.length_ticks, to - n.start_tick) * view.pxPerTick,
+        }));
+      drawNotes(ctx, { bodyY: y, bodyH: h }, visible, pitches);
+    } else {
+      const asset = snap.song.audio_assets[clip.asset_hash];
+      const peaks = asset && scene.peaksByHash.get(asset.peaks_hash);
+      const gainLin = clip.gain_db <= -96 ? 0 : Math.pow(10, clip.gain_db / 20);
+      const box = { x, w, bodyY: y, bodyH: h };
+      if (peaks) drawPeaks(ctx, peaks, asset.channels, samplesAtPx, box, clip.asset_offset_samples - startSample, gainLin);
+    }
+    ctx.restore();
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = snap.selectedClipIds.has(clip.id)
+      ? COLORS.sem.mute
+      : hexWithAlpha(COLORS.surface.inkBright, ALPHAS.borderStrong);
+    ctx.strokeRect(Math.floor(x) + 0.5, Math.floor(y) + 0.5, Math.max(1, Math.floor(w) - 1), h - 1);
+  }
+
+  const { swipe } = draft;
+  if (!swipe || swipe.row.track.id !== row.track.id || swipe.row.key !== row.key) return;
+  const x = sampleToX(view, swipe.startSample);
+  const w = Math.max(1, sampleToX(view, swipe.endSample) - x);
+  ctx.fillStyle = hexWithAlpha(COLORS.surface.inkBright, ALPHAS.tint);
+  ctx.fillRect(x, y, w, h);
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = COLORS.surface.inkBright;
+  ctx.strokeRect(Math.floor(x) + 0.5, Math.floor(y) + 0.5, Math.max(1, Math.floor(w) - 1), h - 1);
+}
+
+function pitchRange(notes: ReadonlyArray<{ pitch: number }>): { low: number; high: number } {
   let low = 127;
   let high = 0;
   for (const { pitch } of notes) {
     low = Math.min(low, pitch);
     high = Math.max(high, pitch);
   }
+  return { low, high };
+}
+
+/** One bar per note, with the pitch range spread over the height. */
+function drawNotes(
+  ctx: CanvasRenderingContext2D,
+  box: { bodyY: number; bodyH: number },
+  notes: ReadonlyArray<{ pitch: number; x: number; w: number }>,
+  { low, high } = pitchRange(notes),
+): void {
   // At least an octave, so that a single note is not a full-height block.
   const rows = Math.max(12, high - low + 1);
   const rowH = (box.bodyH - 4) / rows;
@@ -401,19 +485,19 @@ function drawHatch(ctx: CanvasRenderingContext2D, { x, y, w, h }: ClipBox): void
 }
 
 function recordingBox(
-  { view, snap }: TimelineScene,
+  { view }: TimelineScene,
   trackId: string,
   startSample: number,
   endSample: number,
 ): { x: number; y: number; w: number; h: number } | null {
-  const lane = orderedTracks(snap.song).findIndex((t) => t.id === trackId);
-  if (lane < 0) return null;
+  const row = view.rows.tracks.find((r) => r.track.id === trackId);
+  if (!row) return null;
   const x = sampleToX(view, startSample);
   return {
     x,
-    y: laneTop(view, lane) + 2,
+    y: rowY(view, row.topPx) + 2,
     w: Math.max(2, sampleToX(view, endSample) - x),
-    h: view.laneHeightPx - 4,
+    h: row.heightPx - 4,
   };
 }
 
