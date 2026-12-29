@@ -20,12 +20,11 @@ export type ResidentRequest =
   | { type: "evict"; hashWords: Int32Array }
   | PackMessage;
 
-/** IO worker → AudioWorklet, once per sample pack. The zones fill up afterwards. */
+/** IO worker → AudioWorklet: a sample pack, whose zones fill up afterwards, or `null` to free it. */
 export interface PackMessage {
   type: "pack";
   pack: number;
-  buffer: SharedArrayBuffer;
-  offsets: Int32Array;
+  data: { buffer: SharedArrayBuffer; offsets: Int32Array } | null;
 }
 
 /** AudioWorklet → IO worker, one per `load`, in order. */

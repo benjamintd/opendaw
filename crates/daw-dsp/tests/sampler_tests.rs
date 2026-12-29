@@ -19,7 +19,7 @@ impl VoiceSource for Sines {
     }
 
     fn read_pack(&self, pack: usize, zone: usize, start: usize, out: &mut [[i16; 2]]) -> bool {
-        if zone % 4 < self.first_layer {
+        if zone % SAMPLE_PACKS[pack].layer_velocities.len() < self.first_layer {
             return false;
         }
         let z = &SAMPLE_PACKS[pack].zones[zone];
@@ -77,20 +77,66 @@ fn frequency(x: &[f32]) -> f64 {
 
 #[test]
 fn every_key_is_in_tune_and_starts_on_its_sample() {
-    for pitch in 0..=127u8 {
-        let mut node = SamplerNode::new();
-        node.note_event(77, on(1, pitch, 100));
-        let [left, _] = play(&mut node, &ALL, 188);
-        let silent = left.iter().take_while(|s| **s == 0.0).count();
-        assert!(
-            (77..=78).contains(&silent),
-            "pitch {pitch} starts at {silent}"
-        );
-        // Above the pack's two octaves of headroom nothing is left to check.
-        let hz = 440.0 * 2f64.powf((f64::from(pitch) - 69.0) / 12.0);
-        let cents = 1200.0 * (frequency(&left[200..]) / hz).log2();
-        assert!(cents.abs() < 1.0, "pitch {pitch} is off by {cents} cents");
+    for (index, pack) in SAMPLE_PACKS.iter().enumerate() {
+        // Notes more than two octaves above the last recording do not reach their pitch.
+        let top = pack.zones.last().unwrap().root + 23;
+        for pitch in 0..=top.min(127) {
+            let mut node = SamplerNode::new();
+            node.set_param_immediate(sampler_params::PACK, index as f32);
+            node.note_event(77, on(1, pitch, 100));
+            let [left, _] = play(&mut node, &ALL, 188);
+            let silent = left.iter().take_while(|s| **s == 0.0).count();
+            assert!(
+                (77..=78).contains(&silent),
+                "{} {pitch} starts at {silent}",
+                pack.key
+            );
+            let sound = &left[200..left.iter().rposition(|s| *s != 0.0).unwrap()];
+            let hz = 440.0 * 2f64.powf((f64::from(pitch) - 69.0) / 12.0);
+            let cents = 1200.0 * (frequency(sound) / hz).log2();
+            assert!(cents.abs() < 1.0, "{} {pitch} is {cents} off", pack.key);
+        }
     }
+}
+
+/// Knows which pack it was asked for: each has its own constant level.
+struct Levels;
+
+impl VoiceSource for Levels {
+    fn read_clip(&self, _: &CompiledClip, _: u64, _: usize, _: &mut [f32], _: &mut [f32]) -> bool {
+        false
+    }
+
+    fn read_pack(&self, pack: usize, _: usize, _: usize, out: &mut [[i16; 2]]) -> bool {
+        out.fill([1_000 * (pack as i16 + 1), 0]);
+        true
+    }
+}
+
+#[test]
+fn a_new_pack_is_for_new_notes_and_leaves_ringing_ones_alone() {
+    let level = |node: &mut SamplerNode| {
+        node.render(&Levels);
+        let (mut l, mut r) = ([0.0; Q], [0.0; Q]);
+        node.process_stereo(&mut l, &mut r);
+        l[Q - 1]
+    };
+    let mut node = SamplerNode::new();
+    node.note_event(0, on(1, 60, 100));
+    let piano = level(&mut node);
+    node.set_param(sampler_params::PACK, 2.0);
+    assert_eq!(level(&mut node), piano);
+    node.note_event(0, on(2, 43, 100));
+    let both = level(&mut node);
+
+    let mut alone = SamplerNode::new();
+    alone.set_param_immediate(sampler_params::PACK, 2.0);
+    alone.note_event(0, on(2, 43, 100));
+    assert!((both - piano - level(&mut alone)).abs() < 1e-6);
+    // Values outside of the table are held to it.
+    node.set_param(sampler_params::PACK, 1e9);
+    node.note_event(0, on(3, 60, 100));
+    assert!(level(&mut node).is_finite());
 }
 
 #[test]

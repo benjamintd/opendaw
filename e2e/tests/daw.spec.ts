@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
@@ -485,7 +486,10 @@ test("tunes a five-string bass", async ({ browser }, info) => {
 });
 
 test("plays the sampled piano in the browser and renders it with daw", async ({ browser }, info) => {
-  test.skip(!process.env.DAW_PACK_DIR, "DAW_PACK_DIR: the built FLAC files of the grand piano (tools/packs)");
+  test.skip(
+    !process.env.DAW_PACK_DIR && !process.env.DAW_PACKS_DIR,
+    "DAW_PACK_DIR: the built FLAC files of the grand piano (tools/packs)",
+  );
   const song = uniqueSong();
   const page = await join(browser, song, "Alice");
   await page.getByRole("button", { name: "+ Inst" }).click();
@@ -555,6 +559,80 @@ test("plays the sampled piano in the browser and renders it with daw", async ({ 
     expect(exported.subarray(44).some((byte) => byte !== 0)).toBe(true);
     expect(exported.equals(readFileSync(info.outputPath("piano.wav"))), source).toBe(true);
   }
+});
+
+test("plays four sample packs at once, and exports the same file as daw", async ({ browser }, info) => {
+  test.skip(!process.env.DAW_PACKS_DIR, "DAW_PACKS_DIR: one folder of built FLAC files per pack (tools/packs)");
+  test.setTimeout(120_000);
+  const song = uniqueSong();
+  const page = await join(browser, song, "Alice");
+  await page.keyboard.press("2");
+  const packs = ["Grand Piano", "Electric Piano", "Fingered Bass", "Acoustic Guitar"];
+  for (const [i, name] of packs.entries()) {
+    await page.getByRole("button", { name: "+ Inst" }).click();
+    await page.getByTestId("context-menu").getByText("Add piano").click();
+    await expect(trackHeader(page, `Piano ${i + 1}`)).toHaveCount(1);
+    const picker = page.getByRole("combobox", { name: "Pack" });
+    await expect(picker).toHaveValue("0");
+    if (i > 0) await picker.selectOption({ label: name });
+    await expect(page.locator(".daw-device-card__title")).toHaveText(name);
+  }
+  // One undo step, and back.
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(page.locator(".daw-device-card__title")).toHaveText("Grand Piano");
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await expect(page.locator(".daw-device-card__title")).toHaveText("Acoustic Guitar");
+  await expect(page.getByText(/^Loading \d+%$/)).toHaveCount(0, { timeout: 60_000 });
+  await page.getByRole("button", { name: "Computer keys" }).click();
+  await page.keyboard.down("a");
+  await expect.poll(() => meterIsLit(page, "Piano 4"), { intervals: [50] }).toBe(true);
+  await page.screenshot({ path: info.outputPath("guitar.png") });
+  await page.setViewportSize({ width: 800, height: 900 });
+  await page.screenshot({ path: info.outputPath("guitar-narrow.png") });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.keyboard.up("a");
+
+  // A chord or a line for each. The CLI shows and takes the pack by name.
+  const agent = await agentWorkspace(song, info);
+  agent.daw("pull", song, "--server", new URL(page.url()).origin);
+  const pitches = [[60, 64, 67], [52, 59, 64, 68], [28, 35, 40], [40, 47, 52, 56]];
+  const files = readdirSync(path.join(agent.cwd, "tracks")).filter((name) => name.startsWith("piano"));
+  expect(files).toHaveLength(4);
+  for (const file of files) {
+    const track = readFileSync(path.join(agent.cwd, "tracks", file), "utf8");
+    const index = Math.max(0, packs.findIndex((name) => track.includes(`pack = "${name}"`)));
+    const notes = pitches[index].map(
+      (pitch, i) => `  { start_tick = ${i * 480}, length_ticks = 1400, pitch = ${pitch}, velocity = ${40 + 25 * i} },`,
+    );
+    agent.write(
+      `tracks/${file}`,
+      `${track}\n[[clips]]\nname = "Part"\nstart_ticks = 0\nlength_ticks = 3840\nnotes = [\n${notes.join("\n")}\n]\n`,
+    );
+    pitches[index] = [];
+  }
+  expect(pitches.flat()).toEqual([]);
+  agent.daw("push", "-m", "Four parts");
+  agent.daw("render", "--bars", "1..3", "--out", info.outputPath("packs.wav"));
+
+  await page.getByRole("button", { name: "Play", exact: true }).click();
+  for (const i of packs.keys()) {
+    await expect.poll(() => meterIsLit(page, `Piano ${i + 1}`), { intervals: [50] }).toBe(true);
+  }
+  await page.getByRole("button", { name: "Stop" }).click();
+  expect((await readHealth(page)).nanFaults).toBe(0);
+
+  await page.getByRole("button", { name: /^Export/ }).first().click();
+  await page.getByLabel("Export range").selectOption("bars");
+  await page.getByLabel("End bar").fill("3");
+  await page.getByLabel("+2s tail").uncheck();
+  await page.evaluate(() => Reflect.deleteProperty(window, "showSaveFilePicker"));
+  await page.getByTestId("start-export-btn").click();
+  await expect(page.getByTestId("export-progress")).toHaveCount(0, { timeout: 30_000 });
+  await expect(page.getByTestId("export-error")).toHaveCount(0);
+  const [download] = await Promise.all([page.waitForEvent("download"), page.getByTestId("save-export-btn").click()]);
+  await download.saveAs(info.outputPath("browser.wav"));
+  const sha256 = (name: string) => createHash("sha256").update(readFileSync(info.outputPath(name))).digest("hex");
+  expect(sha256("browser.wav")).toBe(sha256("packs.wav"));
 });
 
 test("adds the studio effects, picks a mode, and plays through them", async ({ browser }, info) => {

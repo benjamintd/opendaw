@@ -28,3 +28,22 @@ it("adds a piano track that shows its credit and how far it has loaded", async (
   act(() => h.audio.emitPackProgress({ loaded: 120, total: 120 }));
   expect(progress()).toBeNull();
 });
+
+it("changes the pack by name, in one undo step", async () => {
+  const h = createHarness();
+  render(<DawApp controller={h.controller} session={TEST_SESSION} />);
+  await waitFor(() => expect(h.controller.getSnapshot().booted).toBe(true));
+  fireEvent.keyDown(window, { key: "2" });
+  await act(() => h.controller.addTrack("piano"));
+  const title = () => document.querySelector(".daw-device-card__title")!;
+  const select = screen.getByRole("combobox", { name: "Pack" });
+  expect([...(select as HTMLSelectElement).options].map((o) => o.text)).toEqual(SAMPLE_PACKS.map((p) => p.name));
+  await act(async () => void fireEvent.change(select, { target: { value: "1" } }));
+  expect(title()).toHaveTextContent("Electric Piano");
+  expect(screen.getByText(SAMPLE_PACKS[1].credit)).toBeVisible();
+  // Its own progress, not that of the packs of other tracks.
+  act(() => h.audio.emitPackProgress({ loaded: 60, total: 195, packs: { 0: { loaded: 30, total: 120 }, 1: { loaded: 30, total: 75 } } }));
+  expect(screen.getByText("Loading 40%")).toBeInTheDocument();
+  await act(() => h.controller.undo());
+  expect(title()).toHaveTextContent("Grand Piano");
+});

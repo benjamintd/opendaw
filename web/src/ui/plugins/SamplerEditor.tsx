@@ -17,13 +17,14 @@ export const SamplerEditor: React.FC<EditorProps & { packs?: readonly SamplePack
   const live = useLiveChoice(controller, pluginId, packParam, packParam ? valueOf(packParam) : 0);
   const packIndex = packs[live] ? live : 0;
   const pack = packs[packIndex];
+  const progress = packProgress?.packs?.[packIndex] ?? packProgress;
   return (
     <div className="daw-plugin__bay" data-testid={`sampler-editor-${pluginId}`}>
       <div className="daw-plugin__section" role="group" aria-label="Samples">
         <div className="daw-sampler__head">
           <select
             className="daw-select daw-sampler__pack"
-            aria-label="Sample pack"
+            aria-label="Pack"
             disabled={!isEditor || !packParam || packs.length < 2}
             value={packIndex}
             onChange={(e) =>
@@ -48,8 +49,8 @@ export const SamplerEditor: React.FC<EditorProps & { packs?: readonly SamplePack
           highestRoot={pack.zones[pack.zones.length - 1].root}
           timeline={timeline}
         >
-          {packProgress && packProgress.loaded < packProgress.total && (
-            <LoadProgress loaded={packProgress.loaded} total={packProgress.total} />
+          {progress && progress.loaded < progress.total && (
+            <LoadProgress loaded={progress.loaded} total={progress.total} />
           )}
         </MiniKeyboard>
       </div>

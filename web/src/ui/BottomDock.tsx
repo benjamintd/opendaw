@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { SAMPLE_PACKS } from "../audio/shared/packs";
 import {
   pluginParamKey,
   type CompileDiagnosticDto,
@@ -10,6 +11,7 @@ import {
 } from "../contracts";
 import type { DawController, DawUiSnapshot, DockTab } from "../state/dawStore";
 import { compareByRankAndId } from "../state/id";
+import { SAMPLER_URI } from "../state/notes";
 import { isOnLowLatencyPath, orderedTracks, trackAudibility } from "../state/tracks";
 import { keepsNativeMenu, useContextMenu } from "./ContextMenu";
 import { DIAGNOSTIC_LABEL } from "./diagnostics";
@@ -403,9 +405,11 @@ const DeviceCard: React.FC<{
 }) => {
   const openMenu = useContextMenu();
   const autoAccent = useMemo(() => mixRgb24(colorRgb, COLORS.surface.inkBright, 0.25), [colorRgb]);
-  const name = descriptor?.name ?? plugin.plugin_uri;
   const valueOf = (param: ParamDescriptorDto) =>
     params[pluginParamKey(plugin.id, param.param_id)] ?? param.default;
+  const packParam = plugin.plugin_uri === SAMPLER_URI && descriptor?.params.find((p) => p.key === "pack");
+  const packIndex = packParam ? Math.round(valueOf(packParam)) : -1;
+  const name = SAMPLE_PACKS[packIndex]?.name ?? descriptor?.name ?? plugin.plugin_uri;
   const all = descriptor?.params ?? [];
   const studio = hasStudioEditor(descriptor);
   // Generic fallback for unknown plugins keeps the classic 2-column slider grid.

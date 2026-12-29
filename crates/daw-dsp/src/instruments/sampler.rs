@@ -9,11 +9,11 @@ use crate::engine::VoiceSource;
 use crate::math::db_to_linear_unfloored;
 use crate::node::{DspNode, SmoothedParam};
 use daw_model::limits::RENDER_QUANTUM_SAMPLES;
-use daw_model::packs::{PACK_GRAND_PIANO, SAMPLE_PACKS, SamplePack};
+use daw_model::packs::SAMPLE_PACKS;
 use daw_model::plugins::{PluginDescriptor, URI_BUILTIN_SAMPLER, find_builtin, sampler_params};
 
 const SAMPLER_VOICES: usize = 32;
-const PARAM_COUNT: usize = 5;
+const PARAM_COUNT: usize = 6;
 /// Leaves room for chords: one note at full velocity peaks near -10 dB.
 const VOICE_GAIN: f32 = 0.35;
 /// A released voice ends when its envelope falls below -80 dB.
@@ -27,7 +27,8 @@ const MAX_STEP: u64 = 4 * ONE;
 /// Frames for one quantum at `MAX_STEP`, plus one before and two after for interpolation.
 const WINDOW_FRAMES: usize = 4 * RENDER_QUANTUM_SAMPLES + 4;
 
-/// Peak level of the piano by velocity, in dB, measured on the pack's recordings.
+/// Level by velocity, in dB, measured on the peaks of the piano. The gains of the other packs are
+/// made to fit it (`tools/packs/build.py`).
 fn velocity_db(velocity: f32) -> f32 {
     const CURVE: [(f32, f32); 6] = [
         (1.0, -30.0),
@@ -53,6 +54,8 @@ struct Voice {
     velocity: u8,
     /// Chosen when the voice first renders, because only then it is known what is loaded.
     zone: Option<u16>,
+    /// Index in `SAMPLE_PACKS`. A voice keeps its pack when the parameter changes.
+    pack: u8,
     position: u64,
     step: u64,
     gain: f32,
@@ -124,8 +127,9 @@ impl SamplerNode {
         self.params[id as usize - 1].target
     }
 
-    fn pack(&self) -> &'static SamplePack {
-        &SAMPLE_PACKS[PACK_GRAND_PIANO]
+    /// Index in `SAMPLE_PACKS` of the pack that new notes play.
+    fn pack(&self) -> usize {
+        (libm::roundf(self.param(sampler_params::PACK)) as usize).min(SAMPLE_PACKS.len() - 1)
     }
 
     /// Voices that sound, released ones included.
@@ -172,6 +176,7 @@ impl SamplerNode {
                 pitch,
                 velocity: velocity.max(1),
                 zone: None,
+                pack: 0,
                 position: 0,
                 step: ONE,
                 gain: 0.0,
@@ -200,7 +205,8 @@ impl SamplerNode {
     /// Picks the recording for a new voice. While a pack is still loading, the nearest layer
     /// that is there plays instead.
     fn bind(&self, voice: &mut Voice, source: &dyn VoiceSource) -> bool {
-        let pack = self.pack();
+        let pack_index = self.pack();
+        let pack = &SAMPLE_PACKS[pack_index];
         let wanted = pack.layer(voice.velocity);
         let layers = pack.layer_velocities.len();
         let mut chosen = None;
@@ -210,7 +216,7 @@ impl SamplerNode {
                     continue;
                 };
                 let zone = pack.zone_index(voice.pitch, layer);
-                if source.read_pack(PACK_GRAND_PIANO, zone, 0, &mut []) {
+                if source.read_pack(pack_index, zone, 0, &mut []) {
                     chosen = Some((zone, layer));
                 }
             }
@@ -223,6 +229,7 @@ impl SamplerNode {
         let ratio = semitones_to_ratio(semitones) * zone.sample_rate_hz as f32 / SAMPLE_RATE;
         voice.step = ((f64::from(ratio) * ONE as f64) as u64).min(MAX_STEP);
         voice.zone = Some(index as u16);
+        voice.pack = pack_index as u8;
 
         // The recordings differ in loudness as the piano did. The dynamics control widens or
         // narrows that around a medium touch.
@@ -241,7 +248,6 @@ impl SamplerNode {
         let [out_l, out_r] = &mut out;
         self.residue.render(out_l, out_r);
 
-        let pack = self.pack();
         let release = fall(self.param(sampler_params::RELEASE_MS));
         let restrike = fall(RESTRIKE_MS);
         let (tone_from, tone_step) = self
@@ -263,6 +269,8 @@ impl SamplerNode {
                 continue;
             }
             let index = usize::from(voice.zone.unwrap_or(0));
+            let pack_index = usize::from(voice.pack);
+            let pack = &SAMPLE_PACKS[pack_index];
             let frames = pack.zones[index].frames as usize;
             let start = usize::from(voice.start);
             let n = RENDER_QUANTUM_SAMPLES - start;
@@ -276,7 +284,7 @@ impl SamplerNode {
             let to = (last + 3).min(frames);
             if from < to {
                 let part = &mut window[lead..lead + to - from];
-                if !source.read_pack(PACK_GRAND_PIANO, index, from, part) {
+                if !source.read_pack(pack_index, index, from, part) {
                     self.voices[i] = None;
                     self.residue.add(voice.last);
                     continue;

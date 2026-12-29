@@ -221,16 +221,13 @@ describe("sampler editor", () => {
     expect(timeline.frameListeners.size).toBe(0);
   });
 
-  it("offers every pack of the table once there is a parameter for it", async () => {
+  it("offers every pack of the table", async () => {
     const sampler = descriptor("sampler");
     const packs = [SAMPLE_PACKS[0], { ...SAMPLE_PACKS[0], key: "ep", name: "Electric Piano", credit: "Someone, CC0" }];
-    const first = await mountSampler({ packs });
-    const select = () => screen.getByRole("combobox", { name: "Sample pack" });
-    expect(select()).toBeDisabled();
-    first.unmount();
-
-    const pack = { ...descriptor("drive").params[0], param_id: 6, key: PACK_PARAM_KEY, max: 1, default: 1, enum_labels: ["Grand Piano", "Electric Piano"] };
-    const { controller } = await mountSampler({ packs, descriptor: { ...sampler, params: [...sampler.params, pack] } });
+    const select = () => screen.getByRole("combobox", { name: "Pack" });
+    const pack = { ...sampler.params.find((p) => p.key === PACK_PARAM_KEY)!, max: 1, default: 1, enum_labels: ["Grand Piano", "Electric Piano"] };
+    const others = sampler.params.filter((p) => p !== sampler.params.find((q) => q.key === PACK_PARAM_KEY));
+    const { controller } = await mountSampler({ packs, descriptor: { ...sampler, params: [...others, pack] } });
     expect(select()).toBeEnabled();
     expect(select()).toHaveDisplayValue("Electric Piano");
     expect(screen.getByText("Someone, CC0")).toBeVisible();

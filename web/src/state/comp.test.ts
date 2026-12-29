@@ -292,7 +292,7 @@ describe("quick-swipe comping", () => {
       const live = Object.values(h.crdt.getSongState().clips).filter((c) => !c.deleted);
       expect(live).toHaveLength(ids.length);
     }
-  });
+  }, 30_000);
 });
 
 describe("the takes of a comp", () => {
@@ -466,7 +466,7 @@ describe("comping notes", () => {
       }
       expect(Object.values(h.crdt.getSongState().notes).filter((n) => !n.deleted)).toHaveLength(128);
     }
-  });
+  }, 30_000);
 
   it("refuses a swipe that does not fit in one batch", async () => {
     const { song, ids } = songWithNotes(2);

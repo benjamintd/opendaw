@@ -141,12 +141,17 @@ describe("PRD 0011 Phase 1 — Export window, PDC chunk needs, metrics & permiss
     const tracks = [{ id: "00000000-0000-4000-8000-000000000001" }, { id: "00000000-0000-4000-8000-000000000002", kind: "master" as const }];
     const note = (pitch: number, velocity: number) => ({ track: 0, pitch, velocity });
     const needs = computeExportZoneNeeds(
-      encodeGraph(tracks, [], { sampler: 0, notes: [note(60, 100), note(60, 100), note(61, 100), note(96, 20)] }),
+      encodeGraph(tracks, [], { samplers: [{ track: 0 }], notes: [note(60, 100), note(60, 100), note(61, 100), note(96, 20)] }),
     );
     expect(needs.length).toBeGreaterThanOrEqual(2);
     expect(new Set(needs.map((n) => n.zone)).size).toBe(needs.length);
     for (const { pack, zone } of needs) expect(SAMPLE_PACKS[pack].zones[zone]).toBeDefined();
     expect(computeExportZoneNeeds(encodeGraph(tracks, []))).toEqual([]);
+
+    // Another pack on the track: only its own recordings.
+    const bass = computeExportZoneNeeds(encodeGraph(tracks, [], { samplers: [{ track: 0, pack: 2 }], notes: [note(28, 100)] }));
+    expect(bass).toEqual([{ pack: 2, zone: expect.any(Number) }]);
+    expect(SAMPLE_PACKS[2].zones[bass[0].zone].root).toBe(28);
   });
 
   it("reads pdc_master_latency from DGRF header, sanitizes slugs, and formats LUFS/dBTP readouts", () => {

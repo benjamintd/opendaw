@@ -992,6 +992,32 @@
     "plugin_uri": "daw://builtin/sampler",
     "category": "",
     "name": "Grand Piano",
-    "params": {}
+    "params": {
+      "pack": 0.0
+    }
+  },
+  {
+    "plugin_uri": "daw://builtin/sampler",
+    "category": "",
+    "name": "Electric Piano",
+    "params": {
+      "pack": 1.0
+    }
+  },
+  {
+    "plugin_uri": "daw://builtin/sampler",
+    "category": "",
+    "name": "Fingered Bass",
+    "params": {
+      "pack": 2.0
+    }
+  },
+  {
+    "plugin_uri": "daw://builtin/sampler",
+    "category": "",
+    "name": "Acoustic Guitar",
+    "params": {
+      "pack": 3.0
+    }
   }
 ]
