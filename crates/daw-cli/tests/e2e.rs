@@ -786,7 +786,7 @@ fn the_examples_on_the_site_work() {
         sandbox.write(path, &text);
         files.push(path.to_string());
     }
-    assert_eq!(files.len(), 4);
+    assert_eq!(files.len(), 5);
 
     let report = sandbox.ok(&["analyze", "--per-track"]);
     assert_eq!(report["compile_diagnostics"], json!([]), "{report}");
@@ -794,7 +794,7 @@ fn the_examples_on_the_site_work() {
     assert_eq!(pushed["compile_warnings"], json!([]));
     files.sort();
     assert_eq!(pushed["files_removed"], json!(files));
-    assert_eq!(pushed["files_added"].as_array().unwrap().len(), 4);
+    assert_eq!(pushed["files_added"].as_array().unwrap().len(), 5);
     clean(&sandbox);
 
     let (state, _) = materialize(&mock.song().store);

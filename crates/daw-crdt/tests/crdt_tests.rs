@@ -676,6 +676,65 @@ fn a_tempo_curve_is_optional_and_undoes_to_a_step() {
     assert_eq!(now(&store), AutomationCurve::Step);
 }
 
+#[test]
+fn a_sidechain_is_optional_and_undoes_to_none() {
+    let actor = aid("01900000-0000-7000-8000-0000000000aa");
+    let master_id = eid("01900000-0000-7000-8000-000000000001");
+    let id = |n: u8| EntityId::from_bytes([n; 16]);
+    let key = |field| CellKey::new(TableId::Plugin, id(1), field);
+    let batch = |n: u8, writes| ChangeBatch {
+        batch_id: id(0x80 + n),
+        hlc: Hlc::new(u64::from(n), 0, actor),
+        label: "Sidechain".to_string(),
+        assets: Vec::new(),
+        writes,
+    };
+    // As every song from before it has them.
+    let fields = vec![
+        (key(plugin_field::TRACK_ID), CellValue::EntityId(id(2))),
+        (key(plugin_field::SLOT_RANK), CellValue::Rank(Rank::first())),
+        (
+            key(plugin_field::PLUGIN_URI),
+            CellValue::Str("daw://builtin/comp".into()),
+        ),
+        (key(plugin_field::BYPASS), CellValue::Bool(false)),
+        (key(plugin_field::DELETED), CellValue::Bool(false)),
+    ];
+    let source = (
+        key(plugin_field::SIDECHAIN_TRACK_ID),
+        CellValue::OptEntityId(Some(id(3))),
+    );
+    let pre = (
+        key(plugin_field::SIDECHAIN_PRE_FADER),
+        CellValue::Bool(true),
+    );
+    let check = |writes| {
+        let batch = batch(1, writes);
+        validate_batch(&batch, master_id, actor, 1, 200)?;
+        validate_entity_completeness(&batch, |_, _| false)
+    };
+    check(fields.clone()).unwrap();
+    check([fields.clone(), vec![source.clone(), pre.clone()]].concat()).unwrap();
+    // They do not stand in for fields that are missing.
+    check([fields[2..].to_vec(), vec![source.clone(), pre.clone()]].concat()).unwrap_err();
+    check(vec![(source.0, CellValue::EntityId(id(3)))]).unwrap_err();
+    check(vec![(pre.0, CellValue::U8(1))]).unwrap_err();
+
+    let mut store = CrdtStore::new();
+    let now = |store: &CrdtStore| {
+        let plugin = &materialize(store).0.plugins[&id(1)];
+        (plugin.sidechain_track_id, plugin.sidechain_pre_fader)
+    };
+    store.apply_batch(&batch(1, fields)).unwrap();
+    assert_eq!(now(&store), (None, false));
+    let set = store.apply_batch(&batch(2, vec![source, pre])).unwrap();
+    assert_eq!(now(&store), (Some(id(3)), true));
+    let undo = store.build_selective_undo(&set.undo_record, id(9), Hlc::new(3, 0, actor), None);
+    assert_eq!(undo.skipped_conflicts, 0);
+    store.apply_batch(&undo.batch).unwrap();
+    assert_eq!(now(&store), (None, false));
+}
+
 // ============================================================================
 // 4. Golden Validation Vectors (ADR 0002 §2.7, ADR 0006 Pillar 4)
 // ============================================================================

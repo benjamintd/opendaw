@@ -457,6 +457,8 @@ fn build_pdc_parallel_bus() -> GoldenCase {
             plugin_uri: URI_TEST_FIXED_LATENCY_64.into(),
             bypass: false,
             deleted: false,
+            sidechain_track_id: None,
+            sidechain_pre_fader: false,
         },
     );
 
@@ -565,6 +567,8 @@ fn build_full_channel_strip() -> GoldenCase {
             plugin_uri: URI_BUILTIN_EQ4.into(),
             bypass: false,
             deleted: false,
+            sidechain_track_id: None,
+            sidechain_pre_fader: false,
         },
     );
     song.plugins.insert(
@@ -575,6 +579,8 @@ fn build_full_channel_strip() -> GoldenCase {
             plugin_uri: URI_BUILTIN_COMP.into(),
             bypass: false,
             deleted: false,
+            sidechain_track_id: None,
+            sidechain_pre_fader: false,
         },
     );
     song.plugins.insert(
@@ -585,6 +591,8 @@ fn build_full_channel_strip() -> GoldenCase {
             plugin_uri: URI_BUILTIN_DELAY.into(),
             bypass: false,
             deleted: false,
+            sidechain_track_id: None,
+            sidechain_pre_fader: false,
         },
     );
     song.plugins.insert(
@@ -595,6 +603,8 @@ fn build_full_channel_strip() -> GoldenCase {
             plugin_uri: URI_BUILTIN_REVERB.into(),
             bypass: false,
             deleted: false,
+            sidechain_track_id: None,
+            sidechain_pre_fader: false,
         },
     );
 
@@ -873,6 +883,8 @@ fn build_instruments() -> GoldenCase {
                 plugin_uri: uri.into(),
                 bypass: false,
                 deleted: false,
+                sidechain_track_id: None,
+                sidechain_pre_fader: false,
             },
         );
         if !drums {
@@ -968,6 +980,8 @@ fn build_studio_fx() -> GoldenCase {
                 plugin_uri: uri.into(),
                 bypass: false,
                 deleted: false,
+                sidechain_track_id: None,
+                sidechain_pre_fader: false,
             },
         );
         for &(param, value) in params {
@@ -1187,6 +1201,8 @@ fn build_filter_tape_sync() -> GoldenCase {
                     plugin_uri: uri.into(),
                     bypass: false,
                     deleted: false,
+                    sidechain_track_id: None,
+                    sidechain_pre_fader: false,
                 },
             );
             for (param, value) in params {
@@ -1251,6 +1267,155 @@ fn build_filter_tape_sync() -> GoldenCase {
     }
 }
 
+/// Compressors and gates that listen to a ghost kick, to a later track and to an earlier one.
+fn build_sidechain() -> GoldenCase {
+    let (mut song, master_id) = base_song("sidechain");
+    let fin = |v| FiniteF32::new(v).unwrap();
+    let h = asset_hash(9);
+    let len = 19_200usize;
+    let (kick, bass, pad, keys, late) = (id(3), id(4), id(5), id(6), id(7));
+    for (track, rank, gain_db, start, mute) in [
+        (kick, "D", -3.0, 0, true),
+        (bass, "A", -6.0, 0, false),
+        (pad, "B", -9.0, 1_000, false),
+        (keys, "C", -9.0, 500, false),
+        (late, "E", -12.0, 4_800, false),
+    ] {
+        song.tracks.insert(
+            track,
+            Track {
+                name: "Track".into(),
+                kind: TrackKind::Audio,
+                rank: Rank::new(rank).unwrap(),
+                color_rgb: 0x0044_88FF,
+                gain_db: fin(gain_db),
+                pan: fin(gain_db / 24.0),
+                mute,
+                solo: false,
+                output_track_id: Some(master_id),
+                deleted: false,
+            },
+        );
+        let mut clip_id = *track.as_bytes();
+        clip_id[1] = 1;
+        song.clips.insert(
+            EntityId::from_bytes(clip_id),
+            Clip {
+                track_id: track,
+                name: "Hits".into(),
+                start: TimelinePos::Samples(start),
+                mute: false,
+                kind: ClipKind::Audio {
+                    asset_hash: h,
+                    asset_offset_samples: 0,
+                    length_samples: len as u64,
+                    gain_db: fin(0.0),
+                    fade_in_samples: 32,
+                    fade_out_samples: 480,
+                },
+                deleted: false,
+            },
+        );
+    }
+    type Slot<'a> = (
+        EntityId,
+        &'a str,
+        &'a str,
+        Option<(EntityId, bool)>,
+        &'a [(u32, f32)],
+    );
+    let chain: [Slot<'_>; 6] = [
+        // Ducked by the muted kick, through both detector filters.
+        (
+            bass,
+            "A",
+            URI_BUILTIN_COMP,
+            Some((kick, true)),
+            &[
+                (comp_params::THRESHOLD_DB, -40.0),
+                (comp_params::ATTACK_MS, 1.0),
+                (comp_params::SC_HPF_HZ, 60.0),
+                (comp_params::SC_LPF_HZ, 500.0),
+            ],
+        ),
+        // The key waits for the limiter in front of the gate.
+        (pad, "A", URI_BUILTIN_LIMITER, None, &[]),
+        (
+            pad,
+            "B",
+            URI_BUILTIN_GATE,
+            Some((bass, false)),
+            &[(gate_params::THRESHOLD_DB, -20.0)],
+        ),
+        // The input waits for the limiter of the key.
+        (
+            keys,
+            "A",
+            URI_BUILTIN_COMP,
+            Some((late, false)),
+            &[(comp_params::THRESHOLD_DB, -50.0)],
+        ),
+        (late, "A", URI_BUILTIN_LIMITER, None, &[]),
+        // Its own signal, with a filter.
+        (
+            late,
+            "B",
+            URI_BUILTIN_GATE,
+            None,
+            &[(gate_params::SC_HPF_HZ, 200.0)],
+        ),
+    ];
+    for ((track_id, rank, uri, sidechain, params), n) in chain.into_iter().zip(20u8..) {
+        song.plugins.insert(
+            id(n),
+            PluginInstance {
+                track_id,
+                slot_rank: Rank::new(rank).unwrap(),
+                plugin_uri: uri.into(),
+                bypass: false,
+                deleted: false,
+                sidechain_track_id: sidechain.map(|(source, _)| source),
+                sidechain_pre_fader: sidechain.is_some_and(|(_, pre)| pre),
+            },
+        );
+        for &(param, value) in params {
+            song.plugin_params.insert((id(n), param), fin(value));
+        }
+    }
+
+    // Four hits, so that everything opens, closes, ducks and comes back.
+    let (mut l, mut r) = synth_stereo_tone(len, 82.41, 329.63, 0.7);
+    for (i, (l, r)) in l.iter_mut().zip(&mut r).enumerate() {
+        let envelope = libm::expf(-((i % 4_800) as f32) / 900.0);
+        *l *= envelope;
+        *r *= envelope;
+    }
+    let mut assets = GoldenAssetStore::new();
+    assets.insert(h, 2, l, r);
+    song.audio_assets.insert(
+        h,
+        AudioAsset {
+            hash: h,
+            sample_rate_hz: CANONICAL_SAMPLE_RATE_HZ,
+            channels: 2,
+            total_samples: len as u64,
+            chunk_hashes: vec![h],
+            peaks_hash: h,
+            codec: AudioCodec::PcmF32Le,
+        },
+    );
+    GoldenCase {
+        name: "sidechain",
+        description: "Sidechained comps and gates: a ghost kick, latency on either side, detector filters (PRD 0016)",
+        requires_test_plugins: false,
+        debug_assert_finite: true,
+        start_sample: 0,
+        end_sample: 24_000,
+        song,
+        assets,
+    }
+}
+
 /// The sampler over its whole range: every layer, restrikes, releases and undamped notes.
 fn build_sampler() -> GoldenCase {
     let (mut song, master_id) = base_song("sampler");
@@ -1278,6 +1443,8 @@ fn build_sampler() -> GoldenCase {
             plugin_uri: URI_BUILTIN_SAMPLER.into(),
             bypass: false,
             deleted: false,
+            sidechain_track_id: None,
+            sidechain_pre_fader: false,
         },
     );
     for (param, value) in [
@@ -1396,6 +1563,7 @@ fn golden_audio_hashes_match_manifest_v1() {
         build_instruments(),
         build_studio_fx(),
         build_filter_tape_sync(),
+        build_sidechain(),
         build_sampler(),
     ];
 

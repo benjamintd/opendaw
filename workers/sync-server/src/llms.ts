@@ -117,6 +117,24 @@ plugin_uri = "daw://builtin/reverb"
 mix_pct = 100.0
 \`\`\`
 
+A \`comp\` or \`gate\` can listen to another track. This ducks a bass under the drums:
+
+\`\`\`toml
+# tracks/bass.toml
+name = "Bass"
+kind = "midi"
+
+[[plugins]]
+plugin_uri = "daw://builtin/synth"
+
+[[plugins]]
+plugin_uri = "daw://builtin/comp"
+sidechain = "Beat"       # a track's name or id
+sidechain_tap = "post"   # or "pre": before the fader, so a muted track still works
+[plugins.params]
+threshold_db = -30.0
+\`\`\`
+
 \`\`\`toml
 # tracks/keys.toml
 id = "<new-uuid-1>"

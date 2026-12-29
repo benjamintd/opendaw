@@ -9,10 +9,9 @@ import { DurableObject } from "cloudflare:workers";
 import { humanHttpActorId, type EdgeIdentity, type HumanIdentity, type TicketClaims } from "./auth";
 import { buildVersion } from "./build-info";
 import { blobToUuid, hexToBytes, truncateUtf8, utf8Length, uuidToBlob, uuidV7 } from "./bytes";
-import { DELETED_FIELD, TempoEventField } from "./fields";
+import { DELETED_FIELD, OPTIONAL_FIELDS } from "./fields";
 import * as L from "./limits";
 import {
-  AutomationCurve,
   ProtocolError,
   TableId,
   compareHlc,
@@ -644,8 +643,8 @@ export class SongDurableObject extends DurableObject<Env> {
         if (key.field_id === DELETED_FIELD[key.table]) writes.push([key, { type: "bool", value: true }]);
       } else if (prevValue !== null) writes.push([key, prevValue]);
       else if (key.table === TableId.PluginParam) writes.push([key, { type: "unset" }]);
-      else if (key.table === TableId.TempoEvent && key.field_id === TempoEventField.Curve) {
-        writes.push([key, { type: "enum_tag", value: AutomationCurve.Step }]);
+      else if (OPTIONAL_FIELDS[key.table]?.has(key.field_id)) {
+        writes.push([key, OPTIONAL_FIELDS[key.table]!.get(key.field_id)!]);
       }
       else if (current.value.type === "note") {
         writes.push([key, { type: "note", value: { ...current.value.value, deleted: true } }]);

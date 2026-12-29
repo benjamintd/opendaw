@@ -4,8 +4,8 @@
 use crate::asset::{AssetMergeError, compute_asset_hash, hashed_fields_equal, merge_asset};
 use crate::hlc::{ClockError, Hlc, HlcClock};
 use crate::types::{
-    CellEntry, CellKey, CellValue, ChangeBatch, Delta, TableId, merge_cell, song_meta_field,
-    tempo_event_field, track_field,
+    CellEntry, CellKey, CellValue, ChangeBatch, Delta, TableId, merge_cell, plugin_field,
+    song_meta_field, tempo_event_field, track_field,
 };
 use daw_model::limits::{
     CANONICAL_SAMPLE_RATE_HZ, DEFAULT_BPM_MILLI, MASTER_DEFAULT_COLOR_RGB, MAX_STRING_BYTES, PPQ,
@@ -418,7 +418,8 @@ impl CrdtStore {
     ///    emit **only** `(entity, Deleted) = Bool(true)` if its current HLC still equals `target.hlc`.
     /// 2. Newly written `PluginParam` (`prev_value == None`): emit `CellValue::Unset`.
     /// 3. Modified existing field (`prev_value == Some(v)`): restore `v`.
-    ///    Newly written tempo `Curve` (`prev_value == None`): emit `Step`, its default.
+    ///    Newly written tempo `Curve` or plugin sidechain field (`prev_value == None`): emit its
+    ///    default.
     ///    Newly written `Note` (`prev_value == None`): emit the same note with `deleted = true`.
     /// 4. Overwritten by another collaborator (`current_hlc != target.hlc`) or unexpected
     ///    `prev_value == None` on any other non-create cell: skip and increment
@@ -470,6 +471,18 @@ impl CrdtStore {
                     // Absent means `Step`.
                     let step = CellValue::EnumTag(AutomationCurve::Step as u8);
                     writes.push((snap.key, step));
+                }
+                (None, _)
+                    if snap.key.table == TableId::Plugin
+                        && snap.key.field_id == plugin_field::SIDECHAIN_TRACK_ID =>
+                {
+                    writes.push((snap.key, CellValue::OptEntityId(None)));
+                }
+                (None, _)
+                    if snap.key.table == TableId::Plugin
+                        && snap.key.field_id == plugin_field::SIDECHAIN_PRE_FADER =>
+                {
+                    writes.push((snap.key, CellValue::Bool(false)));
                 }
                 (None, CellValue::Note(note)) => {
                     let deleted = Note {

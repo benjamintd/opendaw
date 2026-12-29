@@ -26,7 +26,7 @@ use crate::tape::TapeNode;
 use crate::utility::UtilityNode;
 use daw_graph::{
     AutomationTargetKind, BuiltinPluginKind, CompiledAutomationLane, CompiledClip, CompiledGraph,
-    CompiledNote, CompiledPlugin, CompiledRoute, CompiledTrack, GraphCodecError,
+    CompiledNote, CompiledPlugin, CompiledRoute, CompiledSidechain, CompiledTrack, GraphCodecError,
     MAX_AUTOMATION_LANES, MAX_TOTAL_PLUGINS, decode_graph_into,
 };
 use daw_model::limits::{
@@ -190,6 +190,8 @@ struct TrackSmoothState {
     track_id: EntityId,
     gain_l: f32,
     gain_r: f32,
+    /// The same for a post-fader sidechain, which solo on another track does not silence.
+    key_gains: (f32, f32),
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -412,6 +414,13 @@ pub struct AudioEngine {
     scratch_l: [f32; RENDER_QUANTUM_SAMPLES],
     scratch_r: [f32; RENDER_QUANTUM_SAMPLES],
 
+    // Sidechain sources before their fader (64 KB), whether they are muted, their fader ramps
+    // (start and end), and the key of the plugin that runs
+    key_source: Box<[[[f32; RENDER_QUANTUM_SAMPLES]; 2]; MAX_TRACKS]>,
+    key_source_muted: [Option<bool>; MAX_TRACKS],
+    key_ramps: [[(f32, f32); 2]; MAX_TRACKS],
+    key: [[f32; RENDER_QUANTUM_SAMPLES]; 2],
+
     // Tempo of this quantum, and where it starts in quarter notes while the song plays
     tempo_bpm: f32,
     song_beat: Option<f64>,
@@ -485,6 +494,11 @@ impl AudioEngine {
         let track_l = Self::alloc_zeroed_track_bufs();
         let track_r = Self::alloc_zeroed_track_bufs();
         let pdc_pool = PdcPool::new_boxed();
+        let key_source: Box<[[[f32; RENDER_QUANTUM_SAMPLES]; 2]; MAX_TRACKS]> =
+            vec![[[0.0; RENDER_QUANTUM_SAMPLES]; 2]; MAX_TRACKS]
+                .into_boxed_slice()
+                .try_into()
+                .expect("has MAX_TRACKS items");
         let eq4_pool = EntityPool::new_boxed_with(init_eq4_in_place);
         let comp_pool = EntityPool::new_boxed_with(init_comp_in_place);
         let delay_pool = EntityPool::new_boxed_with(DelayNode::init_in_place);
@@ -515,6 +529,10 @@ impl AudioEngine {
             ptr::addr_of_mut!((*dst).track_r).write(track_r);
             ptr::addr_of_mut!((*dst).scratch_l).write([0.0; RENDER_QUANTUM_SAMPLES]);
             ptr::addr_of_mut!((*dst).scratch_r).write([0.0; RENDER_QUANTUM_SAMPLES]);
+            ptr::addr_of_mut!((*dst).key_source).write(key_source);
+            ptr::addr_of_mut!((*dst).key_source_muted).write([None; MAX_TRACKS]);
+            ptr::addr_of_mut!((*dst).key_ramps).write([[(0.0, 0.0); 2]; MAX_TRACKS]);
+            ptr::addr_of_mut!((*dst).key).write([[0.0; RENDER_QUANTUM_SAMPLES]; 2]);
             ptr::addr_of_mut!((*dst).tempo_bpm).write(120.0);
             ptr::addr_of_mut!((*dst).song_beat).write(None);
             ptr::addr_of_mut!((*dst).pdc_pool).write(pdc_pool);
@@ -865,6 +883,13 @@ impl AudioEngine {
         self.pdc_pool
             .sync_with_graph(self.graphs[g_idx].pdc_slots());
 
+        self.key_source_muted.fill(None);
+        for plugin in self.graphs[g_idx].plugins() {
+            if let Some(src) = plugin.sidechain.src_track_idx {
+                self.key_source_muted[src as usize] = Some(plugin.sidechain.src_muted);
+            }
+        }
+
         // 2. Rebuild O(1) automation lane lookup tables.
         self.track_gain_lane.fill(None);
         self.track_pan_lane.fill(None);
@@ -1038,12 +1063,8 @@ impl AudioEngine {
                 t_used[s_idx] = true;
                 self.track_smooth_idx[t_idx] = Some(s_idx as u8);
                 if immediate_hydrate {
-                    let (gl, gr) = self.compute_track_target_gains(g_idx, t_idx, hydrate_sample);
-                    self.track_smooth[s_idx] = Some(TrackSmoothState {
-                        track_id: trk.track_id,
-                        gain_l: gl,
-                        gain_r: gr,
-                    });
+                    self.track_smooth[s_idx] =
+                        Some(self.track_smooth_target(g_idx, t_idx, hydrate_sample));
                 }
             }
         }
@@ -1057,13 +1078,8 @@ impl AudioEngine {
                 continue;
             }
             if let Some(free_idx) = self.track_smooth.iter().position(|s| s.is_none()) {
-                let trk = self.graphs[g_idx].tracks[t_idx];
-                let (gl, gr) = self.compute_track_target_gains(g_idx, t_idx, hydrate_sample);
-                self.track_smooth[free_idx] = Some(TrackSmoothState {
-                    track_id: trk.track_id,
-                    gain_l: gl,
-                    gain_r: gr,
-                });
+                self.track_smooth[free_idx] =
+                    Some(self.track_smooth_target(g_idx, t_idx, hydrate_sample));
                 self.track_smooth_idx[t_idx] = Some(free_idx as u8);
             }
         }
@@ -1194,12 +1210,27 @@ impl AudioEngine {
     }
 
     #[inline]
-    fn compute_track_target_gains(&self, g_idx: usize, t_idx: usize, sample: u64) -> (f32, f32) {
-        let trk: &CompiledTrack = &self.graphs[g_idx].tracks[t_idx];
-        if !trk.audible {
-            return (0.0, 0.0);
+    fn track_smooth_target(&self, g_idx: usize, t_idx: usize, sample: u64) -> TrackSmoothState {
+        let trk = &self.graphs[g_idx].tracks[t_idx];
+        // A track that only solo silences keeps its fader for the detectors that listen to it.
+        let plays_key = trk.audible || self.key_source_muted[t_idx] == Some(false);
+        let key_gains = if plays_key {
+            self.compute_fader_gains(g_idx, t_idx, sample)
+        } else {
+            (0.0, 0.0)
+        };
+        let (gain_l, gain_r) = if trk.audible { key_gains } else { (0.0, 0.0) };
+        TrackSmoothState {
+            track_id: trk.track_id,
+            gain_l,
+            gain_r,
+            key_gains,
         }
+    }
 
+    /// Fader and pan of a track, whether or not it is audible.
+    fn compute_fader_gains(&self, g_idx: usize, t_idx: usize, sample: u64) -> (f32, f32) {
+        let trk: &CompiledTrack = &self.graphs[g_idx].tracks[t_idx];
         let gain_db =
             if let Some(ov) = self.get_override(ParamOverrideTarget::TrackGain(trk.track_id)) {
                 ov.clamp(MIN_TRACK_GAIN_DB, MAX_TRACK_GAIN_DB)
@@ -1378,6 +1409,7 @@ impl AudioEngine {
             let p_end = p_start + (trk.plugin_range.len as usize);
             for p_idx in p_start..p_end {
                 let plugin: CompiledPlugin = self.graphs[g_idx].plugins[p_idx];
+                self.align_sidechain(t_idx, plugin.sidechain);
                 self.process_track_plugin(g_idx, t_idx, p_idx, plugin, auto_sample);
             }
 
@@ -1386,6 +1418,10 @@ impl AudioEngine {
                 && let Some(ring) = self.pdc_pool.slot_mut(pdc_slot)
             {
                 ring.write_block(&self.track_l[t_idx], &self.track_r[t_idx]);
+            }
+
+            if self.key_source_muted[t_idx].is_some() {
+                self.key_source[t_idx] = [self.track_l[t_idx], self.track_r[t_idx]];
             }
 
             let r_start = trk.send_range.start as usize;
@@ -1398,7 +1434,12 @@ impl AudioEngine {
             }
 
             // 5c. Track fader (gain + pan) with per-quantum linear smoothing.
-            let (gl_end, gr_end) = self.compute_track_target_gains(g_idx, t_idx, auto_sample);
+            let end = self.track_smooth_target(g_idx, t_idx, auto_sample);
+            let (gl_end, gr_end) = (end.gain_l, end.gain_r);
+            let key_start = self.track_smooth_idx[t_idx]
+                .and_then(|s_idx| self.track_smooth[s_idx as usize])
+                .map_or(end.key_gains, |st| st.key_gains);
+            self.key_ramps[t_idx] = [key_start, end.key_gains];
             let (gl_start, gr_start) = if let Some(s_idx) = self.track_smooth_idx[t_idx]
                 && let Some(st) = self.track_smooth[s_idx as usize]
             {
@@ -1411,11 +1452,7 @@ impl AudioEngine {
             apply_channel_gain_ramp(&mut self.track_r[t_idx], gr_start, gr_end);
 
             if let Some(s_idx) = self.track_smooth_idx[t_idx] {
-                self.track_smooth[s_idx as usize] = Some(TrackSmoothState {
-                    track_id: trk.track_id,
-                    gain_l: gl_end,
-                    gain_r: gr_end,
-                });
+                self.track_smooth[s_idx as usize] = Some(end);
             }
 
             // Measure per-track post-fader peak amplitudes.
@@ -1917,6 +1954,7 @@ impl AudioEngine {
         plugin: CompiledPlugin,
         auto_sample: u64,
     ) {
+        let has_key = plugin.sidechain.src_track_idx.is_some();
         let transition = self.plugin_transitions[p_idx];
         if transition == PluginTransition::SteadyBypassed {
             return;
@@ -1958,7 +1996,7 @@ impl AudioEngine {
         match transition {
             PluginTransition::SteadyBypassed => {}
             PluginTransition::FadeInFromBypass if latency_samples > 0 => {
-                self.run_pool_dsp(plugin.builtin_kind, slot, t_idx);
+                self.run_pool_dsp(plugin.builtin_kind, slot, t_idx, has_key);
                 // Nothing comes out before the latency is over, and then the signal would cut in.
                 let fade_len = RENDER_QUANTUM_SAMPLES.saturating_sub(latency_samples);
                 for i in 0..fade_len {
@@ -1972,12 +2010,12 @@ impl AudioEngine {
                 self.release_bypassed_plugin(p_idx, plugin.builtin_kind, slot);
             }
             PluginTransition::SteadyActive => {
-                self.run_pool_dsp(plugin.builtin_kind, slot, t_idx);
+                self.run_pool_dsp(plugin.builtin_kind, slot, t_idx, has_key);
             }
             PluginTransition::FadeInFromBypass => {
                 self.scratch_l.copy_from_slice(&self.track_l[t_idx]);
                 self.scratch_r.copy_from_slice(&self.track_r[t_idx]);
-                self.run_pool_dsp(plugin.builtin_kind, slot, t_idx);
+                self.run_pool_dsp(plugin.builtin_kind, slot, t_idx, has_key);
                 for i in 0..RENDER_QUANTUM_SAMPLES {
                     let wet_w = (i as f32 + 1.0) * INV_QUANTUM;
                     let dry_w = 1.0 - wet_w;
@@ -1991,7 +2029,7 @@ impl AudioEngine {
             PluginTransition::FadeOutToBypass => {
                 self.scratch_l.copy_from_slice(&self.track_l[t_idx]);
                 self.scratch_r.copy_from_slice(&self.track_r[t_idx]);
-                self.run_pool_dsp(plugin.builtin_kind, slot, t_idx);
+                self.run_pool_dsp(plugin.builtin_kind, slot, t_idx, has_key);
                 for i in 0..RENDER_QUANTUM_SAMPLES {
                     let dry_w = (i as f32 + 1.0) * INV_QUANTUM;
                     let wet_w = 1.0 - dry_w;
@@ -2013,11 +2051,48 @@ impl AudioEngine {
         with_pool!(self, kind, pool => pool.release(slot), ());
     }
 
+    /// Puts the key of a plugin in `key`, and makes the earlier of key and input wait for the
+    /// other (PRD 0016 §2.1c).
+    fn align_sidechain(&mut self, t_idx: usize, sc: CompiledSidechain) {
+        let Some(src) = sc.src_track_idx.map(usize::from) else {
+            return;
+        };
+        if let Some(slot) = sc.input_pdc_slot
+            && let Some(ring) = self.pdc_pool.slot_mut(slot)
+        {
+            let (left, right) = (&mut self.track_l[t_idx], &mut self.track_r[t_idx]);
+            ring.write_block(left, right);
+            ring.read_delayed_into(sc.input_pdc_delay, left, right);
+        }
+
+        let [key_l, key_r] = &mut self.key;
+        if let Some(slot) = sc.key_pdc_slot
+            && let Some(ring) = self.pdc_pool.slot(slot)
+        {
+            ring.read_delayed_into(sc.key_pdc_delay, key_l, key_r);
+        } else {
+            [*key_l, *key_r] = self.key_source[src];
+        }
+        if !sc.pre_fader {
+            let [start, end] = self.key_ramps[src];
+            apply_channel_gain_ramp(key_l, start.0, end.0);
+            apply_channel_gain_ramp(key_r, start.1, end.1);
+        }
+    }
+
     #[inline]
-    fn run_pool_dsp(&mut self, kind: BuiltinPluginKind, slot: usize, t_idx: usize) {
+    fn run_pool_dsp(&mut self, kind: BuiltinPluginKind, slot: usize, t_idx: usize, has_key: bool) {
         let left = &mut self.track_l[t_idx];
         let right = &mut self.track_r[t_idx];
-        with_pool!(self, kind, pool => pool.items[slot].process_stereo(left, right), ());
+        if has_key {
+            let [key_l, key_r] = &self.key;
+            with_pool!(
+                self, kind,
+                pool => pool.items[slot].process_stereo_sidechain(left, right, key_l, key_r), ()
+            );
+        } else {
+            with_pool!(self, kind, pool => pool.items[slot].process_stereo(left, right), ());
+        }
     }
 
     fn process_send_route(

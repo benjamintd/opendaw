@@ -423,6 +423,8 @@ fn validate_song_catches_invariants() {
             plugin_uri: URI_BUILTIN_EQ4.to_string(),
             bypass: false,
             deleted: false,
+            sidechain_track_id: None,
+            sidechain_pre_fader: false,
         },
     );
     full.plugin_params

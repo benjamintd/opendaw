@@ -125,6 +125,8 @@ fn plugin_fields(p: &PluginInstance) -> Vec<CellValue> {
         CellValue::Str(p.plugin_uri.clone()),
         CellValue::Bool(p.bypass),
         CellValue::Bool(p.deleted),
+        CellValue::OptEntityId(p.sidechain_track_id),
+        CellValue::Bool(p.sidechain_pre_fader),
     ]
 }
 
@@ -248,6 +250,22 @@ pub fn diff(base: &SongState, base_view: &SongState, wanted: &SongState) -> Vec<
         &wanted.plugins,
         numbered(plugin_fields),
     );
+    // A new plugin without a sidechain leaves these out, as do all clients.
+    w.retain(|(key, value)| {
+        let default = matches!(
+            (key.table, key.field_id, value),
+            (
+                TableId::Plugin,
+                pf::SIDECHAIN_TRACK_ID,
+                CellValue::OptEntityId(None)
+            ) | (
+                TableId::Plugin,
+                pf::SIDECHAIN_PRE_FADER,
+                CellValue::Bool(false)
+            )
+        );
+        !default || base.plugins.contains_key(&key.entity_id)
+    });
     for (&(plugin, param), &value) in &wanted.plugin_params {
         if base.plugin_params.get(&(plugin, param)) != Some(&value) {
             let key = CellKey::new(TableId::PluginParam, plugin, param);
@@ -760,6 +778,8 @@ pub fn field_name(key: &CellKey, state: &SongState) -> String {
         (TableId::Plugin, pf::SLOT_RANK) => "slot_rank",
         (TableId::Plugin, pf::PLUGIN_URI) => "plugin_uri",
         (TableId::Plugin, pf::BYPASS) => "bypass",
+        (TableId::Plugin, pf::SIDECHAIN_TRACK_ID) => "sidechain",
+        (TableId::Plugin, pf::SIDECHAIN_PRE_FADER) => "sidechain_pre_fader",
         (TableId::Automation, af::TARGET) => "target",
         (TableId::Automation, af::VALUE) => "value",
         (TableId::TempoEvent, ef::CURVE) | (TableId::Automation, af::CURVE) => "curve",

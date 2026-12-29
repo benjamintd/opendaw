@@ -70,6 +70,8 @@ fn song(instruments: &[&str]) -> SongState {
                 plugin_uri: (*uri).into(),
                 bypass: false,
                 deleted: false,
+                sidechain_track_id: None,
+                sidechain_pre_fader: false,
             },
         );
         song.clips.insert(

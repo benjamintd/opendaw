@@ -138,6 +138,9 @@ describe("cell values", () => {
     ["wrong type", TableId.Track, TrackField.Mute, { type: "u8", value: 1 }, "invalid_batch"],
     ["unknown field", TableId.Track, 99, { type: "bool", value: true }, "invalid_batch"],
     ["unknown table", 8, 0, { type: "bool", value: true }, "invalid_batch"],
+    ["sidechain off", TableId.Plugin, PluginField.SidechainTrackId, { type: "opt_entity_id", value: null }, "accepted"],
+    ["sidechain name", TableId.Plugin, PluginField.SidechainTrackId, { type: "str", value: "Kick" }, "invalid_batch"],
+    ["sidechain tap", TableId.Plugin, PluginField.SidechainPreFader, { type: "enum_tag", value: 1 }, "invalid_batch"],
     ["unset param", TableId.PluginParam, 0xffff_ffff, { type: "unset" }, "accepted"],
     ["unset track field", TableId.Track, TrackField.Mute, { type: "unset" }, "invalid_batch"],
   ])("%s", (_name, table, fieldId, value, expected) => {

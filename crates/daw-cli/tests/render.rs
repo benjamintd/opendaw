@@ -81,7 +81,7 @@ fn golden_fixtures_render_bit_exactly() {
         assert_eq!(data["pdc_master_latency"], f["pdc_master_latency"]);
         checked += 1;
     }
-    assert_eq!(checked, if cfg!(feature = "test-plugins") { 8 } else { 7 });
+    assert_eq!(checked, if cfg!(feature = "test-plugins") { 9 } else { 8 });
 }
 
 /// One stereo clip of noise starting at sample `at`, cached as real chunks.
@@ -250,6 +250,8 @@ fn a_missing_chunk_in_the_pdc_tail_exits_4() {
         plugin_uri: daw_graph::URI_TEST_FIXED_LATENCY_64.into(),
         bypass: false,
         deleted: false,
+        sidechain_track_id: None,
+        sidechain_pre_fader: false,
     };
     state.plugins.insert(eid(30), plugin);
     offline_workspace(&sandbox, &state);

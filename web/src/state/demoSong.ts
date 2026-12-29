@@ -169,6 +169,8 @@ export function createDemoSongState(): SongStateDto {
         plugin_uri: "daw://builtin/eq4",
         bypass: false,
         deleted: false,
+        sidechain_track_id: null,
+        sidechain_pre_fader: false,
       },
       [compPluginId]: {
         id: compPluginId,
@@ -177,6 +179,8 @@ export function createDemoSongState(): SongStateDto {
         plugin_uri: "daw://builtin/comp",
         bypass: false,
         deleted: false,
+        sidechain_track_id: null,
+        sidechain_pre_fader: false,
       },
       [verbPluginId]: {
         id: verbPluginId,
@@ -185,6 +189,8 @@ export function createDemoSongState(): SongStateDto {
         plugin_uri: "daw://builtin/reverb",
         bypass: false,
         deleted: false,
+        sidechain_track_id: null,
+        sidechain_pre_fader: false,
       },
     },
     plugin_params: {

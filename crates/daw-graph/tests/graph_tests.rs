@@ -127,6 +127,21 @@ fn assert_strict_topological_dag(graph: &CompiledGraph) {
             assert!(u < v, "send edge {u} -> {v} violates topological order");
             assert!(matches!(tracks[v].kind, TrackKind::Bus | TrackKind::Master));
         }
+        for p in &graph.plugins()[t.plugin_range.as_range()] {
+            let Some(src) = p.sidechain.src_track_idx.map(usize::from) else {
+                continue;
+            };
+            assert!(src < u, "sidechain {src} -> {u} violates topological order");
+            assert!(!p.effective_bypass);
+            assert_eq!(
+                p.sidechain.key_pdc_delay > 0,
+                p.sidechain.key_pdc_slot.is_some()
+            );
+            assert_eq!(
+                p.sidechain.input_pdc_delay > 0,
+                p.sidechain.input_pdc_slot.is_some()
+            );
+        }
     }
 }
 
@@ -715,6 +730,8 @@ fn dsp_pool_exhausted_and_unavailable_plugin_and_mute_solo_invariance() {
                 plugin_uri: URI_BUILTIN_DELAY.to_string(),
                 bypass: false,
                 deleted: false,
+                sidechain_track_id: None,
+                sidechain_pre_fader: false,
             },
         );
     }
@@ -732,6 +749,8 @@ fn dsp_pool_exhausted_and_unavailable_plugin_and_mute_solo_invariance() {
                 plugin_uri: URI_BUILTIN_REVERB.to_string(),
                 bypass: false,
                 deleted: false,
+                sidechain_track_id: None,
+                sidechain_pre_fader: false,
             },
         );
     }
@@ -746,6 +765,8 @@ fn dsp_pool_exhausted_and_unavailable_plugin_and_mute_solo_invariance() {
             plugin_uri: "wclap://vendor/missing-synth".to_string(),
             bypass: false,
             deleted: false,
+            sidechain_track_id: None,
+            sidechain_pre_fader: false,
         },
     );
 
@@ -828,6 +849,8 @@ fn deterministic_limit_truncations() {
                 plugin_uri: URI_BUILTIN_EQ4.to_string(),
                 bypass: false,
                 deleted: false,
+                sidechain_track_id: None,
+                sidechain_pre_fader: false,
             },
         );
     }
@@ -886,6 +909,8 @@ fn test_plugin_uri_is_unavailable_without_feature() {
             plugin_uri: "daw://test/fixed_latency_64".to_string(),
             bypass: false,
             deleted: false,
+            sidechain_track_id: None,
+            sidechain_pre_fader: false,
         },
     );
 
@@ -913,6 +938,8 @@ mod pdc_tests {
                 plugin_uri: URI_TEST_FIXED_LATENCY_64.to_string(),
                 bypass: false,
                 deleted: false,
+                sidechain_track_id: None,
+                sidechain_pre_fader: false,
             },
         );
     }
@@ -1259,6 +1286,8 @@ fn binary_codec_round_trip_and_error_cases() {
             plugin_uri: URI_BUILTIN_COMP.to_string(),
             bypass: false,
             deleted: false,
+            sidechain_track_id: None,
+            sidechain_pre_fader: false,
         },
     );
     song.plugin_params
@@ -1357,6 +1386,8 @@ fn insert_plugin(song: &mut SongState, plugin: EntityId, track: EntityId, slot: 
             plugin_uri: uri.to_string(),
             bypass: false,
             deleted: false,
+            sidechain_track_id: None,
+            sidechain_pre_fader: false,
         },
     );
 }
@@ -1698,6 +1729,9 @@ fn proptest_random_directed_graphs_always_compile_to_strict_dag() {
                             plugin_uri: uri.to_string(),
                             bypass,
                             deleted: false,
+                            sidechain_track_id: (i % 2 == 0)
+                                .then(|| all_ids[(t_raw as usize / 7 + i) % all_ids.len()]),
+                            sidechain_pre_fader: i % 4 == 0,
                         },
                     );
                 }

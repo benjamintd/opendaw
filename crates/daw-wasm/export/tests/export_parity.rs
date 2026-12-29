@@ -143,7 +143,7 @@ fn streaming_offline_exporter_matches_golden_fixtures_and_all_wav_formats_byte_f
         serde_json::from_str(&fs::read_to_string(dir.join("manifest_v1.json")).expect("manifest"))
             .expect("json");
     let fixtures = manifest["fixtures"].as_array().expect("fixtures array");
-    assert_eq!(fixtures.len(), 8, "expected all golden fixtures");
+    assert_eq!(fixtures.len(), 10, "expected all golden fixtures");
     let zones: Vec<Vec<i16>> = SAMPLE_PACKS[0]
         .zones
         .iter()

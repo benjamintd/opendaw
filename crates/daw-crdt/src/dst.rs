@@ -1278,6 +1278,17 @@ impl SimWorld {
                         FiniteF32::new((self.rng.range_u64(0, 100) as f32) / 100.0).unwrap(),
                     ),
                 ));
+                // Older clients leave the sidechain out.
+                if self.rng.chance(1, 2) {
+                    writes.push((
+                        CellKey::new(TableId::Plugin, pid, plugin_field::SIDECHAIN_TRACK_ID),
+                        CellValue::OptEntityId(Some(track_id)),
+                    ));
+                    writes.push((
+                        CellKey::new(TableId::Plugin, pid, plugin_field::SIDECHAIN_PRE_FADER),
+                        CellValue::Bool(self.rng.chance(1, 2)),
+                    ));
+                }
                 label = "Insert plugin".to_string();
             }
             // 5: Set or Unset PluginParam

@@ -242,6 +242,8 @@ fn build_rich_song(alt_topology: bool) -> (SongState, EntityId, EntityId, Entity
             plugin_uri: URI_BUILTIN_EQ4.into(),
             bypass: false,
             deleted: false,
+            sidechain_track_id: None,
+            sidechain_pre_fader: false,
         },
     );
     plugins.insert(
@@ -252,6 +254,8 @@ fn build_rich_song(alt_topology: bool) -> (SongState, EntityId, EntityId, Entity
             plugin_uri: URI_BUILTIN_COMP.into(),
             bypass: alt_topology,
             deleted: false,
+            sidechain_track_id: Some(id(50)),
+            sidechain_pre_fader: false,
         },
     );
     plugins.insert(
@@ -262,6 +266,8 @@ fn build_rich_song(alt_topology: bool) -> (SongState, EntityId, EntityId, Entity
             plugin_uri: URI_BUILTIN_DELAY.into(),
             bypass: false,
             deleted: false,
+            sidechain_track_id: None,
+            sidechain_pre_fader: false,
         },
     );
     plugins.insert(
@@ -272,6 +278,8 @@ fn build_rich_song(alt_topology: bool) -> (SongState, EntityId, EntityId, Entity
             plugin_uri: URI_BUILTIN_REVERB.into(),
             bypass: false,
             deleted: false,
+            sidechain_track_id: None,
+            sidechain_pre_fader: false,
         },
     );
 
@@ -295,6 +303,9 @@ fn build_rich_song(alt_topology: bool) -> (SongState, EntityId, EntityId, Entity
                 plugin_uri: uri.into(),
                 bypass: alt_topology && n % 2 == 0,
                 deleted: false,
+                // Swaps turn the gate's sidechain on and off.
+                sidechain_track_id: (n == 80 && !alt_topology).then_some(track1_id),
+                sidechain_pre_fader: true,
             },
         );
     }
@@ -432,6 +443,8 @@ fn build_rich_song(alt_topology: bool) -> (SongState, EntityId, EntityId, Entity
                 plugin_uri: uri.into(),
                 bypass: false,
                 deleted: false,
+                sidechain_track_id: None,
+                sidechain_pre_fader: false,
             },
         );
         clips.insert(

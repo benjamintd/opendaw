@@ -248,6 +248,8 @@ fn song(uri: &str, params: &[(u32, f32)], tempo: &[(u64, u32, AutomationCurve)])
                 plugin_uri: uri.into(),
                 bypass: false,
                 deleted: false,
+                sidechain_track_id: None,
+                sidechain_pre_fader: false,
             },
         )]),
         plugin_params: params

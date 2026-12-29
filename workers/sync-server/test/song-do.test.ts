@@ -1,6 +1,6 @@
 import { evictDurableObject, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { ClipField, SongMetaField, TempoEventField, TrackField } from "../src/fields";
+import { ClipField, PluginField, SongMetaField, TempoEventField, TrackField } from "../src/fields";
 import * as L from "../src/limits";
 import {
   ClipKindTag,
@@ -358,6 +358,38 @@ describe("RevertBatch", () => {
     expect(await revert(songId, token, ramp.batch_id)).toMatchObject({ applied_count: 1, skipped_conflicts: 0 });
     const { delta } = await sync(songId, token);
     expect(cellValue(delta.cells, id, TempoEventField.Curve)).toEqual({ type: "enum_tag", value: 1 });
+  });
+
+  it("takes a plugin with or without a sidechain, and reverts a new sidechain to none", async () => {
+    const songId = newSongId();
+    const { token, actor } = await httpActor(songId);
+    const [id, source] = [newId(), newId()];
+    const write = (field_id: number, value: CellEntry["value"]): [CellEntry["key"], CellEntry["value"]] => [
+      { table: TableId.Plugin, entity_id: id, field_id },
+      value,
+    ];
+    const plugin = [
+      write(PluginField.TrackId, { type: "entity_id", value: newId() }),
+      write(PluginField.SlotRank, { type: "rank", value: "V" }),
+      write(PluginField.PluginUri, { type: "str", value: "daw://builtin/comp" }),
+      write(PluginField.Bypass, { type: "bool", value: false }),
+      write(PluginField.Deleted, { type: "bool", value: false }),
+    ];
+    const sidechain = [
+      write(PluginField.SidechainTrackId, { type: "opt_entity_id", value: source }),
+      write(PluginField.SidechainPreFader, { type: "bool", value: true }),
+    ];
+    const bad = await api(
+      songId, token, "POST", "batches", JSON.stringify(actor.batch([...plugin.slice(2), ...sidechain])),
+    );
+    expect(bad.status).toBe(422);
+    await pushBatch(songId, token, actor.batch(plugin));
+    const set = actor.batch(sidechain);
+    await pushBatch(songId, token, set);
+    expect(await revert(songId, token, set.batch_id)).toMatchObject({ applied_count: 2, skipped_conflicts: 0 });
+    const { delta } = await sync(songId, token);
+    expect(cellValue(delta.cells, id, PluginField.SidechainTrackId)).toEqual({ type: "opt_entity_id", value: null });
+    expect(cellValue(delta.cells, id, PluginField.SidechainPreFader)).toEqual({ type: "bool", value: false });
   });
 
   it("restores prior values, unsets new params and skips overwritten cells", async () => {

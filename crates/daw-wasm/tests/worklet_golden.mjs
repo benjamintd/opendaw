@@ -280,7 +280,7 @@ const testPlugins = compile(buildTestPluginsWasm());
 const realm = createRealm();
 const manifest = JSON.parse(readFileSync(path.join(fixtureDir, "manifest_v1.json"), "utf8"));
 assert.equal(manifest.version, 1);
-assert.equal(manifest.fixtures.length, 9);
+assert.equal(manifest.fixtures.length, 10);
 
 for (const entry of manifest.fixtures) {
   const fixture = loadFixture(entry);

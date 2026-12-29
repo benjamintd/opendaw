@@ -266,6 +266,10 @@ pub fn materialize(store: &CrdtStore) -> (SongState, Vec<MaterializeDiagnostic>)
                 plugin_uri: get_str(&fields, plugin_field::PLUGIN_URI)?.to_string(),
                 bypass: get_bool(&fields, plugin_field::BYPASS)?,
                 deleted: get_bool(&fields, plugin_field::DELETED)?,
+                sidechain_track_id: get_opt_entity_id(&fields, plugin_field::SIDECHAIN_TRACK_ID)
+                    .flatten(),
+                sidechain_pre_fader: get_bool(&fields, plugin_field::SIDECHAIN_PRE_FADER)
+                    .unwrap_or(false),
             })
         })();
         match plugin {

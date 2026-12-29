@@ -38,7 +38,7 @@ type CellType = CellValueDto["type"];
 
 interface FieldSpec {
   /** What an absent cell means, in a table where it may be absent. */
-  readonly fallback?: string;
+  readonly fallback?: string | boolean | null;
   readonly name: string;
   readonly type: CellType;
   /** Names of `enum_tag` values, indexed by tag. */
@@ -105,6 +105,8 @@ const ENTITY_TABLES = [
       f("plugin_uri", "str"),
       f("bypass", "bool"),
       f("deleted", "bool"),
+      { ...f("sidechain_track_id", "opt_entity_id"), fallback: null },
+      { ...f("sidechain_pre_fader", "bool"), fallback: false },
     ],
   },
   {

@@ -15,8 +15,8 @@ pub use codec::{
 pub use compiled::{
     AutomationTargetKind, BuiltinPluginKind, CompiledAutomationLane, CompiledAutomationPoint,
     CompiledClip, CompiledGraph, CompiledNote, CompiledPdcSlot, CompiledPlugin,
-    CompiledPluginParam, CompiledRoute, CompiledTrack, IndexRange, MAX_AUTOMATION_LANES,
-    MAX_PDC_SLOTS, MAX_TOTAL_COMPILED_PARAMS, MAX_TOTAL_PLUGINS,
+    CompiledPluginParam, CompiledRoute, CompiledSidechain, CompiledTrack, IndexRange,
+    MAX_AUTOMATION_LANES, MAX_PDC_SLOTS, MAX_TOTAL_COMPILED_PARAMS, MAX_TOTAL_PLUGINS,
 };
 #[cfg(feature = "test-plugins")]
 pub use compiler::URI_TEST_FIXED_LATENCY_64;

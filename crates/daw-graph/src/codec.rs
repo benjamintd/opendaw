@@ -4,8 +4,8 @@
 use crate::compiled::{
     AutomationTargetKind, BuiltinPluginKind, CompiledAutomationLane, CompiledAutomationPoint,
     CompiledClip, CompiledGraph, CompiledNote, CompiledPdcSlot, CompiledPlugin,
-    CompiledPluginParam, CompiledRoute, CompiledTrack, IndexRange, MAX_AUTOMATION_LANES,
-    MAX_PDC_SLOTS, MAX_TOTAL_COMPILED_PARAMS, MAX_TOTAL_PLUGINS,
+    CompiledPluginParam, CompiledRoute, CompiledSidechain, CompiledTrack, IndexRange,
+    MAX_AUTOMATION_LANES, MAX_PDC_SLOTS, MAX_TOTAL_COMPILED_PARAMS, MAX_TOTAL_PLUGINS,
 };
 use crate::diagnostics::PdcTapPoint;
 use daw_model::limits::{
@@ -16,13 +16,13 @@ use daw_model::{AssetHash, AutomationCurve, EntityId, TempoSegment, TrackKind};
 use std::fmt;
 
 const MAGIC: [u8; 4] = *b"DGRF";
-const FORMAT_VERSION: u32 = 3;
+const FORMAT_VERSION: u32 = 4;
 
 const HEADER_BYTES: usize = 4 + 4 + 2 + 4 + 1 + 1 + (10 * 4); // 56 bytes
 const TRACK_BYTES: usize = 16 + 8 + 8 + 8 + 4 + 4 + 4 + 4 + 2 + 2 + 2 + 2 + 2 + 1 + 1; // 68 bytes
 const PDC_SLOT_BYTES: usize = 16 + 4 + 1; // 21 bytes
 const CLIP_BYTES: usize = 16 + 32 + 8 + 8 + 8 + 4 + 4 + 4 + 4 + 2 + 1; // 91 bytes
-const PLUGIN_BYTES: usize = 16 + 8 + 4 + 1 + 1 + 1 + 1; // 32 bytes
+const PLUGIN_BYTES: usize = 16 + 8 + 4 + 1 + 1 + 1 + 1 + 2 + 2 + 2 + 1 + 1 + 4 + 4; // 48 bytes
 const PLUGIN_PARAM_BYTES: usize = 4 + 4; // 8 bytes
 const ROUTE_BYTES: usize = 16 + 4 + 4 + 2 + 2 + 2 + 1 + 1; // 32 bytes
 const AUTO_LANE_BYTES: usize = 16 + 8 + 4 + 2 + 1; // 31 bytes
@@ -364,6 +364,14 @@ pub fn encode_graph_into(graph: &CompiledGraph, buf: &mut [u8]) -> Result<usize,
         w.write_u8(p.builtin_kind as u8);
         w.write_bool(p.bypass);
         w.write_bool(p.effective_bypass);
+        let sc = p.sidechain;
+        w.write_opt_u16(sc.src_track_idx);
+        w.write_opt_u16(sc.key_pdc_slot);
+        w.write_opt_u16(sc.input_pdc_slot);
+        w.write_bool(sc.pre_fader);
+        w.write_bool(sc.src_muted);
+        w.write_u32(sc.key_pdc_delay);
+        w.write_u32(sc.input_pdc_delay);
     }
 
     for pp in graph.plugin_params() {
@@ -622,7 +630,32 @@ fn decode_graph_inner(bytes: &[u8], out: &mut CompiledGraph) -> Result<(), Graph
         let bypass = r.read_bool()?;
         let effective_bypass = r.read_bool()?;
 
+        let sidechain = CompiledSidechain {
+            src_track_idx: r.read_opt_u16()?,
+            key_pdc_slot: r.read_opt_u16()?,
+            input_pdc_slot: r.read_opt_u16()?,
+            pre_fader: r.read_bool()?,
+            src_muted: r.read_bool()?,
+            key_pdc_delay: r.read_u32()?,
+            input_pdc_delay: r.read_u32()?,
+        };
+
         check_range("plugin.param_range", param_range, plugin_param_len)?;
+        check_opt_idx(
+            "plugin.sidechain.src_track_idx",
+            sidechain.src_track_idx,
+            track_len,
+        )?;
+        check_opt_idx(
+            "plugin.sidechain.key_pdc_slot",
+            sidechain.key_pdc_slot,
+            pdc_slot_len,
+        )?;
+        check_opt_idx(
+            "plugin.sidechain.input_pdc_slot",
+            sidechain.input_pdc_slot,
+            pdc_slot_len,
+        )?;
 
         out.plugins[i] = CompiledPlugin {
             plugin_id,
@@ -632,6 +665,7 @@ fn decode_graph_inner(bytes: &[u8], out: &mut CompiledGraph) -> Result<(), Graph
             builtin_kind,
             bypass,
             effective_bypass,
+            sidechain,
         };
     }
 

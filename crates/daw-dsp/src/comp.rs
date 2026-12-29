@@ -7,6 +7,7 @@
 //! - Makeup gain (`-12..+24 dB`) and parallel wet/dry `mix_pct` (`0..100%`)
 //! - Pure-Rust `libm`, zero FMA (`mul_add`), explicit `< 1e-20` denormal flushing.
 
+use crate::detector::{Block, DetectorFilter};
 use crate::math::{db_to_linear_unfloored, flush_denormal, linear_to_db};
 use crate::node::{DspNode, SmoothedParam};
 use daw_model::limits::{CANONICAL_SAMPLE_RATE_HZ, RENDER_QUANTUM_SAMPLES};
@@ -26,6 +27,7 @@ pub struct CompNode {
     mix_pct: SmoothedParam,
     /// Smoothed gain reduction envelope in dB (`>= 0.0`).
     env_gr_db: f32,
+    detector: DetectorFilter,
 }
 
 impl Default for CompNode {
@@ -45,12 +47,13 @@ impl CompNode {
             makeup_db: SmoothedParam::new(0.0),
             mix_pct: SmoothedParam::new(100.0),
             env_gr_db: 0.0,
+            detector: DetectorFilter::new(),
         }
     }
 
     /// Returns `true` when the internal gain-reduction envelope has decayed to exact `0.0`.
     pub fn is_state_zero(&self) -> bool {
-        self.env_gr_db == 0.0
+        self.env_gr_db == 0.0 && self.detector.is_zero()
     }
 
     fn apply_param(&mut self, param_id: u32, value: f32, immediate: bool) {
@@ -71,6 +74,8 @@ impl CompNode {
             comp_params::KNEE_DB => &mut self.knee_db,
             comp_params::MAKEUP_DB => &mut self.makeup_db,
             comp_params::MIX_PCT => &mut self.mix_pct,
+            comp_params::SC_HPF_HZ => &mut self.detector.low_cut_hz,
+            comp_params::SC_LPF_HZ => &mut self.detector.high_cut_hz,
             _ => return,
         };
 
@@ -98,6 +103,7 @@ impl DspNode for CompNode {
     }
 
     fn reset(&mut self) {
+        self.detector.reset();
         self.env_gr_db = 0.0;
         self.threshold_db.finish_block();
         self.ratio.finish_block();
@@ -121,6 +127,25 @@ impl DspNode for CompNode {
         left: &mut [f32; RENDER_QUANTUM_SAMPLES],
         right: &mut [f32; RENDER_QUANTUM_SAMPLES],
     ) {
+        self.process_with_key(left, right, None);
+    }
+
+    fn process_stereo_sidechain(
+        &mut self,
+        left: &mut [f32; RENDER_QUANTUM_SAMPLES],
+        right: &mut [f32; RENDER_QUANTUM_SAMPLES],
+        sc_left: &[f32; RENDER_QUANTUM_SAMPLES],
+        sc_right: &[f32; RENDER_QUANTUM_SAMPLES],
+    ) {
+        self.process_with_key(left, right, Some([sc_left, sc_right]));
+    }
+}
+
+impl CompNode {
+    /// `key` drives the detector instead of the input, if there is one.
+    fn process_with_key(&mut self, left: &mut Block, right: &mut Block, key: Option<[&Block; 2]>) {
+        let filtered = self.detector.process(key.unwrap_or([&*left, &*right]));
+        let key = filtered.as_ref().map(|[l, r]| [l, r]).or(key);
         let d_thresh = self.threshold_db.step_per_sample();
         let d_ratio = self.ratio.step_per_sample();
         let d_knee = self.knee_db.step_per_sample();
@@ -155,8 +180,9 @@ impl DspNode for CompNode {
 
             let dry_l = left[i];
             let dry_r = right[i];
-            let abs_l = dry_l.abs();
-            let abs_r = dry_r.abs();
+            let (key_l, key_r) = key.map_or((dry_l, dry_r), |[l, r]| (l[i], r[i]));
+            let abs_l = key_l.abs();
+            let abs_r = key_r.abs();
             let peak = if abs_l >= abs_r { abs_l } else { abs_r };
             let in_db = linear_to_db(peak);
 

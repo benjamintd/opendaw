@@ -9,6 +9,7 @@
 pub mod auto_filter;
 pub mod comp;
 pub mod delay;
+mod detector;
 pub mod drive;
 pub mod engine;
 pub mod eq4;

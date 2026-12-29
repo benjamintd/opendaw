@@ -1,0 +1,273 @@
+{
+  "meta": {
+    "title": "sidechain",
+    "sample_rate_hz": 48000,
+    "ppq": 960,
+    "time_sig_num": 4,
+    "time_sig_den": 4,
+    "master_track_id": "01000000-0000-0000-0000-000000000001"
+  },
+  "tempo_events": {},
+  "tracks": {
+    "01000000-0000-0000-0000-000000000001": {
+      "name": "Master",
+      "kind": "master",
+      "rank": "V",
+      "color_rgb": 8095636,
+      "gain_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "output_track_id": null,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000003": {
+      "name": "Track",
+      "kind": "audio",
+      "rank": "D",
+      "color_rgb": 4491519,
+      "gain_db": -3.0,
+      "pan": -0.125,
+      "mute": true,
+      "solo": false,
+      "output_track_id": "01000000-0000-0000-0000-000000000001",
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000004": {
+      "name": "Track",
+      "kind": "audio",
+      "rank": "A",
+      "color_rgb": 4491519,
+      "gain_db": -6.0,
+      "pan": -0.25,
+      "mute": false,
+      "solo": false,
+      "output_track_id": "01000000-0000-0000-0000-000000000001",
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000005": {
+      "name": "Track",
+      "kind": "audio",
+      "rank": "B",
+      "color_rgb": 4491519,
+      "gain_db": -9.0,
+      "pan": -0.375,
+      "mute": false,
+      "solo": false,
+      "output_track_id": "01000000-0000-0000-0000-000000000001",
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000006": {
+      "name": "Track",
+      "kind": "audio",
+      "rank": "C",
+      "color_rgb": 4491519,
+      "gain_db": -9.0,
+      "pan": -0.375,
+      "mute": false,
+      "solo": false,
+      "output_track_id": "01000000-0000-0000-0000-000000000001",
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000007": {
+      "name": "Track",
+      "kind": "audio",
+      "rank": "E",
+      "color_rgb": 4491519,
+      "gain_db": -12.0,
+      "pan": -0.5,
+      "mute": false,
+      "solo": false,
+      "output_track_id": "01000000-0000-0000-0000-000000000001",
+      "deleted": false
+    }
+  },
+  "audio_assets": {
+    "aa00000000000000000000000000000000000000000000000000000000000009": {
+      "hash": "aa00000000000000000000000000000000000000000000000000000000000009",
+      "sample_rate_hz": 48000,
+      "channels": 2,
+      "total_samples": 19200,
+      "chunk_hashes": [
+        "aa00000000000000000000000000000000000000000000000000000000000009"
+      ],
+      "peaks_hash": "aa00000000000000000000000000000000000000000000000000000000000009",
+      "codec": "pcm_f32_le"
+    }
+  },
+  "clips": {
+    "01010000-0000-0000-0000-000000000003": {
+      "track_id": "01000000-0000-0000-0000-000000000003",
+      "name": "Hits",
+      "start": {
+        "type": "samples",
+        "value": 0
+      },
+      "mute": false,
+      "kind": {
+        "type": "audio",
+        "value": {
+          "asset_hash": "aa00000000000000000000000000000000000000000000000000000000000009",
+          "asset_offset_samples": 0,
+          "length_samples": 19200,
+          "gain_db": 0.0,
+          "fade_in_samples": 32,
+          "fade_out_samples": 480
+        }
+      },
+      "deleted": false
+    },
+    "01010000-0000-0000-0000-000000000004": {
+      "track_id": "01000000-0000-0000-0000-000000000004",
+      "name": "Hits",
+      "start": {
+        "type": "samples",
+        "value": 0
+      },
+      "mute": false,
+      "kind": {
+        "type": "audio",
+        "value": {
+          "asset_hash": "aa00000000000000000000000000000000000000000000000000000000000009",
+          "asset_offset_samples": 0,
+          "length_samples": 19200,
+          "gain_db": 0.0,
+          "fade_in_samples": 32,
+          "fade_out_samples": 480
+        }
+      },
+      "deleted": false
+    },
+    "01010000-0000-0000-0000-000000000005": {
+      "track_id": "01000000-0000-0000-0000-000000000005",
+      "name": "Hits",
+      "start": {
+        "type": "samples",
+        "value": 1000
+      },
+      "mute": false,
+      "kind": {
+        "type": "audio",
+        "value": {
+          "asset_hash": "aa00000000000000000000000000000000000000000000000000000000000009",
+          "asset_offset_samples": 0,
+          "length_samples": 19200,
+          "gain_db": 0.0,
+          "fade_in_samples": 32,
+          "fade_out_samples": 480
+        }
+      },
+      "deleted": false
+    },
+    "01010000-0000-0000-0000-000000000006": {
+      "track_id": "01000000-0000-0000-0000-000000000006",
+      "name": "Hits",
+      "start": {
+        "type": "samples",
+        "value": 500
+      },
+      "mute": false,
+      "kind": {
+        "type": "audio",
+        "value": {
+          "asset_hash": "aa00000000000000000000000000000000000000000000000000000000000009",
+          "asset_offset_samples": 0,
+          "length_samples": 19200,
+          "gain_db": 0.0,
+          "fade_in_samples": 32,
+          "fade_out_samples": 480
+        }
+      },
+      "deleted": false
+    },
+    "01010000-0000-0000-0000-000000000007": {
+      "track_id": "01000000-0000-0000-0000-000000000007",
+      "name": "Hits",
+      "start": {
+        "type": "samples",
+        "value": 4800
+      },
+      "mute": false,
+      "kind": {
+        "type": "audio",
+        "value": {
+          "asset_hash": "aa00000000000000000000000000000000000000000000000000000000000009",
+          "asset_offset_samples": 0,
+          "length_samples": 19200,
+          "gain_db": 0.0,
+          "fade_in_samples": 32,
+          "fade_out_samples": 480
+        }
+      },
+      "deleted": false
+    }
+  },
+  "plugins": {
+    "01000000-0000-0000-0000-000000000014": {
+      "track_id": "01000000-0000-0000-0000-000000000004",
+      "slot_rank": "A",
+      "plugin_uri": "daw://builtin/comp",
+      "bypass": false,
+      "deleted": false,
+      "sidechain_track_id": "01000000-0000-0000-0000-000000000003",
+      "sidechain_pre_fader": true
+    },
+    "01000000-0000-0000-0000-000000000015": {
+      "track_id": "01000000-0000-0000-0000-000000000005",
+      "slot_rank": "A",
+      "plugin_uri": "daw://builtin/limiter",
+      "bypass": false,
+      "deleted": false,
+      "sidechain_track_id": null,
+      "sidechain_pre_fader": false
+    },
+    "01000000-0000-0000-0000-000000000016": {
+      "track_id": "01000000-0000-0000-0000-000000000005",
+      "slot_rank": "B",
+      "plugin_uri": "daw://builtin/gate",
+      "bypass": false,
+      "deleted": false,
+      "sidechain_track_id": "01000000-0000-0000-0000-000000000004",
+      "sidechain_pre_fader": false
+    },
+    "01000000-0000-0000-0000-000000000017": {
+      "track_id": "01000000-0000-0000-0000-000000000006",
+      "slot_rank": "A",
+      "plugin_uri": "daw://builtin/comp",
+      "bypass": false,
+      "deleted": false,
+      "sidechain_track_id": "01000000-0000-0000-0000-000000000007",
+      "sidechain_pre_fader": false
+    },
+    "01000000-0000-0000-0000-000000000018": {
+      "track_id": "01000000-0000-0000-0000-000000000007",
+      "slot_rank": "A",
+      "plugin_uri": "daw://builtin/limiter",
+      "bypass": false,
+      "deleted": false,
+      "sidechain_track_id": null,
+      "sidechain_pre_fader": false
+    },
+    "01000000-0000-0000-0000-000000000019": {
+      "track_id": "01000000-0000-0000-0000-000000000007",
+      "slot_rank": "B",
+      "plugin_uri": "daw://builtin/gate",
+      "bypass": false,
+      "deleted": false,
+      "sidechain_track_id": null,
+      "sidechain_pre_fader": false
+    }
+  },
+  "plugin_params": {
+    "01000000-0000-0000-0000-000000000014:1": -40.0,
+    "01000000-0000-0000-0000-000000000014:3": 1.0,
+    "01000000-0000-0000-0000-000000000014:8": 60.0,
+    "01000000-0000-0000-0000-000000000014:9": 500.0,
+    "01000000-0000-0000-0000-000000000016:1": -20.0,
+    "01000000-0000-0000-0000-000000000017:1": -50.0,
+    "01000000-0000-0000-0000-000000000019:6": 200.0
+  },
+  "automation_points": {},
+  "routes": {},
+  "notes": {}
+}

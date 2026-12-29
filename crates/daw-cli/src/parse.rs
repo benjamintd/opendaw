@@ -10,7 +10,7 @@ use daw_model::limits::MAX_COLOR_RGB;
 use daw_model::{
     AssetHash, AudioAsset, AutomationCurve, AutomationPoint, AutomationTarget, Clip, ClipKind,
     EntityId, FiniteF32, Note, ParamUnit, PluginInstance, Rank, Route, SongMeta, SongState,
-    TempoEvent, TimelinePos, Track, TrackKind, find_builtin,
+    TempoEvent, TimelinePos, Track, TrackKind, find_builtin, takes_sidechain,
 };
 use serde_json::json;
 use std::cell::RefCell;
@@ -207,6 +207,7 @@ struct PendingTrack<'a> {
     ranked: bool,
     output: TrackRef,
     plugin_order: Vec<EntityId>,
+    sidechains: Vec<(Tbl<'a>, EntityId, String)>,
     routes: Vec<(Tbl<'a>, EntityId, TrackRef, Route)>,
 }
 
@@ -391,6 +392,13 @@ impl<'a> Parser<'a> {
             plugin_uri: uri.to_string(),
             bypass: t.or("bypass", t.boolean("bypass")?, new.then_some(false))?,
             deleted: false,
+            // Resolved once all tracks are known.
+            sidechain_track_id: None,
+            sidechain_pre_fader: match t.string("sidechain_tap")? {
+                None | Some("post") => false,
+                Some("pre") => true,
+                Some(_) => return Err(t.err("sidechain_tap", "must be \"pre\" or \"post\"")),
+            },
         };
         let params = match t.get("params") {
             None => None,
@@ -485,8 +493,14 @@ impl<'a> Parser<'a> {
             self.clip(&clip, id)?;
         }
         let mut plugin_order = Vec::new();
+        let mut sidechains = Vec::new();
         for plugin in t.tables("plugins")? {
-            plugin_order.push(self.plugin(&plugin, id)?);
+            let sidechain = plugin.string("sidechain")?.map(str::to_string);
+            let plugin_id = self.plugin(&plugin, id)?;
+            plugin_order.push(plugin_id);
+            if let Some(source) = sidechain {
+                sidechains.push((plugin, plugin_id, source));
+            }
         }
         let mut routes = Vec::new();
         for r in t.tables("routes")? {
@@ -517,6 +531,7 @@ impl<'a> Parser<'a> {
             ranked,
             output,
             plugin_order,
+            sidechains,
             routes,
         })
     }
@@ -822,6 +837,25 @@ pub fn parse_workspace(
             };
             if p.view.routes.insert(*id, route).is_some() {
                 return Err(duplicate(table, "route", *id));
+            }
+        }
+        for (table, plugin_id, source) in &t.sidechains {
+            let kept = base
+                .plugins
+                .get(plugin_id)
+                .and_then(|plugin| plugin.sidechain_track_id);
+            // A source that was deleted after the pull stays as it is; compiling reports it.
+            let source = match EntityId::from_str(source) {
+                Ok(id) if kept == Some(id) => id,
+                _ => find_track(source, &p.view.tracks)
+                    .map_err(|e| table.err("sidechain", e.message))?,
+            };
+            if let Some(plugin) = p.view.plugins.get_mut(plugin_id) {
+                if !takes_sidechain(&plugin.plugin_uri) && kept != Some(source) {
+                    let message = "only a compressor or a gate takes a sidechain";
+                    return Err(table.err("sidechain", message));
+                }
+                plugin.sidechain_track_id = Some(source);
             }
         }
         let chain: Vec<(EntityId, Option<Rank>, bool)> = t

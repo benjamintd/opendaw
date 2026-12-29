@@ -176,6 +176,28 @@
       "start_sample": 0
     },
     {
+      "assets": [
+        {
+          "channels": 2,
+          "file": "assets/aa00000000000000000000000000000000000000000000000000000000000009.pcmf32le",
+          "hash": "aa00000000000000000000000000000000000000000000000000000000000009",
+          "total_samples": 19200
+        }
+      ],
+      "compiled_graph_file": "sidechain.dgrf",
+      "debug_assert_finite": true,
+      "description": "Sidechained comps and gates: a ghost kick, latency on either side, detector filters (PRD 0016)",
+      "end_sample": 24000,
+      "expected_nan_guard_faults": 0,
+      "layout": "planar_stereo_f32_le",
+      "name": "sidechain",
+      "pdc_master_latency": 64,
+      "requires_test_plugins": false,
+      "sha256": "053914f53b0f3015672962c39e0b4734b9b5713f105f848c41803ae8fc747f08",
+      "song_state_file": "sidechain.song.json",
+      "start_sample": 0
+    },
+    {
       "assets": [],
       "compiled_graph_file": "sampler.dgrf",
       "debug_assert_finite": true,

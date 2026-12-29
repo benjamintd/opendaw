@@ -1,4 +1,4 @@
-/** Test helper: encodes a small `CompiledGraph` (`crates/daw-graph/src/codec.rs`, format 3). */
+/** Test helper: encodes a small `CompiledGraph` (`crates/daw-graph/src/codec.rs`, format 4). */
 import { hexToBytes, uuidToBytes } from "../shared/ids.ts";
 import {
   CLIP_BYTES,
@@ -80,6 +80,7 @@ export function encodeGraph(
     out.set(uuidToBytes(uuid(77)), at);
     out[at + 28] = 0; // pool slot
     out[at + 29] = 13; // `BuiltinPluginKind::Sampler`
+    for (const slot of [32, 34, 36]) v.setUint16(at + slot, NONE, true); // no sidechain
     at += TABLE_RECORD_BYTES[3];
   }
   v.setUint32(at + 16, 120_000, true); // one tempo segment at tick 0

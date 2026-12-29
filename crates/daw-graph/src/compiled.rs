@@ -250,6 +250,24 @@ pub struct CompiledPlugin {
     pub builtin_kind: BuiltinPluginKind,
     pub bypass: bool,
     pub effective_bypass: bool,
+    pub sidechain: CompiledSidechain,
+}
+
+/// What drives the detector of a plugin, and how it stays aligned with the plugin's input.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct CompiledSidechain {
+    /// Source track, always earlier in the order. `None` is the plugin's own input.
+    pub src_track_idx: Option<u16>,
+    /// Pre-fader slot of the source that holds the key while it waits for the plugin's input.
+    pub key_pdc_slot: Option<u16>,
+    pub key_pdc_delay: u32,
+    /// Slot that holds the plugin's input while it waits for a later key.
+    pub input_pdc_slot: Option<u16>,
+    pub input_pdc_delay: u32,
+    /// Without the fader and pan of the source.
+    pub pre_fader: bool,
+    /// The source is muted, which silences a post-fader key. Solo elsewhere does not.
+    pub src_muted: bool,
 }
 
 impl Default for CompiledPlugin {
@@ -262,6 +280,7 @@ impl Default for CompiledPlugin {
             builtin_kind: BuiltinPluginKind::Unavailable,
             bypass: false,
             effective_bypass: true,
+            sidechain: CompiledSidechain::default(),
         }
     }
 }

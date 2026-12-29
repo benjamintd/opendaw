@@ -904,6 +904,8 @@ fn insert(song: &mut SongState, n: u8, track_id: EntityId, uri: &str) -> EntityI
             plugin_uri: uri.into(),
             bypass: false,
             deleted: false,
+            sidechain_track_id: None,
+            sidechain_pre_fader: false,
         },
     );
     plugin_id

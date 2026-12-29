@@ -147,13 +147,23 @@ impl CompileDiagnosticDto {
     fn new(diagnostic: &CompileDiagnostic) -> Self {
         use CompileDiagnostic as D;
         let edge_id = |edge: &EdgeId| match *edge {
-            EdgeId::TrackOutput(id) | EdgeId::SendRoute(id) => id,
+            EdgeId::TrackOutput(id) | EdgeId::SendRoute(id) | EdgeId::Sidechain(id) => id,
         };
         let (kind, entity_id, message) = match diagnostic {
             D::FadeClamped(id) => (
                 "FadeClamped",
                 Some(*id),
                 "Fades are longer than the clip and were shortened".to_string(),
+            ),
+            D::InvalidRouteTarget(EdgeId::Sidechain(id)) => (
+                "InvalidRouteTarget",
+                Some(*id),
+                "Sidechain source is gone; it listens to its own track".to_string(),
+            ),
+            D::CycleSuppressed(EdgeId::Sidechain(id)) => (
+                "CycleSuppressed",
+                Some(*id),
+                "Sidechain would loop; it listens to its own track".to_string(),
             ),
             D::InvalidRouteTarget(edge) => (
                 "InvalidRouteTarget",

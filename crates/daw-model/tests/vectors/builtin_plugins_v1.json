@@ -172,6 +172,26 @@
         "max": 100.0,
         "default": 100.0,
         "step": null
+      },
+      {
+        "param_id": 8,
+        "key": "sc_hpf_hz",
+        "name": "Detector Low Cut",
+        "unit": "hz",
+        "min": 20.0,
+        "max": 2000.0,
+        "default": 20.0,
+        "step": null
+      },
+      {
+        "param_id": 9,
+        "key": "sc_lpf_hz",
+        "name": "Detector High Cut",
+        "unit": "hz",
+        "min": 200.0,
+        "max": 20000.0,
+        "default": 20000.0,
+        "step": null
       }
     ]
   },
@@ -652,6 +672,26 @@
         "min": 5.0,
         "max": 2000.0,
         "default": 150.0,
+        "step": null
+      },
+      {
+        "param_id": 6,
+        "key": "sc_hpf_hz",
+        "name": "Detector Low Cut",
+        "unit": "hz",
+        "min": 20.0,
+        "max": 2000.0,
+        "default": 20.0,
+        "step": null
+      },
+      {
+        "param_id": 7,
+        "key": "sc_lpf_hz",
+        "name": "Detector High Cut",
+        "unit": "hz",
+        "min": 200.0,
+        "max": 20000.0,
+        "default": 20000.0,
         "step": null
       }
     ]

@@ -47,6 +47,8 @@ fn add_plugins(song: &mut SongState, track_id: EntityId, uris: &[&str]) {
                 plugin_uri: (*uri).into(),
                 bypass: false,
                 deleted: false,
+                sidechain_track_id: None,
+                sidechain_pre_fader: false,
             },
         );
     }

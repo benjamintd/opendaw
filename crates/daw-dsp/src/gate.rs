@@ -5,6 +5,7 @@
 //! lowest note of a bass (its parameter starts there), so the gate does not follow the waveform.
 //! An open gate passes the signal bit for bit.
 
+use crate::detector::{Block, DetectorFilter};
 use crate::math::{db_to_linear_unfloored, one_pole_coeff};
 use crate::node::{DspNode, SmoothedParam, clamp_param};
 use daw_model::limits::{CANONICAL_SAMPLE_RATE_HZ, RENDER_QUANTUM_SAMPLES};
@@ -29,6 +30,7 @@ pub struct GateNode {
     gain: Option<f32>,
     open: bool,
     hold_left: u32,
+    detector: DetectorFilter,
 }
 
 impl Default for GateNode {
@@ -51,6 +53,7 @@ impl GateNode {
             gain: None,
             open: false,
             hold_left: 0,
+            detector: DetectorFilter::new(),
         }
     }
 
@@ -68,6 +71,8 @@ impl GateNode {
             gate_params::ATTACK_MS => self.attack_ms.set(value, immediate),
             gate_params::HOLD_MS => self.hold_ms.set(value, immediate),
             gate_params::RELEASE_MS => self.release_ms.set(value, immediate),
+            gate_params::SC_HPF_HZ => self.detector.low_cut_hz.set(value, immediate),
+            gate_params::SC_LPF_HZ => self.detector.high_cut_hz.set(value, immediate),
             _ => {}
         }
     }
@@ -87,6 +92,7 @@ impl DspNode for GateNode {
     }
 
     fn reset(&mut self) {
+        self.detector.reset();
         self.gain = None;
         self.open = false;
         self.hold_left = 0;
@@ -106,6 +112,25 @@ impl DspNode for GateNode {
         left: &mut [f32; RENDER_QUANTUM_SAMPLES],
         right: &mut [f32; RENDER_QUANTUM_SAMPLES],
     ) {
+        self.process_with_key(left, right, None);
+    }
+
+    fn process_stereo_sidechain(
+        &mut self,
+        left: &mut [f32; RENDER_QUANTUM_SAMPLES],
+        right: &mut [f32; RENDER_QUANTUM_SAMPLES],
+        sc_left: &[f32; RENDER_QUANTUM_SAMPLES],
+        sc_right: &[f32; RENDER_QUANTUM_SAMPLES],
+    ) {
+        self.process_with_key(left, right, Some([sc_left, sc_right]));
+    }
+}
+
+impl GateNode {
+    /// `key` drives the detector instead of the input, if there is one.
+    fn process_with_key(&mut self, left: &mut Block, right: &mut Block, key: Option<[&Block; 2]>) {
+        let filtered = self.detector.process(key.unwrap_or([&*left, &*right]));
+        let key = filtered.as_ref().map(|[l, r]| [l, r]).or(key);
         // Nothing here needs a ramp: the parameters only steer the gain, which is smooth.
         self.finish_params();
         let open_at = db_to_linear_unfloored(self.threshold_db.target);
@@ -116,9 +141,14 @@ impl DspNode for GateNode {
         let hold_samples = (self.hold_ms.target * (CANONICAL_SAMPLE_RATE_HZ as f32 * 0.001)) as u32;
 
         let mut gain = self.gain.unwrap_or(closed_gain);
-        for (l, r) in left.iter_mut().zip(right.iter_mut()) {
+        for (i, (l, r)) in left.iter_mut().zip(right.iter_mut()).enumerate() {
+            let (key_l, key_r) = key.map_or((*l, *r), |[l, r]| (l[i], r[i]));
             // NaN compares as false, and leaves the gate alone.
-            let peak = if l.abs() > r.abs() { l.abs() } else { r.abs() };
+            let peak = if key_l.abs() > key_r.abs() {
+                key_l.abs()
+            } else {
+                key_r.abs()
+            };
             if peak >= if self.open { close_at } else { open_at } {
                 self.open = true;
                 self.hold_left = hold_samples;

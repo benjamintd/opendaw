@@ -127,7 +127,15 @@ pub mod comp_params {
     pub const KNEE_DB: u32 = 5;
     pub const MAKEUP_DB: u32 = 6;
     pub const MIX_PCT: u32 = 7;
+    /// Detector only. Off at `SC_HPF_OFF_HZ`.
+    pub const SC_HPF_HZ: u32 = 8;
+    /// Detector only. Off at `SC_LPF_OFF_HZ`.
+    pub const SC_LPF_HZ: u32 = 9;
 }
+
+/// The detector filters are out of the path at these ends of their ranges.
+pub const SC_HPF_OFF_HZ: f32 = 20.0;
+pub const SC_LPF_OFF_HZ: f32 = 20_000.0;
 
 pub mod delay_params {
     pub const TIME_L_MS: u32 = 1;
@@ -246,6 +254,10 @@ pub mod gate_params {
     pub const ATTACK_MS: u32 = 3;
     pub const HOLD_MS: u32 = 4;
     pub const RELEASE_MS: u32 = 5;
+    /// Detector only. Off at `SC_HPF_OFF_HZ`.
+    pub const SC_HPF_HZ: u32 = 6;
+    /// Detector only. Off at `SC_LPF_OFF_HZ`.
+    pub const SC_LPF_HZ: u32 = 7;
 }
 
 pub mod drive_params {
@@ -549,6 +561,26 @@ const COMP_PARAMS: &[ParamDescriptor] = &[
         step: None,
         enum_labels: NO_LABELS,
     },
+    param(
+        comp_params::SC_HPF_HZ,
+        "sc_hpf_hz",
+        "Detector Low Cut",
+        ParamUnit::Hz,
+        SC_HPF_OFF_HZ,
+        2_000.0,
+        SC_HPF_OFF_HZ,
+        None,
+    ),
+    param(
+        comp_params::SC_LPF_HZ,
+        "sc_lpf_hz",
+        "Detector High Cut",
+        ParamUnit::Hz,
+        200.0,
+        SC_LPF_OFF_HZ,
+        SC_LPF_OFF_HZ,
+        None,
+    ),
 ];
 
 const DELAY_PARAMS: &[ParamDescriptor] = &[
@@ -993,6 +1025,26 @@ const GATE_PARAMS: &[ParamDescriptor] = &[
         5.0,
         2000.0,
         150.0,
+        None,
+    ),
+    param(
+        gate_params::SC_HPF_HZ,
+        "sc_hpf_hz",
+        "Detector Low Cut",
+        ParamUnit::Hz,
+        SC_HPF_OFF_HZ,
+        2_000.0,
+        SC_HPF_OFF_HZ,
+        None,
+    ),
+    param(
+        gate_params::SC_LPF_HZ,
+        "sc_lpf_hz",
+        "Detector High Cut",
+        ParamUnit::Hz,
+        200.0,
+        SC_LPF_OFF_HZ,
+        SC_LPF_OFF_HZ,
         None,
     ),
 ];
@@ -1459,6 +1511,11 @@ pub const BUILTIN_PLUGINS: &[PluginDescriptor] = &[
         params: Cow::Borrowed(TAPE_PARAMS),
     },
 ];
+
+/// Whether the detector of this plugin can listen to another track.
+pub fn takes_sidechain(uri: &str) -> bool {
+    matches!(uri, URI_BUILTIN_COMP | URI_BUILTIN_GATE)
+}
 
 /// Lookup a built-in plugin descriptor by canonical URI.
 pub fn find_builtin(uri: &str) -> Option<&'static PluginDescriptor> {

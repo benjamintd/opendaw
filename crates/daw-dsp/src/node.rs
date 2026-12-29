@@ -36,6 +36,18 @@ pub trait DspNode: Send {
         left: &mut [f32; RENDER_QUANTUM_SAMPLES],
         right: &mut [f32; RENDER_QUANTUM_SAMPLES],
     );
+
+    /// The same with another signal for the detector, aligned with the input. Nodes without a
+    /// detector ignore it.
+    fn process_stereo_sidechain(
+        &mut self,
+        left: &mut [f32; RENDER_QUANTUM_SAMPLES],
+        right: &mut [f32; RENDER_QUANTUM_SAMPLES],
+        _sc_left: &[f32; RENDER_QUANTUM_SAMPLES],
+        _sc_right: &[f32; RENDER_QUANTUM_SAMPLES],
+    ) {
+        self.process_stereo(left, right);
+    }
 }
 
 /// Linear 128-sample per-quantum parameter smoother.

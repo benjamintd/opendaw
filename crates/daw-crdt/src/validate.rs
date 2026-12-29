@@ -638,15 +638,26 @@ pub fn validate_cell_write(
                     });
                 }
             },
-            plugin_field::BYPASS | plugin_field::DELETED => match value {
-                CellValue::Bool(_) => {}
+            plugin_field::SIDECHAIN_TRACK_ID => match value {
+                CellValue::OptEntityId(_) => {}
                 _ => {
                     return Err(BatchValidationError::TypeMismatch {
                         key,
-                        expected: "bool",
+                        expected: "opt_entity_id",
                     });
                 }
             },
+            plugin_field::BYPASS | plugin_field::DELETED | plugin_field::SIDECHAIN_PRE_FADER => {
+                match value {
+                    CellValue::Bool(_) => {}
+                    _ => {
+                        return Err(BatchValidationError::TypeMismatch {
+                            key,
+                            expected: "bool",
+                        });
+                    }
+                }
+            }
             _ => return Err(BatchValidationError::UnknownFieldId(key)),
         },
 
@@ -869,6 +880,10 @@ pub fn validate_entity_completeness(
                 .get(&key.entity_id)
                 .is_none_or(|kind| kind.required_fields().contains(&key.field_id)),
             TableId::TempoEvent => key.field_id != tempo_event_field::CURVE,
+            TableId::Plugin => !matches!(
+                key.field_id,
+                plugin_field::SIDECHAIN_TRACK_ID | plugin_field::SIDECHAIN_PRE_FADER
+            ),
             _ => true,
         };
         *count += usize::from(counted);
