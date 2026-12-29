@@ -587,6 +587,9 @@ test("plays four sample packs at once, and exports the same file as daw", async 
   await page.keyboard.down("a");
   await expect.poll(() => meterIsLit(page, "Piano 4"), { intervals: [50] }).toBe(true);
   await page.screenshot({ path: info.outputPath("guitar.png") });
+  await page.setViewportSize({ width: 800, height: 900 });
+  await page.screenshot({ path: info.outputPath("guitar-narrow.png") });
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.keyboard.up("a");
 
   // A chord or a line for each. The CLI shows and takes the pack by name.
