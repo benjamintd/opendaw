@@ -1,13 +1,16 @@
 //! Chorus / Flanger / Tremolo (`daw://builtin/mod`, PRD 0016 §2.1).
 //!
-//! One free-running sine LFO, which starts over with every seek so that renders repeat. Chorus
-//! and flanger move the tap of a short delay line, tremolo moves the gain.
+//! One sine LFO. It runs free and starts over with every seek so that renders repeat, or it is
+//! synced and follows the beats of the song. Chorus and flanger move the tap of a short delay
+//! line, tremolo moves the gain.
 
 use crate::math::flush_denormal;
 use crate::node::{DspNode, SmoothedParam, clamp_param, enum_choice};
 use core::f32::consts::PI;
 use daw_model::limits::{CANONICAL_SAMPLE_RATE_HZ, RENDER_QUANTUM_SAMPLES};
-use daw_model::plugins::{PluginDescriptor, URI_BUILTIN_MOD, find_builtin, mod_mode, mod_params};
+use daw_model::plugins::{
+    PluginDescriptor, URI_BUILTIN_MOD, find_builtin, mod_mode, mod_params, sync_note,
+};
 
 const SAMPLES_PER_MS: f32 = CANONICAL_SAMPLE_RATE_HZ as f32 * 0.001;
 const INV_QUANTUM: f32 = 1.0 / RENDER_QUANTUM_SAMPLES as f32;
@@ -21,6 +24,10 @@ const CHORUS_SWING_MS: f32 = 7.0;
 const FLANGER_MIN_MS: f32 = 0.5;
 const FLANGER_SWING_MS: f32 = 3.0;
 const FLANGER_FEEDBACK: f32 = 0.6;
+
+const QUANTUM_SECONDS: f32 = RENDER_QUANTUM_SAMPLES as f32 / CANONICAL_SAMPLE_RATE_HZ as f32;
+/// The LFO follows the song through smaller steps than this, and crossfades over larger ones.
+const MAX_PHASE_STEP: f32 = 0.02;
 const _: () =
     assert!(((CHORUS_CENTER_MS + CHORUS_SWING_MS) * SAMPLES_PER_MS) as usize + 2 < DELAY_LEN);
 
@@ -96,6 +103,10 @@ pub struct ModNode {
     rate_hz: SmoothedParam,
     depth_pct: SmoothedParam,
     mix_pct: SmoothedParam,
+    sync: u32,
+    bpm: f32,
+    /// Song position at the start of the next quantum, while the song plays.
+    beat: Option<f64>,
     phase: f32,
     write_pos: usize,
     delay_l: [f32; DELAY_LEN],
@@ -120,6 +131,9 @@ impl ModNode {
             rate_hz: param(mod_params::RATE_HZ),
             depth_pct: param(mod_params::DEPTH_PCT),
             mix_pct: param(mod_params::MIX_PCT),
+            sync: sync_note::FREE,
+            bpm: 120.0,
+            beat: None,
             phase: 0.0,
             write_pos: 0,
             delay_l: [0.0; DELAY_LEN],
@@ -150,8 +164,36 @@ impl ModNode {
             mod_params::RATE_HZ => self.rate_hz.set(value, immediate),
             mod_params::DEPTH_PCT => self.depth_pct.set(value, immediate),
             mod_params::MIX_PCT => self.mix_pct.set(value, immediate),
+            mod_params::SYNC => self.sync = enum_choice(value),
             _ => {}
         }
+    }
+
+    /// Moves the LFO on by one quantum. Returns the phases before and after, and where the old
+    /// movement would have ended if the song made the LFO jump.
+    fn advance_lfo(&mut self) -> (f32, f32, Option<[f32; 2]>) {
+        let was = self.phase;
+        let beats = sync_note::beats(self.sync);
+        let turns = match beats {
+            None => self.rate_hz.target * QUANTUM_SECONDS,
+            Some(beats) => self.bpm / (60.0 * beats) * QUANTUM_SECONDS,
+        };
+        let mut from = was;
+        let mut to = was + turns;
+        let mut jumped_from = None;
+        if let (Some(beats), Some(beat)) = (beats, self.beat) {
+            let notes = beat / f64::from(beats);
+            let start = (notes - libm::floor(notes)) as f32;
+            let error = start - was;
+            let error = error - libm::roundf(error);
+            if error.abs() > MAX_PHASE_STEP {
+                jumped_from = Some([was, was + turns]);
+                from = start;
+            }
+            to = start + turns;
+        }
+        self.phase = to - libm::floorf(to);
+        (from, self.phase, jumped_from)
     }
 
     fn finish_params(&mut self) {
@@ -200,6 +242,13 @@ impl DspNode for ModNode {
         self.finish_params();
     }
 
+    fn set_tempo(&mut self, bpm: f32, beat: Option<f64>) {
+        if bpm.is_finite() && bpm > 0.0 {
+            self.bpm = bpm;
+        }
+        self.beat = beat;
+    }
+
     fn set_param(&mut self, param_id: u32, value: f32) {
         self.apply_param(param_id, value, false);
     }
@@ -213,21 +262,19 @@ impl DspNode for ModNode {
         left: &mut [f32; RENDER_QUANTUM_SAMPLES],
         right: &mut [f32; RENDER_QUANTUM_SAMPLES],
     ) {
-        // The fastest LFO turns 10 degrees per quantum, so a straight line in between will do.
-        let from = lfo(self.phase);
-        self.phase +=
-            self.rate_hz.target * (RENDER_QUANTUM_SAMPLES as f32 / CANONICAL_SAMPLE_RATE_HZ as f32);
-        if self.phase >= 1.0 {
-            self.phase -= 1.0;
-        }
-        let to = lfo(self.phase);
+        // The fastest LFO turns 10 degrees per quantum, or 26 when it is synced, so a straight
+        // line in between will do.
+        let (from, to, jumped_from) = self.advance_lfo();
+        let (from, to) = (lfo(from), lfo(to));
         let depth = SmoothedParam {
             current: self.depth_pct.current * 0.01,
             target: self.depth_pct.target * 0.01,
         };
         let next = Voice::new(self.next_mode, from, to, depth);
-        let previous =
-            (self.mode != self.next_mode).then(|| Voice::new(self.mode, from, to, depth));
+        let previous = (self.mode != self.next_mode || jumped_from.is_some()).then(|| {
+            let (from, to) = jumped_from.map_or((from, to), |[a, b]| (lfo(a), lfo(b)));
+            Voice::new(self.mode, from, to, depth)
+        });
 
         let mix_step = self.mix_pct.step_per_sample() * 0.01;
         let mut mix = self.mix_pct.current * 0.01;

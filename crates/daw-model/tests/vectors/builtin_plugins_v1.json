@@ -230,6 +230,23 @@
         "max": 100.0,
         "default": 25.0,
         "step": null
+      },
+      {
+        "param_id": 6,
+        "key": "sync",
+        "name": "Sync",
+        "unit": "enum",
+        "min": 0.0,
+        "max": 4.0,
+        "default": 0.0,
+        "step": 1.0,
+        "enum_labels": [
+          "Free",
+          "1/4",
+          "1/8",
+          "1/8D",
+          "1/16"
+        ]
       }
     ]
   },
@@ -763,6 +780,23 @@
         "max": 100.0,
         "default": 50.0,
         "step": null
+      },
+      {
+        "param_id": 5,
+        "key": "sync",
+        "name": "Sync",
+        "unit": "enum",
+        "min": 0.0,
+        "max": 4.0,
+        "default": 0.0,
+        "step": 1.0,
+        "enum_labels": [
+          "Free",
+          "1/4",
+          "1/8",
+          "1/8D",
+          "1/16"
+        ]
       }
     ]
   },

@@ -133,6 +133,27 @@ pub mod delay_params {
     pub const FEEDBACK_PCT: u32 = 3;
     pub const HIGH_CUT_HZ: u32 = 4;
     pub const MIX_PCT: u32 = 5;
+    pub const SYNC: u32 = 6;
+}
+
+/// Values of `delay_params::SYNC` and `mod_params::SYNC`: a note length instead of a free time.
+pub mod sync_note {
+    pub const FREE: u32 = 0;
+    pub const QUARTER: u32 = 1;
+    pub const EIGHTH: u32 = 2;
+    pub const DOTTED_EIGHTH: u32 = 3;
+    pub const SIXTEENTH: u32 = 4;
+
+    /// Length of a choice in quarter notes, or `None` for `FREE`.
+    pub fn beats(note: u32) -> Option<f32> {
+        match note {
+            QUARTER => Some(1.0),
+            EIGHTH => Some(0.5),
+            DOTTED_EIGHTH => Some(0.75),
+            SIXTEENTH => Some(0.25),
+            _ => None,
+        }
+    }
 }
 
 pub mod reverb_params {
@@ -247,6 +268,7 @@ pub mod mod_params {
     pub const RATE_HZ: u32 = 2;
     pub const DEPTH_PCT: u32 = 3;
     pub const MIX_PCT: u32 = 4;
+    pub const SYNC: u32 = 5;
 }
 
 /// Values of `mod_params::MODE`.
@@ -309,6 +331,14 @@ const fn enum_param(
         enum_labels: Cow::Borrowed(labels),
     }
 }
+
+const SYNC_LABELS: &[Cow<'static, str>] = &[
+    Cow::Borrowed("Free"),
+    Cow::Borrowed("1/4"),
+    Cow::Borrowed("1/8"),
+    Cow::Borrowed("1/8D"),
+    Cow::Borrowed("1/16"),
+];
 
 const EQ4_PARAMS: &[ParamDescriptor] = &[
     ParamDescriptor {
@@ -548,6 +578,13 @@ const DELAY_PARAMS: &[ParamDescriptor] = &[
         step: None,
         enum_labels: NO_LABELS,
     },
+    enum_param(
+        delay_params::SYNC,
+        "sync",
+        "Sync",
+        SYNC_LABELS,
+        sync_note::FREE,
+    ),
 ];
 
 const REVERB_PARAMS: &[ParamDescriptor] = &[
@@ -1037,6 +1074,13 @@ const MOD_PARAMS: &[ParamDescriptor] = &[
         100.0,
         50.0,
         None,
+    ),
+    enum_param(
+        mod_params::SYNC,
+        "sync",
+        "Sync",
+        SYNC_LABELS,
+        sync_note::FREE,
     ),
 ];
 

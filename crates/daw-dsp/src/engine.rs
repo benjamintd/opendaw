@@ -28,13 +28,13 @@ use daw_graph::{
     MAX_AUTOMATION_LANES, MAX_TOTAL_PLUGINS, decode_graph_into,
 };
 use daw_model::limits::{
-    MASTER_SAFETY_CEILING_LINEAR, MAX_CLIP_GAIN_DB, MAX_DELAY_INSTANCES, MAX_DRUM_INSTANCES,
-    MAX_INSTRUMENT_VOICES, MAX_LIMITER_INSTANCES, MAX_MOD_INSTANCES, MAX_PAN, MAX_REVERB_INSTANCES,
-    MAX_ROUTE_GAIN_DB, MAX_ROUTES, MAX_SAMPLER_INSTANCES, MAX_SIMULTANEOUS_VOICES,
-    MAX_SONG_SAMPLES, MAX_SYNTH_INSTANCES, MAX_TRACK_GAIN_DB, MAX_TRACKS, MIN_CLIP_GAIN_DB,
-    MIN_PAN, MIN_ROUTE_GAIN_DB, MIN_TRACK_GAIN_DB, RENDER_QUANTUM_SAMPLES,
+    CANONICAL_SAMPLE_RATE_HZ, MASTER_SAFETY_CEILING_LINEAR, MAX_CLIP_GAIN_DB, MAX_DELAY_INSTANCES,
+    MAX_DRUM_INSTANCES, MAX_INSTRUMENT_VOICES, MAX_LIMITER_INSTANCES, MAX_MOD_INSTANCES, MAX_PAN,
+    MAX_REVERB_INSTANCES, MAX_ROUTE_GAIN_DB, MAX_ROUTES, MAX_SAMPLER_INSTANCES,
+    MAX_SIMULTANEOUS_VOICES, MAX_SONG_SAMPLES, MAX_SYNTH_INSTANCES, MAX_TRACK_GAIN_DB, MAX_TRACKS,
+    MIN_CLIP_GAIN_DB, MIN_PAN, MIN_ROUTE_GAIN_DB, MIN_TRACK_GAIN_DB, PPQ, RENDER_QUANTUM_SAMPLES,
 };
-use daw_model::{AutomationCurve, EntityId, TrackKind};
+use daw_model::{AutomationCurve, EntityId, TempoSegment, TrackKind};
 use std::mem::MaybeUninit;
 use std::ptr;
 
@@ -401,6 +401,10 @@ pub struct AudioEngine {
     scratch_l: [f32; RENDER_QUANTUM_SAMPLES],
     scratch_r: [f32; RENDER_QUANTUM_SAMPLES],
 
+    // Tempo of this quantum, and where it starts in quarter notes while the song plays
+    tempo_bpm: f32,
+    song_beat: Option<f64>,
+
     // Multi-tap PDC pool (8.45 MB, keyed by stable (EntityId, PdcTapPoint))
     pdc_pool: Box<PdcPool>,
 
@@ -496,6 +500,8 @@ impl AudioEngine {
             ptr::addr_of_mut!((*dst).track_r).write(track_r);
             ptr::addr_of_mut!((*dst).scratch_l).write([0.0; RENDER_QUANTUM_SAMPLES]);
             ptr::addr_of_mut!((*dst).scratch_r).write([0.0; RENDER_QUANTUM_SAMPLES]);
+            ptr::addr_of_mut!((*dst).tempo_bpm).write(120.0);
+            ptr::addr_of_mut!((*dst).song_beat).write(None);
             ptr::addr_of_mut!((*dst).pdc_pool).write(pdc_pool);
             ptr::addr_of_mut!((*dst).eq4_pool).write(eq4_pool);
             ptr::addr_of_mut!((*dst).comp_pool).write(comp_pool);
@@ -1335,6 +1341,13 @@ impl AudioEngine {
             (transport.transport_sample as u64).min(MAX_SONG_SAMPLES)
         };
 
+        let (bpm, beat) = tempo_at(
+            self.graphs[g_idx].tempo_segments(),
+            transport.transport_sample,
+        );
+        self.tempo_bpm = bpm;
+        self.song_beat = transport.is_playing.then_some(beat);
+
         // 5. Execute track graph in strict topological order (leaves -> buses -> Master).
         for t_idx in 0..track_len {
             let trk = self.graphs[g_idx].tracks[t_idx];
@@ -1910,6 +1923,11 @@ impl AudioEngine {
             }
         }
 
+        with_pool!(
+            self, plugin.builtin_kind,
+            pool => pool.items[slot].set_tempo(self.tempo_bpm, self.song_beat), ()
+        );
+
         // The input is ahead of the output of a plugin with latency, so mixing them would comb.
         // It switches at once instead, and the master de-click covers the step.
         let latency_samples = with_pool!(
@@ -2079,6 +2097,19 @@ pub fn eval_automation_lane(
     }
     let t = (sample - p0.sample_frame) as f64 / (span as f64);
     Some(p0.value + (p1.value - p0.value) * p0.curve.shape(t) as f32)
+}
+
+/// Tempo in BPM and song position in quarter notes at `sample`, which is negative in a count-in.
+fn tempo_at(segments: &[TempoSegment], sample: i64) -> (f32, f64) {
+    let next = segments.partition_point(|s| s.start_sample as i64 <= sample);
+    let Some(segment) = segments.get(next.saturating_sub(1)) else {
+        return (120.0, 0.0);
+    };
+    let bpm = f64::from(segment.bpm_milli) * 0.001;
+    let seconds =
+        (sample - segment.start_sample as i64) as f64 / f64::from(CANONICAL_SAMPLE_RATE_HZ);
+    let beat = segment.start_tick as f64 / f64::from(PPQ) + seconds * bpm / 60.0;
+    (bpm as f32, beat)
 }
 
 fn build_playback_segments(transport: &QuantumTransport) -> ([PlaybackSegment; 4], usize) {

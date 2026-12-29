@@ -26,6 +26,10 @@ pub trait DspNode: Send {
     /// Starts or ends a note `offset` samples into the next processed quantum. Effects ignore it.
     fn note_event(&mut self, _offset: u8, _event: NoteEvent) {}
 
+    /// The song's tempo in the next quantum, and where it starts in quarter notes while the song
+    /// plays. Called before every quantum. Only nodes with a synced time or rate need it.
+    fn set_tempo(&mut self, _bpm: f32, _beat: Option<f64>) {}
+
     /// Processes one fixed 128-sample stereo quantum in-place with zero heap allocations.
     fn process_stereo(
         &mut self,

@@ -4,14 +4,17 @@
 //! - Independent Left/Right delay lines up to `2_000 ms` (`96_000` samples/ch)
 //! - Linear fractional-sample interpolation with per-quantum delay smoothing
 //! - 1-pole low-pass `high_cut_hz` filter in the feedback path
+//! - Optional tempo sync: one note length for both sides (PRD 0016 §2.1c)
 //! - Feedback (`0..95%`) and wet/dry `mix_pct` (`0..100%`)
 //! - Pre-allocated fixed-size ring buffers (heap-initialized in-place, never placed on stack).
 
 use crate::math::flush_denormal;
-use crate::node::{DspNode, SmoothedParam};
+use crate::node::{DspNode, SmoothedParam, enum_choice};
 use core::f32::consts::PI;
 use daw_model::limits::{CANONICAL_SAMPLE_RATE_HZ, RENDER_QUANTUM_SAMPLES};
-use daw_model::plugins::{PluginDescriptor, URI_BUILTIN_DELAY, delay_params, find_builtin};
+use daw_model::plugins::{
+    PluginDescriptor, URI_BUILTIN_DELAY, delay_params, find_builtin, sync_note,
+};
 use std::mem::MaybeUninit;
 use std::ptr;
 
@@ -21,6 +24,21 @@ const MAX_DELAY_SAMPLES: usize = (MAX_DELAY_MS as usize * CANONICAL_SAMPLE_RATE_
 
 /// Ring buffer length per channel (`96_004` samples => safely holds `96_000` delay + interp tap).
 pub const DELAY_BUF_LEN: usize = MAX_DELAY_SAMPLES + 4;
+
+/// A synced time glides to a new tempo when it is this close, and crossfades to it otherwise.
+const SYNC_GLIDE_RANGE_MS: f32 = 10.0;
+/// Fastest glide per quantum. It bends the pitch of the echoes by 3 % at most.
+const SYNC_GLIDE_STEP_MS: f32 = 0.03 * RENDER_QUANTUM_SAMPLES as f32 * 1000.0 / SAMPLE_RATE;
+
+/// The delay of a note length, or `None` for a free time. A note that is longer than the buffer
+/// is halved until it fits, which keeps the echoes on the grid.
+pub fn synced_delay_ms(note: u32, bpm: f32) -> Option<f32> {
+    let mut ms = sync_note::beats(note)? * 60_000.0 / bpm;
+    while ms > MAX_DELAY_MS {
+        ms *= 0.5;
+    }
+    Some(ms)
+}
 
 /// Parallel L/R feedback delay with 1-pole feedback high-cut (`daw://builtin/delay`).
 ///
@@ -38,6 +56,13 @@ pub struct DelayNode {
     feedback_pct: SmoothedParam,
     high_cut_hz: SmoothedParam,
     mix_pct: SmoothedParam,
+
+    sync: u32,
+    bpm: f32,
+    /// Where the taps are while synced.
+    synced_ms: Option<f32>,
+    /// The next quantum takes over the synced time at once.
+    snap_sync: bool,
 }
 
 impl DelayNode {
@@ -61,6 +86,10 @@ impl DelayNode {
             ptr::addr_of_mut!((*dst).feedback_pct).write(SmoothedParam::new(35.0));
             ptr::addr_of_mut!((*dst).high_cut_hz).write(SmoothedParam::new(6000.0));
             ptr::addr_of_mut!((*dst).mix_pct).write(SmoothedParam::new(25.0));
+            ptr::addr_of_mut!((*dst).sync).write(sync_note::FREE);
+            ptr::addr_of_mut!((*dst).bpm).write(120.0);
+            ptr::addr_of_mut!((*dst).synced_ms).write(None);
+            ptr::addr_of_mut!((*dst).snap_sync).write(true);
         }
     }
 
@@ -98,6 +127,11 @@ impl DelayNode {
             delay_params::FEEDBACK_PCT => &mut self.feedback_pct,
             delay_params::HIGH_CUT_HZ => &mut self.high_cut_hz,
             delay_params::MIX_PCT => &mut self.mix_pct,
+            delay_params::SYNC => {
+                self.sync = enum_choice(clamped);
+                self.snap_sync |= immediate;
+                return;
+            }
             _ => return,
         };
 
@@ -106,6 +140,41 @@ impl DelayNode {
         } else {
             slot.set_target(clamped);
         }
+    }
+}
+
+impl DelayNode {
+    /// The times of the next quantum in ms for left and right. A jump holds the new times, and
+    /// comes with the old ones in samples to crossfade from.
+    fn next_times(&mut self) -> (SmoothedParam, SmoothedParam, Option<[f32; 2]>) {
+        let note = synced_delay_ms(self.sync, self.bpm);
+        if self.snap_sync {
+            self.snap_sync = false;
+            self.synced_ms = note;
+        }
+        let was = self.synced_ms;
+        self.synced_ms = note;
+        let fade_from = match (was, note) {
+            (None, None) => return (self.time_l_ms, self.time_r_ms, None),
+            (Some(was), Some(note)) if (note - was).abs() <= SYNC_GLIDE_RANGE_MS => {
+                let step = (note - was).clamp(-SYNC_GLIDE_STEP_MS, SYNC_GLIDE_STEP_MS);
+                let next = if step == note - was { note } else { was + step };
+                self.synced_ms = Some(next);
+                let glide = SmoothedParam {
+                    current: was,
+                    target: next,
+                };
+                return (glide, glide, None);
+            }
+            (Some(was), _) => [was, was],
+            (None, Some(_)) => [self.time_l_ms.current, self.time_r_ms.current],
+        };
+        let hold = |free: SmoothedParam| SmoothedParam::new(note.unwrap_or(free.target));
+        (
+            hold(self.time_l_ms),
+            hold(self.time_r_ms),
+            Some(fade_from.map(|ms| ms * (SAMPLE_RATE * 0.001))),
+        )
     }
 }
 
@@ -152,6 +221,13 @@ impl DspNode for DelayNode {
         self.feedback_pct.finish_block();
         self.high_cut_hz.finish_block();
         self.mix_pct.finish_block();
+        self.snap_sync = true;
+    }
+
+    fn set_tempo(&mut self, bpm: f32, _beat: Option<f64>) {
+        if bpm.is_finite() && bpm > 0.0 {
+            self.bpm = bpm;
+        }
     }
 
     fn set_param(&mut self, param_id: u32, value: f32) {
@@ -167,12 +243,13 @@ impl DspNode for DelayNode {
         left: &mut [f32; RENDER_QUANTUM_SAMPLES],
         right: &mut [f32; RENDER_QUANTUM_SAMPLES],
     ) {
-        let dl_start = self.time_l_ms.current * (SAMPLE_RATE * 0.001);
-        let dl_end = self.time_l_ms.target * (SAMPLE_RATE * 0.001);
+        let (time_l, time_r, fade_from) = self.next_times();
+        let dl_start = time_l.current * (SAMPLE_RATE * 0.001);
+        let dl_end = time_l.target * (SAMPLE_RATE * 0.001);
         let d_dl = (dl_end - dl_start) * (1.0 / RENDER_QUANTUM_SAMPLES as f32);
 
-        let dr_start = self.time_r_ms.current * (SAMPLE_RATE * 0.001);
-        let dr_end = self.time_r_ms.target * (SAMPLE_RATE * 0.001);
+        let dr_start = time_r.current * (SAMPLE_RATE * 0.001);
+        let dr_end = time_r.target * (SAMPLE_RATE * 0.001);
         let d_dr = (dr_end - dr_start) * (1.0 / RENDER_QUANTUM_SAMPLES as f32);
 
         let fb_start = self.feedback_pct.current * 0.01;
@@ -206,8 +283,15 @@ impl DspNode for DelayNode {
             let dry_l = left[i];
             let dry_r = right[i];
 
-            let wet_l = read_interp(&self.buf_l, wpos, dl);
-            let wet_r = read_interp(&self.buf_r, wpos, dr);
+            let mut wet_l = read_interp(&self.buf_l, wpos, dl);
+            let mut wet_r = read_interp(&self.buf_r, wpos, dr);
+            if let Some([old_l, old_r]) = fade_from {
+                let t = (i as f32 + 1.0) * (1.0 / RENDER_QUANTUM_SAMPLES as f32);
+                let was_l = read_interp(&self.buf_l, wpos, old_l);
+                let was_r = read_interp(&self.buf_r, wpos, old_r);
+                wet_l = was_l + (wet_l - was_l) * t;
+                wet_r = was_r + (wet_r - was_r) * t;
+            }
 
             lp_l = flush_denormal(lp_l + alpha * (wet_l - lp_l));
             lp_r = flush_denormal(lp_r + alpha * (wet_r - lp_r));
