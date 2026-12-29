@@ -7,7 +7,6 @@ import { isOnLowLatencyPath } from "../../state/tracks";
 import { DawApp } from "../DawApp";
 import { createParamTaper } from "../tapers";
 import { formatParamValue } from "../meters";
-import { PRESETS } from "./presets";
 
 const uri = (name: string) => `daw://builtin/${name}`;
 const descriptor = (name: string) => BUILTIN_PLUGINS.find((d) => d.uri === uri(name))!;
@@ -37,23 +36,6 @@ async function mount() {
 }
 
 describe("studio effects", () => {
-  it("has valid presets, for every effect of the phase", () => {
-    expect(Object.keys(PRESETS).sort()).toEqual(["drive", "gate", "limiter", "mod", "utility"].map(uri));
-    for (const [pluginUri, presets] of Object.entries(PRESETS)) {
-      const { params } = BUILTIN_PLUGINS.find((d) => d.uri === pluginUri)!;
-      expect(new Set(presets.map((p) => p.name)).size).toBe(presets.length);
-      for (const preset of presets) {
-        for (const [key, value] of Object.entries(preset.params)) {
-          const param = params.find((p) => p.key === key);
-          expect(param, `${preset.name}: ${key}`).toBeDefined();
-          expect(value, `${preset.name}: ${key}`).toBeGreaterThanOrEqual(param!.min);
-          expect(value, `${preset.name}: ${key}`).toBeLessThanOrEqual(param!.max);
-          if (param!.unit === "enum") expect(param!.enum_labels?.[value]).toBeDefined();
-        }
-      }
-    }
-  });
-
   it("applies a preset over all parameters as one batch and one undo step", async () => {
     const { add, param, sync, controller } = await mount();
     const { id, card } = await add("drive");

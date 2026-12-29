@@ -40,6 +40,16 @@ export const TransportBar: React.FC<TransportBarProps> = ({ controller, snapshot
   return (
     <header className="daw-transport" data-testid="transport-bar">
       <div className="daw-transport__left">
+        <button
+          type="button"
+          className={`daw-btn daw-btn--icon ${snapshot.browserOpen ? "daw-btn--tab-active" : ""}`}
+          data-tip="Presets (Cmd+Opt+B)"
+          aria-label="Presets"
+          aria-pressed={snapshot.browserOpen}
+          onClick={() => controller.toggleBrowser()}
+        >
+          <Icon name="browser" />
+        </button>
         <Renamable
           name={song.meta.title}
           ariaLabel="Song title"

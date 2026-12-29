@@ -4,6 +4,7 @@ import type { SessionConfig } from "../state/session";
 import { BottomDock } from "./BottomDock";
 import { ContextMenuProvider, keepsNativeMenu } from "./ContextMenu";
 import { TooltipLayer } from "./controls";
+import { LeftPane } from "./LeftPane";
 import { MeterRegistry } from "./meterRegistry";
 import { RightDrawer } from "./RightDrawer";
 import { dispatchDawShortcut, isTextInputTarget, type ShortcutHandlers } from "./shortcuts";
@@ -72,6 +73,7 @@ export const DawApp: React.FC<DawAppProps> = ({ controller, session }) => {
       toggleKeys: () => controller.noteInput.toggleKeys(),
       zoomIn: () => controller.zoomIn(),
       zoomOut: () => controller.zoomOut(),
+      toggleBrowser: () => controller.toggleBrowser(),
       toggleDockTab: (tab) => controller.toggleDockTab(tab),
     };
     const onKeyDown = (e: KeyboardEvent) => {
@@ -145,21 +147,26 @@ export const DawApp: React.FC<DawAppProps> = ({ controller, session }) => {
     >
       <ContextMenuProvider>
         <TransportBar controller={controller} snapshot={snapshot} lcdTimeRef={lcdTimeRef} audioLoadRef={audioLoadRef} />
-        <main className="daw-workspace">
-          <TrackHeaders {...common} scrollContainerRef={trackHeadersScrollRef} />
-          <div className="daw-timeline-area">
-            <TimelineCanvas
-              {...common}
-              trackHeadersScrollRef={trackHeadersScrollRef}
-              lcdTimeRef={lcdTimeRef}
-              audioLoadRef={audioLoadRef}
-              timeline={timeline}
-            />
-            <Banners controller={controller} />
+        <div className="daw-body">
+          <LeftPane controller={controller} snapshot={snapshot} />
+          <div className="daw-body__main">
+            <main className="daw-workspace">
+              <TrackHeaders {...common} scrollContainerRef={trackHeadersScrollRef} />
+              <div className="daw-timeline-area">
+                <TimelineCanvas
+                  {...common}
+                  trackHeadersScrollRef={trackHeadersScrollRef}
+                  lcdTimeRef={lcdTimeRef}
+                  audioLoadRef={audioLoadRef}
+                  timeline={timeline}
+                />
+                <Banners controller={controller} />
+              </div>
+              <RightDrawer {...common} />
+            </main>
+            <BottomDock {...common} timeline={timeline} />
           </div>
-          <RightDrawer {...common} />
-        </main>
-        <BottomDock {...common} timeline={timeline} />
+        </div>
       </ContextMenuProvider>
       <TooltipLayer />
     </div>

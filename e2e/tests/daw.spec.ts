@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
-import { agentWorkspace, join, meterIsLit, readHealth, serverSong, trackHeader, uniqueSong, writeSloppyHitsWav, writeToneWav } from "./helpers.ts";
+import { agentWorkspace, join, meterIsLit, readHealth, serverSong, trackHeader, uniqueSong, visit, writeSloppyHitsWav, writeToneWav } from "./helpers.ts";
 
 const CLIP_TABLE = 3;
 const ClipField = { Mute: 3, AssetHash: 5, AssetOffsetSamples: 6, LengthSamples: 7, Deleted: 11 };
@@ -610,6 +610,54 @@ test("adds the studio effects, picks a mode, and plays through them", async ({ b
   await chain.locator("article").last().scrollIntoViewIfNeeded();
   await page.screenshot({ path: info.outputPath("fx-2.png") });
   await page.keyboard.up("a");
+  expect((await readHealth(page)).nanFaults).toBe(0);
+});
+
+test("makes a track from a preset, steps through others, and keeps a preset of one's own", async ({ browser }, info) => {
+  const song = uniqueSong();
+  const page = await join(browser, song, "Alice");
+  await page.keyboard.press("ControlOrMeta+Alt+KeyB");
+  const pane = page.getByTestId("preset-browser");
+  const row = (name: string) => pane.getByRole("treeitem", { name });
+  await row("Bass").click();
+  await row("Sub Sine").click();
+  await expect(trackHeader(page, "Synth 1")).toHaveCount(1);
+  await page.keyboard.press("2");
+  const card = page.locator("[data-testid^=device-card-]");
+  await expect(card).toHaveCount(1);
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await expect(row("Reese Growl")).toHaveAttribute("aria-current", "true");
+  await page.screenshot({ path: info.outputPath("presets.png") });
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(row("FM Donk Bass")).toHaveAttribute("aria-current", "true");
+
+  await card.getByRole("button", { name: "Save preset" }).click();
+  await page.getByLabel("Preset name").fill("My Donk");
+  await page.screenshot({ path: info.outputPath("save.png") });
+  await page.keyboard.press("Enter");
+  await expect(page.getByLabel("Preset name")).toHaveCount(0);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.getByRole("button", { name: "Activity" }).click();
+  await pane.getByRole("searchbox").fill("drive");
+  await row("Edge of Breakup").click();
+  await expect(card).toHaveCount(2);
+  await pane.getByRole("searchbox").fill("");
+  await row("User Presets").click();
+  await row("Synth").last().click();
+  await page.screenshot({ path: info.outputPath("presets-1280.png") });
+
+  // The next visit has the song and the pane as they were left, and `daw` the same presets.
+  await visit(page, song, "Alice");
+  await trackHeader(page, "Synth 1").click();
+  await pane.getByRole("searchbox").fill("my donk");
+  await expect(row("My Donk")).toHaveAttribute("aria-current", "true");
+  const agent = await agentWorkspace(song, info);
+  agent.daw("pull", song, "--server", new URL(page.url()).origin);
+  agent.daw("preset", "apply", "Koto String", "--track", "Synth 1", "--push");
+  await pane.getByRole("searchbox").fill("koto");
+  await expect(row("Koto String")).toHaveAttribute("aria-current", "true");
+
   expect((await readHealth(page)).nanFaults).toBe(0);
 });
 
