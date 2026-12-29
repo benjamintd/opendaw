@@ -79,7 +79,7 @@ jobs:
         with: { node-version: "${{ env.NODE_VERSION }}" }
       - run: npm install --global pnpm@$PNPM_VERSION && pnpm install --frozen-lockfile
       - run: |
-          rustup toolchain install $RUST_VERSION --profile minimal \
+          rustup toolchain install $RUST_VERSION --profile minimal --component llvm-tools \
             --target wasm32-unknown-unknown,aarch64-apple-darwin,x86_64-unknown-linux-musl
           rustup default $RUST_VERSION
       - run: pnpm deploy:site

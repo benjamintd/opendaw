@@ -8,7 +8,7 @@
 // a static binary, and `ring` can compile without a Linux sysroot.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, mkdirSync, readFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -28,6 +28,12 @@ function run(command, args, options = {}) {
   return stdout;
 }
 const show = (command, args, options = {}) => run(command, args, { stdio: "inherit", ...options });
+
+// Apple's `ar` cannot index Linux objects, and with some versions of Xcode the link then fails.
+// `rustup component add llvm-tools` brings one that can.
+const rustHost = /^host: (.+)$/m.exec(run("rustc", ["-vV"]))[1];
+const llvmAr = join(run("rustc", ["--print", "sysroot"]).trim(), "lib/rustlib", rustHost, "bin/llvm-ar");
+if (existsSync(llvmAr)) CROSS_ENV.AR_x86_64_unknown_linux_musl = llvmAr;
 
 const isDirty = run("git", ["status", "--porcelain", "--untracked-files=no"]).trim() !== "";
 const buildId = run("git", ["rev-parse", "--short=10", "HEAD"]).trim() + (isDirty ? "-dirty" : "");
