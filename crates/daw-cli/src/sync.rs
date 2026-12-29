@@ -17,7 +17,7 @@ use daw_crdt::{
     validate_entity_completeness,
 };
 use daw_model::limits::MAX_STRING_BYTES;
-use daw_model::{AssetHash, ClipKind, EntityId, SongState, validate_song_meta};
+use daw_model::{AssetHash, ClipKind, EntityId, SongState, find_builtin, validate_song_meta};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -281,6 +281,19 @@ fn pull_into(ws: &mut Workspace, client: &Client, with_audio: bool, force: bool)
         ws.store.last_seen_seq,
         ws.files.len()
     );
+    if client.has_other_catalog() {
+        let unknown = unknown_plugins(&state);
+        let mut warning = format!(
+            "this daw and the site have different plugins; get the site's daw, see {}/llms.txt",
+            ws.config.server_url
+        );
+        if !unknown.is_empty() {
+            let names: Vec<String> = unknown.iter().map(|uri| safe(uri)).collect();
+            warning.push_str(&format!(". Unknown here: {}", names.join(", ")));
+        }
+        text.push_str(&format!("\nwarning: {warning}"));
+        data["catalog_mismatch"] = json!({ "message": warning, "unknown_plugins": unknown });
+    }
     if with_audio {
         let chunks = ChunkStore::new(&ws.config, false)?;
         let needs = all_chunks(&state)?;
@@ -290,6 +303,16 @@ fn pull_into(ws: &mut Workspace, client: &Client, with_audio: bool, force: bool)
         text.push_str(&format!("\nAudio: {total} chunks, {downloaded} downloaded"));
     }
     Ok(Output::new(data, text))
+}
+
+/// Plugins in the song that this program cannot play.
+fn unknown_plugins(state: &SongState) -> BTreeSet<String> {
+    project::view(state)
+        .plugins
+        .into_values()
+        .map(|p| p.plugin_uri)
+        .filter(|uri| find_builtin(uri).is_none())
+        .collect()
 }
 
 /// Chunks of every asset used by an active clip.
@@ -378,6 +401,7 @@ struct Sent {
 /// Pushes local edits. The caller holds the exclusive workspace lock.
 pub fn push_locked(ws: &mut Workspace, label: &str) -> Result<Output> {
     check_label(label)?;
+    let old_files: BTreeSet<String> = ws.files.keys().cloned().collect();
     let mut warnings: Vec<String> = Vec::new();
     // Validate before any network traffic, also when an older batch is still pending.
     let mut plan = ws.plan()?;
@@ -415,7 +439,26 @@ pub fn push_locked(ws: &mut Workspace, label: &str) -> Result<Output> {
         current = Some(send(ws, &client, batch)?);
     }
     let new_warnings = new_diagnostics(&plan);
-    finish_push(ws, &client, resent, current, warnings, new_warnings)
+    let mut output = finish_push(ws, &client, resent, current, warnings, new_warnings)?;
+    // New files get the end of their id in their name, which surprises whoever wrote them.
+    let named = |from: &BTreeSet<String>, to: &BTreeSet<String>| -> Vec<String> {
+        from.difference(to).cloned().collect()
+    };
+    let files: BTreeSet<String> = ws.files.keys().cloned().collect();
+    let (added, removed) = (named(&files, &old_files), named(&old_files, &files));
+    if !added.is_empty() {
+        let list = |names: &[String]| safe(&names.join(", "));
+        output
+            .text
+            .push_str(&format!("\nNew files: {}", list(&added)));
+        if !removed.is_empty() {
+            let line = format!("\nThey replace: {}", list(&removed));
+            output.text.push_str(&line);
+        }
+    }
+    output.data["files_added"] = json!(added);
+    output.data["files_removed"] = json!(removed);
+    Ok(output)
 }
 
 fn preflight(plan: &Plan) -> Result<()> {

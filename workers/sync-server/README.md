@@ -5,6 +5,8 @@ Cloudflare Worker, SQLite Durable Object and R2 routes for song sync. The spec i
 
 - `src/index.ts`: router and edge authentication
 - `src/gate.ts`: the password in front of the whole site until the release
+- `src/operations.ts`: every route; the router, `GET /api/v1` and `/llms.txt` are built on it
+- `src/llms.ts`: `/llms.txt`, the page that agents read first
 - `src/song-do.ts`: one Durable Object per song
 - `src/validator.ts`: pure `BatchValidator`
 - `src/blobs.ts`: R2 routes, which never wake the Durable Object
@@ -19,7 +21,9 @@ Secrets (`wrangler secret put <NAME>`, or `.dev.vars` locally):
 
 ## Deploy
 
-`pnpm deploy:site` in the repository root builds the web app and deploys it with this Worker.
+`pnpm deploy:site` in the repository root builds the web app and `daw` (macOS arm64 and Linux x64)
+and deploys them with this Worker. It needs `rustup target add x86_64-unknown-linux-musl` once.
+Add `--dry-run` to build everything without deploying.
 Everything is behind `SITE_PASSWORD`: browsers ask for it (any user name works, and becomes the
 display name), and `daw` reads it from `DAW_SITE_PASSWORD`. Everyone who knows it can edit every
 song. To open the site, set `ACCESS_GATE` to `"off"` in `wrangler.jsonc`, but give people another

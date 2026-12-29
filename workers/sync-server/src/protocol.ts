@@ -180,6 +180,8 @@ export interface Welcome {
   head_seq: number;
   assigned_actor_id: ActorId;
   peers: PeerInfo[];
+  build_id: string;
+  catalog_hash: string | null;
 }
 
 export type ServerMessage =

@@ -1,6 +1,6 @@
 # PRD 0017: Agent Ergonomics — the Site Helps Like `daw` Does
 
-- **Status:** Proposed (nothing here is implemented)
+- **Status:** Phase 1 is implemented. Phases 2 to 4 are proposed
 - **Date:** 2026-12-29
 - **Builds on:** ADR 0002 (cells, batches, `server_seq`), ADR 0005 (`daw`, TOML projection, telemetry), PRD 0015 (`daw mcp`, batch diffs), PRD 0016 (`ParamUnit::Enum`, presets)
 - **Changes:** PRD 0015 §2.1 gives MCP to agents that have the CLI. This PRD gives the same tools to agents that have only the URL
@@ -182,6 +182,13 @@ Giving both forms is an error. Beats are rounded to the nearest tick, so triplet
 | 4 | Render Worker (§6.1), `check`, then `analyze`, `compare` and `render` on the site | The site has ears | Both doors give the same SHA-256 and the same numbers for the test songs |
 
 Phase 1 is small and removes the largest obstacle, even while the operations are still CLI-only.
+
+**Trial after phase 1** (2026-12-29, local server). The agent got only the invite and the password. Its first edit was in the song after 5 tool calls, and 16 bars with 438 notes, effects and automation after 11, in 3 pushes. It read no JavaScript, wrote no client and made no test song. What still got in its way:
+
+- The formats of automation, sends and plugin parameters were missing from `/llms.txt`. They are there now, and a test pushes the examples.
+- `push` renamed new files without saying so. It lists them now.
+- For phase 2: `diff` needs a summary per track (one push printed 690 lines), and it shows ids that `push` then replaces. In its first mix the synths were about 20 dB below the drums, partly because of its own settings, and the catalog doesn't explain its engines.
+- For phase 4: `check` should flag tracks that are far below the rest, and a render that cuts off a tail.
 
 ### How we measure it
 

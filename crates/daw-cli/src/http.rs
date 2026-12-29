@@ -1,6 +1,7 @@
 //! Bounded, retrying client for the sync-server HTTP API (ADR 0002 §2.5).
 
 use crate::error::{CliError, Exit, Result, truncate_chars};
+use crate::inspect::catalog_hash;
 use crate::output::safe;
 use crate::workspace::Config;
 use daw_crdt::{BatchAck, ChangeBatch, Delta, Hlc, MAX_CHUNK_BYTES, MAX_PEAKS_BYTES};
@@ -88,6 +89,9 @@ pub struct SyncResponse {
     pub head_seq: u64,
     pub assigned_actor_id: ActorId,
     pub asset_token: String,
+    /// Null on a local server, and missing on servers from before PRD 0017.
+    #[serde(default)]
+    pub catalog_hash: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -121,6 +125,8 @@ pub struct Client {
     site_password: Option<String>,
     /// R2 routes reject agent tokens, so they use the short-lived token from `GET /sync`.
     asset_token: RefCell<Option<String>>,
+    /// Plugin catalog of the site, as of the last `sync`.
+    catalog_hash: RefCell<Option<String>>,
 }
 
 /// Validates and normalizes a server URL (no trailing slash, query or credentials).
@@ -203,6 +209,7 @@ impl Client {
             token: token.to_string(),
             site_password,
             asset_token: RefCell::new(None),
+            catalog_hash: RefCell::new(None),
         })
     }
 
@@ -293,7 +300,14 @@ impl Client {
         if response.asset_token.bytes().all(|b| b.is_ascii_graphic()) {
             *self.asset_token.borrow_mut() = Some(response.asset_token.clone());
         }
+        self.catalog_hash.replace(response.catalog_hash.clone());
         Ok(response)
+    }
+
+    /// Whether the site was built with other plugins than this program.
+    pub fn has_other_catalog(&self) -> bool {
+        let theirs = self.catalog_hash.borrow();
+        theirs.as_ref().is_some_and(|hash| *hash != catalog_hash())
     }
 
     pub fn post_batch(&self, batch: &ChangeBatch) -> HttpResult<BatchAck> {

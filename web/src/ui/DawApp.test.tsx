@@ -180,7 +180,9 @@ describe("DawApp (ADR 0007 & ADR 0008)", () => {
     fireEvent.click(screen.getByTestId("agent-tokens-tab"));
     fireEvent.change(screen.getByLabelText("Token label"), { target: { value: "CLI Bot" } });
     fireEvent.click(screen.getByText("+ Token"));
-    expect(await screen.findByTestId("minted-token-secret")).toHaveTextContent(/^daw_agent_/);
+    const invite = await screen.findByTestId("agent-invite");
+    expect(invite).toHaveTextContent(/#song=\S+ Read \S+\/llms\.txt first/);
+    expect(invite).toHaveTextContent(/Token for this song: daw_agent_/);
     fireEvent.click(await screen.findByLabelText("Revoke CLI Bot"));
     await waitFor(() => expect(screen.getByLabelText("Revoke CLI Bot")).toBeDisabled());
   });

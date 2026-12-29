@@ -7,6 +7,7 @@
  */
 import { DurableObject } from "cloudflare:workers";
 import { humanHttpActorId, type EdgeIdentity, type HumanIdentity, type TicketClaims } from "./auth";
+import { buildVersion } from "./build-info";
 import { blobToUuid, hexToBytes, truncateUtf8, utf8Length, uuidToBlob, uuidV7 } from "./bytes";
 import { DELETED_FIELD, TempoEventField } from "./fields";
 import * as L from "./limits";
@@ -492,7 +493,7 @@ export class SongDurableObject extends DurableObject<Env> {
     });
     send(ws, {
       type: "welcome",
-      value: { server_now_ms: Date.now(), head_seq: headSeq, assigned_actor_id: caller.actor_id, peers },
+      value: { server_now_ms: Date.now(), head_seq: headSeq, assigned_actor_id: caller.actor_id, peers, ...buildVersion(this.env) },
     });
     send(ws, { type: "delta", value: this.readDelta(sinceSeq, headSeq) });
   }
