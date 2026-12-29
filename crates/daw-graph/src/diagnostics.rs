@@ -67,6 +67,8 @@ pub enum CompileDiagnostic {
     UnusedInstrument(EntityId),
     /// A MIDI track has notes but no active instrument to play them.
     MissingInstrument(EntityId),
+    /// The sample on this pad of a drum machine is missing or too long. The pad plays its kit.
+    InvalidPadSample(EntityId, u32),
 }
 
 impl fmt::Display for CompileDiagnostic {
@@ -91,6 +93,12 @@ impl fmt::Display for CompileDiagnostic {
                 "instrument {id} is unused; only the first one on a MIDI track plays"
             ),
             Self::MissingInstrument(id) => write!(f, "MIDI track {id} has no instrument"),
+            Self::InvalidPadSample(id, pad) => {
+                write!(
+                    f,
+                    "the sample on pad {pad} of drum machine {id} is missing or too long"
+                )
+            }
         }
     }
 }

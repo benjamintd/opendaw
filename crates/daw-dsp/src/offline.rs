@@ -89,6 +89,23 @@ impl VoiceSource for AssetVoiceSource<'_> {
     fn read_pack(&self, pack: usize, zone: usize, start: usize, out: &mut [[i16; 2]]) -> bool {
         self.assets.read_pack(pack, zone, start, out)
     }
+
+    fn read_asset(
+        &self,
+        asset: AssetHash,
+        channels: u8,
+        start: u64,
+        left: &mut [f32],
+        right: &mut [f32],
+    ) -> bool {
+        let read = self.assets.read_samples(asset, start, left, right);
+        if channels == 1 {
+            right[..read].copy_from_slice(&left[..read]);
+        }
+        left[read..].fill(0.0);
+        right[read..].fill(0.0);
+        read > 0
+    }
 }
 
 /// Incremental, bounded-memory, cancellable offline render session (PRD 0011 §5).

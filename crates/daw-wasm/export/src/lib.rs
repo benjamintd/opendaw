@@ -11,7 +11,7 @@ use daw_dsp::{
 };
 use daw_graph::{CompiledGraph, decode_graph_into};
 use daw_model::limits::{ASSET_CHUNK_SAMPLES, CANONICAL_SAMPLE_RATE_HZ};
-use daw_model::packs::SAMPLE_PACKS;
+use daw_model::packs;
 use daw_model::{AssetHash, EntityId};
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -31,7 +31,7 @@ struct MemoryAssetReader {
     zones: BTreeMap<(usize, usize), Vec<i16>>,
     /// A note asked for a recording that was not loaded, so the render is wrong.
     missing_zone: Cell<bool>,
-    /// The same for a clip and its audio.
+    /// The same for a clip or a drum pad and its audio.
     missing_chunk: Cell<bool>,
 }
 
@@ -127,11 +127,10 @@ impl AssetReader for MemoryAssetReader {
                     right[written + i] = s;
                 }
             } else {
-                for i in 0..take {
-                    let base = (in_chunk + i) * 2;
-                    left[written + i] = pcm[base];
-                    right[written + i] = pcm[base + 1];
-                }
+                // Planar: all of the left channel, then the right.
+                let (l, r) = pcm.split_at(chunk_frames);
+                left[written..written + take].copy_from_slice(&l[in_chunk..in_chunk + take]);
+                right[written..written + take].copy_from_slice(&r[in_chunk..in_chunk + take]);
             }
             written += take;
         }
@@ -292,7 +291,7 @@ impl OfflineExporter {
         }
     }
 
-    /// True once a clip played audio that was not loaded, which sounds as silence. Always false
+    /// True once a clip or a drum pad played audio that was not loaded, which sounds as silence. Always false
     /// for a single track, as the audio of the other tracks is not needed then.
     pub fn is_missing_chunk(&self) -> bool {
         self.selected_track.is_none() && self.reader.missing_chunk.get()
@@ -300,8 +299,7 @@ impl OfflineExporter {
 
     /// One recording of a sample pack, decoded to interleaved 16-bit stereo.
     pub fn load_zone(&mut self, pack: usize, zone: usize, pcm: Vec<i16>) -> Result<(), String> {
-        let frames = SAMPLE_PACKS
-            .get(pack)
+        let frames = packs::pack(pack)
             .and_then(|p| p.zones.get(zone))
             .ok_or_else(|| "no such recording".to_string())?
             .frames;

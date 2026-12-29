@@ -13,8 +13,8 @@ use daw_model::limits::{CANONICAL_SAMPLE_RATE_HZ, RENDER_QUANTUM_SAMPLES};
 use daw_model::plugins::{
     URI_BUILTIN_COMP, URI_BUILTIN_DELAY, URI_BUILTIN_DRIVE, URI_BUILTIN_DRUMS, URI_BUILTIN_EQ4,
     URI_BUILTIN_GATE, URI_BUILTIN_LIMITER, URI_BUILTIN_MOD, URI_BUILTIN_REVERB,
-    URI_BUILTIN_SAMPLER, URI_BUILTIN_SYNTH, URI_BUILTIN_UTILITY, drive_params, eq4_params,
-    mod_params, utility_params,
+    URI_BUILTIN_SAMPLER, URI_BUILTIN_SYNTH, URI_BUILTIN_UTILITY, drive_params, drum_params,
+    eq4_params, mod_params, utility_params,
 };
 use daw_model::{
     AssetHash, AudioAsset, AudioCodec, AutomationCurve, AutomationPoint, AutomationTarget, Clip,
@@ -118,6 +118,12 @@ impl VoiceSource for ZeroAllocTestVoices {
 
     fn read_pack(&self, _pack: usize, _zone: usize, _start: usize, out: &mut [[i16; 2]]) -> bool {
         out.fill([9_000, -9_000]);
+        true
+    }
+
+    fn read_asset(&self, _: AssetHash, _: u8, _: u64, l: &mut [f32], r: &mut [f32]) -> bool {
+        l.fill(0.1);
+        r.fill(-0.1);
         true
     }
 }
@@ -395,6 +401,8 @@ fn build_rich_song(alt_topology: bool) -> (SongState, EntityId, EntityId, Entity
         (0u8, URI_BUILTIN_SYNTH),
         (1, URI_BUILTIN_DRUMS),
         (2, URI_BUILTIN_SAMPLER),
+        // The acoustic kit, with samples of the user on two pads.
+        (3, URI_BUILTIN_DRUMS),
     ] {
         let (track, clip) = (id(50 + n), id(60 + n));
         tracks.insert(
@@ -451,6 +459,23 @@ fn build_rich_song(alt_topology: bool) -> (SongState, EntityId, EntityId, Entity
         }
     }
 
+    let kit = id(73 + if alt_topology { 5 } else { 0 });
+    plugin_params.insert((kit, drum_params::KIT), FiniteF32::new(1.0).unwrap());
+    let sample = asset_hash(90);
+    audio_assets.insert(
+        sample,
+        AudioAsset {
+            hash: sample,
+            sample_rate_hz: CANONICAL_SAMPLE_RATE_HZ,
+            channels: 1,
+            total_samples: 30_000,
+            chunk_hashes: vec![sample],
+            peaks_hash: sample,
+            codec: AudioCodec::PcmF32Le,
+        },
+    );
+    let pad_samples = BTreeMap::from([((kit, 2), sample), ((kit, 6), sample)]);
+
     let state = SongState {
         meta: SongMeta {
             title: "Zero Alloc Gate".into(),
@@ -466,6 +491,7 @@ fn build_rich_song(alt_topology: bool) -> (SongState, EntityId, EntityId, Entity
         clips,
         plugins,
         plugin_params,
+        pad_samples,
         automation_points,
         routes,
         notes,
@@ -485,6 +511,8 @@ fn main() {
     let mut graph_b = CompiledGraph::new_boxed();
     compile_into(&song_a, CompileOptions::default(), &mut graph_a);
     compile_into(&song_b, CompileOptions::default(), &mut graph_b);
+
+    assert_eq!((graph_a.pad_sample_len, graph_b.pad_sample_len), (2, 2));
 
     let mut encoded_a = vec![0u8; daw_graph::encoded_size(&graph_a)];
     let len_a = encode_graph_into(&graph_a, &mut encoded_a).expect("encode graph A");

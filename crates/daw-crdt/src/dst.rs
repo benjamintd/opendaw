@@ -1292,6 +1292,14 @@ impl SimWorld {
                     )
                 };
                 writes.push((CellKey::new(TableId::PluginParam, pid, param_id), val));
+                let sample = if param_id == 0 {
+                    CellValue::Unset
+                } else {
+                    let asset = self.shared_asset_templates[0].clone();
+                    assets.push(asset.clone());
+                    CellValue::AssetHash(asset.hash)
+                };
+                writes.push((CellKey::new(TableId::PadSample, pid, param_id), sample));
                 label = "Tweak plugin param".to_string();
             }
             // 6: Create Route (auxiliary send)

@@ -130,6 +130,7 @@ fn song(preset: &FactoryPreset) -> SongState {
             .map(|(param, value)| ((plugin, param), FiniteF32::new(value).expect("finite")))
             .collect(),
         automation_points: BTreeMap::new(),
+        pad_samples: BTreeMap::new(),
         routes: BTreeMap::new(),
         notes: phrase(preset)
             .into_iter()
@@ -218,6 +219,8 @@ fn sounds(uri: &str) -> Vec<Sound> {
     let presets: Vec<FactoryPreset> = factory_presets()
         .into_iter()
         .filter(|p| p.plugin_uri == uri)
+        // Silent here: its recordings are not in the repository.
+        .filter(|p| p.name != "Acoustic Kit")
         .collect();
     let threads = std::thread::available_parallelism().map_or(1, usize::from);
     std::thread::scope(|scope| {

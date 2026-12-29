@@ -9,7 +9,9 @@ use crate::delay::DelayNode;
 use crate::drive::DriveNode;
 use crate::eq4::Eq4Node;
 use crate::gate::GateNode;
-use crate::instruments::{NoteEvent, drums::DrumsNode, sampler::SamplerNode, synth::SynthNode};
+use crate::instruments::{
+    NoteEvent, drums::DrumsNode, drums::PadSample, sampler::SamplerNode, synth::SynthNode,
+};
 use crate::limiter::LimiterNode;
 use crate::math::{
     canonical_f32, constant_power_pan, db_to_linear, equal_power_fade_in, equal_power_fade_out,
@@ -34,7 +36,8 @@ use daw_model::limits::{
     MAX_SONG_SAMPLES, MAX_SYNTH_INSTANCES, MAX_TRACK_GAIN_DB, MAX_TRACKS, MIN_CLIP_GAIN_DB,
     MIN_PAN, MIN_ROUTE_GAIN_DB, MIN_TRACK_GAIN_DB, RENDER_QUANTUM_SAMPLES,
 };
-use daw_model::{AutomationCurve, EntityId, TrackKind};
+use daw_model::plugins::drum_pad;
+use daw_model::{AssetHash, AutomationCurve, EntityId, TrackKind};
 use std::mem::MaybeUninit;
 use std::ptr;
 
@@ -129,6 +132,21 @@ pub trait VoiceSource {
     ///
     /// Returns `false` if the zone is not loaded. An empty `out` only asks that.
     fn read_pack(&self, _pack: usize, _zone: usize, _start: usize, _out: &mut [[i16; 2]]) -> bool {
+        false
+    }
+
+    /// Reads `left.len()` samples of a whole asset from `start` on, for a sample on a drum pad.
+    /// The range lies within the asset. A mono asset fills both sides.
+    ///
+    /// Returns `false` if the asset is not loaded.
+    fn read_asset(
+        &self,
+        _asset: AssetHash,
+        _channels: u8,
+        _start: u64,
+        _left: &mut [f32],
+        _right: &mut [f32],
+    ) -> bool {
         false
     }
 }
@@ -749,6 +767,10 @@ impl AudioEngine {
         dst.notes[..n_len].copy_from_slice(&src.notes[..n_len]);
         dst.note_len = src.note_len;
 
+        let ps_len = src.pad_sample_len as usize;
+        dst.pad_samples[..ps_len].copy_from_slice(&src.pad_samples[..ps_len]);
+        dst.pad_sample_len = src.pad_sample_len;
+
         dst.time_sig_num = src.time_sig_num;
         dst.time_sig_den = src.time_sig_den;
     }
@@ -986,6 +1008,8 @@ impl AudioEngine {
             }
         }
 
+        self.assign_pad_samples(g_idx);
+
         // Snapshot current plugin active states for next swap's bypass transition detection.
         self.prev_plugin_states.fill(None);
         for p_idx in 0..p_len {
@@ -1117,6 +1141,38 @@ impl AudioEngine {
                 self.set_pool_param(plugin.builtin_kind, slot, param_id, entry.value, true);
             }
         }
+    }
+
+    /// Gives every drum machine the samples that the user put on its pads.
+    fn assign_pad_samples(&mut self, g_idx: usize) {
+        for p_idx in 0..self.graphs[g_idx].plugin_len as usize {
+            if self.graphs[g_idx].plugins[p_idx].builtin_kind != BuiltinPluginKind::Drums {
+                continue;
+            }
+            let Some(slot) = self.plugin_pool_slot[p_idx] else {
+                continue;
+            };
+            let mut samples = [None; drum_pad::COUNT];
+            for sample in self.graphs[g_idx].pad_samples() {
+                if usize::from(sample.plugin_idx) == p_idx {
+                    samples[usize::from(sample.pad)] = Some(PadSample {
+                        asset: sample.asset_hash,
+                        frames: sample.frames,
+                        channels: sample.channels,
+                    });
+                }
+            }
+            self.drums_pool.items[slot as usize].set_pad_samples(samples);
+        }
+    }
+
+    /// Whether a live gesture or automation moves any parameter of a plugin.
+    fn has_moving_params(&self, g_idx: usize, p_idx: usize, id: EntityId) -> bool {
+        self.overrides.iter().flatten().any(|entry| {
+            matches!(entry.target, ParamOverrideTarget::PluginParam { plugin_id, .. } if plugin_id == id)
+        }) || self.plugin_auto_lanes[..self.plugin_auto_lane_len]
+            .iter()
+            .any(|&l| self.graphs[g_idx].automation_lanes[l as usize].target_idx as usize == p_idx)
     }
 
     #[inline]
@@ -1303,6 +1359,9 @@ impl AudioEngine {
 
         for sampler in self.sampler_pool.occupied() {
             sampler.render(voices);
+        }
+        for drums in self.drums_pool.occupied() {
+            drums.render(voices);
         }
 
         // 4. Same-quantum live input monitoring on armed track.
@@ -1896,16 +1955,21 @@ impl AudioEngine {
         if transition != PluginTransition::FadeOutToBypass {
             let immediate = transition == PluginTransition::FadeInFromBypass;
             let param_range = plugin.param_range.as_range();
+            let moving = self.has_moving_params(g_idx, p_idx, plugin.plugin_id);
             for pp_idx in param_range {
                 let pp = self.graphs[g_idx].plugin_params[pp_idx];
-                let val = self.resolve_plugin_param_value(
-                    g_idx,
-                    p_idx,
-                    plugin.plugin_id,
-                    pp.param_id,
-                    pp.value,
-                    auto_sample,
-                );
+                let val = if moving {
+                    self.resolve_plugin_param_value(
+                        g_idx,
+                        p_idx,
+                        plugin.plugin_id,
+                        pp.param_id,
+                        pp.value,
+                        auto_sample,
+                    )
+                } else {
+                    pp.value
+                };
                 self.set_pool_param(plugin.builtin_kind, slot, pp.param_id, val, immediate);
             }
         }

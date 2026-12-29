@@ -9,6 +9,7 @@ use crate::preset;
 use crate::project::{self, kind_name, param_key, target_track, unit_label};
 use crate::workspace::{Workspace, require_root};
 use daw_crdt::{MaterializeDiagnostic, materialize};
+use daw_model::drum_kit::DRUM_PADS;
 use daw_model::limits::CANONICAL_SAMPLE_RATE_HZ;
 use daw_model::{BUILTIN_PLUGINS, ClipKind, EntityId, SongState, factory_presets};
 use serde_json::{Map, Value, json};
@@ -110,13 +111,24 @@ fn plugin_instances(v: &SongState, track_id: Option<EntityId>) -> Vec<Value> {
                 .range((*id, 0)..=(*id, u32::MAX))
                 .map(|((_, param), x)| (param_key(&p.plugin_uri, *param), json!(x)))
                 .collect();
-            json!({
+            let mut out = json!({
                 "id": id,
                 "track_id": p.track_id,
                 "plugin_uri": p.plugin_uri,
                 "bypass": p.bypass,
                 "params": params,
-            })
+            });
+            let pads: Map<String, Value> = v
+                .pad_samples
+                .range((*id, 0)..=(*id, u32::MAX))
+                .filter_map(|((_, pad), hash)| {
+                    Some((DRUM_PADS.get(*pad as usize)?.key.to_string(), json!(hash)))
+                })
+                .collect();
+            if !pads.is_empty() {
+                out["pad_samples"] = json!(pads);
+            }
+            out
         })
         .collect()
 }

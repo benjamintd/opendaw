@@ -7,7 +7,7 @@ use crate::workspace::Config;
 use daw_crdt::MAX_CHUNK_BYTES;
 use daw_dsp::AssetReader;
 use daw_model::limits;
-use daw_model::packs::{SAMPLE_PACKS, Zone};
+use daw_model::packs::{self, Zone};
 use daw_model::{AssetHash, AudioAsset, AudioCodec};
 use serde_json::json;
 use std::cell::{OnceCell, RefCell};
@@ -383,7 +383,10 @@ impl AssetReader for ChunkReader<'_> {
         let cached = self.memory.borrow().zones.get(&(pack, zone)).cloned();
         let frames = match cached {
             Some(frames) => frames,
-            None => match load_zone(self.store, &SAMPLE_PACKS[pack].zones[zone]) {
+            None => match load_zone(
+                self.store,
+                &packs::pack(pack).expect("a known pack").zones[zone],
+            ) {
                 Ok(frames) => {
                     let mut memory = self.memory.borrow_mut();
                     memory.zones.insert((pack, zone), Rc::clone(&frames));

@@ -17,6 +17,7 @@ use clap::error::ErrorKind;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use daw_dsp::TrackTap;
 use daw_model::SongState;
+use daw_model::drum_kit::pad_by_key;
 use daw_model::limits::{CANONICAL_SAMPLE_RATE_HZ, MAX_STRING_BYTES};
 use serde_json::{Value, json};
 use std::ffi::OsString;
@@ -226,6 +227,13 @@ struct AtArgs {
     /// 1-based bar number
     #[arg(long, value_name = "BAR")]
     at_bar: Option<u32>,
+    /// Pad of the track's drum machine, such as kick or snare, instead of a place in the song
+    #[arg(long, value_name = "PAD", value_parser = parse_pad)]
+    pad: Option<usize>,
+}
+
+fn parse_pad(s: &str) -> std::result::Result<usize, String> {
+    pad_by_key(s).ok_or_else(|| format!("use one of {}", project::pad_keys()))
 }
 
 #[derive(Debug, Args)]
@@ -423,10 +431,11 @@ fn run(cli: &Cli) -> Result<Output> {
             at,
             push,
         } => {
-            let at = match (at.at_ticks, at.at_samples, at.at_bar) {
-                (Some(t), ..) => ImportAt::Ticks(t),
-                (_, Some(s), _) => ImportAt::Samples(s),
-                (_, _, bar) => ImportAt::Bar(u64::from(bar.unwrap_or(0))),
+            let at = match (at.pad, at.at_ticks, at.at_samples, at.at_bar) {
+                (Some(pad), ..) => ImportAt::Pad(pad),
+                (_, Some(t), ..) => ImportAt::Ticks(t),
+                (_, _, Some(s), _) => ImportAt::Samples(s),
+                (_, _, _, bar) => ImportAt::Bar(u64::from(bar.unwrap_or(0))),
             };
             let name = file.file_name().unwrap_or_default().to_string_lossy();
             let label = push.label(&format!("Import {name}"));

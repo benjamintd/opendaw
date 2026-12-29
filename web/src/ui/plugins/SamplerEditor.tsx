@@ -17,7 +17,7 @@ export const SamplerEditor: React.FC<EditorProps & { packs?: readonly SamplePack
   const live = useLiveChoice(controller, pluginId, packParam, packParam ? valueOf(packParam) : 0);
   const packIndex = packs[live] ? live : 0;
   const pack = packs[packIndex];
-  const progress = packProgress?.packs?.[packIndex] ?? packProgress;
+  const progress = packProgress[packIndex];
   return (
     <div className="daw-plugin__bay" data-testid={`sampler-editor-${pluginId}`}>
       <div className="daw-plugin__section" role="group" aria-label="Samples">

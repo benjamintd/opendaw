@@ -40,7 +40,7 @@ describe("preset data", () => {
     const rows = presetRows(buildPresetTree(BUILTIN_PLUGINS, []), new Set(), "");
     expect(rows.map((r) => r.kind === "folder" && [r.label, r.count])).toEqual([
       ["Synth", 24],
-      ["Drums", 4],
+      ["Drums", 5],
       ["Sampler", FACTORY_PRESETS.filter((p) => p.plugin_uri === "daw://builtin/sampler").length],
       ["Effects", FACTORY_PRESETS.filter((p) => plugin(p.plugin_uri).category !== "instrument").length],
       ["User Presets", 0],

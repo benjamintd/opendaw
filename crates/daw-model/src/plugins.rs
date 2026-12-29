@@ -1,6 +1,7 @@
 //! Unified CLAP-aligned plugin descriptors and canonical v0.1 built-in registry
 //! (ADR 0004 §2.1 & §2.1.1).
 
+use crate::drum_kit::{CHOKE_LABELS, KIT_LABELS, drum_kit, pad_param, pad_setting};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 
@@ -188,6 +189,8 @@ pub mod drum_params {
     pub const HAT_TONE_PCT: u32 = 9;
     pub const TOM_TUNE_ST: u32 = 10;
     pub const LEVEL_DB: u32 = 11;
+    pub const KIT: u32 = 12;
+    // The settings of each pad follow: `drum_kit::pad_param`.
 }
 
 /// Pads of `daw://builtin/drums` as MIDI pitches (General MIDI percussion, `36..=51`).
@@ -267,7 +270,7 @@ pub mod utility_params {
 }
 
 #[allow(clippy::too_many_arguments)]
-const fn param(
+pub(crate) const fn param(
     param_id: u32,
     key: &'static str,
     name: &'static str,
@@ -292,7 +295,7 @@ const fn param(
 
 const NO_LABELS: Cow<'static, [Cow<'static, str>]> = Cow::Borrowed(&[]);
 
-const fn enum_param(
+pub(crate) const fn enum_param(
     param_id: u32,
     key: &'static str,
     name: &'static str,
@@ -734,7 +737,7 @@ const SYNTH_PARAMS: &[ParamDescriptor] = &[
     ),
 ];
 
-const DRUM_PARAMS: &[ParamDescriptor] = &[
+const DRUM_PARAMS: &[ParamDescriptor] = &with_drum_pads![
     param(
         drum_params::KICK_HZ,
         "kick_hz",
@@ -844,6 +847,13 @@ const DRUM_PARAMS: &[ParamDescriptor] = &[
         12.0,
         0.0,
         None,
+    ),
+    enum_param(
+        drum_params::KIT,
+        "kit",
+        "Kit",
+        KIT_LABELS,
+        drum_kit::ELECTRONIC,
     ),
 ];
 

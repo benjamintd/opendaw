@@ -72,9 +72,7 @@ export class PackLoader {
       for (const open of [...this.open.values()]) if (!notes.has(open.index)) this.close(open);
       for (const index of missing) this.allocate(index);
     }
-    const before = this.played;
     this.played = [...notes.keys()].map((index) => this.open.get(index)!);
-    if (this.played.some((open, i) => open !== before[i]) || this.played.length !== before.length) this.report();
 
     const loading = this.played.filter((open) => open.loaded.size < open.pack.zones.length);
     const needed = loading.map((open) => [
@@ -92,9 +90,11 @@ export class PackLoader {
     const layout = packLayout(pack.zones);
     const buffer = new SharedArrayBuffer(layout.bytes);
     const flags = new Int32Array(buffer, 0, pack.zones.length);
-    this.open.set(index, { index, pack, flags, samples: new Int16Array(buffer), layout, loaded: new Set(), active: new Set() });
+    const open = { index, pack, flags, samples: new Int16Array(buffer), layout, loaded: new Set<number>(), active: new Set<number>() };
+    this.open.set(index, open);
     for (const zone of pack.zones) this.store.pin("packs", zone.flac_hash);
     this.port.postMessage({ type: "pack", pack: index, data: { buffer, offsets: layout.offsets } });
+    this.report(open);
   }
 
   private close(open: OpenPack): void {
@@ -133,7 +133,7 @@ export class PackLoader {
         if (frames !== zone.frames) throw new Error(`sample ${zone.flac_hash} has ${frames} frames`);
         Atomics.store(open.flags, index, 1);
         open.loaded.add(index);
-        if (this.played.includes(open)) this.report();
+        this.report(open);
       }
     } catch (error) {
       failed = true;
@@ -150,15 +150,8 @@ export class PackLoader {
     if (!failed && this.retryTimer === null) this.pump();
   }
 
-  private report(): void {
-    const packs: Record<number, { loaded: number; total: number }> = {};
-    let [loaded, total] = [0, 0];
-    for (const open of this.played) {
-      packs[open.index] = { loaded: open.loaded.size, total: open.pack.zones.length };
-      loaded += open.loaded.size;
-      total += open.pack.zones.length;
-    }
-    this.onProgress({ loaded, total, packs });
+  private report(open: OpenPack): void {
+    this.onProgress({ pack: open.index, loaded: open.loaded.size, total: open.pack.zones.length });
   }
 }
 

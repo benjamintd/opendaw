@@ -132,7 +132,7 @@ describe("sampler editor", () => {
         valueOf={(p) => p.default}
         isEditor
         autoAccent={null}
-        packProgress={null}
+        packProgress={{}}
         timeline={timeline}
         packs={changes.packs}
       />,

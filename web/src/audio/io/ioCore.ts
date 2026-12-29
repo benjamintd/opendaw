@@ -2,7 +2,7 @@
 import type { AudioAssetDto } from "../../contracts/types.ts";
 import { readGraph, type GraphClip } from "../shared/graphReader.ts";
 import { Tel } from "../shared/layout.ts";
-import { SAMPLE_PACKS, type SamplePack } from "../shared/packs.ts";
+import { ALL_PACKS, type SamplePack } from "../shared/packs.ts";
 import { SlotProducer } from "../shared/playbackSlots.ts";
 import { AssetWriter, uploadAsset } from "./assetWriter.ts";
 import { BlobClient, type BlobClientOptions } from "./blobClient.ts";
@@ -49,6 +49,7 @@ export class IoCore {
   private readonly tokens = new Map<number, (token: string) => void>();
   private readonly imports = new Map<number, AssetWriter>();
   private clips: GraphClip[] = [];
+  private padAssets: string[] = [];
   private nextId = 1;
   private fastUntil = 0;
   private savedAt = 0;
@@ -65,7 +66,7 @@ export class IoCore {
     });
     this.library = new Library(this.store, this.client, deps.now);
     this.residents = new ResidentManager(init.residentPort, this.library);
-    this.packs = new PackLoader(deps.packs ?? SAMPLE_PACKS, { postMessage: (m) => init.residentPort.postMessage(m, []) }, this.store, this.client);
+    this.packs = new PackLoader(deps.packs ?? ALL_PACKS, { postMessage: (m) => init.residentPort.postMessage(m, []) }, this.store, this.client);
     this.packs.onProgress = (progress) => deps.post({ type: "pack-progress", progress });
     const producer = new SlotProducer(init.sabs.playback, init.sabs.telemetry, deps.sleep1ms);
     this.scheduler = new StreamScheduler(producer, this.library);
@@ -144,15 +145,16 @@ export class IoCore {
   private setGraph(bytes: Uint8Array): void {
     const graph = readGraph(bytes);
     this.clips = graph.clips;
+    this.padAssets = graph.padSamples.map((p) => p.assetHash);
     this.scheduler.setClips(this.clips);
-    this.residents.setClips(this.clips);
+    this.residents.setAssets(this.clips, this.padAssets);
     this.packs.setNotes(graph.packNotes);
   }
 
   private addAssets(assets: AudioAssetDto[]): void {
     this.library.add(assets);
-    // A clip may have arrived before its asset.
-    this.residents.setClips(this.clips);
+    // A clip or a pad's sample may have arrived before its asset.
+    this.residents.setAssets(this.clips, this.padAssets);
   }
 
   private requestToken(): Promise<string> {

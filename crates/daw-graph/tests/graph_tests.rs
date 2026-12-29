@@ -3,6 +3,7 @@ use daw_graph::{
     CompiledNote, EdgeId, GraphCodecError, MAX_ENCODED_GRAPH_BYTES, compile_into,
     decode_graph_into, encode_graph_into, encoded_size,
 };
+use daw_model::drum_kit::MAX_PAD_SAMPLE_FRAMES;
 use daw_model::limits::{
     ASSET_CHUNK_SAMPLES, CANONICAL_SAMPLE_RATE_HZ, MAX_DELAY_INSTANCES, MAX_NOTES_PER_CLIP,
     MAX_PARAMS_PER_PLUGIN, MAX_PLUGINS_PER_TRACK, MAX_REVERB_INSTANCES, MAX_SONG_SAMPLES,
@@ -96,6 +97,7 @@ fn base_song() -> (SongState, EntityId) {
         clips: BTreeMap::new(),
         plugins: BTreeMap::new(),
         plugin_params: BTreeMap::new(),
+        pad_samples: BTreeMap::new(),
         automation_points: BTreeMap::new(),
         routes: BTreeMap::new(),
         notes: BTreeMap::new(),
@@ -1764,4 +1766,62 @@ fn proptest_random_directed_graphs_always_compile_to_strict_dag() {
             },
         )
         .expect("proptest DAG invariants failed");
+}
+
+#[test]
+fn pad_samples_follow_their_drum_machine_and_survive_the_codec() {
+    let mut song = midi_song();
+    let (drums, other) = (id(200), id(201));
+    song.plugins.get_mut(&drums).unwrap().plugin_uri = URI_BUILTIN_DRUMS.to_string();
+    // A second instrument on the track does not play, so its samples are not needed.
+    insert_plugin(&mut song, other, id(10), 2, URI_BUILTIN_DRUMS);
+    for asset in [
+        make_asset(1, 4_800, 1),
+        make_asset(2, MAX_PAD_SAMPLE_FRAMES, 2),
+        make_asset(3, MAX_PAD_SAMPLE_FRAMES + 1, 2),
+    ] {
+        song.audio_assets.insert(asset.hash, asset);
+    }
+    song.pad_samples = BTreeMap::from([
+        ((drums, 0), hash(1)),
+        ((drums, 2), hash(3)),
+        ((drums, 5), hash(9)),
+        ((drums, 15), hash(2)),
+        ((other, 1), hash(1)),
+    ]);
+
+    let (graph, diags) = compile(&song);
+    let pads: Vec<_> = graph
+        .pad_samples()
+        .iter()
+        .map(|p| (p.plugin_idx, p.pad, p.asset_hash, p.frames, p.channels))
+        .collect();
+    let index = graph.plugins().iter().position(|p| p.plugin_id == drums);
+    let index = index.unwrap() as u16;
+    assert_eq!(
+        pads,
+        [
+            (index, 0, hash(1), 4_800, 1),
+            (index, 15, hash(2), MAX_PAD_SAMPLE_FRAMES as u32, 2),
+        ]
+    );
+    // Too long, and not described by the song.
+    for pad in [2, 5] {
+        assert!(diags.contains(&CompileDiagnostic::InvalidPadSample(drums, pad)));
+    }
+
+    let mut buf = vec![0u8; encoded_size(&graph)];
+    assert_eq!(encode_graph_into(&graph, &mut buf), Ok(buf.len()));
+    let mut decoded = CompiledGraph::new_boxed();
+    decode_graph_into(&buf, &mut decoded).unwrap();
+    assert_eq!(&*graph, &*decoded);
+    // The records are last: a pad outside the kit is refused.
+    let at = buf.len() - 2;
+    assert_eq!(buf[at], 15);
+    buf[at] = 16;
+    assert!(decode_graph_into(&buf, &mut decoded).is_err());
+
+    song.plugins.get_mut(&drums).unwrap().bypass = true;
+    let (graph, _) = compile(&song);
+    assert!(graph.pad_samples().iter().all(|p| p.asset_hash == hash(1)));
 }

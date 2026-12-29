@@ -12,8 +12,9 @@ use daw_dsp::{
 use daw_export::OfflineExporter;
 use daw_graph::{CompiledGraph, decode_graph_into};
 use daw_model::AssetHash;
+use daw_model::drum_kit::acoustic_kit;
 use daw_model::limits::CANONICAL_SAMPLE_RATE_HZ;
-use daw_model::packs::SAMPLE_PACKS;
+use daw_model::packs;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fs;
@@ -24,28 +25,6 @@ fn golden_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../..")
         .join("fixtures/golden")
-}
-
-/// Loads a golden fixture `.pcmf32le` (planar `[L..][R..]`) and converts to interleaved `PcmF32Le` chunk bytes.
-fn load_fixture_interleaved_chunk(path: &Path, channels: usize, total_samples: usize) -> Vec<u8> {
-    let raw = fs::read(path).expect("fixture asset file");
-    assert_eq!(raw.len(), total_samples * 2 * 4);
-    let mut left = Vec::with_capacity(total_samples);
-    let mut right = Vec::with_capacity(total_samples);
-    for w in raw[..total_samples * 4].chunks_exact(4) {
-        left.push(f32::from_le_bytes([w[0], w[1], w[2], w[3]]));
-    }
-    for w in raw[total_samples * 4..].chunks_exact(4) {
-        right.push(f32::from_le_bytes([w[0], w[1], w[2], w[3]]));
-    }
-    let mut out = Vec::with_capacity(total_samples * channels * 4);
-    for i in 0..total_samples {
-        out.extend_from_slice(&left[i].to_le_bytes());
-        if channels == 2 {
-            out.extend_from_slice(&right[i].to_le_bytes());
-        }
-    }
-    out
 }
 
 struct FixtureAssetReader {
@@ -143,17 +122,19 @@ fn streaming_offline_exporter_matches_golden_fixtures_and_all_wav_formats_byte_f
         serde_json::from_str(&fs::read_to_string(dir.join("manifest_v1.json")).expect("manifest"))
             .expect("json");
     let fixtures = manifest["fixtures"].as_array().expect("fixtures array");
-    assert_eq!(fixtures.len(), 8, "expected all golden fixtures");
-    let zones: Vec<Vec<i16>> = SAMPLE_PACKS[0]
-        .zones
-        .iter()
-        .enumerate()
-        .map(|(z, zone)| {
-            let mut pcm = vec![[0i16; 2]; zone.frames as usize];
-            synthetic_pack(z, 0, &mut pcm);
-            pcm.into_flattened()
-        })
-        .collect();
+    assert_eq!(fixtures.len(), 9, "expected all golden fixtures");
+    let zones = |pack: usize| {
+        packs::pack(pack)
+            .unwrap()
+            .zones
+            .iter()
+            .enumerate()
+            .map(|(z, zone)| {
+                let mut pcm = vec![[0i16; 2]; zone.frames as usize];
+                synthetic_pack(z, 0, &mut pcm);
+                pcm.into_flattened()
+            })
+    };
 
     let mut checked = 0usize;
     for fx in fixtures {
@@ -186,19 +167,14 @@ fn streaming_offline_exporter_matches_golden_fixtures_and_all_wav_formats_byte_f
             for w in raw[..total_samples * 4].chunks_exact(4) {
                 l.push(f32::from_le_bytes([w[0], w[1], w[2], w[3]]));
             }
-            for w in raw[total_samples * 4..].chunks_exact(4) {
+            // A mono asset has one channel, which plays on both sides.
+            for w in raw[(channels - 1) * total_samples * 4..].chunks_exact(4) {
                 r.push(f32::from_le_bytes([w[0], w[1], w[2], w[3]]));
             }
             batch_assets.assets.insert(hash, (l, r));
-            let interleaved = load_fixture_interleaved_chunk(&path, channels, total_samples);
-            let chunk_hash = AssetHash::from_bytes(*blake3::hash(&interleaved).as_bytes());
-            chunk_blobs.push((
-                hash,
-                channels,
-                total_samples as u64,
-                chunk_hash,
-                interleaved,
-            ));
+            // The file is planar, as the chunks of the browser and `daw import` are.
+            let chunk_hash = AssetHash::from_bytes(*blake3::hash(&raw).as_bytes());
+            chunk_blobs.push((hash, channels, total_samples as u64, chunk_hash, raw));
         }
 
         let batch_out = OfflineRenderer::render_range(
@@ -238,10 +214,14 @@ fn streaming_offline_exporter_matches_golden_fixtures_and_all_wav_formats_byte_f
                     .unwrap();
             }
 
-            let plays_pack = name == "sampler";
-            if plays_pack {
-                for (z, pcm) in zones.iter().enumerate() {
-                    exporter.load_zone(0, z, pcm.clone()).unwrap();
+            let pack = match name {
+                "sampler" => Some(0),
+                "drum_kit" => Some(acoustic_kit().0),
+                _ => None,
+            };
+            if let Some(pack) = pack {
+                for (z, pcm) in zones(pack).enumerate() {
+                    exporter.load_zone(pack, z, pcm).unwrap();
                 }
             }
 
@@ -280,8 +260,8 @@ fn streaming_offline_exporter_matches_golden_fixtures_and_all_wav_formats_byte_f
     }
 
     assert!(
-        checked >= 7,
-        "should check at least 7 fixtures (8 with test-plugins)"
+        checked >= 8,
+        "should check at least 8 fixtures (9 with test-plugins)"
     );
 }
 

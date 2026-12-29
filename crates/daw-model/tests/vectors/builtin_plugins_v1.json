@@ -540,6 +540,772 @@
         "max": 12.0,
         "default": 0.0,
         "step": null
+      },
+      {
+        "param_id": 12,
+        "key": "kit",
+        "name": "Kit",
+        "unit": "enum",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.0,
+        "step": 1.0,
+        "enum_labels": [
+          "Electronic",
+          "Acoustic"
+        ]
+      },
+      {
+        "param_id": 13,
+        "key": "kick_gain_db",
+        "name": "Kick Gain",
+        "unit": "db",
+        "min": -48.0,
+        "max": 12.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 14,
+        "key": "kick_pan",
+        "name": "Kick Pan",
+        "unit": "linear",
+        "min": -1.0,
+        "max": 1.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 15,
+        "key": "kick_tune_st",
+        "name": "Kick Tune",
+        "unit": "linear",
+        "min": -12.0,
+        "max": 12.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 16,
+        "key": "kick_choke",
+        "name": "Kick Choke",
+        "unit": "enum",
+        "min": 0.0,
+        "max": 4.0,
+        "default": 0.0,
+        "step": 1.0,
+        "enum_labels": [
+          "Off",
+          "A",
+          "B",
+          "C",
+          "D"
+        ]
+      },
+      {
+        "param_id": 17,
+        "key": "rim_gain_db",
+        "name": "Rim Gain",
+        "unit": "db",
+        "min": -48.0,
+        "max": 12.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 18,
+        "key": "rim_pan",
+        "name": "Rim Pan",
+        "unit": "linear",
+        "min": -1.0,
+        "max": 1.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 19,
+        "key": "rim_tune_st",
+        "name": "Rim Tune",
+        "unit": "linear",
+        "min": -12.0,
+        "max": 12.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 20,
+        "key": "rim_choke",
+        "name": "Rim Choke",
+        "unit": "enum",
+        "min": 0.0,
+        "max": 4.0,
+        "default": 0.0,
+        "step": 1.0,
+        "enum_labels": [
+          "Off",
+          "A",
+          "B",
+          "C",
+          "D"
+        ]
+      },
+      {
+        "param_id": 21,
+        "key": "snare_gain_db",
+        "name": "Snare Gain",
+        "unit": "db",
+        "min": -48.0,
+        "max": 12.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 22,
+        "key": "snare_pan",
+        "name": "Snare Pan",
+        "unit": "linear",
+        "min": -1.0,
+        "max": 1.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 23,
+        "key": "snare_tune_st",
+        "name": "Snare Tune",
+        "unit": "linear",
+        "min": -12.0,
+        "max": 12.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 24,
+        "key": "snare_choke",
+        "name": "Snare Choke",
+        "unit": "enum",
+        "min": 0.0,
+        "max": 4.0,
+        "default": 0.0,
+        "step": 1.0,
+        "enum_labels": [
+          "Off",
+          "A",
+          "B",
+          "C",
+          "D"
+        ]
+      },
+      {
+        "param_id": 25,
+        "key": "clap_gain_db",
+        "name": "Clap Gain",
+        "unit": "db",
+        "min": -48.0,
+        "max": 12.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 26,
+        "key": "clap_pan",
+        "name": "Clap Pan",
+        "unit": "linear",
+        "min": -1.0,
+        "max": 1.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 27,
+        "key": "clap_tune_st",
+        "name": "Clap Tune",
+        "unit": "linear",
+        "min": -12.0,
+        "max": 12.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 28,
+        "key": "clap_choke",
+        "name": "Clap Choke",
+        "unit": "enum",
+        "min": 0.0,
+        "max": 4.0,
+        "default": 0.0,
+        "step": 1.0,
+        "enum_labels": [
+          "Off",
+          "A",
+          "B",
+          "C",
+          "D"
+        ]
+      },
+      {
+        "param_id": 29,
+        "key": "snare_2_gain_db",
+        "name": "Snare 2 Gain",
+        "unit": "db",
+        "min": -48.0,
+        "max": 12.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 30,
+        "key": "snare_2_pan",
+        "name": "Snare 2 Pan",
+        "unit": "linear",
+        "min": -1.0,
+        "max": 1.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 31,
+        "key": "snare_2_tune_st",
+        "name": "Snare 2 Tune",
+        "unit": "linear",
+        "min": -12.0,
+        "max": 12.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 32,
+        "key": "snare_2_choke",
+        "name": "Snare 2 Choke",
+        "unit": "enum",
+        "min": 0.0,
+        "max": 4.0,
+        "default": 0.0,
+        "step": 1.0,
+        "enum_labels": [
+          "Off",
+          "A",
+          "B",
+          "C",
+          "D"
+        ]
+      },
+      {
+        "param_id": 33,
+        "key": "tom_1_gain_db",
+        "name": "Tom 1 Gain",
+        "unit": "db",
+        "min": -48.0,
+        "max": 12.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 34,
+        "key": "tom_1_pan",
+        "name": "Tom 1 Pan",
+        "unit": "linear",
+        "min": -1.0,
+        "max": 1.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 35,
+        "key": "tom_1_tune_st",
+        "name": "Tom 1 Tune",
+        "unit": "linear",
+        "min": -12.0,
+        "max": 12.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 36,
+        "key": "tom_1_choke",
+        "name": "Tom 1 Choke",
+        "unit": "enum",
+        "min": 0.0,
+        "max": 4.0,
+        "default": 0.0,
+        "step": 1.0,
+        "enum_labels": [
+          "Off",
+          "A",
+          "B",
+          "C",
+          "D"
+        ]
+      },
+      {
+        "param_id": 37,
+        "key": "hat_closed_gain_db",
+        "name": "Closed Hat Gain",
+        "unit": "db",
+        "min": -48.0,
+        "max": 12.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 38,
+        "key": "hat_closed_pan",
+        "name": "Closed Hat Pan",
+        "unit": "linear",
+        "min": -1.0,
+        "max": 1.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 39,
+        "key": "hat_closed_tune_st",
+        "name": "Closed Hat Tune",
+        "unit": "linear",
+        "min": -12.0,
+        "max": 12.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 40,
+        "key": "hat_closed_choke",
+        "name": "Closed Hat Choke",
+        "unit": "enum",
+        "min": 0.0,
+        "max": 4.0,
+        "default": 1.0,
+        "step": 1.0,
+        "enum_labels": [
+          "Off",
+          "A",
+          "B",
+          "C",
+          "D"
+        ]
+      },
+      {
+        "param_id": 41,
+        "key": "tom_2_gain_db",
+        "name": "Tom 2 Gain",
+        "unit": "db",
+        "min": -48.0,
+        "max": 12.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 42,
+        "key": "tom_2_pan",
+        "name": "Tom 2 Pan",
+        "unit": "linear",
+        "min": -1.0,
+        "max": 1.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 43,
+        "key": "tom_2_tune_st",
+        "name": "Tom 2 Tune",
+        "unit": "linear",
+        "min": -12.0,
+        "max": 12.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 44,
+        "key": "tom_2_choke",
+        "name": "Tom 2 Choke",
+        "unit": "enum",
+        "min": 0.0,
+        "max": 4.0,
+        "default": 0.0,
+        "step": 1.0,
+        "enum_labels": [
+          "Off",
+          "A",
+          "B",
+          "C",
+          "D"
+        ]
+      },
+      {
+        "param_id": 45,
+        "key": "hat_pedal_gain_db",
+        "name": "Pedal Hat Gain",
+        "unit": "db",
+        "min": -48.0,
+        "max": 12.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 46,
+        "key": "hat_pedal_pan",
+        "name": "Pedal Hat Pan",
+        "unit": "linear",
+        "min": -1.0,
+        "max": 1.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 47,
+        "key": "hat_pedal_tune_st",
+        "name": "Pedal Hat Tune",
+        "unit": "linear",
+        "min": -12.0,
+        "max": 12.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 48,
+        "key": "hat_pedal_choke",
+        "name": "Pedal Hat Choke",
+        "unit": "enum",
+        "min": 0.0,
+        "max": 4.0,
+        "default": 1.0,
+        "step": 1.0,
+        "enum_labels": [
+          "Off",
+          "A",
+          "B",
+          "C",
+          "D"
+        ]
+      },
+      {
+        "param_id": 49,
+        "key": "tom_3_gain_db",
+        "name": "Tom 3 Gain",
+        "unit": "db",
+        "min": -48.0,
+        "max": 12.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 50,
+        "key": "tom_3_pan",
+        "name": "Tom 3 Pan",
+        "unit": "linear",
+        "min": -1.0,
+        "max": 1.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 51,
+        "key": "tom_3_tune_st",
+        "name": "Tom 3 Tune",
+        "unit": "linear",
+        "min": -12.0,
+        "max": 12.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 52,
+        "key": "tom_3_choke",
+        "name": "Tom 3 Choke",
+        "unit": "enum",
+        "min": 0.0,
+        "max": 4.0,
+        "default": 0.0,
+        "step": 1.0,
+        "enum_labels": [
+          "Off",
+          "A",
+          "B",
+          "C",
+          "D"
+        ]
+      },
+      {
+        "param_id": 53,
+        "key": "hat_open_gain_db",
+        "name": "Open Hat Gain",
+        "unit": "db",
+        "min": -48.0,
+        "max": 12.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 54,
+        "key": "hat_open_pan",
+        "name": "Open Hat Pan",
+        "unit": "linear",
+        "min": -1.0,
+        "max": 1.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 55,
+        "key": "hat_open_tune_st",
+        "name": "Open Hat Tune",
+        "unit": "linear",
+        "min": -12.0,
+        "max": 12.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 56,
+        "key": "hat_open_choke",
+        "name": "Open Hat Choke",
+        "unit": "enum",
+        "min": 0.0,
+        "max": 4.0,
+        "default": 1.0,
+        "step": 1.0,
+        "enum_labels": [
+          "Off",
+          "A",
+          "B",
+          "C",
+          "D"
+        ]
+      },
+      {
+        "param_id": 57,
+        "key": "tom_4_gain_db",
+        "name": "Tom 4 Gain",
+        "unit": "db",
+        "min": -48.0,
+        "max": 12.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 58,
+        "key": "tom_4_pan",
+        "name": "Tom 4 Pan",
+        "unit": "linear",
+        "min": -1.0,
+        "max": 1.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 59,
+        "key": "tom_4_tune_st",
+        "name": "Tom 4 Tune",
+        "unit": "linear",
+        "min": -12.0,
+        "max": 12.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 60,
+        "key": "tom_4_choke",
+        "name": "Tom 4 Choke",
+        "unit": "enum",
+        "min": 0.0,
+        "max": 4.0,
+        "default": 0.0,
+        "step": 1.0,
+        "enum_labels": [
+          "Off",
+          "A",
+          "B",
+          "C",
+          "D"
+        ]
+      },
+      {
+        "param_id": 61,
+        "key": "tom_5_gain_db",
+        "name": "Tom 5 Gain",
+        "unit": "db",
+        "min": -48.0,
+        "max": 12.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 62,
+        "key": "tom_5_pan",
+        "name": "Tom 5 Pan",
+        "unit": "linear",
+        "min": -1.0,
+        "max": 1.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 63,
+        "key": "tom_5_tune_st",
+        "name": "Tom 5 Tune",
+        "unit": "linear",
+        "min": -12.0,
+        "max": 12.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 64,
+        "key": "tom_5_choke",
+        "name": "Tom 5 Choke",
+        "unit": "enum",
+        "min": 0.0,
+        "max": 4.0,
+        "default": 0.0,
+        "step": 1.0,
+        "enum_labels": [
+          "Off",
+          "A",
+          "B",
+          "C",
+          "D"
+        ]
+      },
+      {
+        "param_id": 65,
+        "key": "crash_gain_db",
+        "name": "Crash Gain",
+        "unit": "db",
+        "min": -48.0,
+        "max": 12.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 66,
+        "key": "crash_pan",
+        "name": "Crash Pan",
+        "unit": "linear",
+        "min": -1.0,
+        "max": 1.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 67,
+        "key": "crash_tune_st",
+        "name": "Crash Tune",
+        "unit": "linear",
+        "min": -12.0,
+        "max": 12.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 68,
+        "key": "crash_choke",
+        "name": "Crash Choke",
+        "unit": "enum",
+        "min": 0.0,
+        "max": 4.0,
+        "default": 0.0,
+        "step": 1.0,
+        "enum_labels": [
+          "Off",
+          "A",
+          "B",
+          "C",
+          "D"
+        ]
+      },
+      {
+        "param_id": 69,
+        "key": "tom_6_gain_db",
+        "name": "Tom 6 Gain",
+        "unit": "db",
+        "min": -48.0,
+        "max": 12.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 70,
+        "key": "tom_6_pan",
+        "name": "Tom 6 Pan",
+        "unit": "linear",
+        "min": -1.0,
+        "max": 1.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 71,
+        "key": "tom_6_tune_st",
+        "name": "Tom 6 Tune",
+        "unit": "linear",
+        "min": -12.0,
+        "max": 12.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 72,
+        "key": "tom_6_choke",
+        "name": "Tom 6 Choke",
+        "unit": "enum",
+        "min": 0.0,
+        "max": 4.0,
+        "default": 0.0,
+        "step": 1.0,
+        "enum_labels": [
+          "Off",
+          "A",
+          "B",
+          "C",
+          "D"
+        ]
+      },
+      {
+        "param_id": 73,
+        "key": "ride_gain_db",
+        "name": "Ride Gain",
+        "unit": "db",
+        "min": -48.0,
+        "max": 12.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 74,
+        "key": "ride_pan",
+        "name": "Ride Pan",
+        "unit": "linear",
+        "min": -1.0,
+        "max": 1.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 75,
+        "key": "ride_tune_st",
+        "name": "Ride Tune",
+        "unit": "linear",
+        "min": -12.0,
+        "max": 12.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 76,
+        "key": "ride_choke",
+        "name": "Ride Choke",
+        "unit": "enum",
+        "min": 0.0,
+        "max": 4.0,
+        "default": 0.0,
+        "step": 1.0,
+        "enum_labels": [
+          "Off",
+          "A",
+          "B",
+          "C",
+          "D"
+        ]
       }
     ]
   },

@@ -4,19 +4,26 @@
 //! (c) 2016 Emilie Gillet, (c) 2022 Oliver Rockstedt. The clap, and the tuning of the other
 //! pads, are ours.
 //!
+//! In the acoustic kit, and on pads that have a sample of the user, `drum_samples` plays
+//! recordings instead.
+//!
 //! Each pad has one voice and plays to its end: note-off does nothing. A new hit continues
 //! the state of the pad, like the circuits do, so repeats do not click.
 
+use super::drum_samples::DrumSamples;
+pub use super::drum_samples::PadSample;
 use super::filter::{MAX_CUTOFF, Svf, SvfCoefs, cutoff_to_g, cutoff_to_g_low};
 use super::{Noise, NoteEvent, Residue, SAMPLE_RATE, StealKey, one_pole, semitones_to_ratio};
-use crate::math::{constant_power_pan, db_to_linear_unfloored};
+use crate::engine::VoiceSource;
+use crate::math::{constant_power_pan, db_to_linear_unfloored, stereo_balance_pan};
 use crate::node::{DspNode, SmoothedParam};
+use daw_model::drum_kit::{drum_kit, pad_param, pad_setting};
 use daw_model::limits::RENDER_QUANTUM_SAMPLES;
 use daw_model::plugins::{
     PluginDescriptor, URI_BUILTIN_DRUMS, drum_pad, drum_params, find_builtin,
 };
 
-const PARAM_COUNT: usize = 11;
+const PARAM_COUNT: usize = 12 + drum_pad::COUNT * pad_setting::COUNT as usize;
 /// A pad ends when it stays below this level (-90 dB) for `QUIET_QUANTA`.
 const SILENCE: f32 = 3e-5;
 /// 43 ms: longer than half a period of the lowest kick.
@@ -311,10 +318,10 @@ impl Clap {
         }
     }
 
-    fn render(&mut self, decay: f32, out: &mut [f32]) {
+    fn render(&mut self, decay: f32, tune: f32, out: &mut [f32]) {
         /// 10 ms between bursts.
         const SPACING: u32 = 480;
-        let band = SvfCoefs::new(cutoff_to_g(1100.0 / SAMPLE_RATE), 0.5);
+        let band = SvfCoefs::new(cutoff_to_g(1100.0 * tune / SAMPLE_RATE), 0.5);
         let tail_fall = 1.0 / (SAMPLE_RATE * (0.02 + 0.08 * decay));
         for out in out {
             if self.samples <= 2 * SPACING && self.samples.is_multiple_of(SPACING) {
@@ -385,7 +392,7 @@ struct Pad {
     note_id: u32,
     /// Hit that starts in the next rendered quantum: offset and velocity (`0..=1`).
     hit: Option<(u8, f32)>,
-    /// Another hi-hat closes this one, from this offset on.
+    /// Another pad of the choke group stops this one, from this offset on.
     choke: Option<u8>,
     choke_gain: f32,
     quiet_quanta: u8,
@@ -411,7 +418,9 @@ impl Pad {
 pub struct DrumsNode {
     params: [SmoothedParam; PARAM_COUNT],
     pads: [Pad; drum_pad::COUNT],
+    samples: DrumSamples,
     residue: Residue,
+    descriptor: &'static PluginDescriptor,
 }
 
 impl Default for DrumsNode {
@@ -424,11 +433,9 @@ fn pad_pitch(index: usize) -> u8 {
     drum_pad::FIRST_PITCH + index as u8
 }
 
-fn is_hat(pitch: u8) -> bool {
-    matches!(
-        pitch,
-        drum_pad::HAT_CLOSED | drum_pad::HAT_PEDAL | drum_pad::HAT_OPEN
-    )
+/// A pan setting moves a pad from where it stands: `-1` and `1` are the far sides.
+fn moved(from: f32, pan: f32) -> f32 {
+    from + pan * (1.0 + from * -pan.signum())
 }
 
 impl DrumsNode {
@@ -436,9 +443,11 @@ impl DrumsNode {
         let mut node = Self {
             params: [SmoothedParam::new(0.0); PARAM_COUNT],
             pads: core::array::from_fn(|i| Pad::new(pad_pitch(i))),
+            samples: DrumSamples::new(),
             residue: Residue::default(),
+            descriptor: descriptor(),
         };
-        for p in descriptor().params.iter() {
+        for p in node.descriptor.params.iter() {
             node.set_param_immediate(p.param_id, p.default);
         }
         node
@@ -460,7 +469,7 @@ impl DrumsNode {
     }
 
     pub fn active_voices(&self) -> usize {
-        self.pads.iter().filter(|p| p.active).count()
+        self.pads.iter().filter(|p| p.active).count() + self.samples.active_voices()
     }
 
     /// The pad to steal first. Pads ignore note-off, so this is the oldest hit.
@@ -469,17 +478,65 @@ impl DrumsNode {
             .iter()
             .filter(|p| p.active)
             .map(|p| (false, p.note_id))
+            .chain(self.samples.steal_keys())
             .min()
     }
 
     /// Cuts a pad off, with a short fade.
     pub fn kill(&mut self, note_id: u32) {
-        for (i, pad) in self.pads.iter_mut().enumerate() {
-            if pad.active && pad.note_id == note_id {
-                self.residue.add(pad.last);
-                *pad = Pad::new(pad_pitch(i));
-            }
+        let electronic = self
+            .pads
+            .iter()
+            .position(|p| p.active && p.note_id == note_id);
+        if let Some(pad) = electronic.or_else(|| self.samples.pad_of(note_id)) {
+            self.cut(pad);
         }
+    }
+
+    fn cut(&mut self, index: usize) {
+        self.residue.add(self.pads[index].last);
+        self.pads[index] = Pad::new(pad_pitch(index));
+        self.samples.stop(index);
+    }
+
+    /// The user's samples by pad, from the compiled graph.
+    pub fn set_pad_samples(&mut self, samples: [Option<PadSample>; drum_pad::COUNT]) {
+        self.samples.set_custom(samples);
+    }
+
+    /// Renders the next quantum of the pads that play recordings.
+    pub fn render(&mut self, source: &dyn VoiceSource) {
+        let params = &self.params;
+        self.samples.render(source, |pad| {
+            params[pad_param(pad, pad_setting::TUNE_ST) as usize - 1].target
+        });
+    }
+
+    /// Frequency ratio of the tuning of a pad.
+    fn tune(&self, pitch: u8) -> f32 {
+        let pad = usize::from(pitch - drum_pad::FIRST_PITCH);
+        semitones_to_ratio(self.param(pad_param(pad, pad_setting::TUNE_ST)))
+    }
+
+    fn choke_group(&self, pad: usize) -> f32 {
+        self.param(pad_param(pad, pad_setting::CHOKE))
+    }
+
+    /// Gain, left and right of a pad before the first sample of the quantum, and their steps.
+    fn pad_gains(&self, index: usize, pan: impl Fn(f32) -> (f32, f32)) -> ([f32; 3], [f32; 3]) {
+        let gain = &self.params[pad_param(index, pad_setting::GAIN_DB) as usize - 1];
+        let side = &self.params[pad_param(index, pad_setting::PAN) as usize - 1];
+        let gains = |db: f32, position: f32| {
+            let (l, r) = pan(position);
+            [db_to_linear_unfloored(db), l, r]
+        };
+        let from = gains(gain.current, side.current);
+        if gain.current == gain.target && side.current == side.target {
+            return (from, [0.0; 3]);
+        }
+        let to = gains(gain.target, side.target);
+        let step = |i: usize| (to[i] - from[i]) * (1.0 / RENDER_QUANTUM_SAMPLES as f32);
+        (from, [step(0), step(1), step(2)])
     }
 
     fn kick_settings(&self, pitch: u8) -> KickSettings {
@@ -556,11 +613,24 @@ impl DrumsNode {
         if out.is_empty() {
             return;
         }
+        let tune = self.tune(pitch);
         match model {
-            Model::Kick(m) => m.render(&self.kick_settings(pitch), out),
-            Model::Snare(m) => m.render(&self.snare_settings(pitch), out),
-            Model::Clap(m) => m.render(self.percent(drum_params::SNARE_DECAY_PCT), out),
-            Model::Hat(m) => m.render(&self.hat_settings(pitch), out),
+            Model::Kick(m) => {
+                let mut s = self.kick_settings(pitch);
+                s.frequency *= tune;
+                m.render(&s, out);
+            }
+            Model::Snare(m) => {
+                let mut s = self.snare_settings(pitch);
+                s.frequency *= tune;
+                m.render(&s, out);
+            }
+            Model::Clap(m) => m.render(self.percent(drum_params::SNARE_DECAY_PCT), tune, out),
+            Model::Hat(m) => {
+                let mut s = self.hat_settings(pitch);
+                s.frequency *= tune;
+                m.render(&s, out);
+            }
         }
     }
 }
@@ -571,11 +641,12 @@ fn descriptor() -> &'static PluginDescriptor {
 
 impl DspNode for DrumsNode {
     fn descriptor(&self) -> &PluginDescriptor {
-        descriptor()
+        self.descriptor
     }
 
     fn reset(&mut self) {
         self.pads = core::array::from_fn(|i| Pad::new(pad_pitch(i)));
+        self.samples.reset();
         self.residue = Residue::default();
         for p in &mut self.params {
             p.finish_block();
@@ -583,10 +654,14 @@ impl DspNode for DrumsNode {
     }
 
     fn set_param(&mut self, param_id: u32, value: f32) {
-        if let Some(p) = self.descriptor().param_by_id(param_id)
+        // The ids count from 1 without gaps, and there are too many to search for each.
+        let Some(index) = (param_id as usize).checked_sub(1) else {
+            return;
+        };
+        if let Some(p) = self.descriptor.params.get(index)
             && value.is_finite()
         {
-            self.params[param_id as usize - 1].set_target(value.clamp(p.min, p.max));
+            self.params[index].set_target(value.clamp(p.min, p.max));
         }
     }
 
@@ -616,12 +691,27 @@ impl DspNode for DrumsNode {
         else {
             return;
         };
-        if is_hat(pitch) {
-            for (i, pad) in self.pads.iter_mut().enumerate() {
-                if i != index && is_hat(pad_pitch(i)) && pad.active && pad.choke.is_none() {
-                    pad.choke = Some(offset);
+        let group = self.choke_group(index);
+        if group > 0.0 {
+            for i in 0..drum_pad::COUNT {
+                if i != index && self.choke_group(i) == group {
+                    let pad = &mut self.pads[i];
+                    if pad.active && pad.choke.is_none() {
+                        pad.choke = Some(offset);
+                    }
+                    self.samples.choke(i, offset);
                 }
             }
+        }
+        let recorded = self.samples.has_custom(index)
+            || self.param(drum_params::KIT) == drum_kit::ACOUSTIC as f32;
+        // A pad that changes between the kits lets go of its other sound.
+        if recorded && self.pads[index].active || !recorded && self.samples.is_active(index) {
+            self.cut(index);
+        }
+        if recorded {
+            self.samples.hit(index, offset, note_id, velocity);
+            return;
         }
         let pad = &mut self.pads[index];
         pad.active = true;
@@ -637,7 +727,7 @@ impl DspNode for DrumsNode {
         left: &mut [f32; RENDER_QUANTUM_SAMPLES],
         right: &mut [f32; RENDER_QUANTUM_SAMPLES],
     ) {
-        /// A closing hi-hat falls by 60 dB in 15 ms.
+        /// A pad that is stopped falls by 60 dB in 15 ms.
         const CHOKE_FALL: f32 = 0.99;
 
         let mut out_l = [0.0; RENDER_QUANTUM_SAMPLES];
@@ -645,6 +735,18 @@ impl DspNode for DrumsNode {
         self.residue.render(&mut out_l, &mut out_r);
 
         for index in 0..drum_pad::COUNT {
+            if self.samples.take_rendered(index) {
+                let (from, step) = self.pad_gains(index, stereo_balance_pan);
+                let [in_l, in_r] = self.samples.output(index);
+                let mut last = [0.0; 2];
+                for i in 0..RENDER_QUANTUM_SAMPLES {
+                    let [gain, l, r] = core::array::from_fn(|k| from[k] + step[k] * i as f32);
+                    last = [in_l[i] * gain * l, in_r[i] * gain * r];
+                    out_l[i] += last[0];
+                    out_r[i] += last[1];
+                }
+                self.pads[index].last = last;
+            }
             let mut pad = self.pads[index];
             if !pad.active {
                 continue;
@@ -670,7 +772,7 @@ impl DspNode for DrumsNode {
             }
 
             let (level, pan) = mix(pitch);
-            let (pan_l, pan_r) = constant_power_pan(pan);
+            let (from, step) = self.pad_gains(index, |by| constant_power_pan(moved(pan, by)));
             let gain = level * core::f32::consts::SQRT_2;
             let choke_at = pad.choke.map_or(usize::MAX, usize::from);
             let mut peak = 0.0f32;
@@ -680,8 +782,11 @@ impl DspNode for DrumsNode {
                 } else if i >= hit_at {
                     pad.choke_gain = 1.0;
                 }
+                let [setting, pan_l, pan_r] =
+                    core::array::from_fn(|k| from[k] + step[k] * i as f32);
                 let x = x * gain * pad.choke_gain;
                 peak = peak.max(x.abs());
+                let x = x * setting;
                 pad.last = [x * pan_l, x * pan_r];
                 out_l[i] += pad.last[0];
                 out_r[i] += pad.last[1];

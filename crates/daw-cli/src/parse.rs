@@ -5,7 +5,8 @@
 //! field, so a deleted line is an error instead of a silent reset.
 
 use crate::error::{CliError, Result};
-use crate::project::{Files, SONG_FILE, curve_name, kind_name};
+use crate::project::{Files, SONG_FILE, curve_name, kind_name, pad_keys};
+use daw_model::drum_kit::pad_by_key;
 use daw_model::limits::MAX_COLOR_RGB;
 use daw_model::{
     AssetHash, AudioAsset, AutomationCurve, AutomationPoint, AutomationTarget, Clip, ClipKind,
@@ -399,7 +400,24 @@ impl<'a> Parser<'a> {
                     .ok_or_else(|| t.err("params", "must be a table ([plugins.params])"))?,
             ),
         };
+        let pads =
+            match t.get("pad_samples") {
+                None => None,
+                Some(v) => Some(v.as_table().ok_or_else(|| {
+                    t.err("pad_samples", "must be a table ([plugins.pad_samples])")
+                })?),
+            };
         t.finish()?;
+        for (key, value) in pads.into_iter().flatten() {
+            let at = format!("pad_samples.{key}");
+            let pad = pad_by_key(key)
+                .ok_or_else(|| t.err(&at, format!("unknown pad; use one of {}", pad_keys())))?;
+            let hash = value
+                .as_str()
+                .and_then(|s| AssetHash::from_str(s).ok())
+                .ok_or_else(|| t.err(&at, "must be an asset hash; add one with `daw import`"))?;
+            self.view.pad_samples.insert((id, pad as u32), hash);
+        }
         if self.view.plugins.insert(id, plugin).is_some() {
             return Err(duplicate(t, "plugin", id));
         }
@@ -737,6 +755,7 @@ pub fn parse_workspace(
             clips: BTreeMap::new(),
             plugins: BTreeMap::new(),
             plugin_params: BTreeMap::new(),
+            pad_samples: BTreeMap::new(),
             automation_points: BTreeMap::new(),
             routes: BTreeMap::new(),
             notes: BTreeMap::new(),

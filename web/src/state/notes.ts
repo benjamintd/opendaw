@@ -5,8 +5,10 @@ import {
   type EntityId,
   type MidiClipDto,
   type NoteDto,
+  type PluginInstanceDto,
   type SongStateDto,
 } from "../contracts";
+import { DRUM_PADS, FIRST_PAD_PITCH } from "../audio/shared/drumPads";
 import { clipStartTick, notesByClip, type ClipTempo } from "./clips";
 import { compareByRankAndId } from "./id";
 
@@ -15,12 +17,8 @@ export const DRUMS_URI = "daw://builtin/drums";
 export const SAMPLER_URI = "daw://builtin/sampler";
 const INSTRUMENT_URIS: ReadonlySet<string> = new Set([SYNTH_URI, DRUMS_URI, SAMPLER_URI]);
 
-/** Names of `daw_model::plugins::drum_pad`, from pitch 36 up. */
-export const FIRST_PAD_PITCH = 36;
-export const PAD_NAMES: readonly string[] = [
-  "Kick", "Rim", "Snare", "Clap", "Snare 2", "Tom 1", "Closed hat", "Tom 2",
-  "Pedal hat", "Tom 3", "Open hat", "Tom 4", "Tom 5", "Crash", "Tom 6", "Ride",
-];
+export { FIRST_PAD_PITCH };
+export const PAD_NAMES: readonly string[] = DRUM_PADS.map((p) => p.name);
 const NOTE_NAMES = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"];
 
 export const pitchName = (pitch: number): string => `${NOTE_NAMES[pitch % 12]}${Math.floor(pitch / 12) - 1}`;
@@ -34,12 +32,15 @@ const ALL_PITCHES: PitchRange = { low: 0, high: 127 };
 const PAD_PITCHES: PitchRange = { low: FIRST_PAD_PITCH, high: FIRST_PAD_PITCH + PAD_NAMES.length - 1 };
 
 /** The instrument that a MIDI track plays: the first active one in its chain. */
-export function instrumentUri(song: SongStateDto, trackId: EntityId): string | null {
+export function instrumentOf(song: SongStateDto, trackId: EntityId): PluginInstanceDto | null {
   const instruments = Object.values(song.plugins)
     .filter((p) => !p.deleted && p.track_id === trackId && INSTRUMENT_URIS.has(p.plugin_uri))
     .sort((a, b) => compareByRankAndId({ rank: a.slot_rank, id: a.id }, { rank: b.slot_rank, id: b.id }));
-  return (instruments.find((p) => !p.bypass) ?? instruments[0])?.plugin_uri ?? null;
+  return instruments.find((p) => !p.bypass) ?? instruments[0] ?? null;
 }
+
+export const instrumentUri = (song: SongStateDto, trackId: EntityId): string | null =>
+  instrumentOf(song, trackId)?.plugin_uri ?? null;
 
 export const isDrumTrack = (song: SongStateDto, trackId: EntityId): boolean =>
   instrumentUri(song, trackId) === DRUMS_URI;

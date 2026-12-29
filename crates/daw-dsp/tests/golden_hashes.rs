@@ -10,12 +10,13 @@ use daw_dsp::{
     AssetReader, EngineConfig, OfflineRenderer, Sha256, hash_planar_stereo_f32, sha256_hex,
 };
 use daw_graph::{CompileOptions, CompiledGraph, compile_into, encode_graph_into};
+use daw_model::drum_kit::{pad_param, pad_setting};
 use daw_model::limits::CANONICAL_SAMPLE_RATE_HZ;
 use daw_model::plugins::{
     URI_BUILTIN_COMP, URI_BUILTIN_DELAY, URI_BUILTIN_DRIVE, URI_BUILTIN_DRUMS, URI_BUILTIN_EQ4,
     URI_BUILTIN_GATE, URI_BUILTIN_LIMITER, URI_BUILTIN_MOD, URI_BUILTIN_REVERB,
     URI_BUILTIN_SAMPLER, URI_BUILTIN_SYNTH, URI_BUILTIN_UTILITY, comp_params, delay_params,
-    drive_params, eq4_params, gate_params, limiter_params, mod_params, reverb_params,
+    drive_params, drum_params, eq4_params, gate_params, limiter_params, mod_params, reverb_params,
     sampler_params, synth_params, utility_params,
 };
 use daw_model::{
@@ -145,6 +146,7 @@ fn base_song(title: &str) -> (SongState, EntityId) {
             clips: BTreeMap::new(),
             plugins: BTreeMap::new(),
             plugin_params: BTreeMap::new(),
+            pad_samples: BTreeMap::new(),
             automation_points: BTreeMap::new(),
             routes: BTreeMap::new(),
             notes: BTreeMap::new(),
@@ -1188,6 +1190,60 @@ fn build_sampler() -> GoldenCase {
     }
 }
 
+/// The acoustic kit with a sample of the user on two pads, tuned, panned and choked.
+fn build_drum_kit() -> GoldenCase {
+    let sampler = build_sampler();
+    let (mut song, plugin) = (sampler.song, id(20));
+    song.meta.title = "drum_kit".into();
+    song.tracks.get_mut(&id(2)).unwrap().name = "Drums".into();
+    song.plugins.get_mut(&plugin).unwrap().plugin_uri = URI_BUILTIN_DRUMS.into();
+    song.plugin_params.clear();
+    let (kick, rim, snare) = (0, 1, 2);
+    for (param, value) in [
+        (drum_params::KIT, 1.0),
+        (pad_param(kick, pad_setting::TUNE_ST), -3.0),
+        (pad_param(rim, pad_setting::PAN), -0.6),
+        (pad_param(rim, pad_setting::TUNE_ST), 5.0),
+        (pad_param(rim, pad_setting::CHOKE), 2.0),
+        (pad_param(snare, pad_setting::CHOKE), 2.0),
+        (pad_param(snare, pad_setting::GAIN_DB), -4.0),
+    ] {
+        song.plugin_params
+            .insert((plugin, param), FiniteF32::new(value).unwrap());
+    }
+    for (i, note) in song.notes.values_mut().enumerate() {
+        note.pitch = 36 + (i as u8 * 5) % 16;
+    }
+
+    let mut assets = GoldenAssetStore::new();
+    let (left, right) = synth_stereo_tone(9_600, 220.0, 330.0, 0.6);
+    let mono = AudioAsset {
+        hash: asset_hash(8),
+        sample_rate_hz: CANONICAL_SAMPLE_RATE_HZ,
+        channels: 1,
+        total_samples: 9_600,
+        chunk_hashes: vec![asset_hash(8)],
+        peaks_hash: asset_hash(8),
+        codec: AudioCodec::PcmF32Le,
+    };
+    let stereo = AudioAsset {
+        hash: asset_hash(9),
+        channels: 2,
+        ..mono.clone()
+    };
+    song.pad_samples = BTreeMap::from([((plugin, 1), mono.hash), ((plugin, 13), stereo.hash)]);
+    assets.insert(mono.hash, 1, left.clone(), left.clone());
+    assets.insert(stereo.hash, 2, left, right);
+    song.audio_assets = BTreeMap::from([(mono.hash, mono), (stereo.hash, stereo)]);
+    GoldenCase {
+        name: "drum_kit",
+        description: "Acoustic kit over a synthetic pack, with samples on two pads (ADR 0016)",
+        song,
+        assets,
+        ..sampler
+    }
+}
+
 fn fixtures_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -1255,6 +1311,7 @@ fn golden_audio_hashes_match_manifest_v1() {
         build_instruments(),
         build_studio_fx(),
         build_sampler(),
+        build_drum_kit(),
     ];
 
     if update {
@@ -1306,7 +1363,8 @@ fn golden_audio_hashes_match_manifest_v1() {
                 for (&h, (ch, l, r)) in &case.assets.assets {
                     let h_hex = h.to_string();
                     let asset_rel = format!("assets/{h_hex}.pcmf32le");
-                    let pcm_bytes = encode_planar_pcm_f32_le(l, r);
+                    let right: &[f32] = if *ch == 1 { &[] } else { r };
+                    let pcm_bytes = encode_planar_pcm_f32_le(l, right);
                     fs::write(dir.join(&asset_rel), &pcm_bytes).expect("write .pcmf32le");
                     asset_entries.push(json!({
                         "hash": h_hex,

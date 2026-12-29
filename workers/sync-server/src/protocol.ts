@@ -25,6 +25,8 @@ export const TableId = {
   Automation: 6,
   Route: 7,
   Note: 8,
+  /** The user's samples on the pads of a drum machine. Ids 9 to 11 are not in use. */
+  PadSample: 12,
 } as const;
 export type TableId = (typeof TableId)[keyof typeof TableId];
 

@@ -9,11 +9,12 @@
 
 use crate::compiled::{
     AutomationTargetKind, BuiltinPluginKind, CompiledAutomationLane, CompiledAutomationPoint,
-    CompiledClip, CompiledGraph, CompiledNote, CompiledPdcSlot, CompiledPlugin,
+    CompiledClip, CompiledGraph, CompiledNote, CompiledPadSample, CompiledPdcSlot, CompiledPlugin,
     CompiledPluginParam, CompiledRoute, CompiledTrack, IndexRange, MAX_AUTOMATION_LANES,
     MAX_PDC_SLOTS, MAX_TOTAL_COMPILED_PARAMS,
 };
 use crate::diagnostics::{CompileDiagnostic, EdgeId, PdcTapPoint};
+use daw_model::drum_kit::MAX_PAD_SAMPLE_FRAMES;
 use daw_model::limits::{
     MAX_AUTOMATION_POINTS, MAX_CLIP_GAIN_DB, MAX_CLIPS, MAX_DELAY_INSTANCES, MAX_DRUM_INSTANCES,
     MAX_LIMITER_INSTANCES, MAX_MIDI_VALUE, MAX_MOD_INSTANCES, MAX_NOTES, MAX_NOTES_PER_CLIP,
@@ -26,7 +27,7 @@ use daw_model::limits::{
 use daw_model::plugins::{
     LIMITER_LATENCY_SAMPLES, URI_BUILTIN_COMP, URI_BUILTIN_DELAY, URI_BUILTIN_DRIVE,
     URI_BUILTIN_DRUMS, URI_BUILTIN_EQ4, URI_BUILTIN_GATE, URI_BUILTIN_LIMITER, URI_BUILTIN_MOD,
-    URI_BUILTIN_REVERB, URI_BUILTIN_SAMPLER, URI_BUILTIN_SYNTH, URI_BUILTIN_UTILITY,
+    URI_BUILTIN_REVERB, URI_BUILTIN_SAMPLER, URI_BUILTIN_SYNTH, URI_BUILTIN_UTILITY, drum_pad,
 };
 use daw_model::{
     AutomationCurve, AutomationTarget, ClipKind, EntityId, PluginDescriptor, PluginInstance, Rank,
@@ -797,6 +798,7 @@ pub fn compile_into(
     let mut plugin_cursor = 0usize;
     let mut param_cursor = 0usize;
     let mut global_params_truncated = false;
+    let mut pad_sample_len = 0usize;
 
     for (topo_u, list) in pending_plugins_by_topo.iter().enumerate() {
         let p_start = plugin_cursor;
@@ -853,12 +855,38 @@ pub fn compile_into(
                 effective_bypass: p.effective_bypass,
             };
             plugin_cursor += 1;
+
+            // At most `MAX_DRUM_INSTANCES` drum machines play, so their samples always fit.
+            if p.builtin_kind != BuiltinPluginKind::Drums || p.effective_bypass {
+                continue;
+            }
+            for (&(_, pad), hash) in state
+                .pad_samples
+                .range((p.plugin_id, 0)..(p.plugin_id, drum_pad::COUNT as u32))
+            {
+                let Some(asset) = state.audio_assets.get(hash).filter(|a| {
+                    (1..=MAX_PAD_SAMPLE_FRAMES).contains(&a.total_samples)
+                        && matches!(a.channels, 1 | 2)
+                }) else {
+                    diagnostics.push(CompileDiagnostic::InvalidPadSample(p.plugin_id, pad));
+                    continue;
+                };
+                out.pad_samples[pad_sample_len] = CompiledPadSample {
+                    asset_hash: *hash,
+                    frames: asset.total_samples as u32,
+                    plugin_idx: compiled_idx as u16,
+                    pad: pad as u8,
+                    channels: asset.channels,
+                };
+                pad_sample_len += 1;
+            }
         }
         track_plugin_ranges[topo_u] =
             IndexRange::new(p_start as u32, (plugin_cursor - p_start) as u32);
     }
     out.plugin_len = plugin_cursor as u32;
     out.plugin_param_len = param_cursor as u32;
+    out.pad_sample_len = pad_sample_len as u32;
 
     // -------------------------------------------------------------------------
     // 9. Emit Routes grouped by source track

@@ -1,18 +1,20 @@
 /**
- * Reads the clip table, and what the samplers play, out of a binary `CompiledGraph` (`crates/daw-graph/src/codec.rs`,
- * format 3). The IO worker needs only what stream scheduling needs; the WASM decoder remains
+ * Reads the clip table, and what the instruments play, out of a binary `CompiledGraph` (`crates/daw-graph/src/codec.rs`,
+ * format 4). The IO worker needs only what stream scheduling needs; the WASM decoder remains
  * the authority on validity.
  */
+import { ACOUSTIC, FIRST_PAD_PITCH, KIT_PARAM, kitNotes } from "./drumPads.ts";
 import { bytesToHex, bytesToUuid } from "./ids.ts";
+import { ACOUSTIC_KIT } from "./packs.ts";
 
 export const GRAPH_MAGIC = "DGRF";
-export const GRAPH_FORMAT_VERSION = 3;
-export const GRAPH_HEADER_BYTES = 56;
+export const GRAPH_FORMAT_VERSION = 4;
+export const GRAPH_HEADER_BYTES = 60;
 export const TRACK_BYTES = 68;
 export const PDC_SLOT_BYTES = 21;
 export const CLIP_BYTES = 91;
-/** Record sizes in table order: tracks, PDC slots, clips, plugins, params, routes, lanes, points, tempo, notes. */
-export const TABLE_RECORD_BYTES = [TRACK_BYTES, PDC_SLOT_BYTES, CLIP_BYTES, 32, 8, 32, 31, 13, 20, 11] as const;
+/** Record sizes in table order: tracks, PDC slots, clips, plugins, params, routes, lanes, points, tempo, notes, pad samples. */
+export const TABLE_RECORD_BYTES = [TRACK_BYTES, PDC_SLOT_BYTES, CLIP_BYTES, 32, 8, 32, 31, 13, 20, 11, 40] as const;
 
 const TRACK_AUDIBLE_OFFSET = 67;
 const TRACK_PLUGIN_RANGE_OFFSET = 24;
@@ -20,6 +22,8 @@ const PLUGIN_KIND_OFFSET = 29;
 const PLUGIN_PARAM_RANGE_OFFSET = 16;
 /** `BuiltinPluginKind::Sampler`. */
 const SAMPLER_KIND = 13;
+/** `BuiltinPluginKind::Drums`. */
+const DRUMS_KIND = 7;
 /** `sampler_params::PACK`. */
 const SAMPLER_PACK_PARAM = 6;
 const LANE_POINT_RANGE_OFFSET = 16;
@@ -54,12 +58,22 @@ export interface GraphNote {
   velocity: number;
 }
 
+/** The user's sample on a pad of a drum machine. */
+export interface GraphPadSample {
+  assetHash: string;
+  trackIdx: number;
+}
+
 export interface GraphView {
   tracks: GraphTrack[];
   /** Sorted by `voicePriorityRank`. */
   clips: GraphClip[];
-  /** Each sample pack that a `daw://builtin/sampler` plays, with the notes of its tracks. */
+  /**
+   * Each sample pack that an instrument plays, by index in `ALL_PACKS`, with the notes it gets.
+   * Those of a drum kit are for its recordings, without the pads that have a sample of the user.
+   */
   packNotes: Map<number, GraphNote[]>;
+  padSamples: GraphPadSample[];
 }
 
 export function readGraph(bytes: Uint8Array): GraphView {
@@ -108,10 +122,11 @@ export function readGraph(bytes: Uint8Array): GraphView {
 
   const start = (table: number) =>
     TABLE_RECORD_BYTES.slice(0, table).reduce((sum, size, i) => sum + counts[i] * size, GRAPH_HEADER_BYTES);
-  const notes = start(9);
   const packNotes = new Map<number, GraphNote[]>();
   const packsOfTrack = new Map<number, Set<number>>();
-  for (const { track, packs } of readSamplers(view, bytes, counts, start)) {
+  const trackOfPlugin = new Map<number, number>();
+  for (const { track, plugin, packs } of readInstruments(view, bytes, counts, start)) {
+    trackOfPlugin.set(plugin, track);
     const all = packsOfTrack.get(track) ?? new Set<number>();
     for (const pack of packs) {
       all.add(pack);
@@ -119,51 +134,70 @@ export function readGraph(bytes: Uint8Array): GraphView {
     }
     packsOfTrack.set(track, all);
   }
+  const padSamples: GraphPadSample[] = [];
+  const ownPads = new Set<string>();
+  for (let i = 0; i < counts[10]; i++) {
+    const record = start(10) + i * TABLE_RECORD_BYTES[10];
+    const trackIdx = trackOfPlugin.get(view.getUint16(record + 36, true)) ?? 0;
+    padSamples.push({ assetHash: bytesToHex(bytes.subarray(record, record + 32)), trackIdx });
+    ownPads.add(`${trackIdx}:${FIRST_PAD_PITCH + bytes[record + 38]}`);
+  }
+  const notes = start(9);
   for (let i = 0; i < counts[9]; i++) {
-    const note = notes + i * TABLE_RECORD_BYTES[9];
-    for (const pack of packsOfTrack.get(bytes[note + 8]) ?? []) {
-      packNotes.get(pack)!.push({ pitch: bytes[note + 9], velocity: bytes[note + 10] });
+    const at = notes + i * TABLE_RECORD_BYTES[9];
+    const [track, pitch, velocity] = [bytes[at + 8], bytes[at + 9], bytes[at + 10]];
+    for (const pack of packsOfTrack.get(track) ?? []) {
+      if (pack !== ACOUSTIC_KIT) packNotes.get(pack)!.push({ pitch, velocity });
+      else if (!ownPads.has(`${track}:${pitch}`)) packNotes.get(pack)!.push(...kitNotes([{ pitch, velocity }]));
     }
   }
-  return { tracks, clips, packNotes };
+  return { tracks, clips, packNotes, padSamples };
 }
 
-/** The samplers, and every pack that each may play: automation can move between its points. */
-function* readSamplers(
+/** The samplers and drum machines, and every pack that each may play: automation can move between its points. */
+function* readInstruments(
   view: DataView,
   bytes: Uint8Array,
   counts: number[],
   start: (table: number) => number,
-): Generator<{ track: number; packs: number[] }> {
+): Generator<{ track: number; plugin: number; packs: number[] }> {
   const [plugins, params, lanes, points] = [start(3), start(4), start(6), start(7)];
+  /** Lowest and highest value of a choice whose default is 0. */
+  const range = (plugin: number, paramId: number): [number, number] => {
+    const record = plugins + plugin * TABLE_RECORD_BYTES[3];
+    let low = 0;
+    const firstParam = view.getUint32(record + PLUGIN_PARAM_RANGE_OFFSET, true);
+    const paramCount = view.getUint32(record + PLUGIN_PARAM_RANGE_OFFSET + 4, true);
+    for (let i = firstParam; i < firstParam + paramCount; i++) {
+      const param = params + i * TABLE_RECORD_BYTES[4];
+      if (view.getUint32(param, true) === paramId) low = view.getFloat32(param + 4, true);
+    }
+    let high = low;
+    for (let i = 0; i < counts[6]; i++) {
+      const lane = lanes + i * TABLE_RECORD_BYTES[6];
+      if (bytes[lane + LANE_KIND_OFFSET] !== PLUGIN_PARAM_LANE) continue;
+      if (view.getUint16(lane + LANE_TARGET_OFFSET, true) !== plugin) continue;
+      if (view.getUint32(lane + LANE_PARAM_OFFSET, true) !== paramId) continue;
+      const firstPoint = view.getUint32(lane + LANE_POINT_RANGE_OFFSET, true);
+      const pointCount = view.getUint32(lane + LANE_POINT_RANGE_OFFSET + 4, true);
+      for (let k = firstPoint; k < firstPoint + pointCount; k++) {
+        const value = view.getFloat32(points + k * TABLE_RECORD_BYTES[7] + POINT_VALUE_OFFSET, true);
+        [low, high] = [Math.min(low, value), Math.max(high, value)];
+      }
+    }
+    return [Math.round(low), Math.round(high)];
+  };
   for (let track = 0; track < counts[0]; track++) {
-    const range = GRAPH_HEADER_BYTES + track * TRACK_BYTES + TRACK_PLUGIN_RANGE_OFFSET;
-    const first = view.getUint32(range, true);
-    for (let p = first; p < first + view.getUint32(range + 4, true); p++) {
-      const plugin = plugins + p * TABLE_RECORD_BYTES[3];
-      if (bytes[plugin + PLUGIN_KIND_OFFSET] !== SAMPLER_KIND) continue;
-      let low = 0;
-      const firstParam = view.getUint32(plugin + PLUGIN_PARAM_RANGE_OFFSET, true);
-      const paramCount = view.getUint32(plugin + PLUGIN_PARAM_RANGE_OFFSET + 4, true);
-      for (let i = firstParam; i < firstParam + paramCount; i++) {
-        const param = params + i * TABLE_RECORD_BYTES[4];
-        if (view.getUint32(param, true) === SAMPLER_PACK_PARAM) low = view.getFloat32(param + 4, true);
+    const chain = GRAPH_HEADER_BYTES + track * TRACK_BYTES + TRACK_PLUGIN_RANGE_OFFSET;
+    const first = view.getUint32(chain, true);
+    for (let plugin = first; plugin < first + view.getUint32(chain + 4, true); plugin++) {
+      const kind = bytes[plugins + plugin * TABLE_RECORD_BYTES[3] + PLUGIN_KIND_OFFSET];
+      if (kind === SAMPLER_KIND) {
+        const [from, to] = range(plugin, SAMPLER_PACK_PARAM);
+        yield { track, plugin, packs: Array.from({ length: to - from + 1 }, (_, i) => from + i) };
+      } else if (kind === DRUMS_KIND) {
+        yield { track, plugin, packs: range(plugin, KIT_PARAM)[1] === ACOUSTIC ? [ACOUSTIC_KIT] : [] };
       }
-      let high = low;
-      for (let i = 0; i < counts[6]; i++) {
-        const lane = lanes + i * TABLE_RECORD_BYTES[6];
-        if (bytes[lane + LANE_KIND_OFFSET] !== PLUGIN_PARAM_LANE) continue;
-        if (view.getUint16(lane + LANE_TARGET_OFFSET, true) !== p) continue;
-        if (view.getUint32(lane + LANE_PARAM_OFFSET, true) !== SAMPLER_PACK_PARAM) continue;
-        const firstPoint = view.getUint32(lane + LANE_POINT_RANGE_OFFSET, true);
-        const pointCount = view.getUint32(lane + LANE_POINT_RANGE_OFFSET + 4, true);
-        for (let k = firstPoint; k < firstPoint + pointCount; k++) {
-          const value = view.getFloat32(points + k * TABLE_RECORD_BYTES[7] + POINT_VALUE_OFFSET, true);
-          [low, high] = [Math.min(low, value), Math.max(high, value)];
-        }
-      }
-      const [from, to] = [Math.round(low), Math.round(high)];
-      yield { track, packs: Array.from({ length: to - from + 1 }, (_, i) => from + i) };
     }
   }
 }

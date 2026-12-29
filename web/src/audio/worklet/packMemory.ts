@@ -1,7 +1,7 @@
 /** The module's one import: copies recordings from shared memory into WASM memory. */
 import type { PackMessage } from "./messages.ts";
 
-/** Room for more than `SAMPLE_PACKS` has. */
+/** Room for more than `ALL_PACKS` has. */
 export const MAX_PACKS = 16;
 
 export class PackMemory {

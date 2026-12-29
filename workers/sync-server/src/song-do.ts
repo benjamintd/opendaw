@@ -643,7 +643,8 @@ export class SongDurableObject extends DurableObject<Env> {
       else if (created.has(`${key.table}/${key.entity_id}`)) {
         if (key.field_id === DELETED_FIELD[key.table]) writes.push([key, { type: "bool", value: true }]);
       } else if (prevValue !== null) writes.push([key, prevValue]);
-      else if (key.table === TableId.PluginParam) writes.push([key, { type: "unset" }]);
+      else if (key.table === TableId.PluginParam || key.table === TableId.PadSample)
+        writes.push([key, { type: "unset" }]);
       else if (key.table === TableId.TempoEvent && key.field_id === TempoEventField.Curve) {
         writes.push([key, { type: "enum_tag", value: AutomationCurve.Step }]);
       }

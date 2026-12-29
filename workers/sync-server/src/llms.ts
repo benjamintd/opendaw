@@ -16,6 +16,7 @@ const COMMANDS = `- \`daw pull\`: fetch the song and rewrite the files. Run it a
 - \`daw push -m "<label>"\`: send your edits to everyone, as one undoable step
 - \`daw history\` and \`daw revert <batch_id>\`: what was done by whom, and undoing it
 - \`daw import <file.wav> --track <name> --at-bar 5\`: place a WAV or FLAC file on a track
+- \`daw import <file.wav> --track <name> --pad kick\`: put a sound of up to 4 seconds on a pad of the track's drum machine
 - \`daw detect-onsets\` and \`daw quantize\`: find the hits in an audio clip, and move them onto the grid`;
 
 function getDaw(origin: string, build: BuildInfo, gated: boolean): string {
@@ -184,6 +185,8 @@ ${COMMANDS}
 - Time is in ticks, ${L.PPQ} per quarter note, so a 4/4 bar is ${L.PPQ * 4}. A note's \`start_tick\` counts from
   the start of its clip. Bars on the command line start at 1, and \`1..9\` means the first eight.
 - Pitches are MIDI numbers, and 60 is C4. On drums, 36 is the kick, 38 the snare, 42 the closed hi-hat.
+- \`kit = "Acoustic"\` in the params of \`daw://builtin/drums\` plays recordings of a real drum kit. Each pad
+  has its own gain, pan, tuning and choke group, such as \`snare_tune_st = -2.0\`.
 - \`bpm_milli = 92000\` is 92 BPM. A new song has a tempo at tick 0 already: change that one, don't
   add a second.
 - One push holds up to ${L.MAX_WRITES_PER_BATCH.toLocaleString("en")} writes. A note is one write, a new track about 10, a new clip or

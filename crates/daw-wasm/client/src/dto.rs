@@ -1,6 +1,7 @@
 //! JSON shapes from `web/src/contracts/types.ts` that differ from the Rust model's own serde.
 
 use daw_graph::{CompileDiagnostic, EdgeId};
+use daw_model::drum_kit::DRUM_PADS;
 use daw_model::{
     AssetHash, AudioAsset, AutomationPoint, BUILTIN_PLUGINS, Clip, ClipKind, EntityId, FiniteF32,
     Note, PluginInstance, Route, SongMeta, SongState, TempoEvent, TimelinePos, Track,
@@ -107,6 +108,7 @@ struct SongStateDto<'a> {
     clips: BTreeMap<EntityId, ClipDto<'a>>,
     plugins: BTreeMap<EntityId, WithId<'a, PluginInstance>>,
     plugin_params: BTreeMap<String, FiniteF32>,
+    pad_samples: BTreeMap<String, AssetHash>,
     automation_points: BTreeMap<EntityId, WithId<'a, AutomationPoint>>,
     routes: BTreeMap<EntityId, WithId<'a, Route>>,
     notes: BTreeMap<EntityId, WithId<'a, Note>>,
@@ -128,6 +130,11 @@ pub fn song_state_json(song: &SongState) -> String {
             .plugin_params
             .iter()
             .map(|((plugin, param), &value)| (format!("{plugin}:{param}"), value))
+            .collect(),
+        pad_samples: song
+            .pad_samples
+            .iter()
+            .map(|((plugin, pad), &hash)| (format!("{plugin}:{pad}"), hash))
             .collect(),
         automation_points: with_ids(&song.automation_points),
         routes: with_ids(&song.routes),
@@ -203,6 +210,14 @@ impl CompileDiagnosticDto {
                 "MissingInstrument",
                 Some(*id),
                 "Track has no instrument".to_string(),
+            ),
+            D::InvalidPadSample(id, pad) => (
+                "InvalidPadSample",
+                Some(*id),
+                format!(
+                    "Sample missing: {}",
+                    DRUM_PADS.get(*pad as usize).map_or("pad", |p| p.name)
+                ),
             ),
         };
         Self {

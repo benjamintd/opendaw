@@ -635,6 +635,79 @@ test("plays four sample packs at once, and exports the same file as daw", async 
   expect(sha256("browser.wav")).toBe(sha256("packs.wav"));
 });
 
+test("drops a sample on a drum pad, which others hear and daw renders like the browser", async ({ browser }, info) => {
+  const song = uniqueSong();
+  const page = await join(browser, song, "Alice");
+  await page.getByRole("button", { name: "+ Inst" }).click();
+  await page.getByTestId("context-menu").getByText("Add drums").click();
+  await expect(trackHeader(page, "Drums 1")).toHaveCount(1);
+  await page.keyboard.press("2");
+  const pad = (p: typeof page, name: string) => p.getByRole("button", { name: new RegExp(`^Pad \\d+ ${name}$`) });
+  await expect(pad(page, "Snare")).toBeVisible();
+  await page.screenshot({ path: info.outputPath("electronic.png") });
+
+  const wav = info.outputPath("hits.wav");
+  writeSloppyHitsWav(wav, 2); // 1 s, and different on the left and the right.
+  const files = await page.evaluateHandle((bytes) => {
+    const data = new DataTransfer();
+    data.items.add(new File([Uint8Array.from(atob(bytes), (c) => c.charCodeAt(0))], "hits.wav", { type: "audio/wav" }));
+    return data;
+  }, readFileSync(wav).toString("base64"));
+  await pad(page, "Snare").dispatchEvent("dragover", { dataTransfer: files });
+  await pad(page, "Snare").dispatchEvent("drop", { dataTransfer: files });
+  await expect(page.getByRole("button", { name: "Sample 1.00 s" })).toBeVisible();
+  const kit = process.env.DAW_KIT_DIR;
+  if (kit) {
+    await page.getByRole("radio", { name: "Acoustic" }).click();
+    await expect(page.getByText(/^Loading \d+%$/)).toHaveCount(0, { timeout: 30_000 });
+    await expect(page.getByRole("radio", { name: "Acoustic" })).toBeChecked();
+  }
+  await page.screenshot({ path: info.outputPath("pads.png") });
+  await page.setViewportSize({ width: 900, height: 700 });
+  await page.screenshot({ path: info.outputPath("pads-narrow.png") });
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  // Someone else plays the pad by hand.
+  const bob = await join(browser, song, "Bob");
+  await trackHeader(bob, "Drums 1").click();
+  await bob.keyboard.press("2");
+  await pad(bob, "Snare").hover();
+  await expect(bob.locator("[aria-label='Own sample']")).toHaveCount(1);
+  await bob.waitForTimeout(1_000); // The sample reaches the audio thread.
+  await bob.mouse.down();
+  await expect.poll(() => meterIsLit(bob, "Drums 1"), { intervals: [30] }).toBe(true);
+  await bob.mouse.up();
+
+  const agent = await agentWorkspace(song, info);
+  agent.daw("pull", song, "--server", new URL(page.url()).origin);
+  const file = readdirSync(path.join(agent.cwd, "tracks")).find((name) => name.startsWith("drums"))!;
+  const track = readFileSync(path.join(agent.cwd, "tracks", file), "utf8");
+  expect(track).toMatch(/\[plugins\.pad_samples\]\nsnare = "[0-9a-f]{64}"/);
+  const note = (tick: number, pitch: number) => `  { start_tick = ${tick}, length_ticks = 240, pitch = ${pitch}, velocity = 100 },\n`;
+  agent.write(
+    `tracks/${file}`,
+    `${track}\n[[clips]]\nname = "Beat"\nstart_ticks = 0\nlength_ticks = 3840\nnotes = [\n${note(0, 36)}${note(960, 38)}${note(2_880, 38)}]\n`,
+  );
+  agent.daw("push", "-m", "Add a beat");
+  agent.daw("render", "--bars", "1..2", "--out", info.outputPath("beat.wav"));
+
+  await page.getByRole("button", { name: /^Export/ }).first().click();
+  await page.getByLabel("Export range").selectOption("bars");
+  await page.getByLabel("End bar").fill("2");
+  await page.getByLabel("+2s tail").uncheck();
+  await page.evaluate(() => Reflect.deleteProperty(window, "showSaveFilePicker"));
+  await page.getByTestId("start-export-btn").click();
+  await expect(page.getByTestId("export-progress")).toHaveCount(0, { timeout: 30_000 });
+  await expect(page.getByTestId("export-error")).toHaveCount(0);
+  const [download] = await Promise.all([page.waitForEvent("download"), page.getByTestId("save-export-btn").click()]);
+  await download.saveAs(info.outputPath("export.wav"));
+  expect(readFileSync(info.outputPath("export.wav")).equals(readFileSync(info.outputPath("beat.wav")))).toBe(true);
+
+  await page.getByRole("button", { name: "Clear Snare sample" }).click();
+  await expect(bob.locator("[aria-label='Own sample']")).toHaveCount(0);
+  for (const p of [page, bob]) expect((await readHealth(p)).nanFaults).toBe(0);
+});
+
 test("adds the studio effects, picks a mode, and plays through them", async ({ browser }, info) => {
   const song = uniqueSong();
   const page = await join(browser, song, "Alice");

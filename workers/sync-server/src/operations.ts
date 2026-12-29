@@ -206,7 +206,7 @@ export const OPERATIONS = [
   { route: "PUT assets/:id", auth: "asset", summary: "Upload a chunk under its BLAKE3 hash", input: binary, output: hashBody },
   { route: "GET peaks/:id", auth: "asset", summary: "A waveform overview, by hash", output: binary },
   { route: "PUT peaks/:id", auth: "asset", summary: "Upload a waveform overview", input: binary, output: hashBody },
-  { route: "GET /api/v1/packs/:file", auth: "none", summary: "One recording of a sample pack", output: binary },
+  { route: "GET /api/v1/packs/:file", auth: "none", summary: "One recording of a sample instrument", output: binary },
   {
     route: "POST ws-ticket",
     auth: "token",
@@ -296,6 +296,9 @@ function describeTables() {
     })),
     ...(table === TableId.PluginParam && {
       note: "entity_id is the plugin's id, field_id is the param_id from `daw inspect plugins`, type is finite_f32",
+    }),
+    ...(table === TableId.PadSample && {
+      note: "The user's samples on a daw://builtin/drums plugin. entity_id is the plugin's id, field_id is the pad from 0 to 15 (pitch 36 to 51), type is asset_hash, or unset for the sound of the kit",
     }),
   }));
 }

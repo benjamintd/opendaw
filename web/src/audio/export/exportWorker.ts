@@ -13,7 +13,7 @@ import { BlobClient } from "../io/blobClient";
 import { decodeFlac16 } from "../io/flac";
 import { readFromOpfsReadOnly } from "../io/opfsRead";
 import { RENDER_QUANTUM_SAMPLES } from "../../contracts";
-import { SAMPLE_PACKS } from "../shared/packs";
+import { ALL_PACKS } from "../shared/packs";
 import { ChunkWindow, computeExportZoneNeeds } from "./exportJob";
 import type { ExportChunkNeed, ExportWorkerRequest, ExportWorkerResponse } from "./exportJob";
 
@@ -55,7 +55,7 @@ async function fetchChunkBytes(need: ExportChunkNeed, client: BlobClient): Promi
 
 /** One recording of a sample pack, from the cache or the server. */
 async function loadZone(exporter: WasmOfflineExporter, pack: number, index: number, client: BlobClient): Promise<void> {
-  const zone = SAMPLE_PACKS[pack].zones[index];
+  const zone = ALL_PACKS[pack].zones[index];
   let bytes = await readFromOpfsReadOnly(OPFS_PACKS_DIR, zone.flac_hash);
   // Missing, or cut short by a crash.
   if (bytes?.byteLength !== zone.flac_bytes) bytes = await client.get("packs", zone.flac_hash);

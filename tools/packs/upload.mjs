@@ -20,7 +20,9 @@ const { blake3 } = await import(pathToFileURL(require.resolve("@noble/hashes/bla
 
 const [key, dir, target, persist] = process.argv.slice(2);
 if (target !== "--local" && target !== "--remote") throw new Error("say --local or --remote");
-const packs = JSON.parse(readFileSync(path.join(repo, "crates/daw-model/tests/vectors/sample_packs_v1.json"), "utf8"));
+const packs = ["sample_packs_v1.json", "drum_kits_v1.json"].flatMap((file) =>
+  JSON.parse(readFileSync(path.join(repo, "crates/daw-model/tests/vectors", file), "utf8")),
+);
 const pack = packs.find((p) => p.key === key);
 if (!pack) throw new Error(`no pack ${key}`);
 

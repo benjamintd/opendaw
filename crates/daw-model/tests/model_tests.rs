@@ -69,6 +69,7 @@ fn minimal_valid_song() -> SongState {
         clips: BTreeMap::new(),
         plugins: BTreeMap::new(),
         plugin_params: BTreeMap::new(),
+        pad_samples: BTreeMap::new(),
         automation_points: BTreeMap::new(),
         routes: BTreeMap::new(),
         notes: BTreeMap::new(),
@@ -757,10 +758,13 @@ fn proptest_quantize_tick_invariants() {
 #[test]
 fn sample_packs_are_consistent_and_match_the_web_registry() {
     use daw_model::limits::MAX_SAMPLE_PACK_BYTES;
-    use daw_model::packs::SAMPLE_PACKS;
+    use daw_model::packs::{DRUM_KITS, PACK_ACOUSTIC_KIT, SAMPLE_PACKS, pack};
     use daw_model::plugins::{URI_BUILTIN_SAMPLER, find_builtin, sampler_params};
 
-    for pack in SAMPLE_PACKS {
+    assert_eq!(pack(0).unwrap().key, "grand_piano");
+    assert_eq!(pack(PACK_ACOUSTIC_KIT).unwrap().key, "acoustic_kit");
+    assert!(pack(SAMPLE_PACKS.len() + DRUM_KITS.len()).is_none());
+    for pack in SAMPLE_PACKS.iter().chain(DRUM_KITS) {
         let layers = pack.layer_velocities.len();
         assert!(layers > 0 && pack.zones.len().is_multiple_of(layers));
         assert!(pack.layer_velocities.is_sorted_by(|a, b| a < b));
@@ -799,7 +803,12 @@ fn sample_packs_are_consistent_and_match_the_web_registry() {
         [0, 0, 1, 2, 3, 3]
     );
 
-    let packs: Vec<_> = SAMPLE_PACKS
+    check_pack_vectors("sample_packs_v1.json", SAMPLE_PACKS);
+    check_pack_vectors("drum_kits_v1.json", DRUM_KITS);
+}
+
+fn check_pack_vectors(file: &str, packs: &[daw_model::packs::SamplePack]) {
+    let packs: Vec<_> = packs
         .iter()
         .map(|p| {
             serde_json::json!({
@@ -817,14 +826,16 @@ fn sample_packs_are_consistent_and_match_the_web_registry() {
         })
         .collect();
     let rendered = format!("{}\n", serde_json::to_string_pretty(&packs).unwrap());
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/vectors/sample_packs_v1.json");
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/vectors")
+        .join(file);
     if std::env::var("UPDATE_VECTORS").as_deref() == Ok("1") {
         std::fs::write(&path, &rendered).unwrap();
     } else {
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
             rendered,
-            "sample_packs_v1.json drifted"
+            "{file} drifted"
         );
     }
 }
@@ -966,4 +977,77 @@ fn tempo_ramps_match_their_vectors() {
         std::fs::write(&path, &text).unwrap();
     }
     assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+}
+
+/// The pads, and the parameters of each, which the web app reads from the vectors.
+#[test]
+fn drum_pads_match_the_parameters_the_kit_and_the_web_registry() {
+    use daw_model::drum_kit::{
+        DRUM_PADS, MAX_PAD_SAMPLE_FRAMES, MAX_PAD_SAMPLES_BYTES, acoustic_kit, pad_by_key,
+        pad_param, pad_setting,
+    };
+    use daw_model::plugins::URI_BUILTIN_DRUMS;
+
+    let drums = find_builtin(URI_BUILTIN_DRUMS).unwrap();
+    // The engine finds a parameter by its position.
+    assert!(
+        (1..)
+            .zip(drums.params.iter())
+            .all(|(id, p)| p.param_id == id)
+    );
+    assert_eq!(drums.params.len(), 76);
+    assert!(drums.params.len() <= daw_model::limits::MAX_PARAMS_PER_PLUGIN);
+
+    let (_, kit) = acoustic_kit();
+    for (i, pad) in DRUM_PADS.iter().enumerate() {
+        assert_eq!(pad_by_key(pad.key), Some(i));
+        for (setting, suffix) in [
+            (pad_setting::GAIN_DB, "gain_db"),
+            (pad_setting::PAN, "pan"),
+            (pad_setting::TUNE_ST, "tune_st"),
+            (pad_setting::CHOKE, "choke"),
+        ] {
+            let param = drums.param_by_id(pad_param(i, setting)).unwrap();
+            assert_eq!(param.key, format!("{}_{suffix}", pad.key));
+        }
+        let zone = kit.zone_index(pad.acoustic_root, 0);
+        assert_eq!(kit.zones[zone].root, pad.acoustic_root, "{}", pad.name);
+    }
+
+    let vectors = serde_json::json!({
+        "first_pitch": daw_model::plugins::drum_pad::FIRST_PITCH,
+        "first_pad_param": daw_model::drum_kit::FIRST_PAD_PARAM,
+        "max_sample_frames": MAX_PAD_SAMPLE_FRAMES,
+        "max_samples_bytes": MAX_PAD_SAMPLES_BYTES,
+        "pads": DRUM_PADS.iter().map(|p| serde_json::json!({
+            "key": p.key,
+            "name": p.name,
+            "acoustic_root": p.acoustic_root,
+        })).collect::<Vec<_>>(),
+    });
+    let rendered = format!("{}\n", serde_json::to_string_pretty(&vectors).unwrap());
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/vectors/drum_pads_v1.json");
+    if std::env::var("UPDATE_VECTORS").as_deref() == Ok("1") {
+        std::fs::write(&path, &rendered).unwrap();
+    } else {
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), rendered);
+    }
+}
+
+#[test]
+fn songs_without_pad_samples_load_and_pad_samples_round_trip() {
+    let mut song = minimal_valid_song();
+    let mut json = serde_json::to_value(&song).unwrap();
+    json.as_object_mut().unwrap().remove("pad_samples");
+    assert_eq!(
+        serde_json::from_value::<SongState>(json).unwrap(),
+        song,
+        "a song from before pad samples loads"
+    );
+    song.pad_samples.insert(
+        (EntityId::from_bytes([7; 16]), 3),
+        AssetHash::from_bytes([9; 32]),
+    );
+    let json = serde_json::to_string(&song).unwrap();
+    assert_eq!(serde_json::from_str::<SongState>(&json).unwrap(), song);
 }

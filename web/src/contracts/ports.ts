@@ -33,6 +33,9 @@ import type {
   TelemetryView,
 } from "./types";
 
+/** A file has more audio than its place in the song allows. */
+export class AudioTooLongError extends Error {}
+
 export interface AudioEnginePort {
   init(cfg: { songId: string; apiBaseUrl: string; getAuthToken: () => string }): Promise<{
     sampleRateHz: number;
@@ -48,7 +51,8 @@ export interface AudioEnginePort {
   onAssetHydrationChange(cb: (unhydratedHashes: ReadonlySet<AssetHash>) => void): () => void;
   /** Loading of the sample packs in use, together. Silent while no track plays one. */
   onPackProgress(cb: (progress: PackProgress) => void): () => void;
-  importAudioFile(file: File): Promise<AudioAssetDto>;
+  /** Rejects with `AudioTooLongError`, before the upload, when it has more than `maxFrames` at 48 kHz. */
+  importAudioFile(file: File, maxFrames?: number): Promise<AudioAssetDto>;
   applyCompiledGraph(binaryGraph: Uint8Array, writeSeq: number): void;
   sendCommand(cmd: AudioCommand): void;
   readTelemetry(out: TelemetryView): void; // Atomics.exchange(..., 0) on peak words

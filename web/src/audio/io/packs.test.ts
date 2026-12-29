@@ -2,15 +2,19 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { readGraph } from "../shared/graphReader.ts";
-import { SAMPLE_PACKS, packLayout, zoneForNote, type SamplePack } from "../shared/packs.ts";
-import { FakeServer, MemoryFs, Rig, settle } from "../testing/rig.ts";
+import { ACOUSTIC_KIT, ALL_PACKS, SAMPLE_PACKS, packLayout, zoneForNote, type SamplePack } from "../shared/packs.ts";
+import { readGraph, type GraphClip } from "../shared/graphReader.ts";
+import { bytesToHex } from "../shared/ids.ts";
+import type { ResidentReply } from "../worklet/messages.ts";
+import { FakeServer, MemoryFs, Rig, makeAsset, settle } from "../testing/rig.ts";
 import { encodeGraph, uuid } from "../testing/graphEncoder.ts";
 import type { DawWorkletExports } from "../worklet/abi.ts";
 import { MAX_PACKS, PackMemory } from "../worklet/packMemory.ts";
 import { blake3Hex } from "./assetHash.ts";
 import { decodeFlac16 } from "./flac.ts";
 import type { PackLoader } from "./packLoader.ts";
+import type { Library } from "./library.ts";
+import { ResidentManager, type ResidentPort } from "./residents.ts";
 
 const fixture = new Uint8Array(readFileSync(new URL("../testing/fixtures/stereo16.flac", import.meta.url)));
 const FRAMES = 9_001;
@@ -115,11 +119,10 @@ describe("sample packs", () => {
     expect([0, 1, 2].map(isThere)).toEqual([true, false, true]);
     // The track of the third pack has the only note.
     expect(loadedZones(rig, 2)[0]).toBe(5);
-    expect(rig.posted.filter((m) => m.type === "pack-progress").at(-1)!.progress).toEqual({
-      loaded: 12,
-      total: 12,
-      packs: { 0: { loaded: 6, total: 6 }, 2: { loaded: 6, total: 6 } },
-    });
+    const progress = rig.posted.flatMap((m) => (m.type === "pack-progress" ? [m.progress] : []));
+    for (const pack of [0, 2]) {
+      expect(progress.filter((p) => p.pack === pack).at(-1)).toEqual({ pack, loaded: 6, total: 6 });
+    }
 
     // An unused pack stays, for undo, until a new one takes its place.
     await play([{ track: 0, pack: 0 }]);
@@ -190,5 +193,88 @@ describe.skipIf(!existsSync(wasmPath))("real daw-worklet module", () => {
     packMemory.set({ type: "pack", pack: 0, data: { buffer, offsets: layout.offsets } });
     expect(await level()).toBeGreaterThan(0.01);
     expect(rig.telemetry("NanGuardFaults")).toBe(0);
+  });
+});
+
+describe("drum machines", () => {
+  const pad = (n: number, asset: { dto: { hash: string; total_samples: number } }) => ({
+    pad: n, asset: asset.dto.hash, frames: asset.dto.total_samples, channels: 2 as const,
+  });
+  const drums = (kit: number, pads: ReturnType<typeof pad>[] = []) => ({
+    drums: { kit, pads },
+    notes: [{ track: 0, pitch: 36, velocity: 100 }, { track: 0, pitch: 38, velocity: 100 }, { track: 0, pitch: 70, velocity: 9 }],
+  });
+
+  it("reads the notes of an acoustic kit and the samples on its pads from the graph", () => {
+    const asset = makeAsset(100, 2, () => 0);
+    expect(readGraph(encodeGraph(TRACKS, [], drums(0)))).toMatchObject({ packNotes: new Map(), padSamples: [] });
+    const graph = readGraph(encodeGraph(TRACKS, [], drums(1, [pad(2, asset)])));
+    expect(graph.padSamples).toEqual([{ assetHash: asset.dto.hash, trackIdx: 0 }]);
+    // The snare has its own sample, so its recording is not needed. 70 is not a pad.
+    expect([...graph.packNotes]).toEqual([[ACOUSTIC_KIT, [{ pitch: 36, velocity: 100 }]]]);
+    // Three toms share a recording.
+    const toms = { drums: { kit: 1, pads: [] }, notes: [41, 43, 45].map((pitch) => ({ track: 0, pitch, velocity: 1 })) };
+    expect(readGraph(encodeGraph(TRACKS, [], toms)).packNotes.get(ACOUSTIC_KIT)!.map((n) => n.pitch)).toEqual([43, 43, 43]);
+  });
+
+  it("loads the acoustic kit only for the drum machine that plays it", async () => {
+    const server = serverWithPack();
+    const packMemory = new PackMemory();
+    packMemory.attach({ buffer: new ArrayBuffer(64) });
+    const rig = new Rig({ server, packs: ALL_PACKS.map((p) => ({ ...pack, key: p.key })), packMemory });
+    rig.setGraph(encodeGraph(TRACKS, [], drums(0)));
+    await settle(5);
+    expect(server.log).toEqual([]);
+    rig.setGraph(encodeGraph(TRACKS, [], drums(1)));
+    for (let i = 0; i < 50 && rig.packMemory.read(ACOUSTIC_KIT, 0, 0, 0, 0) === 0; i++) await settle();
+    expect(rig.packMemory.read(ACOUSTIC_KIT, 0, 0, 0, 0)).toBe(1);
+    expect(rig.packMemory.read(0, 0, 0, 0, 0)).toBe(0);
+  });
+
+  it("keeps the samples of pads in the pool, before the clips and through evictions", async () => {
+    const pool = new Set<string>();
+    let refusals = 0;
+    const port: ResidentPort = {
+      onmessage: null,
+      postMessage(message) {
+        if (!("hashWords" in message)) return;
+        const hash = bytesToHex(new Uint8Array(Int32Array.from(message.hashWords).buffer));
+        if (message.type === "evict") {
+          pool.delete(hash);
+          return;
+        }
+        const ok = refusals === 0;
+        if (ok) pool.add(hash);
+        else refusals -= 1;
+        queueMicrotask(() => port.onmessage!({ data: { ok } } as MessageEvent<ResidentReply>));
+      },
+    };
+    const hash = (n: number) => n.toString(16).padStart(64, "0");
+    const library = {
+      get: (h: string) => ({ hash: h, channels: 2, total_samples: 192_000 }),
+      channels: () => 2,
+      // The size is what counts here.
+      readWhole: async () => new Float32Array(384_000),
+    } as unknown as Library;
+    const residents = new ResidentManager(port, library);
+    const clips = Array.from({ length: 24 }, (_, n) => ({ assetHash: hash(n) })) as unknown as GraphClip[];
+    const sample = hash(100);
+    residents.setAssets(clips, []);
+    await settle(20);
+    // 32 MiB hold 21 of them.
+    expect(pool.size).toBe(21);
+
+    residents.setAssets(clips, [sample]);
+    await settle(20);
+    expect(pool.has(sample)).toBe(true);
+    expect(pool.size).toBe(21);
+
+    // No gap is large enough for another one: the clips make room, the first sample does not.
+    refusals = 1;
+    residents.setAssets(clips, [sample, hash(101)]);
+    await settle(1);
+    expect([...pool].slice(0, 2)).toEqual([sample, hash(101)]);
+    await settle(20);
+    expect(pool.size).toBe(21);
   });
 });

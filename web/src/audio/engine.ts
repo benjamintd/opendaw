@@ -13,7 +13,7 @@ import {
   type RecordingFinalizedEvent,
   type TelemetryView,
 } from "../contracts/types.ts";
-import type { AudioEnginePort } from "../contracts/ports.ts";
+import { AudioTooLongError, type AudioEnginePort } from "../contracts/ports.ts";
 import { decodeTo48k } from "./decode.ts";
 import { startOnsetAnalysis, type AssetRange } from "./onsets/onsetJob.ts";
 import type { FromIo, IoCall, IoResults, ToIo } from "./io/messages.ts";
@@ -104,7 +104,7 @@ export class BrowserAudioEngine implements AudioEnginePort {
   private readonly calls = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
   private unhydrated: ReadonlySet<AssetHash> = new Set();
   private readonly hydrationListeners = new Set<(hashes: ReadonlySet<AssetHash>) => void>();
-  private packProgress: PackProgress | null = null;
+  private readonly packProgress = new Map<number, PackProgress>();
   private readonly packListeners = new Set<(progress: PackProgress) => void>();
   private readonly peaksListeners = new Set<(packet: LivePeaksPacket) => void>();
   private readonly tunerListeners = new Set<(hz: number | null) => void>();
@@ -200,7 +200,7 @@ export class BrowserAudioEngine implements AudioEnginePort {
         for (const cb of this.hydrationListeners) cb(this.unhydrated);
         break;
       case "pack-progress":
-        this.packProgress = message.progress;
+        this.packProgress.set(message.progress.pack, message.progress);
         for (const cb of this.packListeners) cb(message.progress);
         break;
       case "live-peaks":
@@ -318,7 +318,7 @@ export class BrowserAudioEngine implements AudioEnginePort {
 
   onPackProgress(cb: (progress: PackProgress) => void): () => void {
     this.packListeners.add(cb);
-    if (this.packProgress) cb(this.packProgress);
+    for (const progress of this.packProgress.values()) cb(progress);
     return () => this.packListeners.delete(cb);
   }
 
@@ -328,9 +328,10 @@ export class BrowserAudioEngine implements AudioEnginePort {
     return () => this.hydrationListeners.delete(cb);
   }
 
-  async importAudioFile(file: File): Promise<AudioAssetDto> {
+  async importAudioFile(file: File, maxFrames = Infinity): Promise<AudioAssetDto> {
     this.requireRuntime();
     const audio = await decodeTo48k(file);
+    if (audio.length > maxFrames) throw new AudioTooLongError();
     const channels = audio.numberOfChannels === 1 ? 1 : 2;
     const importId = await this.call({ method: "import-begin", channels });
     try {

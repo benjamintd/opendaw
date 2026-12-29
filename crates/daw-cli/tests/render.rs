@@ -8,9 +8,10 @@ use daw_cli::import::{Pcm, decode, peaks_blob, to_canonical_rate};
 use daw_crdt::{CrdtStore, compute_asset_hash, materialize};
 use daw_dsp::{AssetReader, EngineConfig, OfflineRenderer};
 use daw_graph::{CompileOptions, CompiledGraph, compile_into};
+use daw_model::plugins::URI_BUILTIN_DRUMS;
 use daw_model::{
-    AssetHash, AudioAsset, AudioCodec, Clip, ClipKind, FiniteF32, Rank, SongState, TimelinePos,
-    Track, TrackKind,
+    AssetHash, AudioAsset, AudioCodec, Clip, ClipKind, FiniteF32, PluginInstance, Rank, SongState,
+    TimelinePos, Track, TrackKind,
 };
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -49,7 +50,7 @@ fn golden_fixtures_render_bit_exactly() {
         if f["requires_test_plugins"] == true && !cfg!(feature = "test-plugins") {
             continue;
         }
-        if f["name"] == "sampler" {
+        if f["name"] == "sampler" || f["name"] == "drum_kit" {
             // Made-up recordings, which no pack has.
             continue;
         }
@@ -413,4 +414,29 @@ fn an_unknown_asset_never_renders_as_silence() {
         sandbox.fails(4, &["render", "--offline"])["code"],
         "asset_missing"
     );
+}
+
+#[test]
+fn a_pad_whose_sample_the_song_does_not_describe_stops_the_render() {
+    let sandbox = Sandbox::new();
+    let (mut state, _) = noise_song(&sandbox, 1_000, 0);
+    let track = state.tracks.get_mut(&eid(10)).unwrap();
+    track.kind = TrackKind::Midi;
+    state.clips.clear();
+    state.plugins.insert(
+        eid(30),
+        PluginInstance {
+            track_id: eid(10),
+            slot_rank: Rank::first(),
+            plugin_uri: URI_BUILTIN_DRUMS.into(),
+            bypass: false,
+            deleted: false,
+        },
+    );
+    state
+        .pad_samples
+        .insert((eid(30), 0), AssetHash::from_bytes([3; 32]));
+    offline_workspace(&sandbox, &state);
+    let error = sandbox.fails(4, &["render", "--samples", "0..1000", "--offline"]);
+    assert_eq!(error["code"], "asset_missing");
 }

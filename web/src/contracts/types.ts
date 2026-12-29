@@ -39,7 +39,7 @@ export const MAX_TRACK_GAIN_DB = 12;
 export const MAX_ROUTE_GAIN_DB = 12;
 export const MAX_CLIP_GAIN_DB = 24;
 export const MASTER_DEFAULT_COLOR_RGB = 0x7b8794;
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 export const MAX_CLOCK_DRIFT_MS = 60_000;
 export const MAX_WRITES_PER_BATCH = 1_024;
 /** New clips that fit in one batch, next to the deletion of the old one. */
@@ -58,6 +58,8 @@ export const TableId = {
   Automation: 6,
   Route: 7,
   Note: 8,
+  /** Field ids are pads, from 0. */
+  PadSample: 12,
 } as const;
 export type TableId = (typeof TableId)[keyof typeof TableId];
 
@@ -539,6 +541,8 @@ export interface SongStateDto {
   plugins: Record<EntityId, PluginInstanceDto>;
   /** Keyed as `${pluginId}:${paramId}` */
   plugin_params: Record<string, number>;
+  /** The user's samples on drum pads, keyed as `${pluginId}:${pad}` */
+  pad_samples: Record<string, AssetHash>;
   automation_points: Record<EntityId, AutomationPointDto>;
   routes: Record<EntityId, RouteDto>;
   notes: Record<EntityId, NoteDto>;
@@ -605,6 +609,7 @@ export type CompileDiagnosticKind =
   | "FadeClamped"
   | "UnusedInstrument"
   | "MissingInstrument"
+  | "InvalidPadSample"
   | "LimitExceeded";
 
 export interface CompileDiagnosticDto {
@@ -681,13 +686,12 @@ export function createTelemetryView(): TelemetryView {
   };
 }
 
-/** Recordings of the sample packs in use that are ready to play. */
+/** Recordings of a sample pack in use that are ready to play. */
 export interface PackProgress {
-  /** Of all of them together. */
+  /** Index in `ALL_PACKS`. */
+  pack: number;
   loaded: number;
   total: number;
-  /** Of each, by index in `SAMPLE_PACKS`. */
-  packs?: Readonly<Record<number, { loaded: number; total: number }>>;
 }
 
 export interface LivePeaksPacket {

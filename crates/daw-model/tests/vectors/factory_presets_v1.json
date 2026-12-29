@@ -482,6 +482,14 @@
   {
     "plugin_uri": "daw://builtin/drums",
     "category": "",
+    "name": "Acoustic Kit",
+    "params": {
+      "kit": 1.0
+    }
+  },
+  {
+    "plugin_uri": "daw://builtin/drums",
+    "category": "",
     "name": "808 Sub",
     "params": {
       "kick_hz": 46.0,

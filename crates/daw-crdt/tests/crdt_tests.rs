@@ -1501,6 +1501,32 @@ fn build_validation_vectors() -> ValidationVectorFile {
         SyncErrorCode::InvalidBatch,
     ));
 
+    let pads = |writes| ChangeBatch {
+        batch_id,
+        hlc,
+        label: "Pad samples".to_string(),
+        assets: Vec::new(),
+        writes,
+    };
+    let pad = |field| CellKey::new(TableId::PadSample, plugin_id, field);
+    vectors.push(ok_vec(
+        "valid_pad_samples",
+        &pads(vec![
+            (pad(0), CellValue::AssetHash(valid_asset.hash)),
+            (pad(15), CellValue::Unset),
+        ]),
+    ));
+    vectors.push(err_vec(
+        "reject_pad_16",
+        batch_json(&pads(vec![(pad(16), CellValue::Unset)])),
+        SyncErrorCode::InvalidBatch,
+    ));
+    vectors.push(err_vec(
+        "reject_number_on_a_pad",
+        batch_json(&pads(vec![(pad(0), CellValue::FiniteF32(FiniteF32::ZERO))])),
+        SyncErrorCode::InvalidBatch,
+    ));
+
     ValidationVectorFile {
         version: 1,
         master_track_id: master_id,
@@ -1655,4 +1681,59 @@ fn dst_replay() {
         .unwrap_or(0);
     let rep = run_seed(seed);
     assert!(rep.drain_ticks <= daw_crdt::dst::MAX_DRAIN_TICKS);
+}
+
+#[test]
+fn pad_samples_materialize_validate_and_undo() {
+    let plugin = eid("01900000-0000-7000-8000-000000000040");
+    let master = eid("01900000-0000-7000-8000-000000000001");
+    let alice = ActorId::from_bytes([1; 16]);
+    let asset = make_valid_asset(0x42, 0x10, AudioCodec::PcmF32Le);
+    let pad = |field| CellKey::new(TableId::PadSample, plugin, field);
+    let mut n = 0u8;
+    let mut batch = |key, value| {
+        n += 1;
+        ChangeBatch {
+            batch_id: EntityId::from_bytes([n; 16]),
+            hlc: Hlc {
+                wall_ms: u64::from(n),
+                counter: 0,
+                actor_id: alice,
+            },
+            label: "Put a sample on a pad".into(),
+            assets: vec![asset.clone()],
+            writes: vec![(key, value)],
+        }
+    };
+    let good = CellValue::AssetHash(asset.hash);
+    for (key, value, ok) in [
+        (pad(15), good.clone(), true),
+        (pad(0), CellValue::Unset, true),
+        (pad(16), good.clone(), false),
+        (pad(0), CellValue::Bool(true), false),
+    ] {
+        let checked = validate_batch(&batch(key, value), master, alice, 1_000, 100);
+        assert_eq!(checked.is_ok(), ok, "{key:?}");
+    }
+
+    let mut store = CrdtStore::new();
+    let first = store.apply_batch(&batch(pad(3), good)).unwrap();
+    assert_eq!(materialize(&store).0.pad_samples[&(plugin, 3)], asset.hash);
+    // The pad had no sample before, so undo leaves it without one.
+    let hlc = Hlc {
+        wall_ms: 100,
+        counter: 0,
+        actor_id: alice,
+    };
+    let undo = store.build_selective_undo(&first.undo_record, master, hlc, None);
+    assert_eq!(undo.batch.writes, vec![(pad(3), CellValue::Unset)]);
+    let undone = store.apply_batch(&undo.batch).unwrap();
+    assert!(materialize(&store).0.pad_samples.is_empty());
+    let hlc = Hlc {
+        wall_ms: 101,
+        ..hlc
+    };
+    let redo = store.build_selective_undo(&undone.undo_record, plugin, hlc, None);
+    store.apply_batch(&redo.batch).unwrap();
+    assert_eq!(materialize(&store).0.pad_samples[&(plugin, 3)], asset.hash);
 }

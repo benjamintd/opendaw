@@ -128,7 +128,7 @@ describe("the front door for agents", () => {
     const { tables } = await okJson<{ tables: { table: number; name: string; fields: { name: string; type: string }[] }[] }>(await get("/api/v1"));
     expect(tables).toHaveLength(Object.keys(TableId).length);
     expect(tables.find((t) => t.name === "track")!.fields[4]).toEqual({ field_id: 4, name: "gain_db", type: "finite_f32" });
-    for (const t of tables) expect(t.fields.length > 0, t.name).toBe(t.name !== "plugin_param");
+    for (const t of tables) expect(t.fields.length > 0, t.name).toBe(!["plugin_param", "pad_sample"].includes(t.name));
   });
 
   it("says which build it is in the WebSocket welcome", async () => {

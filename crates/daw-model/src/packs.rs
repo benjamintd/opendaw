@@ -5,6 +5,7 @@
 //! fetch from `GET /api/v1/packs/:hash`.
 
 mod acoustic_guitar;
+mod acoustic_kit;
 mod electric_piano;
 mod fingered_bass;
 mod grand_piano;
@@ -105,6 +106,26 @@ pub const SAMPLE_PACKS: &[SamplePack] = &[
         zones: acoustic_guitar::ZONES,
     },
 ];
+
+/// Recordings of `daw://builtin/drums`, which are not for the sampler: the root of a zone is a
+/// pad, not a pitch.
+pub const DRUM_KITS: &[SamplePack] = &[SamplePack {
+    key: "acoustic_kit",
+    name: "Acoustic Kit",
+    credit: "Virtuosity Drums and VCSL, Versilian Studios, CC0",
+    layer_velocities: &[45, 85, 120],
+    undamped_from: 0,
+    zones: acoustic_kit::ZONES,
+}];
+
+/// Index of the acoustic kit for [`pack`].
+pub const PACK_ACOUSTIC_KIT: usize = SAMPLE_PACKS.len();
+
+/// The pack that `VoiceSource::read_pack` and the clients know as `index`: those of the sampler,
+/// then the drum kits.
+pub fn pack(index: usize) -> Option<&'static SamplePack> {
+    SAMPLE_PACKS.iter().chain(DRUM_KITS).nth(index)
+}
 
 const fn hex_digit(c: u8) -> u8 {
     match c {

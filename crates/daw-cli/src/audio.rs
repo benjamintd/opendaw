@@ -36,6 +36,7 @@ fn diagnostic_code(d: &CompileDiagnostic) -> &'static str {
         CompileDiagnostic::UnavailablePlugin { .. } => "unavailable_plugin",
         CompileDiagnostic::UnusedInstrument(_) => "unused_instrument",
         CompileDiagnostic::MissingInstrument(_) => "missing_instrument",
+        CompileDiagnostic::InvalidPadSample(..) => "invalid_pad_sample",
     }
 }
 
@@ -199,7 +200,14 @@ pub fn render(
     store: &ChunkStore,
     tap: Option<&mut dyn TrackTap>,
 ) -> Result<Rendered> {
-    let (graph, _) = compile(state);
+    let (graph, faults) = compile(state);
+    // A pad without its sample plays the kit instead; that is not what the song says.
+    for fault in &faults {
+        if let CompileDiagnostic::InvalidPadSample(plugin_id, _) = fault {
+            return Err(CliError::chunk("asset_missing", fault.to_string())
+                .with_details(json!({ "plugin_id": plugin_id })));
+        }
+    }
     // The renderer reads whole quanta from `start`, which for an unaligned start can reach
     // past `align_up_128(end + pdc)`; cover both windows.
     let pdc = u64::from(graph.pdc_master_latency);
@@ -218,6 +226,11 @@ pub fn render(
             .ok_or_else(|| missing_descriptor(clip.clip_id))?;
         let at = |sample: u64| clip.asset_offset_samples + (sample - clip.start_sample);
         needs.extend(chunk_needs(asset, at(from), at(to))?);
+    }
+    for pad in graph.pad_samples() {
+        if let Some(asset) = state.audio_assets.get(&pad.asset_hash) {
+            needs.extend(chunk_needs(asset, 0, asset.total_samples)?);
+        }
     }
     // The compiler drops clips whose asset descriptor is unknown; silence would be a lie.
     let v = project::view(state);

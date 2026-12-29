@@ -3,6 +3,8 @@
 //!
 //! Frozen contract: ADR 0001 (v3) & ADR 0004 (v3).
 
+#[macro_use]
+pub mod drum_kit;
 pub mod entities;
 pub mod limits;
 pub mod packs;

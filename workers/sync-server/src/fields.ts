@@ -91,7 +91,10 @@ const tag = (tags: Record<string, number>) => field("enum_tag", (v) => Object.va
 const bool = field("bool");
 const entity = field("entity_id");
 
-/** Fields indexed by `field_id`. `PluginParam` is open: its field id is a `param_id`. */
+/**
+ * Fields indexed by `field_id`. `PluginParam` is open: its field id is a `param_id`. The field id of
+ * a `PadSample` is the pad, from 0. The cells of both can be unset.
+ */
 export const TABLE_FIELDS: Record<TableId, readonly FieldSpec[] | null> = {
   [TableId.SongMeta]: [
     text(0, L.MAX_STRING_BYTES),
@@ -137,6 +140,7 @@ export const TABLE_FIELDS: Record<TableId, readonly FieldSpec[] | null> = {
   ],
   [TableId.Plugin]: [entity, field("rank"), text(1, L.MAX_STRING_BYTES), bool, bool],
   [TableId.PluginParam]: null,
+  [TableId.PadSample]: null,
   [TableId.Automation]: [
     field("automation_target"),
     field("u64", inRange(0, L.MAX_SONG_TICKS)),

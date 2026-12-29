@@ -367,16 +367,23 @@ describe("RevertBatch", () => {
     const [track, plugin] = [newId(), newId()];
     await pushBatch(songId, alice.token, alice.actor.batch(trackWrites(track)));
     const pan = trackField(track, TrackField.Pan, { type: "finite_f32", value: 0.5 });
-    const edit = alice.actor.batch([gain(track, -6), pan, param(plugin, 1, 9)]);
+    const pad = { table: TableId.PadSample, entity_id: plugin, field_id: 3 };
+    const edit = alice.actor.batch([
+      gain(track, -6),
+      pan,
+      param(plugin, 1, 9),
+      [pad, { type: "asset_hash", value: HASH("cd") }],
+    ]);
     await pushBatch(songId, alice.token, edit);
     await pushBatch(songId, bob.token, new Actor(bob.actor.id, Date.now() + 1_000).batch([gain(track, 3)]));
 
     const ack = await revert(songId, alice.token, edit.batch_id);
-    expect(ack).toMatchObject({ applied_count: 2, skipped_conflicts: 1 });
+    expect(ack).toMatchObject({ applied_count: 3, skipped_conflicts: 1 });
     const { cells } = (await sync(songId, alice.token)).delta;
     expect(cellValue(cells, track, TrackField.GainDb)).toEqual({ type: "finite_f32", value: 3 });
     expect(cellValue(cells, track, TrackField.Pan)).toEqual({ type: "finite_f32", value: 0 });
     expect(cellValue(cells, plugin, 1)).toEqual({ type: "unset" });
+    expect(cellValue(cells, plugin, 3)).toEqual({ type: "unset" });
   });
 
   it("stamps past a target HLC that is ahead of the server clock", async () => {

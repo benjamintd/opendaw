@@ -5,6 +5,7 @@
  * Layout: one `Int32` flag per zone, set once its frames are complete, then all zones as
  * interleaved stereo `Int16`, in registry order.
  */
+import rawKits from "../../../../crates/daw-model/tests/vectors/drum_kits_v1.json";
 import rawPacks from "../../../../crates/daw-model/tests/vectors/sample_packs_v1.json";
 
 export interface PackZone {
@@ -24,6 +25,9 @@ export interface SamplePack {
 
 /** Mirrors `daw_model::packs::SAMPLE_PACKS`; a Rust test keeps the file in step. */
 export const SAMPLE_PACKS: readonly SamplePack[] = rawPacks;
+/** By the index that the engine uses, `daw_model::packs::pack`: the sampler's packs, then the drum kits. */
+export const ALL_PACKS: readonly SamplePack[] = [...rawPacks, ...rawKits];
+export const ACOUSTIC_KIT = rawPacks.length;
 
 export interface PackLayout {
   /** Index of each zone's first `Int16` in the buffer. */

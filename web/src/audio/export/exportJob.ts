@@ -13,10 +13,13 @@ import {
   type EntityId,
   type SongStateDto,
 } from "../../contracts";
+import { DRUM_PADS, MAX_PAD_SAMPLE_FRAMES } from "../shared/drumPads";
 import { readGraph } from "../shared/graphReader";
-import { SAMPLE_PACKS, zoneForNote } from "../shared/packs";
+import { ALL_PACKS, zoneForNote } from "../shared/packs";
 import { clipEndSample, clipStartSample } from "../../state/clips";
 import { ticksPerBar } from "../../state/dawStore";
+import { DRUMS_URI, instrumentOf } from "../../state/notes";
+import { padSampleKey } from "../../state/padSamples";
 
 export type ExportFormat = "wav24" | "wav16" | "wavf32";
 export type ExportRangeMode = "entire" | "loop" | "bars";
@@ -193,6 +196,32 @@ export function computeExportChunkNeeds(
     }
   }
 
+  // A pad's sample may sound at any time, so all of it stays.
+  for (const track of Object.values(song.tracks)) {
+    if (track.deleted || track.kind !== "midi" || (selectedTrackId !== null && track.id !== selectedTrackId)) continue;
+    const drums = instrumentOf(song, track.id);
+    if (drums?.plugin_uri !== DRUMS_URI || drums.bypass) continue;
+    for (let pad = 0; pad < DRUM_PADS.length; pad += 1) {
+      const hash = song.pad_samples[padSampleKey(drums.id, pad)];
+      if (!hash) continue;
+      const asset = song.audio_assets[hash];
+      if (!asset || asset.total_samples > MAX_PAD_SAMPLE_FRAMES) {
+        return { ok: false, error: `Missing sample on ${DRUM_PADS[pad].name}` };
+      }
+      asset.chunk_hashes.forEach((chunkHash, chunkIndex) =>
+        uses.push({
+          assetHash: hash,
+          channels: asset.channels,
+          totalSamples: asset.total_samples,
+          chunkIndex,
+          chunkHash,
+          fromSample: startSample,
+          toSample: windowEnd,
+        }),
+      );
+    }
+  }
+
   uses.sort((a, b) => a.fromSample - b.fromSample);
   const needs: ExportChunkNeed[] = [];
   const latest = new Map<string, number>();
@@ -245,7 +274,7 @@ export class ChunkWindow {
 /** The recordings of sample packs that the graph's notes play. */
 export function computeExportZoneNeeds(binaryGraph: Uint8Array): { pack: number; zone: number }[] {
   return [...readGraph(binaryGraph).packNotes].flatMap(([pack, notes]) => {
-    const zones = new Set(notes.map((n) => zoneForNote(SAMPLE_PACKS[pack], n.pitch, n.velocity)));
+    const zones = new Set(notes.map((n) => zoneForNote(ALL_PACKS[pack], n.pitch, n.velocity)));
     return [...zones].map((zone) => ({ pack, zone }));
   });
 }

@@ -73,7 +73,7 @@ export interface PluginEditorProps {
   colorRgb: number;
   isEditor: boolean;
   showAutoDots: boolean;
-  packProgress?: PackProgress | null;
+  packProgress?: Readonly<Record<number, PackProgress>>;
   timeline?: TimelineLink | null;
   /** The control of an on/off or multiple-choice parameter. */
   renderSwitch?: (param: ParamDescriptorDto) => React.ReactNode;
@@ -88,7 +88,7 @@ export const PluginEditor: React.FC<PluginEditorProps> = ({
   colorRgb,
   isEditor,
   showAutoDots,
-  packProgress = null,
+  packProgress = {},
   timeline = null,
   renderSwitch,
 }) => {

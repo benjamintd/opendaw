@@ -27,3 +27,16 @@ silence and the finger noise before the note, and fades the end out.
 
 `DAW_PACKS_DIR=<dir>`, with one folder of FLAC files per pack, turns on the browser test that plays
 all packs (`e2e/`).
+
+The acoustic drum kit has scripts of the same kind. It also needs `ffmpeg` and `numpy`, and 31 MB of
+recordings, which `--list` names with their addresses:
+
+```sh
+python3 -I tools/packs/build_acoustic_kit.py --list | while read -r file url; do
+  curl -fsSL --create-dirs -o "<recordings>/$file" "$url"
+done
+python3 -I tools/packs/build_acoustic_kit.py <recordings> <out> zones.json
+node tools/packs/register_acoustic_kit.mjs zones.json <out>  # writes acoustic_kit.rs
+UPDATE_VECTORS=1 cargo test -p daw-model
+node tools/packs/upload.mjs acoustic_kit <out> --local       # or --remote
+```

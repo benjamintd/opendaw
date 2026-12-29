@@ -68,7 +68,7 @@ pub use limits::{
 };
 
 /// Frozen `#[repr(u8)]` CRDT table discriminants (ADR 0002 §2.1).
-/// Serializes on the wire as a numeric `u8` (`0..=8`).
+/// Serializes on the wire as a numeric `u8`. 9 to 11 are reserved.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u8)]
 pub enum TableId {
@@ -82,6 +82,9 @@ pub enum TableId {
     Route = 7,
     /// One cell per note, tombstone included (ADR 0009 §2.1).
     Note = 8,
+    /// Samples on the pads of a drum machine: the entity is the plugin and the field the index of
+    /// the pad (ADR 0016 §2.2.A).
+    PadSample = 12,
 }
 
 impl TableId {
@@ -96,6 +99,7 @@ impl TableId {
             6 => Some(Self::Automation),
             7 => Some(Self::Route),
             8 => Some(Self::Note),
+            12 => Some(Self::PadSample),
             _ => None,
         }
     }
@@ -104,7 +108,7 @@ impl TableId {
     /// A `Note` carries its tombstone inside its only cell instead.
     pub const fn deleted_field_id(self) -> Option<u32> {
         match self {
-            Self::SongMeta | Self::PluginParam | Self::Note => None,
+            Self::SongMeta | Self::PluginParam | Self::Note | Self::PadSample => None,
             Self::TempoEvent => Some(tempo_event_field::DELETED),
             Self::Track => Some(track_field::DELETED),
             Self::Clip => Some(clip_field::DELETED),
@@ -115,14 +119,14 @@ impl TableId {
     }
 
     /// Returns the fixed number of required fields for complete entity creation, or `None` for
-    /// open-keyed `PluginParam` and for `Clip`, where it depends on the `ClipKindTag`.
+    /// open-keyed `PluginParam` and `PadSample`, and for `Clip`, where it depends on the `ClipKindTag`.
     pub const fn required_field_count(self) -> Option<usize> {
         match self {
             Self::SongMeta => Some(song_meta_field::COUNT),
             Self::TempoEvent => Some(tempo_event_field::COUNT),
             Self::Track => Some(track_field::COUNT),
             Self::Plugin => Some(plugin_field::COUNT),
-            Self::PluginParam | Self::Clip => None,
+            Self::PluginParam | Self::PadSample | Self::Clip => None,
             Self::Automation => Some(automation_field::COUNT),
             Self::Route => Some(route_field::COUNT),
             Self::Note => Some(note_field::COUNT),

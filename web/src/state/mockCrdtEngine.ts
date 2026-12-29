@@ -222,6 +222,13 @@ function songToWrites(song: SongStateDto): CellWriteDto[] {
       { type: "finite_f32", value },
     ]);
   }
+  for (const [key, value] of Object.entries(song.pad_samples)) {
+    const [entity_id, pad] = key.split(":") as [string, string];
+    writes.push([
+      { table: TableId.PadSample, entity_id, field_id: Number(pad) },
+      { type: "asset_hash", value },
+    ]);
+  }
   return writes;
 }
 
@@ -241,6 +248,7 @@ export function createEmptySongState(): SongStateDto {
     clips: {},
     plugins: {},
     plugin_params: {},
+    pad_samples: {},
     automation_points: {},
     routes: {},
     notes: {},
@@ -490,7 +498,7 @@ export class MockCrdtEngine implements CrdtEnginePort {
       else if (created.has(key.entity_id)) {
         if (isDeletedField(key)) writes.push([key, { type: "bool", value: true }]);
       } else if (prev !== null) writes.push([key, prev.value]);
-      else if (key.table === TableId.PluginParam) writes.push([key, { type: "unset" }]);
+      else if (key.table === TableId.PluginParam || key.table === TableId.PadSample) writes.push([key, { type: "unset" }]);
       else if (key.table === TableId.TempoEvent) writes.push([key, { type: "enum_tag", value: AutomationCurveTag.Step }]);
       else if (current.value.type === "note") writes.push(noteWrite(key.entity_id, { ...current.value.value, deleted: true }));
       else skippedConflicts += 1;
@@ -599,6 +607,10 @@ export class MockCrdtEngine implements CrdtEnginePort {
       }
       if (key.table === TableId.PluginParam) {
         if (value.type === "finite_f32") song.plugin_params[pluginParamKey(key.entity_id, key.field_id)] = value.value;
+        continue;
+      }
+      if (key.table === TableId.PadSample) {
+        if (value.type === "asset_hash") song.pad_samples[`${key.entity_id}:${key.field_id}`] = value.value;
         continue;
       }
       if (value.type === "note") {

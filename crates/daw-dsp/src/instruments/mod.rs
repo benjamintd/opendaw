@@ -8,6 +8,7 @@
 //! A voice renders once per quantum. It remembers the offset of its note-on and note-off,
 //! so notes are sample-accurate without splitting the block.
 
+mod drum_samples;
 pub mod drums;
 mod filter;
 mod oscillators;

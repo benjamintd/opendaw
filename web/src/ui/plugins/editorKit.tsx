@@ -17,7 +17,7 @@ export interface EditorProps {
   isEditor: boolean;
   /** Color of the dot on automated parameters, `null` while the lanes show them. */
   autoAccent: string | null;
-  packProgress: PackProgress | null;
+  packProgress: Readonly<Record<number, PackProgress>>;
   timeline: TimelineLink | null;
 }
 

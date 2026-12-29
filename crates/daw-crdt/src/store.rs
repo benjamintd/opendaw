@@ -416,7 +416,7 @@ impl CrdtStore {
     /// and Mode 2 (`build_revert_batch`) per ADR 0002 §2.6:
     /// 1. Newly created entity (`table.deleted_field_id()` present and had `prev_value == None`):
     ///    emit **only** `(entity, Deleted) = Bool(true)` if its current HLC still equals `target.hlc`.
-    /// 2. Newly written `PluginParam` (`prev_value == None`): emit `CellValue::Unset`.
+    /// 2. Newly written `PluginParam` or `PadSample` (`prev_value == None`): emit `CellValue::Unset`.
     /// 3. Modified existing field (`prev_value == Some(v)`): restore `v`.
     ///    Newly written tempo `Curve` (`prev_value == None`): emit `Step`, its default.
     ///    Newly written `Note` (`prev_value == None`): emit the same note with `deleted = true`.
@@ -460,7 +460,9 @@ impl CrdtStore {
                 (Some(prev), _) => {
                     writes.push((snap.key, prev.clone()));
                 }
-                (None, _) if snap.key.table == TableId::PluginParam => {
+                (None, _)
+                    if matches!(snap.key.table, TableId::PluginParam | TableId::PadSample) =>
+                {
                     writes.push((snap.key, CellValue::Unset));
                 }
                 (None, _)

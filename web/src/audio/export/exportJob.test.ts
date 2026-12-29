@@ -1,6 +1,7 @@
+import { instrumentOf } from "../../state/notes";
 import { describe, expect, it } from "vitest";
 import { ASSET_CHUNK_SAMPLES, type AudioClipDto } from "../../contracts";
-import { SAMPLE_PACKS } from "../shared/packs";
+import { ALL_PACKS } from "../shared/packs";
 import { encodeGraph } from "../testing/graphEncoder";
 import { bootHarness } from "../../state/testHarness";
 import {
@@ -145,13 +146,43 @@ describe("PRD 0011 Phase 1 — Export window, PDC chunk needs, metrics & permiss
     );
     expect(needs.length).toBeGreaterThanOrEqual(2);
     expect(new Set(needs.map((n) => n.zone)).size).toBe(needs.length);
-    for (const { pack, zone } of needs) expect(SAMPLE_PACKS[pack].zones[zone]).toBeDefined();
+    for (const { pack, zone } of needs) expect(ALL_PACKS[pack].zones[zone]).toBeDefined();
     expect(computeExportZoneNeeds(encodeGraph(tracks, []))).toEqual([]);
 
     // Another pack on the track: only its own recordings.
     const bass = computeExportZoneNeeds(encodeGraph(tracks, [], { samplers: [{ track: 0, pack: 2 }], notes: [note(28, 100)] }));
     expect(bass).toEqual([{ pack: 2, zone: expect.any(Number) }]);
-    expect(SAMPLE_PACKS[2].zones[bass[0].zone].root).toBe(28);
+    expect(ALL_PACKS[2].zones[bass[0].zone].root).toBe(28);
+  });
+
+  it("asks for the acoustic kit and the samples on pads, and stops when one is missing", async () => {
+    const { controller, sync } = await bootHarness();
+    await controller.addTrack("drums");
+    const trackId = controller.getSnapshot().selectedTrackId!;
+    const drums = instrumentOf(controller.getSnapshot().song, trackId)!.id;
+    await controller.importPadSample(drums, 0, new File(["x"], "a.wav"));
+    expect(sync.appliedBatches.length).toBeGreaterThan(0);
+    const { song } = controller.getSnapshot();
+    const hash = song.pad_samples[`${drums}:0`];
+    const needs = (of: typeof song, track: string | null = null) => computeExportChunkNeeds(of, controller.crdt, 1_000, 2_000, 0, track);
+    const all = needs(song, trackId);
+    if (!all.ok) throw new Error(all.error);
+    expect(all.needs.map((n) => [n.assetHash, n.chunkIndex, n.fromSample])).toEqual([[hash, 0, 1_000], [hash, 1, 1_000]]);
+    expect(all.needs.every((n) => n.toSample >= 2_000)).toBe(true);
+
+    const missing = { ...song, audio_assets: {} };
+    expect(needs(missing, trackId)).toEqual({ ok: false, error: "Missing sample on Kick" });
+    // Only the drum machine that plays counts.
+    const bypassed = { ...missing, plugins: { ...song.plugins, [drums]: { ...song.plugins[drums], bypass: true } } };
+    expect(needs(bypassed, trackId)).toEqual({ ok: true, needs: [] });
+
+    const tracks = [{ id: "00000000-0000-4000-8000-000000000001" }, { id: "00000000-0000-4000-8000-000000000002", kind: "master" as const }];
+    const zones = computeExportZoneNeeds(
+      encodeGraph(tracks, [], { drums: { kit: 1, pads: [] }, notes: [{ track: 0, pitch: 38, velocity: 127 }] }),
+    );
+    expect(zones).toHaveLength(1);
+    expect(ALL_PACKS[zones[0].pack].key).toBe("acoustic_kit");
+    expect(ALL_PACKS[zones[0].pack].zones[zones[0].zone].root).toBe(38);
   });
 
   it("reads pdc_master_latency from DGRF header, sanitizes slugs, and formats LUFS/dBTP readouts", () => {

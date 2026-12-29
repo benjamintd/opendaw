@@ -1,4 +1,4 @@
-/** Test helper: encodes a small `CompiledGraph` (`crates/daw-graph/src/codec.rs`, format 3). */
+/** Test helper: encodes a small `CompiledGraph` (`crates/daw-graph/src/codec.rs`, format 4). */
 import { hexToBytes, uuidToBytes } from "../shared/ids.ts";
 import {
   CLIP_BYTES,
@@ -26,9 +26,10 @@ export interface TestClip {
 
 const NONE = 0xffff;
 
-/** One sampler per entry, at most one per track, in track order; and the song's notes. */
+/** One sampler per entry, at most one per track, in track order; or a drum machine on track 0; and the song's notes. */
 export interface TestInstrument {
-  samplers: { track: number; pack?: number; automatedPacks?: number[] }[];
+  samplers?: { track: number; pack?: number; automatedPacks?: number[] }[];
+  drums?: { kit: number; pads: { pad: number; asset: string; frames: number; channels: 1 | 2 }[] };
   notes: { track: number; pitch: number; velocity: number }[];
 }
 
@@ -39,12 +40,16 @@ export function encodeGraph(
   instrument: TestInstrument | null = null,
 ): Uint8Array<ArrayBuffer> {
   const sorted = clips.map((c, rank) => ({ ...c, rank })).sort((a, b) => a.track - b.track);
-  const samplers = instrument?.samplers ?? [];
-  const lanes = samplers.flatMap(({ automatedPacks }, plugin) => (automatedPacks ? [{ plugin, values: automatedPacks }] : []));
+  const drums = instrument?.drums;
+  /** Each has one parameter: its pack, or its kit. */
+  const plugins = drums
+    ? [{ track: 0, kind: 7, param: 12, value: drums.kit, automation: undefined }] // `Drums`, `drum_params::KIT`
+    : (instrument?.samplers ?? []).map((s) => ({ track: s.track, kind: 13, param: 6, value: s.pack ?? 0, automation: s.automatedPacks })); // `Sampler`, `sampler_params::PACK`
+  const lanes = plugins.flatMap(({ automation, param }, plugin) => (automation ? [{ plugin, param, values: automation }] : []));
   const points = lanes.flatMap((lane) => lane.values);
   const counts = [
-    tracks.length, 0, clips.length, samplers.length, samplers.length, 0, lanes.length, points.length, 1,
-    instrument?.notes.length ?? 0,
+    tracks.length, 0, clips.length, plugins.length, plugins.length, 0, lanes.length, points.length, 1,
+    instrument?.notes.length ?? 0, drums?.pads.length ?? 0,
   ];
   const size = counts.reduce((n, c, i) => n + c * TABLE_RECORD_BYTES[i], GRAPH_HEADER_BYTES);
   const out = new Uint8Array(size);
@@ -63,7 +68,7 @@ export function encodeGraph(
     const n = sorted.filter((c) => c.track === i).length;
     v.setUint32(at + 16, n ? sorted.findIndex((c) => c.track === i) : 0, true);
     v.setUint32(at + 20, n, true);
-    const plugin = samplers.findIndex((s) => s.track === i);
+    const plugin = plugins.findIndex((p) => p.track === i);
     v.setUint32(at + 24, Math.max(0, plugin), true);
     v.setUint32(at + 28, plugin < 0 ? 0 : 1, true);
     v.setUint16(at + 56, master ? NONE : tracks.length - 1, true);
@@ -84,25 +89,25 @@ export function encodeGraph(
     out[at + 90] = c.channels;
     at += CLIP_BYTES;
   }
-  samplers.forEach((_, i) => {
+  plugins.forEach(({ kind }, i) => {
     out.set(uuidToBytes(uuid(77 + i)), at);
     v.setUint32(at + 16, i, true);
     v.setUint32(at + 20, 1, true);
     out[at + 28] = i; // pool slot
-    out[at + 29] = 13; // `BuiltinPluginKind::Sampler`
+    out[at + 29] = kind; // `BuiltinPluginKind`
     at += TABLE_RECORD_BYTES[3];
   });
-  for (const { pack = 0 } of samplers) {
-    v.setUint32(at, 6, true); // `sampler_params::PACK`
-    v.setFloat32(at + 4, pack, true);
+  for (const { param, value } of plugins) {
+    v.setUint32(at, param, true);
+    v.setFloat32(at + 4, value, true);
     at += TABLE_RECORD_BYTES[4];
   }
   let point = 0;
-  for (const { plugin, values } of lanes) {
+  for (const { plugin, param, values } of lanes) {
     out.set(uuidToBytes(uuid(77 + plugin)), at);
     v.setUint32(at + 16, point, true);
     v.setUint32(at + 20, values.length, true);
-    v.setUint32(at + 24, 6, true);
+    v.setUint32(at + 24, param, true);
     v.setUint16(at + 28, plugin, true);
     out[at + 30] = 2; // `AutomationTargetKind::PluginParam`
     point += values.length;
@@ -119,6 +124,12 @@ export function encodeGraph(
     v.setUint32(at + 4, 1_000, true);
     out.set([n.track, n.pitch, n.velocity], at + 8);
     at += TABLE_RECORD_BYTES[9];
+  }
+  for (const p of drums?.pads ?? []) {
+    out.set(hexToBytes(p.asset), at);
+    v.setUint32(at + 32, p.frames, true);
+    out.set([p.pad, p.channels], at + 38);
+    at += TABLE_RECORD_BYTES[10];
   }
   return out;
 }

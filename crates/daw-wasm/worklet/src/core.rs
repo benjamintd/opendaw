@@ -123,6 +123,17 @@ impl VoiceSource for AbiVoices<'_> {
     fn read_pack(&self, pack: usize, zone: usize, start: usize, out: &mut [[i16; 2]]) -> bool {
         host::read_pack(pack, zone, start, out)
     }
+
+    fn read_asset(
+        &self,
+        asset: AssetHash,
+        _channels: u8,
+        start: u64,
+        left: &mut [f32],
+        right: &mut [f32],
+    ) -> bool {
+        self.resident.read(asset, start, left, right)
+    }
 }
 
 /// Sample packs are too large for this module's memory: JS keeps them and copies what is asked.

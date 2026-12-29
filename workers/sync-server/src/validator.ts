@@ -202,7 +202,8 @@ function parseCellValue(raw: unknown, path: string): CellValue {
 
 function parseCellKey(raw: unknown, path: string): CellKey {
   const key = asObject(raw, path);
-  const table = asUint(key.table, TableId.Note, `${path}.table`) as TableId;
+  const table = asUint(key.table, TableId.PadSample, `${path}.table`) as TableId;
+  if (!Object.hasOwn(TABLE_FIELDS, table)) invalid(`${path}.table is unknown`);
   const entityId = asId(key.entity_id, `${path}.entity_id`);
   if ((table === TableId.SongMeta) !== (entityId === NIL_ENTITY_ID)) {
     invalid(`${path}.entity_id must be NIL for SongMeta and only for SongMeta`);
@@ -212,6 +213,11 @@ function parseCellKey(raw: unknown, path: string): CellKey {
 
 function checkFieldValue(key: CellKey, value: CellValue, path: string): void {
   const fields = TABLE_FIELDS[key.table];
+  if (key.table === TableId.PadSample) {
+    if (key.field_id >= L.DRUM_PAD_COUNT) invalid(`${path} has an unknown field_id`);
+    if (value.type !== "asset_hash" && value.type !== "unset") invalid(`${path} must be asset_hash or unset`);
+    return;
+  }
   if (fields === null) {
     if (value.type !== "finite_f32" && value.type !== "unset") invalid(`${path} must be finite_f32 or unset`);
     return;

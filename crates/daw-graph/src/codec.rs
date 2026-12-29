@@ -3,22 +3,24 @@
 
 use crate::compiled::{
     AutomationTargetKind, BuiltinPluginKind, CompiledAutomationLane, CompiledAutomationPoint,
-    CompiledClip, CompiledGraph, CompiledNote, CompiledPdcSlot, CompiledPlugin,
+    CompiledClip, CompiledGraph, CompiledNote, CompiledPadSample, CompiledPdcSlot, CompiledPlugin,
     CompiledPluginParam, CompiledRoute, CompiledTrack, IndexRange, MAX_AUTOMATION_LANES,
-    MAX_PDC_SLOTS, MAX_TOTAL_COMPILED_PARAMS, MAX_TOTAL_PLUGINS,
+    MAX_PAD_SAMPLES, MAX_PDC_SLOTS, MAX_TOTAL_COMPILED_PARAMS, MAX_TOTAL_PLUGINS,
 };
 use crate::diagnostics::PdcTapPoint;
+use daw_model::drum_kit::MAX_PAD_SAMPLE_FRAMES;
 use daw_model::limits::{
     MAX_AUTOMATION_POINTS, MAX_CLIPS, MAX_MIDI_VALUE, MAX_NOTES, MAX_ROUTES, MAX_TEMPO_SEGMENTS,
     MAX_TIME_SIG_NUM, MAX_TRACKS, MIN_TIME_SIG_NUM, VALID_TIME_SIG_DENS,
 };
+use daw_model::plugins::drum_pad;
 use daw_model::{AssetHash, AutomationCurve, EntityId, TempoSegment, TrackKind};
 use std::fmt;
 
 const MAGIC: [u8; 4] = *b"DGRF";
-const FORMAT_VERSION: u32 = 3;
+const FORMAT_VERSION: u32 = 4;
 
-const HEADER_BYTES: usize = 4 + 4 + 2 + 4 + 1 + 1 + (10 * 4); // 56 bytes
+const HEADER_BYTES: usize = 4 + 4 + 2 + 4 + 1 + 1 + (11 * 4); // 60 bytes
 const TRACK_BYTES: usize = 16 + 8 + 8 + 8 + 4 + 4 + 4 + 4 + 2 + 2 + 2 + 2 + 2 + 1 + 1; // 68 bytes
 const PDC_SLOT_BYTES: usize = 16 + 4 + 1; // 21 bytes
 const CLIP_BYTES: usize = 16 + 32 + 8 + 8 + 8 + 4 + 4 + 4 + 4 + 2 + 1; // 91 bytes
@@ -29,6 +31,7 @@ const AUTO_LANE_BYTES: usize = 16 + 8 + 4 + 2 + 1; // 31 bytes
 const AUTO_POINT_BYTES: usize = 8 + 4 + 1; // 13 bytes
 const TEMPO_SEG_BYTES: usize = 8 + 8 + 4; // 20 bytes
 const NOTE_BYTES: usize = 4 + 4 + 1 + 1 + 1; // 11 bytes
+const PAD_SAMPLE_BYTES: usize = 32 + 4 + 2 + 1 + 1; // 40 bytes
 
 /// Errors returned by [`encode_graph_into`] and [`decode_graph_into`].
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -90,6 +93,7 @@ pub const fn encoded_size(graph: &CompiledGraph) -> usize {
         + (graph.automation_point_len as usize) * AUTO_POINT_BYTES
         + (graph.tempo_segment_len as usize) * TEMPO_SEG_BYTES
         + (graph.note_len as usize) * NOTE_BYTES
+        + (graph.pad_sample_len as usize) * PAD_SAMPLE_BYTES
 }
 
 /// Maximum possible encoded size for a completely full `CompiledGraph`.
@@ -103,7 +107,8 @@ pub const MAX_ENCODED_GRAPH_BYTES: usize = HEADER_BYTES
     + MAX_AUTOMATION_LANES * AUTO_LANE_BYTES
     + MAX_AUTOMATION_POINTS * AUTO_POINT_BYTES
     + MAX_TEMPO_SEGMENTS * TEMPO_SEG_BYTES
-    + MAX_NOTES * NOTE_BYTES;
+    + MAX_NOTES * NOTE_BYTES
+    + MAX_PAD_SAMPLES * PAD_SAMPLE_BYTES;
 
 struct Writer<'a> {
     buf: &'a mut [u8],
@@ -317,6 +322,7 @@ pub fn encode_graph_into(graph: &CompiledGraph, buf: &mut [u8]) -> Result<usize,
     w.write_u32(graph.automation_point_len);
     w.write_u32(u32::from(graph.tempo_segment_len));
     w.write_u32(graph.note_len);
+    w.write_u32(graph.pad_sample_len);
 
     for t in graph.tracks() {
         w.write_bytes(t.track_id.as_bytes());
@@ -410,6 +416,14 @@ pub fn encode_graph_into(graph: &CompiledGraph, buf: &mut [u8]) -> Result<usize,
         w.write_u8(note.velocity);
     }
 
+    for s in graph.pad_samples() {
+        w.write_bytes(s.asset_hash.as_bytes());
+        w.write_u32(s.frames);
+        w.write_u16(s.plugin_idx);
+        w.write_u8(s.pad);
+        w.write_u8(s.channels);
+    }
+
     debug_assert_eq!(w.pos, required);
     Ok(w.pos)
 }
@@ -461,6 +475,7 @@ fn decode_graph_inner(bytes: &[u8], out: &mut CompiledGraph) -> Result<(), Graph
     let automation_point_len = r.read_u32()? as usize;
     let tempo_segment_len = r.read_u32()? as usize;
     let note_len = r.read_u32()? as usize;
+    let pad_sample_len = r.read_u32()? as usize;
 
     check_count("tracks", track_len, MAX_TRACKS)?;
     check_count("pdc_slots", pdc_slot_len, MAX_PDC_SLOTS)?;
@@ -480,6 +495,7 @@ fn decode_graph_inner(bytes: &[u8], out: &mut CompiledGraph) -> Result<(), Graph
     )?;
     check_count("tempo_segments", tempo_segment_len, MAX_TEMPO_SEGMENTS)?;
     check_count("notes", note_len, MAX_NOTES)?;
+    check_count("pad_samples", pad_sample_len, MAX_PAD_SAMPLES)?;
 
     if track_len > 0 && (master_track_idx as usize) >= track_len {
         return Err(GraphCodecError::InvalidIndex {
@@ -499,7 +515,8 @@ fn decode_graph_inner(bytes: &[u8], out: &mut CompiledGraph) -> Result<(), Graph
         + automation_lane_len * AUTO_LANE_BYTES
         + automation_point_len * AUTO_POINT_BYTES
         + tempo_segment_len * TEMPO_SEG_BYTES
-        + note_len * NOTE_BYTES;
+        + note_len * NOTE_BYTES
+        + pad_sample_len * PAD_SAMPLE_BYTES;
     if bytes.len() < expected_len {
         return Err(GraphCodecError::UnexpectedEof);
     }
@@ -781,6 +798,39 @@ fn decode_graph_inner(bytes: &[u8], out: &mut CompiledGraph) -> Result<(), Graph
         out.notes[i] = note;
     }
 
+    for i in 0..pad_sample_len {
+        let sample = CompiledPadSample {
+            asset_hash: AssetHash::from_bytes(r.read_exact::<32>()?),
+            frames: r.read_u32()?,
+            plugin_idx: r.read_u16()?,
+            pad: r.read_u8()?,
+            channels: r.read_u8()?,
+        };
+        for (field, index, len) in [
+            (
+                "pad_sample.plugin_idx",
+                sample.plugin_idx as usize,
+                plugin_len,
+            ),
+            ("pad_sample.pad", sample.pad as usize, drum_pad::COUNT),
+            (
+                "pad_sample.frames",
+                (sample.frames as usize).wrapping_sub(1),
+                MAX_PAD_SAMPLE_FRAMES as usize,
+            ),
+            (
+                "pad_sample.channels",
+                (sample.channels as usize).wrapping_sub(1),
+                2,
+            ),
+        ] {
+            if index >= len {
+                return Err(GraphCodecError::InvalidIndex { field, index, len });
+            }
+        }
+        out.pad_samples[i] = sample;
+    }
+
     debug_assert_eq!(r.pos, bytes.len());
 
     out.master_track_idx = master_track_idx;
@@ -797,6 +847,7 @@ fn decode_graph_inner(bytes: &[u8], out: &mut CompiledGraph) -> Result<(), Graph
     out.automation_point_len = automation_point_len as u32;
     out.tempo_segment_len = tempo_segment_len as u16;
     out.note_len = note_len as u32;
+    out.pad_sample_len = pad_sample_len as u32;
 
     Ok(())
 }
