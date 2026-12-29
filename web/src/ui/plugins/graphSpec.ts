@@ -30,6 +30,8 @@ export interface GraphCanvas {
 }
 
 export interface GraphSpec<K extends string> {
+  /** Tells the graphs of one plugin apart, for tests. */
+  id?: string;
   /** The parameters it needs. A descriptor without all of them gets the generic UI. */
   keys: readonly K[];
   width: number;
@@ -54,4 +56,11 @@ export function tracePath(x0: number, x1: number, yAt: (x: number) => number): s
   let d = `M${x0.toFixed(1)} ${yAt(x0).toFixed(2)}`;
   for (let x = Math.floor(x0) + 1; x < x1; x += 1) d += `L${x} ${yAt(x).toFixed(2)}`;
   return `${d}L${x1.toFixed(1)} ${yAt(x1).toFixed(2)}`;
+}
+
+/** `+3.0`, `0.0` or `-3.0`, for the readouts inside graphs. */
+export function signed(v: number, digits = 1): string {
+  const text = v.toFixed(digits);
+  if (Number(text) === 0) return text.replace("-", "");
+  return v > 0 ? `+${text}` : text;
 }

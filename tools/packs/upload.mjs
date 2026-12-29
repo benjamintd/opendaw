@@ -29,10 +29,11 @@ for (const name of readdirSync(dir)) {
   const file = path.resolve(dir, name);
   files.set(Buffer.from(blake3(readFileSync(file))).toString("hex"), file);
 }
-const list = pack.zones.map((zone) => {
-  const file = files.get(zone.flac_hash);
-  if (!file) throw new Error(`no file for zone ${zone.root} (${zone.flac_hash})`);
-  return { key: `packs/${zone.flac_hash}`, file };
+// Layers can share a recording.
+const list = [...new Set(pack.zones.map((zone) => zone.flac_hash))].map((hash) => {
+  const file = files.get(hash);
+  if (!file) throw new Error(`no file for ${hash}`);
+  return { key: `packs/${hash}`, file };
 });
 
 const temp = mkdtempSync(path.join(tmpdir(), "daw-pack-"));

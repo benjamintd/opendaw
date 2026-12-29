@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { driveSample, gateGainDb, limiterOutputDb, modAt, utilitySideGain } from "./fxDsp";
+import { driveSample, driveToneDb, gateGainDb, limiterOutputDb, modAt, utilitySideGain } from "./fxDsp";
 
 // Every expected value below was measured on the daw-dsp nodes, not computed here.
 
@@ -33,6 +33,17 @@ describe("studio effects", () => {
       expect(Math.abs(driveSample({ model, drive_db, mix_pct: 100 }, x) - expected[i])).toBeLessThan(0.004);
       expect(driveSample({ model, drive_db, mix_pct: 0 }, x)).toBe(x);
     });
+  });
+
+  it.each([
+    [8000, 0, [-0.46, -0.05, -0.07, -0.46, -1.29, -4.26]],
+    [1000, 0, [-0.47, -0.09, -3.01, -9.42, -14.0, -20.71]],
+    [16000, 1, [-17.59, -1.54, 0.51, 4.85, -2.62, -40.14]],
+    [3000, 1, [-17.59, -1.54, 0.07, 2.27, -7.96, -50.33]],
+  ])("matches the filters of DriveNode at %d Hz tone, cabinet %d", (tone_hz, cab_sim, expected) => {
+    [30, 100, 1000, 2800, 5000, 12000].forEach((hz, i) =>
+      expect(Math.abs(driveToneDb({ tone_hz, cab_sim }, hz) - expected[i])).toBeLessThan(0.03),
+    );
   });
 
   it("matches the LFO of ModNode", () => {

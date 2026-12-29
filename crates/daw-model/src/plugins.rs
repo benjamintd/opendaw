@@ -179,6 +179,8 @@ pub mod sampler_params {
     pub const TONE_HZ: u32 = 3;
     pub const WIDTH_PCT: u32 = 4;
     pub const LEVEL_DB: u32 = 5;
+    /// Index in `packs::SAMPLE_PACKS`.
+    pub const PACK: u32 = 6;
 }
 
 pub mod synth_params {
@@ -1270,6 +1272,16 @@ const SAMPLER_PARAMS: &[ParamDescriptor] = &[
         0.0,
         None,
     ),
+    // The default is the piano: songs from before there was a choice do not store it.
+    enum_param(sampler_params::PACK, "pack", "Pack", SAMPLER_PACKS, 0),
+];
+
+/// Names of `packs::SAMPLE_PACKS`, in the same order; a test compares them.
+const SAMPLER_PACKS: &[Cow<'static, str>] = &[
+    Cow::Borrowed("Grand Piano"),
+    Cow::Borrowed("Electric Piano"),
+    Cow::Borrowed("Fingered Bass"),
+    Cow::Borrowed("Acoustic Guitar"),
 ];
 
 const FILTER_PARAMS: &[ParamDescriptor] = &[
@@ -1491,7 +1503,7 @@ pub const BUILTIN_PLUGINS: &[PluginDescriptor] = &[
     },
     PluginDescriptor {
         uri: Cow::Borrowed(URI_BUILTIN_SAMPLER),
-        name: Cow::Borrowed("Grand Piano"),
+        name: Cow::Borrowed("Sampler"),
         category: PluginCategory::Instrument,
         latency_samples: 0,
         params: Cow::Borrowed(SAMPLER_PARAMS),

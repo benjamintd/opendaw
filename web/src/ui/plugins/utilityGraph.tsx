@@ -1,4 +1,4 @@
-import { utilitySideGain } from "./fxDsp";
+import { MIN_MONO_BELOW_HZ, utilitySideGain } from "./fxDsp";
 import { GRAPH_HEIGHT as H, defineGraph, tracePath } from "./graphSpec";
 
 const W = 220;
@@ -30,17 +30,20 @@ export const UTILITY_GRAPH = defineGraph({
         [1000, "1k"],
         [10000, "10k"],
       ].map(([hz, text]) => (
-        <text key={hz} className="daw-graph__label" x={hzToX(Number(hz)) + 3} y={H - 13}>
+        <text key={hz} className="daw-graph__label" x={Number(hz) < 10_000 ? hzToX(Number(hz)) + 3 : W - 3} y={H - 13} textAnchor={Number(hz) < 10_000 ? "start" : "end"}>
           {text}
         </text>
       ))}
       <path className="daw-graph__fill" data-part="fill" />
+      <path className="daw-graph__curve-glow" data-part="curve-glow" />
       <path className="daw-graph__curve" data-part="curve" />
+      <text className="daw-graph__value" data-part="hud" x={6} y={H - 26} textAnchor="start" />
     </>
   ),
   nodes: [
     {
       id: "width",
+      badge: "W",
       tip: "Width",
       y: {
         key: "width_pct",
@@ -50,6 +53,7 @@ export const UTILITY_GRAPH = defineGraph({
     },
     {
       id: "mono",
+      badge: "M",
       tip: "Mono below",
       // The left edge is off.
       x: { key: "mono_below_hz", toPx: (v) => hzToX(v.mono_below_hz), toValue: (px) => (px < 1 ? 0 : xToHz(px)) },
@@ -58,9 +62,12 @@ export const UTILITY_GRAPH = defineGraph({
   draw(canvas, v) {
     const curve = tracePath(0, W, (x) => widthToY(utilitySideGain(v, xToHz(x)) * 100));
     canvas.path("curve", curve);
+    canvas.path("curve-glow", curve);
     canvas.path("fill", `${curve}V${widthToY(0)}H0Z`);
     canvas.move("width", WIDTH_NODE_X, widthToY(v.width_pct));
     canvas.move("mono", Math.max(6, hzToX(v.mono_below_hz)), widthToY(0));
-    canvas.toggle("mono", "daw-graph__node--off", v.mono_below_hz < 10);
+    canvas.toggle("mono", "daw-graph__node--off", v.mono_below_hz < MIN_MONO_BELOW_HZ);
+    const mono = v.mono_below_hz < MIN_MONO_BELOW_HZ ? "" : ` · MONO < ${v.mono_below_hz.toFixed(0)} Hz`;
+    canvas.text("hud", `${v.width_pct.toFixed(0)}%${mono}`);
   },
 });

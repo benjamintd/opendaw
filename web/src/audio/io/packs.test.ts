@@ -2,13 +2,15 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { readGraph } from "../shared/graphReader.ts";
 import { SAMPLE_PACKS, packLayout, zoneForNote, type SamplePack } from "../shared/packs.ts";
 import { FakeServer, MemoryFs, Rig, settle } from "../testing/rig.ts";
 import { encodeGraph, uuid } from "../testing/graphEncoder.ts";
 import type { DawWorkletExports } from "../worklet/abi.ts";
-import { PackMemory } from "../worklet/packMemory.ts";
+import { MAX_PACKS, PackMemory } from "../worklet/packMemory.ts";
 import { blake3Hex } from "./assetHash.ts";
 import { decodeFlac16 } from "./flac.ts";
+import type { PackLoader } from "./packLoader.ts";
 
 const fixture = new Uint8Array(readFileSync(new URL("../testing/fixtures/stereo16.flac", import.meta.url)));
 const FRAMES = 9_001;
@@ -30,6 +32,9 @@ const serverWithPack = () => {
   return server;
 };
 
+const loadedZones = (rig: Rig, index = 0) =>
+  (rig.io as unknown as { packs: PackLoader }).packs.loadedZones(index);
+
 describe("flac", () => {
   it("decodes silence, constants, tones, noise and shifted samples exactly", () => {
     const out = new Int16Array(FRAMES * 2);
@@ -49,7 +54,10 @@ describe("sample packs", () => {
   it("lays out zones back to back after the flags", () => {
     expect(packLayout([{ frames: 3 }, { frames: 5 }])).toEqual({ offsets: Int32Array.from([4, 10]), bytes: 40 });
     const piano = SAMPLE_PACKS[0];
-    expect(packLayout(piano.zones).bytes).toBeLessThan(96 * 1024 ** 2);
+    expect(piano.key).toBe("grand_piano");
+    // All of them at once, in a song that uses each.
+    expect(SAMPLE_PACKS.reduce((sum, p) => sum + packLayout(p.zones).bytes, 0)).toBeLessThan(200 * 1024 ** 2);
+    expect(SAMPLE_PACKS.length).toBeLessThanOrEqual(MAX_PACKS);
     // The same cases as the Rust registry test.
     expect([1, 49, 51, 77, 109, 127].map((v) => zoneForNote(piano, 21, v))).toEqual([0, 0, 1, 2, 3, 3]);
     expect([60, 61, 62, 0].map((p) => piano.zones[zoneForNote(piano, p, 1)].root)).toEqual([60, 60, 63, 21]);
@@ -63,11 +71,9 @@ describe("sample packs", () => {
     expect(server.log).toEqual([]);
     expect(rig.packMemory.read(0, 0, 0, 0, 0)).toBe(0);
 
-    const loaded: number[] = [];
-    const { packs } = rig.io as unknown as { packs: { loaded: Set<number> } };
-    rig.setGraph(encodeGraph(TRACKS, [], { sampler: 0, notes: [{ track: 0, pitch: 73, velocity: 110 }] }));
-    for (let i = 0; i < 50 && packs.loaded.size < 6; i++) await settle();
-    loaded.push(...packs.loaded);
+    rig.setGraph(encodeGraph(TRACKS, [], { samplers: [{ track: 0 }], notes: [{ track: 0, pitch: 73, velocity: 110 }] }));
+    for (let i = 0; i < 50 && loadedZones(rig).length < 6; i++) await settle();
+    const loaded = loadedZones(rig);
     expect(loaded[0]).toBe(5);
     expect([...loaded].sort()).toEqual([0, 1, 2, 3, 4, 5]);
     const progress = rig.posted.filter((m) => m.type === "pack-progress").map((m) => m.progress.loaded);
@@ -81,7 +87,7 @@ describe("sample packs", () => {
     packMemory.attach(memory);
     const rig = new Rig({ server: serverWithPack(), packs: [pack], packMemory });
     expect(packMemory.read(0, 3, 1_500, 4, 16)).toBe(0);
-    rig.setGraph(encodeGraph(TRACKS, [], { sampler: 0, notes: [] }));
+    rig.setGraph(encodeGraph(TRACKS, [], { samplers: [{ track: 0 }], notes: [] }));
     expect(packMemory.read(0, 3, 1_500, 4, 16)).toBe(0);
     for (let i = 0; i < 50 && packMemory.read(0, 3, 0, 0, 0) === 0; i++) await settle();
     expect(packMemory.read(0, 3, 1_500, 4, 16)).toBe(1);
@@ -92,15 +98,54 @@ describe("sample packs", () => {
     expect(packMemory.read(9, 0, 0, 0, 0)).toBe(0);
   });
 
+  it("loads the packs of several tracks in turns, and frees one that another replaces", async () => {
+    const packs = ["a", "b", "c"].map((key) => ({ ...pack, key }));
+    const packMemory = new PackMemory();
+    packMemory.attach({ buffer: new ArrayBuffer(64) });
+    const rig = new Rig({ server: serverWithPack(), packs, packMemory });
+    const tracks = [{ id: uuid(1) }, { id: uuid(2) }, { id: uuid(9) }];
+    const play = async (samplers: { track: number; pack: number }[]) => {
+      rig.setGraph(encodeGraph(tracks, [], { samplers, notes: [{ track: 1, pitch: 73, velocity: 110 }] }));
+      const all = () => samplers.every(({ pack: index }) => loadedZones(rig, index).length === 6);
+      for (let i = 0; i < 80 && !all(); i++) await settle();
+      expect(all()).toBe(true);
+    };
+    const isThere = (index: number) => rig.packMemory.read(index, 0, 0, 0, 0) === 1;
+    await play([{ track: 0, pack: 0 }, { track: 1, pack: 2 }]);
+    expect([0, 1, 2].map(isThere)).toEqual([true, false, true]);
+    // The track of the third pack has the only note.
+    expect(loadedZones(rig, 2)[0]).toBe(5);
+    expect(rig.posted.filter((m) => m.type === "pack-progress").at(-1)!.progress).toEqual({
+      loaded: 12,
+      total: 12,
+      packs: { 0: { loaded: 6, total: 6 }, 2: { loaded: 6, total: 6 } },
+    });
+
+    // An unused pack stays, for undo, until a new one takes its place.
+    await play([{ track: 0, pack: 0 }]);
+    expect(isThere(2)).toBe(true);
+    await play([{ track: 0, pack: 1 }]);
+    expect([0, 1, 2].map(isThere)).toEqual([false, true, false]);
+    await play([{ track: 0, pack: 0 }]);
+    expect([0, 1, 2].map(isThere)).toEqual([true, false, false]);
+  });
+
+  it("finds the packs that automation can reach", () => {
+    const { packNotes } = readGraph(
+      encodeGraph(TRACKS, [], { samplers: [{ track: 0, pack: 1, automatedPacks: [1, 3] }], notes: [{ track: 0, pitch: 40, velocity: 9 }] }),
+    );
+    const notes = [{ pitch: 40, velocity: 9 }];
+    expect([...packNotes]).toEqual([[1, notes], [2, notes], [3, notes]]);
+  });
+
   it("downloads a pack once, and replaces a file that a crash cut short", async () => {
     const fs = new MemoryFs();
     const load = async (server: FakeServer) => {
       const rig = new Rig({ fs, server, packs: [pack] });
       await rig.io.start();
-      rig.setGraph(encodeGraph(TRACKS, [], { sampler: 0, notes: [] }));
-      const { packs } = rig.io as unknown as { packs: { loaded: Set<number> } };
-      for (let i = 0; i < 50 && packs.loaded.size < 6; i++) await settle();
-      expect(packs.loaded.size).toBe(6);
+      rig.setGraph(encodeGraph(TRACKS, [], { samplers: [{ track: 0 }], notes: [] }));
+      for (let i = 0; i < 50 && loadedZones(rig).length < 6; i++) await settle();
+      expect(loadedZones(rig)).toHaveLength(6);
     };
     await load(serverWithPack());
     const second = serverWithPack();
@@ -127,7 +172,7 @@ describe.skipIf(!existsSync(wasmPath))("real daw-worklet module", () => {
     }).exports as unknown as DawWorkletExports;
     const rig = new Rig({ wasm, packMemory, packs: [full], server: new FakeServer() });
     packMemory.attach(wasm.memory);
-    rig.setGraph(encodeGraph(TRACKS, [], { sampler: 0, notes: [] }));
+    rig.setGraph(encodeGraph(TRACKS, [], { samplers: [{ track: 0 }], notes: [] }));
     await rig.run(8, 1);
     const level = async () => {
       rig.clearOutput();
@@ -142,7 +187,7 @@ describe.skipIf(!existsSync(wasmPath))("real daw-worklet module", () => {
     const samples = new Int16Array(buffer);
     for (let i = layout.offsets[0]; i < samples.length; i += 2) samples[i] = 12_000 * Math.sin(i * 0.02);
     new Int32Array(buffer, 0, full.zones.length).fill(1);
-    packMemory.add({ type: "pack", pack: 0, buffer, offsets: layout.offsets });
+    packMemory.set({ type: "pack", pack: 0, data: { buffer, offsets: layout.offsets } });
     expect(await level()).toBeGreaterThan(0.01);
     expect(rig.telemetry("NanGuardFaults")).toBe(0);
   });

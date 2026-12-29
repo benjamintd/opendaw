@@ -686,10 +686,13 @@ export function createTelemetryView(): TelemetryView {
   };
 }
 
-/** Recordings of the sample pack in use that are ready to play. */
+/** Recordings of the sample packs in use that are ready to play. */
 export interface PackProgress {
+  /** Of all of them together. */
   loaded: number;
   total: number;
+  /** Of each, by index in `SAMPLE_PACKS`. */
+  packs?: Readonly<Record<number, { loaded: number; total: number }>>;
 }
 
 export interface LivePeaksPacket {

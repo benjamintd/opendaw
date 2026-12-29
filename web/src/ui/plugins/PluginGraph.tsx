@@ -225,7 +225,7 @@ export const PluginGraph: React.FC<PluginGraphProps> = ({
       width={spec.width}
       height={height}
       aria-hidden="true"
-      data-testid={`plugin-graph-${pluginId}`}
+      data-testid={`plugin-graph-${pluginId}${spec.id ? `-${spec.id}` : ""}`}
     >
       {spec.scene}
       {spec.nodes.map((node) => (

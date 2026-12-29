@@ -604,6 +604,20 @@
   border: 2px solid var(--ink-bright);
 }
 
+/* ─── Preset browser beside the workspace and the dock ───────────────────── */
+
+.daw-body,
+.daw-body__main {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+}
+
+.daw-body__main {
+  flex-direction: column;
+}
+
 /* ─── Main Middle Workspace ──────────────────────────────────────────────── */
 
 .daw-workspace {
@@ -1166,12 +1180,6 @@
   border-bottom: 1px solid var(--border-subtle);
   font-size: var(--text-sm);
   font-weight: 600;
-}
-
-.daw-device-card__loading {
-  flex: none;
-  color: var(--text-muted);
-  font-weight: 400;
 }
 
 .daw-device-card__title {

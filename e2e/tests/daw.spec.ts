@@ -1,7 +1,8 @@
+import { createHash } from "node:crypto";
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
-import { agentWorkspace, join, meterIsLit, readHealth, serverSong, trackHeader, uniqueSong, writeSloppyHitsWav, writeToneWav } from "./helpers.ts";
+import { agentWorkspace, join, meterIsLit, readHealth, serverSong, trackHeader, uniqueSong, visit, writeSloppyHitsWav, writeToneWav } from "./helpers.ts";
 
 const CLIP_TABLE = 3;
 const ClipField = { Mute: 3, AssetHash: 5, AssetOffsetSamples: 6, LengthSamples: 7, Deleted: 11 };
@@ -485,7 +486,10 @@ test("tunes a five-string bass", async ({ browser }, info) => {
 });
 
 test("plays the sampled piano in the browser and renders it with daw", async ({ browser }, info) => {
-  test.skip(!process.env.DAW_PACK_DIR, "DAW_PACK_DIR: the built FLAC files of the grand piano (tools/packs)");
+  test.skip(
+    !process.env.DAW_PACK_DIR && !process.env.DAW_PACKS_DIR,
+    "DAW_PACK_DIR: the built FLAC files of the grand piano (tools/packs)",
+  );
   const song = uniqueSong();
   const page = await join(browser, song, "Alice");
   await page.getByRole("button", { name: "+ Inst" }).click();
@@ -557,6 +561,80 @@ test("plays the sampled piano in the browser and renders it with daw", async ({ 
   }
 });
 
+test("plays four sample packs at once, and exports the same file as daw", async ({ browser }, info) => {
+  test.skip(!process.env.DAW_PACKS_DIR, "DAW_PACKS_DIR: one folder of built FLAC files per pack (tools/packs)");
+  test.setTimeout(120_000);
+  const song = uniqueSong();
+  const page = await join(browser, song, "Alice");
+  await page.keyboard.press("2");
+  const packs = ["Grand Piano", "Electric Piano", "Fingered Bass", "Acoustic Guitar"];
+  for (const [i, name] of packs.entries()) {
+    await page.getByRole("button", { name: "+ Inst" }).click();
+    await page.getByTestId("context-menu").getByText("Add piano").click();
+    await expect(trackHeader(page, `Piano ${i + 1}`)).toHaveCount(1);
+    const picker = page.getByRole("combobox", { name: "Pack" });
+    await expect(picker).toHaveValue("0");
+    if (i > 0) await picker.selectOption({ label: name });
+    await expect(page.locator(".daw-device-card__title")).toHaveText(name);
+  }
+  // One undo step, and back.
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(page.locator(".daw-device-card__title")).toHaveText("Grand Piano");
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await expect(page.locator(".daw-device-card__title")).toHaveText("Acoustic Guitar");
+  await expect(page.getByText(/^Loading \d+%$/)).toHaveCount(0, { timeout: 60_000 });
+  await page.getByRole("button", { name: "Computer keys" }).click();
+  await page.keyboard.down("a");
+  await expect.poll(() => meterIsLit(page, "Piano 4"), { intervals: [50] }).toBe(true);
+  await page.screenshot({ path: info.outputPath("guitar.png") });
+  await page.setViewportSize({ width: 800, height: 900 });
+  await page.screenshot({ path: info.outputPath("guitar-narrow.png") });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.keyboard.up("a");
+
+  // A chord or a line for each. The CLI shows and takes the pack by name.
+  const agent = await agentWorkspace(song, info);
+  agent.daw("pull", song, "--server", new URL(page.url()).origin);
+  const pitches = [[60, 64, 67], [52, 59, 64, 68], [28, 35, 40], [40, 47, 52, 56]];
+  const files = readdirSync(path.join(agent.cwd, "tracks")).filter((name) => name.startsWith("piano"));
+  expect(files).toHaveLength(4);
+  for (const file of files) {
+    const track = readFileSync(path.join(agent.cwd, "tracks", file), "utf8");
+    const index = Math.max(0, packs.findIndex((name) => track.includes(`pack = "${name}"`)));
+    const notes = pitches[index].map(
+      (pitch, i) => `  { start_tick = ${i * 480}, length_ticks = 1400, pitch = ${pitch}, velocity = ${40 + 25 * i} },`,
+    );
+    agent.write(
+      `tracks/${file}`,
+      `${track}\n[[clips]]\nname = "Part"\nstart_ticks = 0\nlength_ticks = 3840\nnotes = [\n${notes.join("\n")}\n]\n`,
+    );
+    pitches[index] = [];
+  }
+  expect(pitches.flat()).toEqual([]);
+  agent.daw("push", "-m", "Four parts");
+  agent.daw("render", "--bars", "1..3", "--out", info.outputPath("packs.wav"));
+
+  await page.getByRole("button", { name: "Play", exact: true }).click();
+  for (const i of packs.keys()) {
+    await expect.poll(() => meterIsLit(page, `Piano ${i + 1}`), { intervals: [50] }).toBe(true);
+  }
+  await page.getByRole("button", { name: "Stop" }).click();
+  expect((await readHealth(page)).nanFaults).toBe(0);
+
+  await page.getByRole("button", { name: /^Export/ }).first().click();
+  await page.getByLabel("Export range").selectOption("bars");
+  await page.getByLabel("End bar").fill("3");
+  await page.getByLabel("+2s tail").uncheck();
+  await page.evaluate(() => Reflect.deleteProperty(window, "showSaveFilePicker"));
+  await page.getByTestId("start-export-btn").click();
+  await expect(page.getByTestId("export-progress")).toHaveCount(0, { timeout: 30_000 });
+  await expect(page.getByTestId("export-error")).toHaveCount(0);
+  const [download] = await Promise.all([page.waitForEvent("download"), page.getByTestId("save-export-btn").click()]);
+  await download.saveAs(info.outputPath("browser.wav"));
+  const sha256 = (name: string) => createHash("sha256").update(readFileSync(info.outputPath(name))).digest("hex");
+  expect(sha256("browser.wav")).toBe(sha256("packs.wav"));
+});
+
 test("adds the studio effects, picks a mode, and plays through them", async ({ browser }, info) => {
   const song = uniqueSong();
   const page = await join(browser, song, "Alice");
@@ -600,8 +678,8 @@ test("adds the studio effects, picks a mode, and plays through them", async ({ b
     await expect(chain.locator("article")).toHaveCount(i + 2);
   }
   const drive = chain.locator("article").filter({ hasText: "Amp & Drive" });
-  await drive.getByRole("combobox", { name: "Model" }).selectOption({ label: "Fuzz" });
-  await expect(drive.getByRole("combobox", { name: "Model" })).toHaveValue("3");
+  await drive.getByRole("radio", { name: "Fuzz" }).click();
+  await expect(drive.getByRole("radio", { name: "Fuzz" })).toBeChecked();
   await page.getByRole("button", { name: "Computer keys" }).click();
   await page.keyboard.down("a");
   await expect.poll(() => meterIsLit(page, "Synth 1"), { intervals: [50] }).toBe(true);
@@ -610,6 +688,142 @@ test("adds the studio effects, picks a mode, and plays through them", async ({ b
   await chain.locator("article").last().scrollIntoViewIfNeeded();
   await page.screenshot({ path: info.outputPath("fx-2.png") });
   await page.keyboard.up("a");
+  expect((await readHealth(page)).nanFaults).toBe(0);
+});
+
+test("works the sampler's keys and the studio editors by hand", async ({ browser }, info) => {
+  const song = uniqueSong();
+  // The recordings are not on this server; what counts here is that the keys send and show notes.
+  const page = await join(browser, song, "Alice", () => {
+    const { fetch } = window;
+    window.fetch = (input, init) =>
+      String(input instanceof Request ? input.url : input).includes("/packs/") ? new Promise(() => {}) : fetch(input, init);
+  });
+  await page.getByRole("button", { name: "+ Inst" }).click();
+  await page.getByTestId("context-menu").getByText("Add piano").click();
+  await page.keyboard.press("2");
+  const chain = page.getByTestId("fx-device-chain");
+  const sampler = chain.locator("article").first();
+  await expect(sampler.getByText("Salamander Grand Piano, Alexander Holm, CC BY 3.0")).toBeVisible();
+  await expect(sampler.getByRole("progressbar", { name: "Loading samples" })).toBeVisible();
+
+  const key = (name: string) => sampler.getByRole("button", { name, exact: true });
+  const c4 = (await key("C4").boundingBox())!;
+  await page.mouse.move(c4.x + c4.width / 2, c4.y + c4.height - 4);
+  await page.mouse.down();
+  await expect(key("C4")).toHaveAttribute("data-lit", "live");
+  await page.screenshot({ path: info.outputPath("sampler.png") });
+  // Sliding goes on to the next key, and never drags the card.
+  await page.mouse.move(c4.x + c4.width * 2.5, c4.y + c4.height - 4, { steps: 6 });
+  await expect(key("E4")).toHaveAttribute("data-lit", "live");
+  await expect(key("C4")).not.toHaveAttribute("data-lit");
+  await page.mouse.up();
+  await expect(key("E4")).not.toHaveAttribute("data-lit");
+  await page.getByRole("button", { name: "Computer keys" }).click();
+  await page.keyboard.down("a");
+  await expect(key("C4")).toHaveAttribute("data-lit", "live");
+  await page.keyboard.up("a");
+  await expect(key("C4")).not.toHaveAttribute("data-lit");
+
+  const names = ["Noise Gate", "Amp & Drive", "Chorus / Tremolo", "Utility", "True-Peak Limiter"];
+  for (const [i, name] of names.entries()) {
+    await page.getByLabel("Add Plugin").selectOption({ label: name });
+    await expect(chain.locator("article")).toHaveCount(i + 2);
+  }
+  const card = (name: string) => chain.locator("article").filter({ hasText: name });
+  await card("Chorus / Tremolo").getByRole("radio", { name: "Flanger" }).click();
+  await expect(card("Chorus / Tremolo").getByRole("radio", { name: "Flanger" })).toBeChecked();
+  // A click leaves the focus alone, so that Space still starts the transport.
+  await card("Chorus / Tremolo").getByRole("radio", { name: "Flanger" }).press("ArrowRight");
+  await expect(card("Chorus / Tremolo").getByRole("radio", { name: "Tremolo" })).toBeChecked();
+  await card("Amp & Drive").getByRole("button", { name: "Cabinet" }).click();
+  await expect(card("Amp & Drive").getByRole("button", { name: "Cabinet" })).toHaveAttribute("aria-pressed", "true");
+  await card("Utility").getByRole("button", { name: "Invert Left" }).click();
+
+  // Dragging a knob and a node of a graph changes the parameter, and not the order of the cards.
+  const threshold = card("Noise Gate").getByRole("slider", { name: "Threshold" });
+  await threshold.scrollIntoViewIfNeeded();
+  const drag = async (box: { x: number; y: number; width: number; height: number }, dx: number, dy: number) => {
+    const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + dx, y + dy, { steps: 8 });
+    await page.mouse.up();
+  };
+  await drag((await threshold.boundingBox())!, 0, -40);
+  await expect(threshold).toHaveAttribute("aria-valuetext", "-18.3 dB");
+  await drag((await card("Noise Gate").locator('[data-node="threshold"]').boundingBox())!, -40, 0);
+  await expect(threshold).toHaveAttribute("aria-valuetext", "-32.9 dB");
+  await expect(chain.locator("article").nth(1)).toContainText("Noise Gate");
+
+  // Nothing is cut off inside a card, however narrow the window.
+  for (const size of [{ width: 1440, height: 900 }, { width: 800, height: 700 }]) {
+    await page.setViewportSize(size);
+    for (const [i, article] of (await chain.locator("article").all()).entries()) {
+      await article.scrollIntoViewIfNeeded();
+      await article.screenshot({ path: info.outputPath(`card-${size.width}-${i}.png`) });
+      const cut = await article.evaluate((el) => {
+        const outer = el.getBoundingClientRect();
+        return Array.from(el.querySelectorAll("*"))
+          .filter((child) => {
+            const box = child.getBoundingClientRect();
+            return !child.closest("svg svg, svg > *") && (box.right > outer.right + 0.5 || box.bottom > outer.bottom + 0.5);
+          })
+          .map((child) => child.className);
+      });
+      expect(cut).toEqual([]);
+    }
+    await chain.evaluate((el) => el.scrollTo(0, 0));
+    await page.screenshot({ path: info.outputPath(`chain-${size.width}.png`) });
+  }
+  expect((await readHealth(page)).nanFaults).toBe(0);
+});
+
+test("makes a track from a preset, steps through others, and keeps a preset of one's own", async ({ browser }, info) => {
+  const song = uniqueSong();
+  const page = await join(browser, song, "Alice");
+  await page.keyboard.press("ControlOrMeta+Alt+KeyB");
+  const pane = page.getByTestId("preset-browser");
+  const row = (name: string) => pane.getByRole("treeitem", { name });
+  await row("Bass").click();
+  await row("Sub Sine").click();
+  await expect(trackHeader(page, "Synth 1")).toHaveCount(1);
+  await page.keyboard.press("2");
+  const card = page.locator("[data-testid^=device-card-]");
+  await expect(card).toHaveCount(1);
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await expect(row("Reese Growl")).toHaveAttribute("aria-current", "true");
+  await page.screenshot({ path: info.outputPath("presets.png") });
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(row("FM Donk Bass")).toHaveAttribute("aria-current", "true");
+
+  await card.getByRole("button", { name: "Save preset" }).click();
+  await page.getByLabel("Preset name").fill("My Donk");
+  await page.screenshot({ path: info.outputPath("save.png") });
+  await page.keyboard.press("Enter");
+  await expect(page.getByLabel("Preset name")).toHaveCount(0);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.getByRole("button", { name: "Activity" }).click();
+  await pane.getByRole("searchbox").fill("drive");
+  await row("Edge of Breakup").click();
+  await expect(card).toHaveCount(2);
+  await pane.getByRole("searchbox").fill("");
+  await row("User Presets").click();
+  await row("Synth").last().click();
+  await page.screenshot({ path: info.outputPath("presets-1280.png") });
+
+  // The next visit has the song and the pane as they were left, and `daw` the same presets.
+  await visit(page, song, "Alice");
+  await trackHeader(page, "Synth 1").click();
+  await pane.getByRole("searchbox").fill("my donk");
+  await expect(row("My Donk")).toHaveAttribute("aria-current", "true");
+  const agent = await agentWorkspace(song, info);
+  agent.daw("pull", song, "--server", new URL(page.url()).origin);
+  agent.daw("preset", "apply", "Koto String", "--track", "Synth 1", "--push");
+  await pane.getByRole("searchbox").fill("koto");
+  await expect(row("Koto String")).toHaveAttribute("aria-current", "true");
+
   expect((await readHealth(page)).nanFaults).toBe(0);
 });
 

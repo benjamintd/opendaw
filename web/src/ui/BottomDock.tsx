@@ -23,6 +23,7 @@ import { formatDb, formatPan, formatParamValue } from "./meters";
 import { PianoRoll } from "./PianoRoll";
 import { PluginEditor, hasStudioEditor } from "./plugins/PluginEditor";
 import { PresetSelect } from "./plugins/PresetSelect";
+import { SavePreset } from "./plugins/SavePreset";
 import type { TimelineLink } from "./timelineLink";
 import { createParamTaper } from "./tapers";
 import { COLORS, mixRgb24, rgb24ToHex } from "./tokens";
@@ -269,7 +270,7 @@ const MixerStrip: React.FC<
   );
 };
 
-const DeviceChain: React.FC<BottomDockProps & { track: TrackDto }> = ({ controller, snapshot, track }) => {
+const DeviceChain: React.FC<BottomDockProps & { track: TrackDto }> = ({ controller, snapshot, track, timeline }) => {
   const isEditor = snapshot.role === "editor";
   const descriptors = controller.crdt.getBuiltinPlugins();
   const isInstrument = (uri: string) => descriptors.find((d) => d.uri === uri)?.category === "instrument";
@@ -308,7 +309,9 @@ const DeviceChain: React.FC<BottomDockProps & { track: TrackDto }> = ({ controll
             params={snapshot.song.plugin_params}
             colorRgb={track.color_rgb}
             packProgress={snapshot.packProgress}
+            timeline={timeline}
             isEditor={isEditor}
+            focused={snapshot.browserOpen && snapshot.focusedPluginId === plugin.id}
             lowLatency={lowLatency}
             showAutoDots={!snapshot.automationViewOpen}
             dropPos={dropSlot?.pluginId === plugin.id ? dropSlot.pos : null}
@@ -369,7 +372,10 @@ const DeviceCard: React.FC<{
   params: Record<string, number>;
   colorRgb: number;
   packProgress: PackProgress | null;
+  timeline: TimelineLink;
   isEditor: boolean;
+  /** Presets of the browser go here. */
+  focused: boolean;
   lowLatency: boolean;
   showAutoDots: boolean;
   dropPos?: "before" | "after" | null;
@@ -386,7 +392,9 @@ const DeviceCard: React.FC<{
   params,
   colorRgb,
   packProgress,
+  timeline,
   isEditor,
+  focused,
   lowLatency,
   showAutoDots,
   dropPos = null,
@@ -397,9 +405,11 @@ const DeviceCard: React.FC<{
 }) => {
   const openMenu = useContextMenu();
   const autoAccent = useMemo(() => mixRgb24(colorRgb, COLORS.surface.inkBright, 0.25), [colorRgb]);
-  const name = descriptor?.name ?? plugin.plugin_uri;
   const valueOf = (param: ParamDescriptorDto) =>
     params[pluginParamKey(plugin.id, param.param_id)] ?? param.default;
+  const packParam = plugin.plugin_uri === SAMPLER_URI && descriptor?.params.find((p) => p.key === "pack");
+  const packIndex = packParam ? Math.round(valueOf(packParam)) : -1;
+  const name = SAMPLE_PACKS[packIndex]?.name ?? descriptor?.name ?? plugin.plugin_uri;
   const all = descriptor?.params ?? [];
   const studio = hasStudioEditor(descriptor);
   // Generic fallback for unknown plugins keeps the classic 2-column slider grid.
@@ -421,9 +431,10 @@ const DeviceCard: React.FC<{
   const tag = descriptor ? CATEGORY_TAG[descriptor.category] : null;
   return (
     <article
-      className={`daw-device-card ${studio ? "daw-device-card--visual" : ""} ${diagnostic ? "daw-device-card--diag" : ""} ${plugin.bypass ? "daw-device-card--bypassed" : ""} ${dropClass}`}
+      className={`daw-device-card ${studio ? "daw-device-card--visual" : ""} ${diagnostic ? "daw-device-card--diag" : ""} ${plugin.bypass ? "daw-device-card--bypassed" : ""} ${focused ? "daw-device-card--focused" : ""} ${dropClass}`}
       style={studio ? ({ "--plugin-color": autoAccent } as React.CSSProperties) : undefined}
       data-testid={`device-card-${plugin.id}`}
+      onClickCapture={() => controller.focusPlugin(plugin.id)}
       draggable={isEditor}
       onDragStart={(e) => {
         if (!isEditor) return;
@@ -459,17 +470,7 @@ const DeviceCard: React.FC<{
           disabled={!isEditor}
           onClick={() => void controller.togglePluginBypass(plugin.id)}
         />
-        <span
-          className="daw-device-card__title daw-ellipsis"
-          data-tip={plugin.plugin_uri === SAMPLER_URI ? SAMPLE_PACKS[0].credit : undefined}
-        >
-          {name}
-        </span>
-        {plugin.plugin_uri === SAMPLER_URI && packProgress && packProgress.loaded < packProgress.total && (
-          <span className="daw-device-card__loading" role="status">
-            {`Loading ${Math.floor((packProgress.loaded / packProgress.total) * 100)}%`}
-          </span>
-        )}
+        <span className="daw-device-card__title daw-ellipsis">{name}</span>
         {tag && <span className="daw-device-card__tag">{tag}</span>}
         {diagnostic && (
           <span
@@ -491,6 +492,7 @@ const DeviceCard: React.FC<{
           uri={plugin.plugin_uri}
           disabled={!isEditor}
         />
+        {descriptor && <SavePreset controller={controller} pluginId={plugin.id} uri={plugin.plugin_uri} />}
         <button
           type="button"
           className="daw-btn daw-btn--xs"
@@ -512,6 +514,8 @@ const DeviceCard: React.FC<{
           colorRgb={colorRgb}
           isEditor={isEditor}
           showAutoDots={showAutoDots}
+          packProgress={packProgress}
+          timeline={timeline}
           renderSwitch={(param) => {
             const Switch = param.unit === "enum" ? EnumSelect : BoolLed;
             return (

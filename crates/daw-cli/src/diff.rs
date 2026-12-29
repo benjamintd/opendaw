@@ -159,6 +159,14 @@ pub fn new_clip_writes(id: EntityId, clip: &Clip) -> Vec<Write> {
         .collect()
 }
 
+/// All cells of a brand-new plugin.
+pub fn new_plugin_writes(id: EntityId, plugin: &PluginInstance) -> Vec<Write> {
+    (0..)
+        .zip(plugin_fields(plugin))
+        .map(|(field, value)| (CellKey::new(TableId::Plugin, id, field), value))
+        .collect()
+}
+
 fn diff_table<T>(
     writes: &mut Vec<Write>,
     table: TableId,

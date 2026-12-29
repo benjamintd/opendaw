@@ -723,6 +723,86 @@ fn inspect_topics() {
 }
 
 #[test]
+fn presets_are_listed_and_loaded() {
+    let (mock, sandbox) = (Mock::start(), Sandbox::new());
+    let all = sandbox.ok(&["preset", "list"]);
+    let synth = sandbox.ok(&["preset", "list", "--plugin", "synth"]);
+    let names: Vec<&str> = synth["presets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names.len(), 24);
+    assert!(all["presets"].as_array().unwrap().len() > names.len());
+    let plugins = sandbox.ok(&["inspect", "plugins"]);
+    for plugin in plugins["available"].as_array().unwrap() {
+        assert!(!plugin["presets"].as_array().unwrap().is_empty());
+    }
+
+    let lead = with_track(&mock, &sandbox);
+    let keys =
+        "name = \"Keys\"\nkind = \"midi\"\n\n[[plugins]]\nplugin_uri = \"daw://builtin/eq4\"\n";
+    sandbox.write("tracks/keys.toml", keys);
+    sandbox.ok(&["push", "-m", "Add keys"]);
+    let apply = |name: &str, track: &str| sandbox.ok(&["preset", "apply", name, "--track", track]);
+
+    // Adds the synth in front of the effect, with every parameter.
+    let added = apply("fm e-piano", "Keys");
+    assert_eq!(
+        (&added["added"], &added["write_count"]),
+        (&json!(true), &json!(5 + 13))
+    );
+    let track = sandbox.ok(&["inspect", "track", "Keys"]);
+    assert_eq!(track["plugins"][0]["plugin_uri"], "daw://builtin/synth");
+    assert_eq!(track["plugins"][0]["params"]["engine"], 1.0);
+
+    // Then replaces its values, and only those that differ. A push is one undoable step.
+    sandbox.ok(&["push", "-m", "Add a synth"]);
+    let args = [
+        "preset",
+        "apply",
+        "Koto String",
+        "--track",
+        "Keys",
+        "--push",
+    ];
+    let swapped = sandbox.ok(&args);
+    assert_eq!(swapped["added"], false);
+    assert_eq!(swapped["plugin_id"], added["plugin_id"]);
+    assert_eq!(swapped["push"]["pushed"], true);
+    clean(&sandbox);
+    assert_eq!(apply("Koto String", "Keys")["write_count"], 0);
+
+    // Values that a preset leaves out go back to their defaults.
+    apply("Loud Master", "Lead");
+    apply("Safety", "Lead");
+    let track = sandbox.ok(&["inspect", "track", "Lead"]);
+    assert_eq!(track["plugins"].as_array().unwrap().len(), 1);
+    assert_eq!(track["plugins"][0]["params"]["gain_db"], 0.0);
+
+    let code = |args: &[&str]| sandbox.fails(2, args)["code"].clone();
+    let args = |name, track| ["preset", "apply", name, "--track", track];
+    assert_eq!(code(&args("Koto String", "Lead")), "not_a_midi_track");
+    assert_eq!(code(&args("Nope", "Lead")), "preset_not_found");
+    assert_eq!(code(&args("Safety", "Nope")), "track_not_found");
+    assert_eq!(
+        code(&["preset", "list", "--plugin", "nope"]),
+        "plugin_not_found"
+    );
+    let block = "\n[[plugins]]\nplugin_uri = \"daw://builtin/limiter\"\n";
+    sandbox.write(&lead, &format!("{}{block}", sandbox.read(&lead)));
+    // Until then its id is a new one each time.
+    sandbox.ok(&["push", "-m", "Two limiters"]);
+    let ambiguous = sandbox.fails(2, &args("Safety", "Lead"));
+    assert_eq!(ambiguous["code"], "ambiguous_plugin");
+    let second = ambiguous["details"]["candidates"][1].as_str().unwrap();
+    let mut args = args("Loud Master", "Lead").to_vec();
+    args.extend(["--plugin-id", second]);
+    assert_eq!(sandbox.ok(&args)["plugin_id"], second);
+}
+
+#[test]
 fn concurrent_commands_serialize_on_the_lock() {
     let (mock, sandbox) = (Mock::start(), Sandbox::new());
     with_track(&mock, &sandbox);

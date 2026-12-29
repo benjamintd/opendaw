@@ -49,6 +49,7 @@ import {
   type LivePeaksPacket,
   type NoteDto,
   type PeerStateDto,
+  type PluginDescriptorDto,
   type PresenceDto,
   type PreviewTarget,
   type RecordingFinalizedEvent,
@@ -87,6 +88,8 @@ import { AudioQuantizer, type AudioQuantizePreview } from "./audioQuantize";
 import { MIN_SWIPE_SAMPLES, crossfadeOf, fragmentWrites, planSwipe } from "./comp";
 import { alternativesOf, areAlternatives, isWholeTakes, takeGroups, type TakeGroup } from "./takes";
 import { curveTag } from "./curves";
+import { LocalPresetStore, PresetStoreError, type PresetStore, type PresetStoreProblem } from "./presetStore";
+import { isPresetLoaded, presetTarget, presetValues, type PresetItem } from "./presets";
 import { clampBpmMilli, clampTempoTick, tempoChangeAt, tempoChanges } from "./tempoChanges";
 import { TempoMap } from "./tempoMap";
 import { orderedTracks } from "./tracks";
@@ -217,6 +220,9 @@ export interface DawUiSnapshot {
   dockTab: DockTab;
   rightDrawerOpen: boolean;
   rightDrawerTab: RightDrawerTab;
+  browserOpen: boolean;
+  /** The plugin card last used. Presets go there while its track is selected. */
+  focusedPluginId: EntityId | null;
   activitySubTab: ActivitySubTab;
 
   // History & Agent Tokens
@@ -249,11 +255,20 @@ export interface DawControllerOptions {
   isCrossOriginIsolated?: () => boolean;
   historyDebounceMs?: number;
   storage?: Pick<Storage, "getItem" | "setItem"> | null;
+  /** Defaults to one in `storage`. */
+  presetStore?: PresetStore;
   /** Defaults to the browser's; `null` where there is none. */
   requestMidi?: (() => Promise<MIDIAccess>) | null;
 }
 
 const RTL_STORAGE_PREFIX = "garageblood:rtl:";
+const BROWSER_OPEN_STORAGE_KEY = "garageblood:browser-open";
+const PRESET_PROBLEM: Readonly<Record<PresetStoreProblem, string>> = {
+  full: "Browser storage is full — not saved",
+  unavailable: "Browser storage is blocked — not saved",
+  too_many: "Too many presets — delete some first",
+  name_taken: "Another preset has that name",
+};
 const TUNER_A4_STORAGE_KEY = "garageblood:tuner-a4";
 export const MIN_TUNER_A4_HZ = 432;
 export const MAX_TUNER_A4_HZ = 448;
@@ -306,6 +321,7 @@ export class DawController {
   readonly noteInput: NoteInput;
   readonly noteEditor: NoteEditor;
   readonly audioQuantizer: AudioQuantizer;
+  readonly presetStore: PresetStore;
 
   private readonly checkCrossOriginIsolated: () => boolean;
   private readonly historyDebounceMs: number;
@@ -368,6 +384,7 @@ export class DawController {
         : typeof globalThis.localStorage !== "undefined"
           ? globalThis.localStorage
           : null;
+    this.presetStore = opts.presetStore ?? new LocalPresetStore(this.storage);
     const host = {
       crdt: this.crdt,
       getSnapshot: () => this.state,
@@ -470,6 +487,8 @@ export class DawController {
       dockTab: "mixer",
       rightDrawerOpen: false,
       rightDrawerTab: "activity",
+      browserOpen: this.loadBrowserOpen(),
+      focusedPluginId: null,
       tunerOpen: false,
       tunerA4Hz: this.loadTunerA4Hz(),
       activitySubTab: "history",
@@ -1568,23 +1587,34 @@ export class DawController {
     await committed;
   }
 
-  private buildTrack(kind: NewTrackKind): { id: EntityId; name: string; writes: CellWriteDto[] } {
+  /** A track of a kind, or one for the plugin of an instrument preset. */
+  private buildTrack(
+    of: NewTrackKind | { plugin: PluginDescriptorDto; preset: string },
+  ): { id: EntityId; name: string; writes: CellWriteDto[]; pluginId: EntityId | null } {
     const { song } = this.state;
     const others = orderedTracks(song).filter((t) => t.kind !== "master");
     const id = generateUuidV7();
-    const uri = { audio: null, bus: null, synth: SYNTH_URI, piano: SAMPLER_URI, drums: DRUMS_URI }[kind];
-    const alike = others.filter((t) => (uri ? instrumentUri(song, t.id) === uri : t.kind === kind));
-    const name = `${{ audio: "Track", bus: "Bus", synth: "Synth", piano: "Piano", drums: "Drums" }[kind]} ${alike.length + 1}`;
+    const uri =
+      typeof of === "object"
+        ? of.plugin.uri
+        : { audio: null, bus: null, synth: SYNTH_URI, piano: SAMPLER_URI, drums: DRUMS_URI }[of];
+    const alike = others.filter((t) => (uri ? instrumentUri(song, t.id) === uri : t.kind === of));
+    const base =
+      typeof of === "string"
+        ? { audio: "Track", bus: "Bus", synth: "Synth", piano: "Piano", drums: "Drums" }[of]
+        : ({ [SYNTH_URI]: "Synth", [DRUMS_URI]: "Drums" }[of.plugin.uri] ?? of.preset);
+    const name = `${truncateUtf8(base, MAX_NAME_BYTES - 4)} ${alike.length + 1}`;
     const writes = newTrackWrites(id, {
       name,
-      kind: uri ? "midi" : (kind as "audio" | "bus"),
+      kind: uri ? "midi" : (of as "audio" | "bus"),
       rank: rankAfter(others[others.length - 1]?.rank ?? null),
       // The last palette entry, Slate, is Master's.
       colorRgb: TRACK_PALETTE[others.length % (TRACK_PALETTE.length - 1)].rgb24,
       outputTrackId: song.meta.master_track_id,
     });
-    if (uri) writes.push(...newPluginWrites(generateUuidV7(), { trackId: id, slotRank: rankAfter(null), uri }));
-    return { id, name, writes };
+    const pluginId = uri ? generateUuidV7() : null;
+    if (uri && pluginId) writes.push(...newPluginWrites(pluginId, { trackId: id, slotRank: rankAfter(null), uri }));
+    return { id, name, writes, pluginId };
   }
 
   toggleTrackMute(trackId: EntityId): Promise<boolean> {
@@ -2349,6 +2379,11 @@ export class DawController {
   }
 
   async addPlugin(trackId: EntityId, pluginUri: string): Promise<void> {
+    const { name, writes } = this.buildPlugin(trackId, pluginUri);
+    await this.commit(`Add ${name}`, writes);
+  }
+
+  private buildPlugin(trackId: EntityId, pluginUri: string): { id: EntityId; name: string; writes: CellWriteDto[] } {
     const descriptors = this.crdt.getBuiltinPlugins();
     const desc = descriptors.find((d) => d.uri === pluginUri);
     const isInstrument = desc?.category === "instrument";
@@ -2390,8 +2425,7 @@ export class DawController {
     }
 
     writes.push(...newPluginWrites(newId, { trackId, slotRank, uri: pluginUri }));
-    const name = desc?.name ?? pluginUri;
-    await this.commit(`Add ${name}`, writes);
+    return { id: newId, name: desc?.name ?? pluginUri, writes };
   }
 
   async togglePluginBypass(pluginId: EntityId): Promise<void> {
@@ -2419,12 +2453,83 @@ export class DawController {
     const plugin = this.state.song.plugins[pluginId];
     const descriptor = this.crdt.getBuiltinPlugins().find((d) => d.uri === plugin?.plugin_uri);
     if (!descriptor || plugin.deleted) return;
-    await this.commit(
-      `Preset ${name}`,
-      descriptor.params.map((p) =>
-        this.paramWrite({ kind: "plugin_param", pluginId, paramId: p.param_id }, params[p.key] ?? p.default),
-      ),
+    this.focusPlugin(pluginId);
+    await this.commit(`Preset ${name}`, this.presetWrites(pluginId, descriptor, params));
+  }
+
+  private presetWrites(
+    pluginId: EntityId,
+    plugin: PluginDescriptorDto,
+    params: Readonly<Record<string, number>>,
+  ): CellWriteDto[] {
+    return presetValues(plugin, params).map(({ paramId, value }) =>
+      this.paramWrite({ kind: "plugin_param", pluginId, paramId }, value),
     );
+  }
+
+  focusPlugin(pluginId: EntityId): void {
+    if (this.state.focusedPluginId !== pluginId) this.updateState({ focusedPluginId: pluginId });
+  }
+
+  /** Loads a preset where `presetTarget` says, in one batch, and puts that plugin in focus. */
+  async loadPreset({ pluginUri, name, params }: Pick<PresetItem, "pluginUri" | "name" | "params">): Promise<void> {
+    if (this.state.role !== "editor") return;
+    const plugin = this.crdt.getBuiltinPlugins().find((d) => d.uri === pluginUri);
+    if (!plugin) return;
+    const target = presetTarget(this.state.song, this.state, plugin);
+    if (target.kind === "plugin") {
+      // A second click changes nothing, and makes no undo step.
+      if (isPresetLoaded(this.state.song, target.pluginId, plugin, params)) return this.focusPlugin(target.pluginId);
+      return this.applyPluginPreset(target.pluginId, name, params);
+    }
+    if (target.kind === "none") return this.notify("error", "Select a track first");
+
+    const track = target.kind === "new_track" ? this.buildTrack({ plugin, preset: name }) : null;
+    const added =
+      target.kind === "add"
+        ? this.buildPlugin(target.trackId, pluginUri)
+        : { id: track!.pluginId!, writes: track!.writes };
+    const label = `Add ${track ? track.name : plugin.name} · ${name}`;
+    const committed = this.commit(label, [...added.writes, ...this.presetWrites(added.id, plugin, params)]);
+    if (this.state.song.plugins[added.id]) {
+      if (track) this.selectTrack(track.id);
+      this.focusPlugin(added.id);
+    }
+    await committed;
+  }
+
+  /** Saves the plugin's parameters under `name`, over the preset of that name if there is one. */
+  async savePluginPreset(pluginId: EntityId, name: string): Promise<boolean> {
+    const { plugins, plugin_params } = this.state.song;
+    const plugin = this.crdt.getBuiltinPlugins().find((d) => d.uri === plugins[pluginId]?.plugin_uri);
+    if (!plugin || !name.trim()) return false;
+    const params = Object.fromEntries(
+      plugin.params.map((p) => [p.key, plugin_params[`${pluginId}:${p.param_id}`] ?? p.default]),
+    );
+    const saved = await this.changePresets(() =>
+      this.presetStore.save({ plugin_uri: plugin.uri, name: truncateUtf8(name.trim(), MAX_NAME_BYTES), params }),
+    );
+    if (saved) this.notify("info", "Preset saved");
+    return saved;
+  }
+
+  async renamePreset(id: string, name: string): Promise<void> {
+    const trimmed = truncateUtf8(name.trim(), MAX_NAME_BYTES);
+    if (trimmed) await this.changePresets(() => this.presetStore.rename(id, trimmed));
+  }
+
+  async deletePreset(id: string): Promise<void> {
+    await this.changePresets(() => this.presetStore.remove(id));
+  }
+
+  private async changePresets(change: () => Promise<unknown>): Promise<boolean> {
+    try {
+      await change();
+      return true;
+    } catch (err) {
+      this.notify("error", PRESET_PROBLEM[err instanceof PresetStoreError ? err.problem : "unavailable"]);
+      return false;
+    }
   }
 
   private async commitChunked(label: string, writes: CellWriteDto[]): Promise<void> {
@@ -2599,6 +2704,24 @@ export class DawController {
     if (open && tab === "activity") {
       void this.refreshHistory();
       if (this.state.activitySubTab === "tokens") void this.refreshAgentTokens();
+    }
+  }
+
+  toggleBrowser(): void {
+    const browserOpen = !this.state.browserOpen;
+    this.updateState({ browserOpen });
+    try {
+      this.storage?.setItem(BROWSER_OPEN_STORAGE_KEY, browserOpen ? "1" : "0");
+    } catch {
+      // Then it is closed again next time.
+    }
+  }
+
+  private loadBrowserOpen(): boolean {
+    try {
+      return this.storage?.getItem(BROWSER_OPEN_STORAGE_KEY) === "1";
+    } catch {
+      return false;
     }
   }
 

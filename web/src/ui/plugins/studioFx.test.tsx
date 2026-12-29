@@ -7,7 +7,6 @@ import { isOnLowLatencyPath } from "../../state/tracks";
 import { DawApp } from "../DawApp";
 import { createParamTaper } from "../tapers";
 import { formatParamValue } from "../meters";
-import { PRESETS } from "./presets";
 
 const uri = (name: string) => `daw://builtin/${name}`;
 const descriptor = (name: string) => BUILTIN_PLUGINS.find((d) => d.uri === uri(name))!;
@@ -37,23 +36,6 @@ async function mount() {
 }
 
 describe("studio effects", () => {
-  it("has valid presets, for every effect of the phase", () => {
-    expect(Object.keys(PRESETS).sort()).toEqual(["drive", "gate", "limiter", "mod", "utility"].map(uri));
-    for (const [pluginUri, presets] of Object.entries(PRESETS)) {
-      const { params } = BUILTIN_PLUGINS.find((d) => d.uri === pluginUri)!;
-      expect(new Set(presets.map((p) => p.name)).size).toBe(presets.length);
-      for (const preset of presets) {
-        for (const [key, value] of Object.entries(preset.params)) {
-          const param = params.find((p) => p.key === key);
-          expect(param, `${preset.name}: ${key}`).toBeDefined();
-          expect(value, `${preset.name}: ${key}`).toBeGreaterThanOrEqual(param!.min);
-          expect(value, `${preset.name}: ${key}`).toBeLessThanOrEqual(param!.max);
-          if (param!.unit === "enum") expect(param!.enum_labels?.[value]).toBeDefined();
-        }
-      }
-    }
-  });
-
   it("applies a preset over all parameters as one batch and one undo step", async () => {
     const { add, param, sync, controller } = await mount();
     const { id, card } = await add("drive");
@@ -75,14 +57,15 @@ describe("studio effects", () => {
   it("shows choices by name, and redraws the graph for them", async () => {
     const { add, param } = await mount();
     const { id, card } = await add("drive");
-    const select = card.getByRole("combobox", { name: "Model" });
-    expect(within(select).getAllByRole("option").map((o) => o.textContent)).toEqual(["Clean", "Crunch", "Tube", "Fuzz"]);
-    expect(select).toHaveDisplayValue("Crunch");
+    const model = within(card.getByRole("radiogroup", { name: "Model" }));
+    const choice = (name: string) => model.getByRole("radio", { name });
+    expect(model.getAllByRole("radio").map((o) => o.textContent)).toEqual(["Clean", "Crunch", "Tube", "Fuzz"]);
+    expect(choice("Crunch")).toBeChecked();
     const curve = () => screen.getByTestId(`plugin-graph-${id}`).querySelector('[data-part="curve"]')!.getAttribute("d");
     const crunch = curve();
-    fireEvent.change(select, { target: { value: "3" } });
+    fireEvent.click(choice("Fuzz"));
     await waitFor(() => expect(param(id, paramId("drive", "model"))).toBe(3));
-    expect(select).toHaveDisplayValue("Fuzz");
+    expect(choice("Fuzz")).toBeChecked();
     expect(curve()).not.toBe(crunch);
 
     const engine = descriptor("synth").params.find((p) => p.key === "engine")!;
@@ -94,7 +77,7 @@ describe("studio effects", () => {
   it.each(["limiter", "gate", "drive", "mod", "utility"])("draws %s at the ends of every range", async (name) => {
     const { add, controller } = await mount();
     const { id } = await add(name);
-    const graph = screen.getByTestId(`plugin-graph-${id}`);
+    const graph = screen.getByTestId(`device-card-${id}`);
     for (const p of descriptor(name).params) {
       for (const value of [p.min, p.max]) {
         await act(() => controller.setPluginParam(id, p.param_id, value));

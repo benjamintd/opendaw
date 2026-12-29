@@ -4,6 +4,9 @@
 //! The recordings are not: each zone is one FLAC file, named by its BLAKE3 hash, that clients
 //! fetch from `GET /api/v1/packs/:hash`.
 
+mod acoustic_guitar;
+mod electric_piano;
+mod fingered_bass;
 mod grand_piano;
 
 use crate::AssetHash;
@@ -63,18 +66,45 @@ impl SamplePack {
     }
 }
 
-/// Index in [`SAMPLE_PACKS`].
-pub const PACK_GRAND_PIANO: usize = 0;
+/// `undamped_from` of a pack in which every key has a damper.
+const ALL_DAMPED: u8 = 128;
 
-/// Append only: the position is the identity of a pack in songs.
-pub const SAMPLE_PACKS: &[SamplePack] = &[SamplePack {
-    key: "grand_piano",
-    name: "Grand Piano",
-    credit: "Salamander Grand Piano, Alexander Holm, CC BY 3.0",
-    layer_velocities: &[40, 60, 92, 124],
-    undamped_from: 89,
-    zones: grand_piano::ZONES,
-}];
+/// Append only: the position is the identity of a pack in songs, and the value of the sampler's
+/// `pack` parameter, whose labels are the names.
+pub const SAMPLE_PACKS: &[SamplePack] = &[
+    SamplePack {
+        key: "grand_piano",
+        name: "Grand Piano",
+        credit: "Salamander Grand Piano, Alexander Holm, CC BY 3.0",
+        layer_velocities: &[40, 60, 92, 124],
+        undamped_from: 89,
+        zones: grand_piano::ZONES,
+    },
+    SamplePack {
+        key: "electric_piano",
+        name: "Electric Piano",
+        credit: "Based on jRhodes3d, Jeff Learman, CC BY 4.0, github.com/sfzinstruments/jlearman.jRhodes3d",
+        layer_velocities: &[32, 60, 84, 104, 122],
+        undamped_from: ALL_DAMPED,
+        zones: electric_piano::ZONES,
+    },
+    SamplePack {
+        key: "fingered_bass",
+        name: "Fingered Bass",
+        credit: "Black And Blue Basses, Karoryfer Samples, CC0",
+        layer_velocities: &[24, 52, 84, 116],
+        undamped_from: ALL_DAMPED,
+        zones: fingered_bass::ZONES,
+    },
+    SamplePack {
+        key: "acoustic_guitar",
+        name: "Acoustic Guitar",
+        credit: "Meta Steel Guitar, Meta Open Sound, CC0",
+        layer_velocities: &[36, 76, 114],
+        undamped_from: ALL_DAMPED,
+        zones: acoustic_guitar::ZONES,
+    },
+];
 
 const fn hex_digit(c: u8) -> u8 {
     match c {

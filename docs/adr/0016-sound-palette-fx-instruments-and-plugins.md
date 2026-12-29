@@ -1,6 +1,6 @@
 # PRD 0016: Sound Palette — Essential Studio FX, Sampled Instruments & Third-Party Plugins (WebCLAP / VST3 Bridge)
 
-- **Status:** In progress. Built: phase 1 (DSP + basic graphs/select), and of 2b the sampler + Grand Piano pack. Next batches specced below: 1b (AAA UI parity for all 12 built-ins), 1c (Left Pane Preset Browser + full factory/user preset bank), 2a/2b (Acoustic Drum Kit + EP/Bass/Guitar sample packs), 1d (External Sidechain + Tempo-Sync + Auto-Filter & Tape FX), then 3 & 4.
+- **Status:** In progress. Built: phase 1 (DSP + basic graphs/select), batch 1b (editors for all 12 built-ins), batch 1c (left pane preset browser, factory and user presets), and 2b (sampler with Grand Piano, Electric Piano, Fingered Bass and Acoustic Guitar). Next batches specced below: 2a (Acoustic Drum Kit), 1d (External Sidechain + Tempo-Sync + Auto-Filter & Tape FX), then 3 & 4.
 - **Date:** 2026-12-29
 - **Builds on:** ADR 0003 (`<= 100 MiB` WASM linear memory gate, `< 100 MB` audio RAM), ADR 0004 (Plugin ABI, WebCLAP, Local VST3 Bridge + `TrackFreeze`), ADR 0008 (UI tokens & `280 px` Right Drawer), ADR 0009 (Phase 5 Acoustic Drum Kit & Instruments), PRD 0015 (FLAC decode)
 
@@ -53,7 +53,7 @@ Musicians tracking guitars, vocals, and beats—and mixing a full song to releas
 - **Bypass of a latent plugin** switches at once on the way out. On the way in, the wet signal fades in after the first 64 samples, which are silent: otherwise it would cut in after the de-click.
 - **Gate:** 3 dB of hysteresis, and `hold_ms` starts at 15: without it the gate follows the waveform of a bass note.
 - **Drive:** half of the drive is taken back after the shaper. The dry part of the mix goes through the same resampling filters as the wet one, as it would comb otherwise. `cab_sim` is four biquads and not an impulse response.
-- **Presets** set every parameter in one batch: those that a preset leaves out go to their defaults. They live in the web UI (`presets.ts`), so `daw-cli` cannot list them yet.
+- **Presets** set every parameter in one batch: those that a preset leaves out go to their defaults. They live in `daw-model` since batch 2 (see §2.2).
 - **Benchmark:** `perf … fx` and `perf_wasm.mjs … 1200` (`crates/daw-integration-tests`), 32 tracks with all five effects and the cabinet on, plus a limiter on Master. WASM p95 was `0.51 ms` on a busy M-series laptop. It is run by hand, like the one of ADR 0006.
 
 ### 2.1b AAA Studio UI Parity for All 12 Built-In Plugins (Batch 1)
@@ -66,6 +66,14 @@ Musicians tracking guitars, vocals, and beats—and mixing a full song to releas
 - **`Amp & Drive`:** Segmented `CLEAN | CRUNCH | TUBE | FUZZ` selector + `CAB` LED toggle + glowing waveshaper transfer curve + `AMP` (`Drive`, `Tone`) & `OUT` (`Output`, `Mix`) bays.
 - **`Chorus / Flanger / Tremolo` (`Mod`):** Segmented `CHORUS | FLANGER | TREMOLO` selector + glowing LFO/depth visual + hero `Rate` / `Depth` / `Mix` dials.
 - **`Utility`:** Stereo width & mono-bass crossover visual + `L Ø` / `R Ø` phase-invert switches + hero `Gain` / `Width` dials + `Mono <` knob.
+
+**As built, where it differs from the above or adds to it:**
+
+- Each editor is a file of its own, on `editorKit.tsx` (knobs, segments and toggles by parameter key).
+- The sampler's keyboard has 88 keys. The lower a key is hit, the harder it sounds. It marks what is held (pointer, MIDI, computer keys) and, in another way, what the clips play. `Dynamics` and `Width` have knobs too. The pack selector lists `SAMPLE_PACKS`, and stays off until the sampler has a parameter with the key `pack`.
+- `Drive` has a second graph: the DC blocker, `Tone` and the cabinet, against frequency. The waveshaper curve shows neither.
+- No editor shows a gain reduction, a gate state or the position of an LFO: the engine does not report them.
+- The card can only be dragged by its header now. Before, dragging a knob with the mouse began to drag the card after a few pixels, in every editor.
 
 ### 2.1c External Sidechain Routing, Tempo-Sync & Wave 2 Musical FX (Batch 4)
 
@@ -99,6 +107,14 @@ Musicians tracking guitars, vocals, and beats—and mixing a full song to releas
     - **`Effects`:** starter curves for `EQ4`, `Comp`, `Delay`, `Reverb`, Phase 1 FX (`Limiter`, `Gate`, `Drive`, `Mod`, `Utility`), and Wave 2 FX (`Auto-Filter`, `Tape / Lo-Fi`)
     - **`User Presets`:** personal & project-shared presets saved from a `Save` icon in every plugin card header (`PresetStore` interface backed by local browser storage now, syncing to D1 per PRD 0010 §5.7 once accounts ship)
   - **Hot-swap & copy-on-load:** Clicking a preset (or stepping with `↑`/`↓`) copies its flat `Record<param_key, number>` map into the focused plugin in a single atomic CRDT `commitBatch` (one undo step, instant collaborator sync, zero live foreign key), or spawns an instrument track when none is focused. Agents can list and apply presets via `daw-cli`.
+- **As built (1c, preset browser), where it differs from the above or adds to it:**
+  - **One table:** `crates/daw-model/src/presets.rs`. `daw` reads it directly, the web app through `factory_presets_v1.json`, like the plugin catalog. The browser groups by plugin and folder from the data alone, so presets of a new plugin are only rows in that table. Sample packs come from `SAMPLE_PACKS`; from the second pack on they need a sampler parameter with the key `pack`.
+  - **Level:** the synth and drum presets all measure `-19 LUFS` (within 1 dB) on a short phrase that suits each, below `-1 dBTP`. `factory_presets.rs` in `daw-integration-tests` checks this, and that no two are near the same spectrum and envelope.
+  - **Focus:** the card last clicked or loaded into, while its track is selected. A track's instrument counts as in focus without a click. An effect that is not in focus is added to the selected track. The bottom of the pane says where a preset will go.
+  - **Stepping** with `↑`/`↓` loads only when a plugin of that kind is in focus; otherwise it only moves, as each step would add a track or an effect. `Enter` or a click loads. A held arrow key loads where it stops, as one undo step.
+  - **User presets** hold every parameter of the plugin, at most 500, in this browser. Names are unique per plugin: saving under the same name replaces. Viewers can save, but not load. Not saved: anything of a plugin that is not a parameter (kit samples, sidechain source).
+  - **Not built:** presets shared in a project (needs accounts), and a note that plays when a preset loads: play with the song running, or with the computer keys.
+  - **`daw preset list` and `daw preset apply <name> --track <t> [--push]`**; `daw inspect plugins` lists each plugin's presets.
 - **As built (2b, grand piano): recordings stay outside WASM memory.** The first draft put them in a 16 MiB `SamplerPool` or streamed them from disk. A good piano needs about 87 MiB, and streaming can run dry. Instead:
   - Each pack is one `SharedArrayBuffer` of `i16` stereo, filled once by the IO worker and read by the `AudioWorklet`. The module has one import, `daw_read_pack` (worklet ABI 3), which copies the few frames a voice needs per quantum. WASM memory is unchanged by the pack; the browser holds up to `MAX_SAMPLE_PACK_BYTES = 96 MiB` next to it, and only while a song uses the pack.
   - `MAX_SAMPLER_INSTANCES = 8`, within the shared `MAX_INSTRUMENT_VOICES = 64` budget.
@@ -110,6 +126,11 @@ Musicians tracking guitars, vocals, and beats—and mixing a full song to releas
 - **Phase 2b — Additional `daw://builtin/sampler` Packs & Left Browser Integration (Batch 3):**
   - Expand `SAMPLE_PACKS` beyond `Grand Piano` with CC0/CC-BY multi-velocity starter packs on the same FLAC/R2 pipeline: **Electric Piano (Rhodes/Wurlitzer)**, **Fingered Electric Bass**, and **Warm Acoustic Guitar** (keeping each pack well within `MAX_SAMPLE_PACK_BYTES = 96 MiB`).
   - **`daw-cli` parity:** the zone table (root, tuning, gain, length, hash) is compiled into `daw_model::packs`, so browser and CLI resolve the same files without any CRDT change. Custom user one-shot pad overrides use an additive CRDT binding (`PluginAssetSlot`) or song `audio_assets`.
+  - **As built (2b, all packs):**
+    - **Choice:** the sampler has an enum parameter `pack` (id 6), whose value is the place in `SAMPLE_PACKS` and whose labels are the names. Undo, sync, automation and `daw` (`pack = "Electric Piano"`) work as for any parameter. The default 0 is the grand piano, so old songs sound the same. The table may only grow at its end. A ringing note keeps its pack when the parameter changes.
+    - **Packs:** Electric Piano (jRhodes3d, CC BY 4.0; 15 keys, 5 velocities; 39.7 MiB decoded, 10.3 MB FLAC), Fingered Bass (Black And Blue Basses, CC0; 14 keys, 4 velocities; 23.5 MiB, 3.1 MB), Acoustic Guitar (Meta Steel Guitar, CC0; 14 keys, 3 velocities; 37.0 MiB, 11.2 MB). With the piano: 187 MiB decoded.
+    - **Memory:** 96 MiB is the limit of one pack, not of a song: a song that plays all four holds 187 MiB outside WASM memory. The browser loads only packs that a track plays (or that automation can reach), the needed recordings of all of them first. An unused pack stays for undo until another is loaded. The export loads only the recordings that notes use.
+    - **Not done:** the bass and guitar have no slides, harmonics or loops; a held note ends with its recording (bass 4.5 s).
   - **Sample Pack Audition:** Multisampled kits and project audio samples appear alongside factory & user presets in the collapsible `220 px` Left Pane Browser with click-to-audition.
 
 ### 2.3 WebCLAP (`.wclap`) Third-Party Plugin Host (Phase 3 — Dedicated ADR Required Before Implementation)
@@ -148,10 +169,10 @@ Musicians tracking guitars, vocals, and beats—and mixing a full song to releas
 | # | Phase | Result | Done when |
 | :-- | :--- | :--- | :--- |
 | 1a *(Done)* | `ParamUnit::Enum` + 5 studio built-in FX (`limiter`, `gate`, `drive`, `mod`, `utility`) + base graphs & `<select>` presets (`FORMAT_VERSION = 3`) | Complete mixing & live guitar/vocal tracking DSP toolkit | Zero heap allocs in `zero_alloc`; golden hashes match native ↔ WASM; `limiter` exercises real 64-sample PDC; 32-track WASM benchmark `< 1.2 ms` p95 (`0.51 ms` measured) |
-| 1b *(Batch 1)* | AAA Studio UI parity for all 6 remaining built-ins (`SamplerEditor.tsx` with mini-keyboard, plus bespoke editors/segmented switches/glow graphs/HUDs for `Limiter`, `Gate`, `Drive`, `Mod`, `Utility`) | All 12 built-in plugins share one cohesive FabFilter/Valhalla/Vital/Ableton hardware bar | Zero generic slider fallbacks across all 12 built-ins; passes `tokens.test.ts` + live browser visual verification with zero clipping |
-| 1c *(Batch 2)* | Collapsible `220 px` Left Pane Preset Browser (`Cmd/Ctrl+Opt+B`) + 24 Operator-style Synth presets + Drum/FX factory presets + header `Save` & local `PresetStore` (PRD 0010 §5.7 ready) | Fast Ableton-style preset discovery, hot-swap audition, and personal preset saving | `↑`/`↓` hot-swap commits 1 atomic undo step; saved user presets persist across reloads and copy-on-load cleanly for collaborators |
+| 1b *(Done)* | AAA Studio UI parity for all 6 remaining built-ins (`SamplerEditor.tsx` with mini-keyboard, plus bespoke editors/segmented switches/glow graphs/HUDs for `Limiter`, `Gate`, `Drive`, `Mod`, `Utility`) | All 12 built-in plugins share one cohesive FabFilter/Valhalla/Vital/Ableton hardware bar | Zero generic slider fallbacks across all 12 built-ins; passes `tokens.test.ts` + live browser visual verification with zero clipping |
+| 1c *(Done)* | Collapsible `220 px` Left Pane Preset Browser (`Cmd/Ctrl+Opt+B`) + 24 Operator-style Synth presets + Drum/FX factory presets + header `Save` & local `PresetStore` (PRD 0010 §5.7 ready) | Fast Ableton-style preset discovery, hot-swap audition, and personal preset saving | `↑`/`↓` hot-swap commits 1 atomic undo step; saved user presets persist across reloads and copy-on-load cleanly for collaborators |
 | 2a *(Batch 3)* | ADR 0009 Phase 5: CC0 Acoustic Drum Kit on `SharedArrayBuffer`/R2 FLAC pipeline + `DrumEditor` kit mode, per-pad gain/pan/tune/choke, and custom one-shot WAV pad drops | Realistic acoustic & customizable sampled drums out of the box | `worklet_golden.mjs` stays `<= 100 MiB` WASM RAM; second collaborator hears full acoustic kit & custom pads from R2 |
-| 2b *(Grand Piano done; Batch 3 adds remaining packs)* | `daw://builtin/sampler` (`Grand Piano` shipped; add `Electric Piano`, `Fingered Bass`, `Acoustic Guitar` packs) + Left Browser sample pack audition | Complete sampled acoustic instrument suite for browser & `daw-cli` | `daw render` and browser produce bit-exact SHA-256 on a multisampled piano + EP + bass + acoustic drum song |
+| 2b *(Done)* | `daw://builtin/sampler` (`Grand Piano`, `Electric Piano`, `Fingered Bass`, `Acoustic Guitar`) + Left Browser sample pack audition | Complete sampled acoustic instrument suite for browser & `daw-cli` | `daw render` and browser produce bit-exact SHA-256 on a multisampled piano + EP + bass + acoustic drum song |
 | 1d *(Batch 4)* | External sidechain routing & detector HPF/LPF (`Comp`, `Gate`) + tempo-synced `Delay`/`Mod` (`set_tempo_bpm`) + Wave 2 FX (`Auto-Filter`, `Tape / Lo-Fi`) with bespoke AAA UIs | Kick-to-bass pumping, synced delays/mod, resonant filter sweeps & tape/lo-fi character | Mutual sidechain breaks cleanly with `CycleBroken`; sidechain across `64`-sample latency stays sample-aligned; `zero_alloc` passes with `<= 64 KB` scratch RAM |
 | 3 | *(Gate on dedicated ADR)* WebCLAP (`.wclap`) fuel-instrumented isolated WASM host + `wasmtime` fuel in `daw-cli` | Permissively licensed third-party plugins run safely in Chrome/Firefox/Safari & CLI | Infinite-loop / `NaN` `.wclap` trips fuel trap/guard cleanly without crashing `AudioWorklet` |
 | 4 | *(Gate on dedicated ADR)* Subprocess-isolated `daw-vst-bridge` + `TableId::TrackFreeze = 11` | Commercial desktop VST3/AU plugins collaborate via frozen stems | Collaborator without the VST3 hears the exact frozen mix; upstream edit flags `Stale · Re-freeze` |

@@ -13,11 +13,16 @@ export const uniqueSong = () => `e2e-${Date.now().toString(36)}-${Math.random().
 export async function join(browser: Browser, songId: string, name: string, setup?: () => void): Promise<Page> {
   const context = await browser.newContext();
   if (setup) await context.addInitScript(setup);
-  const page = await context.newPage();
+  return visit(await context.newPage(), songId, name);
+}
+
+/** Opens the song in a page, again if it was open: with a new link, as a deployed site signs in by itself. */
+export async function visit(page: Page, songId: string, name: string): Promise<Page> {
   page.on("pageerror", (err) => expect.soft(err.message, `${name}: page error`).toBe(""));
   page.on("console", (msg) => {
     if (msg.type() === "error") expect.soft(msg.text(), `${name}: console error`).toBe("");
   });
+  if (page.url() !== "about:blank") await page.goto("about:blank");
   await page.goto(`${WEB_URL}/#song=${songId}&token=${mintJwt(songId, name)}`);
   await expect(page.getByTestId("diagnostics-pill")).toContainText("Synced");
   return page;

@@ -206,7 +206,7 @@ export const OPERATIONS = [
   { route: "PUT assets/:id", auth: "asset", summary: "Upload a chunk under its BLAKE3 hash", input: binary, output: hashBody },
   { route: "GET peaks/:id", auth: "asset", summary: "A waveform overview, by hash", output: binary },
   { route: "PUT peaks/:id", auth: "asset", summary: "Upload a waveform overview", input: binary, output: hashBody },
-  { route: "GET /api/v1/packs/:file", auth: "none", summary: "One sample of the piano", output: binary },
+  { route: "GET /api/v1/packs/:file", auth: "none", summary: "One recording of a sample pack", output: binary },
   {
     route: "POST ws-ticket",
     auth: "token",

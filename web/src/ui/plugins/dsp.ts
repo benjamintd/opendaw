@@ -145,7 +145,7 @@ export function rt60SecToRoomSize(rt60Sec: number): number {
   return 5 + 95 * Math.sqrt(Math.min(1, Math.max(0, (rt60Sec - 0.2) / 4.8)));
 }
 
-function onePoleLowpassDb(cutoffHz: number, freqHz: number): number {
+export function onePoleLowpassDb(cutoffHz: number, freqHz: number): number {
   const alpha = 1 - Math.exp((-2 * Math.PI * cutoffHz) / SAMPLE_RATE);
   const w = (2 * Math.PI * freqHz) / SAMPLE_RATE;
   return linearToDb(alpha / Math.hypot(1 - (1 - alpha) * Math.cos(w), (1 - alpha) * Math.sin(w)));

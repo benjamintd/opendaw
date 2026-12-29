@@ -1,0 +1,132 @@
+/* The preset browser (PRD 0016 §2.2). */
+
+.daw-presets {
+  width: var(--layout-preset-browser-w);
+  min-width: var(--layout-preset-browser-w);
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-2);
+  border-right: 1px solid var(--border-subtle);
+  font-size: var(--text-sm);
+  line-height: var(--lh-sm);
+}
+
+.daw-presets__search {
+  display: flex;
+  padding: var(--sp-1) var(--sp-2);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.daw-presets__tree {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--sp-1) 0;
+}
+
+/* The marked row shows the focus, once there is one. */
+.daw-presets__tree[aria-activedescendant]:focus-visible {
+  outline: none;
+}
+
+.daw-presets__tree:focus-visible .daw-presets__row--active {
+  outline: 1px solid var(--sem-mute);
+  outline-offset: -1px;
+}
+
+.daw-presets__row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  height: 22px;
+  /* As far in as the names of folders beside it, which come after a chevron. */
+  padding: 0 var(--sp-2) 0 calc(var(--sp-2) + var(--depth) * var(--sp-3) + var(--sp-4));
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.daw-presets__row--folder {
+  padding-left: calc(var(--sp-2) + var(--depth) * var(--sp-3));
+  color: var(--text-primary);
+}
+
+.daw-presets__row:hover {
+  background: var(--tint-surface);
+}
+
+.daw-presets__row--active,
+.daw-presets__row--active:hover {
+  background: var(--bg-4);
+  color: var(--ink-bright);
+}
+
+.daw-presets__row--loaded {
+  color: var(--ink-bright);
+  box-shadow: inset 2px 0 0 var(--sem-mute);
+}
+
+.daw-presets__row[aria-disabled="true"] {
+  cursor: default;
+}
+
+.daw-presets__name {
+  flex: 1 1 0;
+}
+
+.daw-presets__chevron {
+  display: inline-flex;
+  color: var(--text-secondary);
+}
+
+.daw-presets__chevron--closed {
+  transform: rotate(-90deg);
+}
+
+.daw-presets__count {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.daw-presets__more {
+  padding: 0 var(--sp-1);
+  background: transparent;
+  border: 0;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.daw-presets__row:hover .daw-presets__more,
+.daw-presets__row--active .daw-presets__more {
+  color: var(--text-primary);
+}
+
+.daw-presets__rename {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.daw-presets__empty {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: var(--sp-1) var(--sp-2) var(--sp-1) calc(var(--sp-5) + var(--sp-4));
+  color: var(--text-muted);
+}
+
+.daw-presets__target {
+  min-height: 24px;
+  padding: var(--sp-1) var(--sp-2);
+  border-top: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+}
+
+.daw-device-card.daw-device-card--focused {
+  border-color: var(--sem-mute);
+}
+
+.daw-save-preset {
+  display: flex;
+  gap: var(--sp-1);
+  width: 220px;
+}
