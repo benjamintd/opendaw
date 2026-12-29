@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { PerformanceObserver } from "node:perf_hooks";
 import { describe, expect, it } from "vitest";
-import { MAX_SONG_SAMPLES, type AudioCommand } from "../../contracts/types.ts";
+import { MAX_ASSET_SAMPLES, MAX_SONG_SAMPLES, type AudioCommand } from "../../contracts/types.ts";
 import { captureRead } from "../shared/captureRing.ts";
 import { CommandProducer, encodeCommand } from "../shared/commands.ts";
 import { GraphProducer } from "../shared/graphTransfer.ts";
@@ -80,7 +80,7 @@ describe("live notes", () => {
     expect(s.wasm.liveNotes).toEqual([[TRACK, 60, 100], [TRACK, 60, 0], "release"]);
   });
 
-  it("are recorded with a count-in and past the loop, without the capture ring", () => {
+  it("are recorded with a count-in and round the loop, without the capture ring", () => {
     const s = setup();
     s.send({ kind: "set_loop", enabled: true, startSample: 0, endSample: 1_024 });
     s.send({ kind: "start_note_record", punchInSample: 512, countInSamples: 256 });
@@ -94,7 +94,8 @@ describe("live notes", () => {
     s.step(2);
     expect(s.tel[Tel.CaptureState]).toBe(2);
     s.step(10);
-    expect(s.tel[Tel.TransportSample]).toBe(256 + 13 * 128);
+    expect(s.tel[Tel.TransportSample]).toBe(256 + 13 * 128 - 1_024);
+    expect(s.tel[Tel.ClockOffset]).toBe(256 - 1_000_192); // as if it had not wrapped
     expect([s.cap[Cap.SessionId], s.cap[Cap.WritePos]]).toEqual([0, 0]);
     s.send({ kind: "stop_record" });
     s.step();
@@ -287,12 +288,65 @@ describe("capture FSM", () => {
     expect([s.cap[Cap.SessionId], s.cap[Cap.EndReason], s.tel[Tel.IsPlaying]]).toEqual([1, CaptureEnd.Aborted, 0]);
   });
 
-  it("records linearly past loop_end, then loops again", () => {
+  it("goes round the loop without losing a sample, and stamps E on the unwrapped clock", () => {
+    const s = setup();
+    s.send({ kind: "set_loop", enabled: true, startSample: 100, endSample: 1_001 });
+    s.start(record({ punchInSample: 300, countInSamples: 500, rtlSamples: 777 }));
+    let n = 0;
+    const next = (quanta: number) => {
+      for (let q = 0; q < quanta; q++) {
+        s.setInput([Float32Array.from({ length: 128 }, () => n++)]);
+        s.step();
+        const t = -200 + (q + 1) * 128;
+        if (quanta === 40) expect(s.tel[Tel.TransportSample]).toBe(t < 1_001 ? t : 100 + ((t - 1_001) % 901));
+      }
+    };
+    next(40);
+    expect([s.cap[Cap.StartTransport], s.cap[Cap.LoopStart], s.cap[Cap.LoopEnd]]).toEqual([-200, 100, 1_001]);
+    // The heard clock never goes back.
+    expect(s.tel[Tel.ClockOffset]).toBe(-200 - 1_000_192);
+    s.send({ kind: "stop_record" });
+    next(10);
+    expect([s.cap[Cap.EndTransport], s.cap[Cap.EndReason]]).toEqual([-200 + 40 * 128, CaptureEnd.Complete]);
+    const { left } = s.drain();
+    expect(left.length).toBe(40 * 128 + 777);
+    expect(left.every((v, i) => v === i)).toBe(true);
+  });
+
+  it("holds the loop while recording, and takes the new one at Stop", () => {
     const s = setup();
     s.send({ kind: "set_loop", enabled: true, startSample: 0, endSample: 512 });
     s.start(record());
-    s.step(10);
-    expect(s.tel[Tel.TransportSample]).toBe(1_280);
+    s.step(2);
+    s.send({ kind: "set_loop", enabled: false, startSample: 0, endSample: 4_096 });
+    s.step(4);
+    expect([s.tel[Tel.TransportSample], s.tel[Tel.PlaybackClock]]).toEqual([256, 768]);
+    s.send({ kind: "stop_record" });
+    s.step();
+    expect([s.tel[Tel.MapLoopEnabled], s.tel[Tel.MapLoopEnd]]).toEqual([0, 4_096]);
+  });
+
+  it("ends a loop take at the asset limit, and one that loops at the end of the song does not end early", () => {
+    const s = setup();
+    s.send({ kind: "set_loop", enabled: true, startSample: MAX_SONG_SAMPLES - 512, endSample: MAX_SONG_SAMPLES });
+    s.start(record({ punchInSample: MAX_SONG_SAMPLES - 512, rtlSamples: 300 }));
+    s.step(20);
+    expect([s.tel[Tel.CaptureState], s.tel[Tel.IsPlaying]]).toEqual([2, 1]);
+    // An hour later.
+    const core = s.core as unknown as { clock: number; captured: number };
+    core.clock = core.captured = MAX_ASSET_SAMPLES - 1_024;
+    s.step(20);
+    expect(s.cap[Cap.EndTransport] - s.cap[Cap.StartTransport] + 300).toBe(MAX_ASSET_SAMPLES);
+    expect([s.tel[Tel.CaptureState], s.cap[Cap.EndReason], s.tel[Tel.IsPlaying]]).toEqual([0, CaptureEnd.Complete, 0]);
+    expect(core.captured).toBe(MAX_ASSET_SAMPLES);
+  });
+
+  it("records linearly from the loop end on, through a count-in inside the loop, then loops again", () => {
+    const s = setup();
+    s.send({ kind: "set_loop", enabled: true, startSample: 0, endSample: 512 });
+    s.start(record({ punchInSample: 512, countInSamples: 256 }));
+    s.step(8);
+    expect([s.tel[Tel.TransportSample], s.cap[Cap.LoopEnd]]).toEqual([1_280, 0]);
     s.send({ kind: "stop_record" });
     s.send({ kind: "seek", sample: 0 });
     s.start({ kind: "play" });
@@ -402,16 +456,24 @@ describe("hot path", () => {
     s.wasm.daw_process = () => {}; // measure the shell, not the mock
     new Int32Array(s.sabs.tuner)[Tun.Enabled] = 1;
     s.setInput([constant(0.1), constant(0.2)]);
-    s.start({ kind: "play" });
-    s.step(20_000);
+    s.send({ kind: "set_loop", enabled: true, startSample: 0, endSample: 10_007 });
+    s.start(record());
+    const stepDrained = (thousands: number) => {
+      for (let i = 0; i < thousands; i++) {
+        s.step(1_000);
+        s.cap[Cap.ReadPos] = s.cap[Cap.WritePos];
+      }
+    };
+    stepDrained(20);
     await new Promise((resolve) => setTimeout(resolve, 20));
     observer.observe({ entryTypes: ["gc"] });
     const before = process.memoryUsage().heapUsed;
-    s.step(200_000);
+    stepDrained(200);
     const perQuantum = (process.memoryUsage().heapUsed - before) / 200_000;
     await new Promise((resolve) => setTimeout(resolve, 20));
     observer.disconnect();
     expect(collections).toBe(0);
+    expect([s.cap[Cap.OverrunCount], s.tel[Tel.CaptureState]]).toEqual([0, 2]);
     expect(perQuantum).toBeLessThan(8); // less than one object header per quantum
   }, 20_000);
 });

@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { createTelemetryView, type AudioCommand } from "../../contracts/types.ts";
+import { MAX_LOOP_PASSES, createTelemetryView, type AudioCommand } from "../../contracts/types.ts";
 import { encodeGraph, uuid } from "../testing/graphEncoder.ts";
 import { seededRandom } from "../testing/rig.ts";
 import { CommandProducer, Op, encodeCommand } from "./commands.ts";
@@ -9,7 +9,7 @@ import { GraphProducer } from "./graphTransfer.ts";
 import { bytesToUuid, uuidToWords } from "./ids.ts";
 import { COMMAND_CAPACITY, Cmd, Graph, MAX_GRAPH_BYTES, Tel, createEngineSabs } from "./layout.ts";
 import { CHIRP_SAMPLES, LOOPBACK_CAPTURE_SAMPLES, baselineRtlSamples, generateChirp, measureLoopback } from "./rtl.ts";
-import { placeTake } from "./takeMath.ts";
+import { placePasses, placeTake } from "./takeMath.ts";
 import { readTelemetryInto } from "./telemetry.ts";
 import { clockToTimeline, nextActiveClock, streamEndClock } from "./timeline.ts";
 
@@ -182,6 +182,25 @@ describe("take placement", () => {
   it("clamps a capture that began after punch-in", () => {
     const late = { captureStart: 1_000, punchIn: 0, captureEnd: 5_000, rtlSamples: 100, totalSamples: 4_100 };
     expect(placeTake(late)).toEqual({ clipStartSample: 900, assetOffsetSamples: 0, lengthSamples: 4_100 });
+  });
+
+  it("keeps the latest passes of a very long loop take, at the right offsets", () => {
+    const loop = { startSample: 1_000, endSample: 1_200 };
+    const captureEnd = 1_200 + 500 * 200 + 50;
+    const w = { captureStart: 900, punchIn: 1_100, captureEnd, rtlSamples: 480, totalSamples: captureEnd - 900 + 480 };
+    const { passes, dropped } = placePasses(w, loop);
+    expect([passes.length, dropped]).toEqual([MAX_LOOP_PASSES, 502 - MAX_LOOP_PASSES]);
+    expect(passes.at(-1)).toEqual({
+      clipStartSample: 1_000, assetOffsetSamples: 1_200 + 500 * 200 - 900 + 480, lengthSamples: 50,
+    });
+    expect(passes.at(-2)).toEqual({
+      clipStartSample: 1_000, assetOffsetSamples: 1_200 + 499 * 200 - 900 + 480, lengthSamples: 200,
+    });
+    // Stopped exactly at a wrap: no empty pass.
+    expect(placePasses({ ...w, captureEnd: 1_400 }, loop).passes).toHaveLength(2);
+    expect(placePasses({ ...w, captureEnd: 1_200 }, loop)).toEqual({
+      passes: [{ clipStartSample: 1_100, assetOffsetSamples: 680, lengthSamples: 100 }], dropped: 0,
+    });
   });
 
   it("discards empty takes", () => {

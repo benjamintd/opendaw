@@ -44,6 +44,7 @@ export const Cap = {
   State: 2,
   StartTransport: 3,
   PunchIn: 4,
+  /** Counts on past `LoopEnd`: `StartTransport` plus the clock at the end. */
   EndTransport: 5,
   Rtl: 6,
   Channels: 7,
@@ -54,6 +55,9 @@ export const Cap = {
   EndReason: 11,
   /** Private: `CaptureKind`. */
   Kind: 12,
+  /** Private: the loop this take goes round; both 0 when it is linear. */
+  LoopStart: 13,
+  LoopEnd: 14,
 } as const;
 
 export const CaptureState = { Idle: 0, CountIn: 1, Recording: 2, TailDrain: 3 } as const;
@@ -107,7 +111,10 @@ export const Tel = {
   GraphError: 150,
   /** Never written: a target for the IO worker's 1 ms `Atomics.wait` sleeps. */
   SleepWord: 151,
-  /** Song position minus `currentFrame`, constant while playing; `CLOCK_STOPPED` otherwise. */
+  /**
+   * Song position minus `currentFrame`, as if the loop never wrapped: constant while playing,
+   * `CLOCK_STOPPED` otherwise.
+   */
   ClockOffset: 152,
 } as const;
 export const CLOCK_STOPPED = -(2 ** 31);

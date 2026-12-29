@@ -647,6 +647,16 @@ export interface LivePeaksPacket {
   bins: Int16Array; // interleaved [min, max] per bin per channel
 }
 
+/** Passes reported per take, the latest ones. More than one `ChangeBatch` can hold as clips. */
+export const MAX_LOOP_PASSES = 128;
+
+/** A stretch of an asset, and where it goes in the song. */
+export interface TakePlacement {
+  clipStartSample: number;
+  assetOffsetSamples: number;
+  lengthSamples: number;
+}
+
 export type RecordingFinalizedEvent =
   | {
       status: "ready";
@@ -656,6 +666,13 @@ export type RecordingFinalizedEvent =
       assetOffsetSamples: number;
       lengthSamples: number;
       overrunCount: number;
+      /**
+       * Every pass of a loop recording, oldest first, at most `MAX_LOOP_PASSES`; the placement
+       * above is the last one. Absent when the take went through the loop at most once.
+       */
+      passes?: TakePlacement[];
+      /** Earlier passes that `passes` leaves out. Their audio is in the asset. */
+      droppedPasses?: number;
     }
   | { status: "discarded"; reason: "empty_take" | "aborted" }
   | { status: "error"; message: string };

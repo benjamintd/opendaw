@@ -288,6 +288,108 @@ describe("recording", () => {
     for (let i = 1; i < 50_000; i++) expect((step(i) - step(0) + 1_009) % 1_009).toBe(i % 1_009);
   });
 
+  describe("around a loop", () => {
+    const [LOOP_START, LOOP_END] = [10_001, 40_003];
+    const LOOP = LOOP_END - LOOP_START;
+    /** Every song position has its own value, so what was played along to can be told exactly. */
+    const song = makeAsset(60_000, 1, (i) => (i + 1) / 131_072);
+
+    /** The microphone hears the engine's own output, `RTL` samples late. */
+    async function recordLoop(punchInSample: number, countInSamples: number, quanta: number, fail = false) {
+      const rig = new Rig();
+      await rig.addAssets([song]);
+      rig.setGraph(encodeGraph(TRACKS, [clip(1, song, 0, 60_000)]));
+      rig.input = () => [Float32Array.from({ length: 128 }, (_, i) => rig.outL[rig.outL.length - RTL + i] ?? 0)];
+      rig.send({ kind: "arm_track", trackId: TRACK, inputMode: "mono_ch0", monitorEnabled: false, lowLatencyMode: false });
+      rig.send({ kind: "set_loop", enabled: true, startSample: LOOP_START, endSample: LOOP_END });
+      const sessionId = rig.send({ kind: "start_record", punchInSample, countInSamples, autoPunchOutSample: -1, rtlSamples: RTL });
+      rig.io.handle({ type: "take-track", sessionId, trackId: TRACK });
+      while (rig.telemetry("PlaybackClock") === 0) await rig.run(1, 1);
+      await rig.run(quanta - rig.telemetry("PlaybackClock") / 128);
+      if (fail) rig.server.fault = () => "network";
+      rig.send({ kind: "stop_record" });
+      await rig.run(10);
+      return { rig, end: punchInSample - countInSamples + quanta * 128 };
+    }
+
+    function pcmOf(rig: Rig, e: ReturnType<typeof ready>): Float32Array {
+      const pcm = new Float32Array(e.asset.total_samples);
+      e.asset.chunk_hashes.forEach((h, i) => pcm.set(new Float32Array(rig.server.blobs.get(`chunks/${h}`)!.buffer), i * 96_000));
+      return pcm;
+    }
+
+    for (const [name, punchIn, countIn, quanta, trailing] of [
+      ["starts inside the loop", 20_000, 0, 1_000, null],
+      ["starts at the loop start, after a count-in", LOOP_START, 4_800, 1_100, null],
+      ["starts before the loop", 5_000, 3_000, 1_000, null],
+      // The last wrap is at 20_003 + 2 * LOOP = 80_007 on the clock; the tail outlasts this pass.
+      ["ends just after a wrap", 20_000, 0, 626, 121],
+    ] as const) {
+      it(`places every pass on the sample it was played to: ${name}`, async () => {
+        const { rig, end } = await recordLoop(punchIn, countIn, quanta);
+        const e = ready(await rig.waitForEvent());
+        const passes = e.passes!;
+        const last = (end - LOOP_END) % LOOP;
+        if (trailing !== null) expect(last).toBe(trailing);
+        const full = Math.floor((end - LOOP_END) / LOOP);
+        expect(passes.map((p) => [p.clipStartSample, p.lengthSamples])).toEqual([
+          [punchIn, LOOP_END - punchIn],
+          ...Array.from({ length: full }, () => [LOOP_START, LOOP]),
+          [LOOP_START, last],
+        ]);
+        expect(passes.length).toBeGreaterThanOrEqual(4 - (trailing === null ? 0 : 1));
+        expect(e).toMatchObject({ ...passes.at(-1), droppedPasses: 0, overrunCount: 0 });
+        const pcm = pcmOf(rig, e);
+        expect(pcm.length).toBe(quanta * 128 + RTL);
+        for (const p of passes) {
+          for (let i = 0; i < p.lengthSamples; i++) {
+            const want = song.planes[0][p.clipStartSample + i];
+            if (pcm[p.assetOffsetSamples + i] !== want) throw new Error(`pass at ${p.assetOffsetSamples}, sample ${i}`);
+          }
+        }
+        expect(rig.telemetry("XrunCount")).toBe(0);
+      });
+    }
+
+    it("puts live peaks back at the loop start on every pass", async () => {
+      const { rig } = await recordLoop(20_000, 0, 1_000);
+      const starts = rig.livePeaks.map((p) => p.startSample);
+      expect(rig.livePeaks.every((p) => p.startSample >= LOOP_START && p.startSample + (p.bins.length / 2 - 1) * 256 < LOOP_END)).toBe(true);
+      expect(starts.filter((s, i) => i > 0 && s < starts[i - 1])).toHaveLength(4);
+      expect(rig.livePeaks.reduce((n, p) => n + p.bins.length / 2, 0)).toBeGreaterThan(490);
+    });
+
+    it("is one plain take when stopped before the first wrap", async () => {
+      const { rig, end } = await recordLoop(20_000, 0, 100);
+      const e = ready(await rig.waitForEvent());
+      expect(e).toMatchObject({ clipStartSample: 20_000, assetOffsetSamples: RTL, lengthSamples: end - 20_000 });
+      expect(e.passes).toBeUndefined();
+    });
+
+    it("keeps the passes of a take that cannot upload", async () => {
+      const { rig } = await recordLoop(20_000, 0, 1_000, true);
+      expect((await rig.waitForEvent()).status).toBe("error");
+      const next = new Rig({ fs: rig.fs, server: rig.server });
+      await next.io.start();
+      rig.server.fault = () => null;
+      expect(await next.io.takes.retryPending()).toBe(1);
+      expect(ready(next.events[0]).passes).toHaveLength(5);
+    });
+  });
+
+  it("recovers a take stored before there were passes", async () => {
+    const rig = new Rig();
+    for (const [key, bytes] of short.blobs) rig.fs.files.set(key, bytes);
+    const event = {
+      status: "ready", asset: short.dto, trackId: TRACK,
+      clipStartSample: 100, assetOffsetSamples: 5, lengthSamples: 20_000, overrunCount: 0,
+    };
+    rig.fs.files.set(`pending/${short.dto.hash}`, new TextEncoder().encode(JSON.stringify({ songId: "song", event })));
+    await rig.io.start();
+    expect(await rig.io.takes.retryPending()).toBe(1);
+    expect(rig.events).toEqual([event]);
+  });
+
   it("discards aborted count-ins and empty takes, leaving nothing behind", async () => {
     const rig = new Rig();
     armed(rig);

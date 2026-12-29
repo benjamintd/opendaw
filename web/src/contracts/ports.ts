@@ -51,7 +51,8 @@ export interface AudioEnginePort {
   readTelemetry(out: TelemetryView): void; // Atomics.exchange(..., 0) on peak words
   /**
    * The song position that was *heard* at `timeMs`, on the clock of `Event.timeStamp`: the
-   * output latency is taken off (ADR 0009 §2.5). Not rounded to a quantum.
+   * output latency is taken off (ADR 0009 §2.5). Not rounded to a quantum. Past the end of a
+   * loop it keeps counting instead of going back.
    */
   heardSampleAt(timeMs: number): number;
   runLoopbackCalibration(): Promise<

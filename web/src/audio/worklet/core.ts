@@ -7,7 +7,7 @@
  * object literals, `subarray`, iterators, spreads, BigInt, MessagePort or exceptions. The
  * AudioWorkletGlobalScope has no TextDecoder, fetch or URL, and may have no `performance`.
  */
-import { MAX_SONG_SAMPLES } from "../../contracts/types.ts";
+import { MAX_ASSET_SAMPLES, MAX_SONG_SAMPLES } from "../../contracts/types.ts";
 import { captureSpace, captureWrite, captureWriteSilence } from "../shared/captureRing.ts";
 import { ArmFlag, InputMode, Op, PARAM_KIND_SHIFT } from "../shared/commands.ts";
 import {
@@ -99,8 +99,16 @@ export class WorkletCore {
   private loopEnabled = false;
   private loopStart = 0;
   private loopEnd = 0;
-  /** Recording runs past `loop_end`; stays set until the transport stops. */
+  /** The loop to use next; differs from the one above only while recording holds that. */
+  private nextLoopEnabled = false;
+  private nextLoopStart = 0;
+  private nextLoopEnd = 0;
+  /** From record start until the transport stops, the loop does not change. */
+  private loopHeld = false;
+  /** Recording that starts at or after `loop_end` ignores the loop until the transport stops. */
   private linear = false;
+  /** Song position at clock 0. */
+  private mapBase = 0;
   private mapSeq = 0;
   private cueQuanta = 0;
 
@@ -195,7 +203,7 @@ export class WorkletCore {
     this.pumpGraph();
     this.pumpStart();
     const playing = this.play === Play.Playing;
-    Atomics.store(this.tel, Tel.ClockOffset, playing ? (this.transport - frame) | 0 : CLOCK_STOPPED);
+    Atomics.store(this.tel, Tel.ClockOffset, playing ? (this.mapBase + this.clock - frame) | 0 : CLOCK_STOPPED);
 
     const channels = input === undefined ? 0 : input.length;
     this.readInput(input, channels);
@@ -303,6 +311,7 @@ export class WorkletCore {
   /** Seqlock write: resets the clock and announces a new clock → timeline map. */
   private publishMap(): void {
     this.clock = 0;
+    this.mapBase = this.transport;
     this.cueQuanta = 0;
     Atomics.store(this.tel, Tel.MapSeq, (this.mapSeq + 1) | 0);
     Atomics.store(this.tel, Tel.MapBase, this.transport);
@@ -329,19 +338,27 @@ export class WorkletCore {
   }
 
   private seek(sample: number): void {
-    // A take has one linear timeline, so moving the playhead ends it.
+    // A take has one unbroken clock, so moving the playhead ends it.
     if (this.captureState !== CaptureState.Idle || this.pendingSession !== 0) this.stopTransport();
     this.relocate(Math.min(MAX_SONG_SAMPLES, Math.max(0, sample)));
   }
 
   private setLoop(enabled: boolean, start: number, end: number): void {
+    this.nextLoopEnabled = enabled;
+    this.nextLoopStart = Math.max(0, start);
+    this.nextLoopEnd = Math.min(MAX_SONG_SAMPLES, end);
+    if (this.loopHeld) return;
     const wasActive = this.loopActive();
-    const moved = start !== this.loopStart || end !== this.loopEnd;
-    this.loopEnabled = enabled;
-    this.loopStart = Math.max(0, start);
-    this.loopEnd = Math.min(MAX_SONG_SAMPLES, end);
+    const moved = this.nextLoopStart !== this.loopStart || this.nextLoopEnd !== this.loopEnd;
+    this.takeNextLoop();
     const active = this.loopActive();
     if (active !== wasActive || (active && moved)) this.relocate(this.transport);
+  }
+
+  private takeNextLoop(): void {
+    this.loopEnabled = this.nextLoopEnabled;
+    this.loopStart = this.nextLoopStart;
+    this.loopEnd = this.nextLoopEnd;
   }
 
   private stopTransport(): void {
@@ -350,6 +367,8 @@ export class WorkletCore {
     if (this.play === Play.Stopped) return;
     this.play = Play.Stopped;
     this.linear = false;
+    this.loopHeld = false;
+    this.takeNextLoop();
     // Cue the resting position now, so the next Play starts without waiting.
     this.publishMap();
   }
@@ -406,7 +425,10 @@ export class WorkletCore {
     this.pendingPunchIn = punchIn;
     this.pendingPunchOut = punchOut > punchIn ? punchOut : -1;
     this.pendingRtl = Math.max(0, rtl);
-    this.linear = true;
+    this.takeNextLoop();
+    // Else a count-in that starts before `loop_end` would wrap and never reach the punch-in.
+    this.linear = punchIn >= this.loopEnd;
+    this.loopHeld = true;
     this.play = Play.Cueing;
     this.relocate(punchIn - Math.max(0, countIn));
   }
@@ -436,6 +458,9 @@ export class WorkletCore {
     c[Cap.OverrunCount] = 0;
     c[Cap.EndReason] = this.pendingAborted ? CaptureEnd.Aborted : CaptureEnd.None;
     c[Cap.Kind] = this.pendingKind;
+    const loops = take && this.loopActive();
+    c[Cap.LoopStart] = loops ? this.loopStart : 0;
+    c[Cap.LoopEnd] = loops ? this.loopEnd : 0;
     Atomics.store(c, Cap.WritePos, 0);
     Atomics.store(c, Cap.ReadPos, 0);
     Atomics.store(c, Cap.State, state);
@@ -459,12 +484,17 @@ export class WorkletCore {
     } else if (this.captureState === CaptureState.CountIn) {
       this.closeCapture(CaptureEnd.Aborted);
     } else if (this.captureState === CaptureState.Recording && this.captureKind === CaptureKind.Take) {
-      this.stampEnd(this.transport);
+      this.stampEnd(this.captureNow());
       if (this.captured >= this.captureTarget) this.closeCapture(CaptureEnd.Complete);
     } else if (this.captureState === CaptureState.Recording) {
       this.chirpPos = -1;
       this.closeCapture(CaptureEnd.Aborted);
     }
+  }
+
+  /** Song position as if the loop never wrapped: a take starts at clock 0. */
+  private captureNow(): number {
+    return this.cap[Cap.StartTransport] + this.clock;
   }
 
   private stampEnd(end: number): void {
@@ -495,7 +525,14 @@ export class WorkletCore {
       }
       if (this.captureState === CaptureState.Recording) {
         if (this.autoPunchOut >= 0 && next >= this.autoPunchOut) this.stampEnd(this.autoPunchOut);
-        else if (next >= MAX_SONG_SAMPLES) this.stampEnd(MAX_SONG_SAMPLES);
+        else if (this.loopActive()) {
+          // A loop never reaches the end of the song, so the asset limit ends the take.
+          const last = this.cap[Cap.StartTransport] + MAX_ASSET_SAMPLES - this.cap[Cap.Rtl];
+          if (this.captureNow() + QUANTUM >= last) {
+            this.stampEnd(last);
+            this.stopTransport();
+          }
+        } else if (next >= MAX_SONG_SAMPLES) this.stampEnd(MAX_SONG_SAMPLES);
       }
     }
 

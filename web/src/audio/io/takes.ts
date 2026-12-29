@@ -9,7 +9,8 @@ import {
 import { captureRead } from "../shared/captureRing.ts";
 import { Cap, CaptureEnd, CaptureKind, CaptureState } from "../shared/layout.ts";
 import { LOOPBACK_CAPTURE_SAMPLES, generateChirp, measureLoopback, type LoopbackResult } from "../shared/rtl.ts";
-import { placeTake } from "../shared/takeMath.ts";
+import { placePasses, type TakeLoop } from "../shared/takeMath.ts";
+import { clockToTimeline } from "../shared/timeline.ts";
 import { AssetWriter, uploadAsset } from "./assetWriter.ts";
 import type { BlobClient } from "./blobClient.ts";
 import type { BlobStore } from "./blobStore.ts";
@@ -34,6 +35,8 @@ interface Session {
   channels: 1 | 2;
   captureStart: number;
   punchIn: number;
+  /** Set when the take goes round a loop. */
+  loop: TakeLoop | null;
   rtlSamples: number;
   drained: number;
   /** Peak bins emitted by the writer so far. */
@@ -105,6 +108,7 @@ export class TakeRecorder {
       channels,
       captureStart: r[Cap.StartTransport],
       punchIn: r[Cap.PunchIn],
+      loop: r[Cap.LoopEnd] > r[Cap.LoopStart] ? { startSample: r[Cap.LoopStart], endSample: r[Cap.LoopEnd] } : null,
       rtlSamples: r[Cap.Rtl],
       drained: 0,
       bins: 0,
@@ -133,23 +137,38 @@ export class TakeRecorder {
     if (n > 0) this.emitPeaks(s, s.writer!.push([this.left, this.right].slice(0, s.channels), n));
   }
 
-  /** Live bins sit where the clip will: shifted back by the round-trip latency. */
+  /**
+   * Live bins sit where the clip will: shifted back by the round-trip latency, and back to the
+   * loop start on every pass. A packet never crosses that point.
+   */
   private emitPeaks(s: Session, bins: Int16Array): void {
     const wordsPerBin = s.channels * 2;
     const count = bins.length / wordsPerBin;
     const first = s.bins;
     s.bins += count;
-    const timelineOf = (bin: number) => s.captureStart - s.rtlSamples + bin * PEAK_BIN_SAMPLES;
-    let skip = 0;
-    while (skip < count && timelineOf(first + skip) < Math.max(0, s.punchIn)) skip++;
-    if (skip === count) return;
-    this.events.onLivePeaks({
-      sessionId: s.id,
-      startSample: timelineOf(first + skip),
-      samplesPerBin: PEAK_BIN_SAMPLES,
-      channels: s.channels,
-      bins: bins.slice(skip * wordsPerBin),
-    });
+    const base = s.captureStart - s.rtlSamples;
+    const map = {
+      seq: 0,
+      base,
+      loopEnabled: s.loop !== null,
+      loopStart: s.loop?.startSample ?? 0,
+      loopEnd: s.loop?.endSample ?? 0,
+    };
+    let at = 0;
+    while (at < count && base + (first + at) * PEAK_BIN_SAMPLES < Math.max(0, s.punchIn)) at++;
+    while (at < count) {
+      const startSample = clockToTimeline(map, (first + at) * PEAK_BIN_SAMPLES);
+      const untilWrap = s.loop ? Math.ceil((s.loop.endSample - startSample) / PEAK_BIN_SAMPLES) : count;
+      const end = Math.min(count, at + untilWrap);
+      this.events.onLivePeaks({
+        sessionId: s.id,
+        startSample,
+        samplesPerBin: PEAK_BIN_SAMPLES,
+        channels: s.channels,
+        bins: bins.slice(at * wordsPerBin, end * wordsPerBin),
+      });
+      at = end;
+    }
   }
 
   private close(s: Session): void {
@@ -191,16 +210,13 @@ export class TakeRecorder {
     let kept = false;
     let manifest: PendingManifest | null = null;
     try {
-      const placement = aborted
-        ? null
-        : placeTake({
-            captureStart: s.captureStart,
-            punchIn: s.punchIn,
-            captureEnd,
-            rtlSamples: s.rtlSamples,
-            totalSamples: writer.totalSamples,
-          });
-      if (!placement) {
+      const { captureStart, punchIn, rtlSamples } = s;
+      const { passes, dropped } = placePasses(
+        { captureStart, punchIn, captureEnd, rtlSamples, totalSamples: writer.totalSamples },
+        s.loop,
+      );
+      const last = passes.at(-1);
+      if (aborted || !last) {
         await writer.discard();
         this.events.onFinalized({ status: "discarded", reason: aborted ? "aborted" : "empty_take" }, s.id);
         return;
@@ -208,7 +224,8 @@ export class TakeRecorder {
       if (trackId === undefined) throw new Error("no track was armed");
       writer.startUploads();
       const asset = await writer.finish();
-      const event: ReadyEvent = { status: "ready", asset, trackId, ...placement, overrunCount };
+      const event: ReadyEvent = { status: "ready", asset, trackId, ...last, overrunCount };
+      if (passes.length > 1) Object.assign(event, { passes, droppedPasses: dropped });
       const durable =
         asset.chunk_hashes.every((hash) => this.store.isDurable("chunks", hash)) &&
         this.store.isDurable("peaks", asset.peaks_hash);
