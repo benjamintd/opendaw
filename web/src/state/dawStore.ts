@@ -69,10 +69,11 @@ import {
 } from "./automation";
 import { clipEndSample, clipStartSample, clipStartTick, notesByClip } from "./clips";
 import { compareByRankAndId, generateUuidV7, planReorderRanks, rankAfter, rankBefore, rankBetween, truncateUtf8 } from "./id";
+import { audioTakeWrites, droppedNotice, heardTick, takeLoopAt, type TakeLoop } from "./loopTakes";
 import { NoteEditor } from "./noteEditor";
 import { ALL_MIDI_INPUTS, DEFAULT_KEYS_OCTAVE, NoteInput, type MidiInputInfo, type MidiStatus } from "./noteInput";
 import { DRUMS_URI, SAMPLER_URI, SYNTH_URI, instrumentUri, pitchRangeOf, trackNotes } from "./notes";
-import { nextTakeName, takeGroups, type TakeGroup } from "./takes";
+import { takeGroups, type TakeGroup } from "./takes";
 import { curveTag } from "./curves";
 import { clampBpmMilli, clampTempoTick, tempoChangeAt, tempoChanges } from "./tempoChanges";
 import { TempoMap } from "./tempoMap";
@@ -136,6 +137,8 @@ export interface DawUiSnapshot {
   isPlaying: boolean;
   recordingPhase: RecordingPhase;
   punchInSample: number;
+  /** The loop that the running or last take goes round; `null` when it is linear. */
+  takeLoop: TakeLoop | null;
   /** Track that shows the live waveform, until the take's clip replaces it. */
   liveTakeTrackId: EntityId | null;
   countInBars: 0 | 1 | 2;
@@ -366,7 +369,7 @@ export class DawController {
       ...host,
       sendCommand: (cmd) => this.audio.sendCommand(cmd),
       resumeAudio: () => void this.audio.resume().catch(() => undefined),
-      heardTickAt: (timeMs) => Math.round(this.crdt.sampleToTick(Math.round(this.audio.heardSampleAt(timeMs)))),
+      heardTickAt: (timeMs) => heardTick(this.audio.heardSampleAt(timeMs), this.state.takeLoop, this.crdt),
       requestMidi: requestMidi ? () => requestMidi({ sysex: false }) : undefined,
     });
 
@@ -392,6 +395,7 @@ export class DawController {
       isPlaying: false,
       recordingPhase: "idle",
       punchInSample: 0,
+      takeLoop: null,
       liveTakeTrackId: null,
       countInBars: 1,
       loopEnabled: false,
@@ -946,7 +950,10 @@ export class DawController {
       return;
     }
 
-    const punchInSample = Math.max(0, Math.round(this.transportSample));
+    const playhead = Math.max(0, Math.round(this.transportSample));
+    const takeLoop = takeLoopAt(this.state, playhead, this.crdt);
+    // Before the loop, recording starts with it.
+    const punchInSample = Math.max(playhead, takeLoop?.startSample ?? 0);
     // Count in at the tempo in effect at the punch-in point.
     const punchInTick = this.crdt.sampleToTick(punchInSample);
     const countInTicks = ticksPerBar(this.state.song) * this.state.countInBars;
@@ -967,6 +974,7 @@ export class DawController {
     this.updateState({
       recordingPhase: "recording",
       punchInSample,
+      takeLoop,
       liveTakeTrackId: this.state.armedTrackId,
       isPlaying: true,
       lastTakeOverrun: false,
@@ -986,7 +994,7 @@ export class DawController {
   /** Commits the notes that were recorded, if this is such a take. Held notes end here. */
   private finishNoteTake(): boolean {
     const heardMs = performance.now();
-    const endTick = Math.round(this.crdt.sampleToTick(Math.round(this.audio.heardSampleAt(heardMs))));
+    const endTick = heardTick(this.audio.heardSampleAt(heardMs), this.state.takeLoop, this.crdt);
     const finished = this.noteInput.finishTake(endTick);
     if (!finished) return false;
     const { take, notes } = finished;
@@ -1158,7 +1166,7 @@ export class DawController {
     }
   }
 
-  /** Commits a finished take (ADR 0007 §2.3.3): one batch, plus overflow mutes if needed. */
+  /** Commits a finished take, or every pass of a loop (ADR 0007 §2.3.3): one batch, plus overflow mutes if needed. */
   async handleRecordingFinalized(ev: RecordingFinalizedEvent): Promise<void> {
     // An earlier take may finish uploading while the next one is already being recorded.
     if (this.state.recordingPhase !== "recording") this.updateState({ liveTakeTrackId: null });
@@ -1172,27 +1180,16 @@ export class DawController {
     }
     if (this.state.role !== "editor") return;
 
-    const clipId = generateUuidV7();
-    const start = ev.clipStartSample;
-    const overlapped = this.state.autoMuteOverlappedClips
-      ? this.clipsIntersecting(ev.trackId, start, start + ev.lengthSamples)
-      : [];
-    const writes = [
-      ...newClipWrites(clipId, {
-        trackId: ev.trackId,
-        name: nextTakeName(this.state.song, ev.trackId),
-        start: { type: "samples", value: start },
-        assetHash: ev.asset.hash,
-        assetOffsetSamples: ev.assetOffsetSamples,
-        lengthSamples: ev.lengthSamples,
-      }),
-      ...overlapped.map((clip) =>
-        cellWrite(TableId.Clip, clip.id, ClipField.Mute, { type: "bool", value: true }),
-      ),
-    ];
+    const { clipIds, writes, dropped } = audioTakeWrites(
+      ev,
+      this.state.song,
+      (sample) => this.crdt.tickToSample(this.crdt.sampleToTick(sample) + ticksPerBeat(this.state.song)) - sample,
+      (from, to) => (this.state.autoMuteOverlappedClips ? this.clipsIntersecting(ev.trackId, from, to) : []),
+    );
+    if (dropped > 0) this.notify("info", droppedNotice(clipIds.length));
     if (ev.overrunCount > 0) {
       this.updateState({
-        overrunClipIds: new Set(this.state.overrunClipIds).add(clipId),
+        overrunClipIds: new Set([...this.state.overrunClipIds, ...clipIds]),
         lastTakeOverrun: true,
       });
     }

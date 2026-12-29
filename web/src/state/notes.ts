@@ -134,7 +134,7 @@ export interface TakenNote {
 }
 
 /** A note this much before the punch-in was meant for it. */
-const EARLY_TICKS = PPQ / 4;
+export const EARLY_TICKS = PPQ / 4;
 
 /** Collects the notes of a take, in song ticks. */
 export class NoteTake {

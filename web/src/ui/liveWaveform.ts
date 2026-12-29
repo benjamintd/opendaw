@@ -18,8 +18,16 @@ export class LiveWaveform {
       this.data.fill(0);
     }
     // Placed by position, so that a dropped packet leaves a gap and not a shift.
-    const at = Math.round((pkt.startSample - this.startSample) / pkt.samplesPerBin) * this.channels * 2;
-    if (at < 0) return;
+    let at = Math.round((pkt.startSample - this.startSample) / pkt.samplesPerBin) * this.channels * 2;
+    if (at < 0) {
+      // The loop wrapped to before the punch-in.
+      const moved = new Int16Array(this.data.length - at);
+      moved.set(this.peaks, -at);
+      this.data = moved;
+      this.values -= at;
+      this.startSample += (at / (this.channels * 2)) * pkt.samplesPerBin;
+      at = 0;
+    }
     const end = at + pkt.bins.length;
     if (end > this.data.length) {
       const grown = new Int16Array(Math.max(end, this.data.length * 2));

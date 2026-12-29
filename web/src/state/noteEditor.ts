@@ -6,6 +6,7 @@ import {
   PPQ,
   TableId,
   type CellWriteDto,
+  type ClipDto,
   type CrdtEnginePort,
   type EntityId,
   type NoteDto,
@@ -13,6 +14,7 @@ import {
 import { clipEndSample, clipStartTick, notesByClip } from "./clips";
 import { ticksPerBar, ticksPerBeat, type DawUiSnapshot } from "./dawStore";
 import { generateUuidV7 } from "./id";
+import { droppedNotice, fittingPasses, layeredNotes, muteWrites, notePasses, takeNames, type TakeLoop } from "./loopTakes";
 import {
   clampShift,
   pitchRangeOf,
@@ -227,27 +229,64 @@ export class NoteEditor {
     await committed;
   }
 
-  /** Commits a take: a new clip whose overlapped neighbours are muted, or an overdub. */
-  async commitTake({ trackId, punchInTick }: NoteTake, notes: readonly TakenNote[], endTick: number): Promise<void> {
+  /** Notes in song ticks, as notes of a clip whose content starts at `contentTick`. */
+  private takenNoteWrites(notes: readonly TakenNote[], clipId: EntityId, contentTick: number): CellWriteDto[] {
+    return notes.map((n) =>
+      noteWrite(generateUuidV7(), {
+        clip_id: clipId,
+        start_tick: n.startTick - contentTick,
+        length_ticks: n.lengthTicks,
+        pitch: n.pitch,
+        velocity: n.velocity,
+        deleted: false,
+      }),
+    );
+  }
+
+  private audibleClipsIn(trackId: EntityId, startTick: number, endTick: number): ClipDto[] {
     const { crdt } = this.host;
+    const [startSample, endSample] = [crdt.tickToSample(startTick), crdt.tickToSample(endTick)];
+    return Object.values(this.songNow().clips).filter(
+      (c) =>
+        !c.deleted &&
+        !c.mute &&
+        c.track_id === trackId &&
+        crdt.tickToSample(clipStartTick(c, crdt)) < endSample &&
+        startSample < clipEndSample(c, crdt),
+    );
+  }
+
+  /** Commits a take: a new clip whose overlapped neighbours are muted, or an overdub. */
+  async commitTake(take: NoteTake, notes: readonly TakenNote[], endTick: number): Promise<void> {
+    const { trackId, punchInTick } = take;
     const song = this.songNow();
-    const { autoMuteOverlappedClips, overdub } = this.host.getSnapshot();
+    const { autoMuteOverlappedClips, overdub, takeLoop } = this.host.getSnapshot();
+    if (takeLoop) {
+      if (overdub) {
+        const span = { startTick: Math.min(takeLoop.startTick, punchInTick), endTick: takeLoop.endTick };
+        return this.commitOverdub(trackId, punchInTick, layeredNotes(notes, takeLoop), span);
+      }
+      return this.commitPasses(take, notes, endTick, takeLoop);
+    }
     const beat = ticksPerBeat(song);
     const takeEnd = Math.max(punchInTick + 1, Math.ceil(endTick / beat) * beat);
-    const writesFor = (clipId: EntityId, contentTick: number) =>
-      notes.map((n) =>
-        noteWrite(generateUuidV7(), {
-          clip_id: clipId,
-          start_tick: n.startTick - contentTick,
-          length_ticks: n.lengthTicks,
-          pitch: n.pitch,
-          velocity: n.velocity,
-          deleted: false,
-        }),
-      );
+    if (overdub) return this.commitOverdub(trackId, punchInTick, notes, { startTick: punchInTick, endTick: takeEnd });
 
-    const home = overdub ? this.clipAt(trackId, punchInTick) : undefined;
-    if (home) {
+    const overlapped = autoMuteOverlappedClips ? this.audibleClipsIn(trackId, punchInTick, takeEnd) : [];
+    await this.commitClip(trackId, notes, { startTick: punchInTick, endTick: takeEnd }, muteWrites(overlapped));
+  }
+
+  /** Adds notes to the clip at the punch-in, or makes one over `span` if none is there. */
+  private async commitOverdub(
+    trackId: EntityId,
+    punchInTick: number,
+    notes: readonly TakenNote[],
+    span: { startTick: number; endTick: number },
+  ): Promise<void> {
+    const song = this.songNow();
+    const home = this.clipAt(trackId, punchInTick);
+    // After a wrap, notes may be before a clip that starts inside the loop.
+    if (home && home.startTick <= span.startTick) {
       if ((notesByClip(song).get(home.clip.id)?.length ?? 0) + notes.length > MAX_NOTES_PER_CLIP) {
         this.host.notify("error", "Clip is full");
         return;
@@ -256,43 +295,75 @@ export class NoteEditor {
         ? [
             cellWrite(TableId.Clip, home.clip.id, ClipField.LengthTicks, {
               type: "u64",
-              value: takeEnd - home.startTick,
+              value: span.endTick - home.startTick,
             }),
           ]
         : [];
       const committed = this.host.commit("Overdub", [
         ...grown,
-        ...writesFor(home.clip.id, home.startTick - home.clip.offset_ticks),
+        ...this.takenNoteWrites(notes, home.clip.id, home.startTick - home.clip.offset_ticks),
       ]);
       this.host.updateState({ selectedClipIds: new Set([home.clip.id]), selectedNoteIds: new Set() });
       await committed;
       return;
     }
 
+    await this.commitClip(trackId, notes, span);
+  }
+
+  private async commitClip(
+    trackId: EntityId,
+    notes: readonly TakenNote[],
+    { startTick, endTick }: { startTick: number; endTick: number },
+    mutes: readonly CellWriteDto[] = [],
+  ): Promise<void> {
     const clipId = generateUuidV7();
-    const [startSample, endSample] = [crdt.tickToSample(punchInTick), crdt.tickToSample(takeEnd)];
-    const overlapped =
-      autoMuteOverlappedClips && !overdub
-        ? Object.values(song.clips).filter(
-            (c) =>
-              !c.deleted &&
-              !c.mute &&
-              c.track_id === trackId &&
-              crdt.tickToSample(clipStartTick(c, crdt)) < endSample &&
-              startSample < clipEndSample(c, crdt),
-          )
-        : [];
+    const name = nextTakeName(this.songNow(), trackId);
     const committed = this.host.commit("Record take", [
-      ...newMidiClipWrites(clipId, {
-        trackId,
-        name: nextTakeName(song, trackId),
-        startTick: punchInTick,
-        lengthTicks: takeEnd - punchInTick,
-      }),
-      ...overlapped.map((c) => cellWrite(TableId.Clip, c.id, ClipField.Mute, { type: "bool", value: true })),
-      ...writesFor(clipId, punchInTick),
+      ...newMidiClipWrites(clipId, { trackId, name, startTick, lengthTicks: endTick - startTick }),
+      ...mutes,
+      ...this.takenNoteWrites(notes, clipId, startTick),
     ]);
     this.host.updateState({ selectedClipIds: new Set([clipId]), selectedNoteIds: new Set() });
+    await committed;
+  }
+
+  /** One clip for each pass of the loop that has notes. Only the last one is audible. */
+  private async commitPasses(
+    { trackId, punchInTick }: NoteTake,
+    notes: readonly TakenNote[],
+    endTick: number,
+    loop: TakeLoop,
+  ): Promise<void> {
+    const song = this.songNow();
+    const all = notePasses(notes, loop, { punchInTick, endTick, beatTicks: ticksPerBeat(song) });
+    if (all.length === 0) {
+      this.host.notify("info", "No notes recorded");
+      return;
+    }
+    const muted = new Set(
+      this.host.getSnapshot().autoMuteOverlappedClips
+        ? all.flatMap((p) => this.audibleClipsIn(trackId, p.startTick, p.endTick))
+        : [],
+    );
+    const passes = fittingPasses(all, song, muted.size);
+    if (passes.length < all.length) this.host.notify("info", droppedNotice(passes.length));
+    const names = takeNames(song, trackId, passes.length);
+    const clipIds = passes.map(() => generateUuidV7());
+    const committed = this.host.commit("Record take", [
+      ...passes.flatMap(({ startTick, endTick: end }, i) =>
+        newMidiClipWrites(clipIds[i], {
+          trackId,
+          name: names[i],
+          startTick,
+          mute: i < passes.length - 1,
+          lengthTicks: end - startTick,
+        }),
+      ),
+      ...muteWrites(muted),
+      ...passes.flatMap((p, i) => this.takenNoteWrites(p.notes, clipIds[i], p.startTick)),
+    ]);
+    this.host.updateState({ selectedClipIds: new Set([clipIds.at(-1)!]), selectedNoteIds: new Set() });
     await committed;
   }
 }

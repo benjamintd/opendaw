@@ -421,7 +421,10 @@ function drawLiveTake(ctx: CanvasRenderingContext2D, scene: TimelineScene, sampl
   const { snap, live, telemetry } = scene;
   if (!snap.liveTakeTrackId || telemetry.captureState === 1) return;
   const capturedEnd = live.startSample + live.lengthSamples;
-  const start = live.lengthSamples > 0 ? live.startSample : snap.punchInSample;
+  // After a wrap, the playhead may be before the punch-in.
+  const wrapped = snap.takeLoop !== null && telemetry.transportSample < snap.punchInSample;
+  const passStart = wrapped ? snap.takeLoop!.startSample : snap.punchInSample;
+  const start = live.lengthSamples > 0 ? live.startSample : passStart;
   const end = snap.recordingPhase === "recording" ? Math.max(capturedEnd, telemetry.transportSample) : capturedEnd;
   if (end <= start) return;
   const box = recordingBox(scene, snap.liveTakeTrackId, start, end);

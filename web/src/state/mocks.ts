@@ -29,6 +29,7 @@ import {
   type SyncClientPort,
   type TelemetryView,
 } from "../contracts";
+import { placePasses, type TakeLoop } from "../audio/shared/takeMath";
 import { generateUuidV7 } from "./id";
 import { MockCrdtEngine } from "./mockCrdtEngine";
 
@@ -95,6 +96,9 @@ export class MockAudioEngine implements AudioEnginePort {
   private livePeaksEndSample = 0;
   private sessionId = 0;
   private recordsNotes = false;
+  /** The loop of the running take, and how far the take is past its first wrap. */
+  private takeLoop: TakeLoop | null = null;
+  private wrappedSamples = 0;
 
   constructor(opts: MockAudioEngineOptions = {}) {
     this.sampleRateHz = opts.sampleRateHz ?? CANONICAL_SAMPLE_RATE_HZ;
@@ -212,6 +216,7 @@ export class MockAudioEngine implements AudioEnginePort {
         this.loopEndSample = cmd.endSample;
         break;
       case "start_record":
+        this.beginLoopTake(cmd.punchInSample);
         this.isPlaying = true;
         this.sessionId += 1;
         this.captureState = cmd.countInSamples > 0 ? 1 : 2;
@@ -220,6 +225,7 @@ export class MockAudioEngine implements AudioEnginePort {
         this.livePeaksEndSample = cmd.punchInSample;
         break;
       case "start_note_record":
+        this.beginLoopTake(cmd.punchInSample);
         this.isPlaying = true;
         this.recordsNotes = true;
         this.captureState = cmd.countInSamples > 0 ? 1 : 2;
@@ -231,6 +237,7 @@ export class MockAudioEngine implements AudioEnginePort {
           this.recordsNotes = false;
           this.isPlaying = false;
           this.captureState = 0;
+          this.wrappedSamples = 0;
         } else this.finishTake();
         break;
       default:
@@ -238,10 +245,16 @@ export class MockAudioEngine implements AudioEnginePort {
     }
   }
 
+  private beginLoopTake(punchInSample: number): void {
+    const loops = this.loopEnabled && punchInSample < this.loopEndSample;
+    this.takeLoop = loops ? { startSample: this.loopStartSample, endSample: this.loopEndSample } : null;
+    this.wrappedSamples = 0;
+  }
+
   /** No latency, and the clock stands still between telemetry reads. */
   heardSampleAt(timeMs: number): number {
     const sinceReadMs = this.isPlaying ? timeMs - (this.lastReadMs ?? timeMs) : 0;
-    return this.transportSample + sinceReadMs * (CANONICAL_SAMPLE_RATE_HZ / 1000);
+    return this.transportSample + this.wrappedSamples + sinceReadMs * (CANONICAL_SAMPLE_RATE_HZ / 1000);
   }
 
   readTelemetry(out: TelemetryView): void {
@@ -254,6 +267,12 @@ export class MockAudioEngine implements AudioEnginePort {
       this.playbackClock += advance;
       if (this.captureState === 1 && this.transportSample >= this.recordStartSample) this.captureState = 2;
       if (this.captureState === 2 && !this.recordsNotes) this.emitCapturedPeaks();
+      while (this.takeLoop && this.captureState !== 0 && this.transportSample >= this.takeLoop.endSample) {
+        const loopSamples = this.takeLoop.endSample - this.takeLoop.startSample;
+        this.transportSample -= loopSamples;
+        this.wrappedSamples += loopSamples;
+        this.livePeaksEndSample = this.takeLoop.startSample;
+      }
       if (
         this.loopEnabled &&
         this.captureState === 0 &&
@@ -309,20 +328,27 @@ export class MockAudioEngine implements AudioEnginePort {
   }
 
   private finishTake(): void {
-    const lengthSamples = this.captureState === 2 ? this.transportSample - this.recordStartSample : 0;
+    const captureEnd = this.captureState === 2 ? this.transportSample + this.wrappedSamples : 0;
+    const totalSamples = Math.max(0, captureEnd - this.recordStartSample);
+    const punchIn = this.recordStartSample;
+    const { passes, dropped } = placePasses(
+      { captureStart: punchIn, punchIn, captureEnd, rtlSamples: 0, totalSamples },
+      this.takeLoop,
+    );
+    const last = passes.at(-1);
     this.captureState = 0;
+    this.wrappedSamples = 0;
     this.isPlaying = false;
     const trackId = this.armedTrackId;
     const ev: RecordingFinalizedEvent =
-      lengthSamples > 0 && trackId
+      last && trackId
         ? {
             status: "ready",
-            asset: fakeAsset(lengthSamples, 1),
+            asset: fakeAsset(totalSamples, 1),
             trackId,
-            clipStartSample: this.recordStartSample,
-            assetOffsetSamples: 0,
-            lengthSamples,
+            ...last,
             overrunCount: 0,
+            ...(passes.length > 1 ? { passes, droppedPasses: dropped } : {}),
           }
         : { status: "discarded", reason: "aborted" };
     // The real engine drains the tail and uploads before it reports.

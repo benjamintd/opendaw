@@ -5,6 +5,7 @@
 
 import { MAX_NOTES_PER_CLIP, type AudioCommand, type EntityId } from "../contracts";
 import type { DawUiSnapshot } from "./dawStore";
+import { liveLoopNotes } from "./loopTakes";
 import { PIANO_KEYS, parseMidiMessage } from "./midi";
 import { FIRST_PAD_PITCH, NoteTake, isDrumTrack, type TakenNote } from "./notes";
 
@@ -21,7 +22,7 @@ export interface NoteInputHost {
   sendCommand(cmd: AudioCommand): void;
   resumeAudio(): void;
   notify(level: "info" | "error", text: string): void;
-  /** Song tick that was heard at an event's `timeStamp`. */
+  /** Song tick that was heard at an event's `timeStamp`. Counts on when a take loops. */
   heardTickAt(timeMs: number): number;
   /** `undefined` where the browser has no Web MIDI. */
   requestMidi?: () => Promise<MIDIAccess>;
@@ -118,9 +119,13 @@ export class NoteInput {
     return take && { take, notes: take.notesAt(endTick) };
   }
 
-  /** The notes of the running take, for drawing. */
+  /** The notes of the running take, for drawing, where they are in the song. */
   liveNotes(): readonly TakenNote[] {
-    return this.take?.notesAt(this.host.heardTickAt(performance.now())) ?? [];
+    if (!this.take) return [];
+    const { takeLoop, overdub } = this.host.getSnapshot();
+    const tick = this.host.heardTickAt(performance.now());
+    const notes = this.take.notesAt(tick);
+    return takeLoop ? liveLoopNotes(notes, takeLoop, tick, overdub) : notes;
   }
 
   // ─── Computer keyboard ─────────────────────────────────────────────────────
