@@ -39,6 +39,7 @@ We design **TigerStyle**: safety, performance, and developer experience—in tha
 | [0014](./0014-recording-craft-tuner-comping-and-audio-quantize.md) | PRD: Recording Craft — Tuner, Loop-Punch Comping & In-Browser Audio Quantize | **Phase 1 implemented**; phases 2–3 proposed |
 | [0015](./0015-collaboration-comments-checkpoints-and-agent-ux.md) | PRD: Collaborative Feedback, Song Checkpoints & First-Class Agent Workflow | **Proposed (v2 — Audited)** |
 | [0016](./0016-sound-palette-fx-instruments-and-plugins.md) | PRD: Sound Palette — Essential Studio FX, Sampled Instruments & Third-Party Plugins | **Proposed (v2 — Audited)** |
+| [0017](./0017-agent-ergonomics-and-site-interface.md) | PRD: Agent Ergonomics — the Site Helps Like `daw` Does | **Proposed** |
 
 ---
 
