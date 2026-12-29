@@ -484,7 +484,8 @@
     "category": "",
     "name": "Acoustic Kit",
     "params": {
-      "kit": 1.0
+      "kit": 1.0,
+      "level_db": 2.0
     }
   },
   {

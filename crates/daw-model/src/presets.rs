@@ -236,7 +236,7 @@ pub const FACTORY_PRESETS: &[FactoryPreset] = &[
     ]),
 
     // ── Drums ──
-    preset(URI_BUILTIN_DRUMS, "", "Acoustic Kit", &[("kit", 1.0)]),
+    preset(URI_BUILTIN_DRUMS, "", "Acoustic Kit", &[("kit", 1.0), ("level_db", 2.0)]),
     preset(URI_BUILTIN_DRUMS, "", "808 Sub", &[
         ("kick_hz", 46.0), ("kick_decay_pct", 82.0), ("kick_tone_pct", 15.0),
         ("snare_hz", 175.0), ("snare_decay_pct", 40.0), ("snare_snap_pct", 50.0),
