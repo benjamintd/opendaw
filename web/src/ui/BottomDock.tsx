@@ -9,7 +9,7 @@ import {
 } from "../contracts";
 import type { DawController, DawUiSnapshot, DockTab } from "../state/dawStore";
 import { compareByRankAndId } from "../state/id";
-import { orderedTracks, trackAudibility } from "../state/tracks";
+import { isOnLowLatencyPath, orderedTracks, trackAudibility } from "../state/tracks";
 import { keepsNativeMenu, useContextMenu } from "./ContextMenu";
 import { DIAGNOSTIC_LABEL } from "./diagnostics";
 import { FaderControl, ParamReadout } from "./FaderControl";
@@ -19,6 +19,7 @@ import type { MeterRegistry } from "./meterRegistry";
 import { formatDb, formatPan, formatParamValue } from "./meters";
 import { PianoRoll } from "./PianoRoll";
 import { PluginEditor, graphFor } from "./plugins/PluginEditor";
+import { PresetSelect } from "./plugins/PresetSelect";
 import type { TimelineLink } from "./timelineLink";
 import { createParamTaper } from "./tapers";
 import { rgb24ToHex } from "./tokens";
@@ -206,6 +207,7 @@ const DeviceChain: React.FC<BottomDockProps & { track: TrackDto }> = ({ controll
   const chain = Object.values(snapshot.song.plugins)
     .filter((p) => !p.deleted && p.track_id === track.id)
     .sort((a, b) => compareByRankAndId({ rank: a.slot_rank, id: a.id }, { rank: b.slot_rank, id: b.id }));
+  const lowLatency = isOnLowLatencyPath(snapshot.song, snapshot, track.id);
   return (
     <div className="daw-fx-chain" data-testid="fx-device-chain">
       {chain.map((plugin) => (
@@ -218,6 +220,7 @@ const DeviceChain: React.FC<BottomDockProps & { track: TrackDto }> = ({ controll
           params={snapshot.song.plugin_params}
           colorRgb={track.color_rgb}
           isEditor={isEditor}
+          lowLatency={lowLatency}
         />
       ))}
       <select
@@ -246,7 +249,8 @@ const DeviceCard: React.FC<{
   params: Record<string, number>;
   colorRgb: number;
   isEditor: boolean;
-}> = ({ controller, plugin, descriptor, diagnostic, params, colorRgb, isEditor }) => {
+  lowLatency: boolean;
+}> = ({ controller, plugin, descriptor, diagnostic, params, colorRgb, isEditor, lowLatency }) => {
   const openMenu = useContextMenu();
   const name = descriptor?.name ?? plugin.plugin_uri;
   const valueOf = (param: ParamDescriptorDto) =>
@@ -307,6 +311,17 @@ const DeviceCard: React.FC<{
             !
           </span>
         )}
+        {lowLatency && !plugin.bypass && (descriptor?.latency_samples ?? 0) > 0 && (
+          <span className="daw-ll-badge" data-tip="Off in low latency mode" data-testid={`plugin-ll-${plugin.id}`}>
+            LL
+          </span>
+        )}
+        <PresetSelect
+          controller={controller}
+          pluginId={plugin.id}
+          uri={plugin.plugin_uri}
+          disabled={!isEditor}
+        />
         <button
           type="button"
           className="daw-btn daw-btn--xs"
@@ -361,10 +376,26 @@ const BoolLed: React.FC<ParamProps> = ({ controller, pluginId, param, value, isE
   );
 };
 
+const EnumSelect: React.FC<ParamProps> = ({ controller, pluginId, param, value, isEditor }) => (
+  <select
+    className="daw-select daw-enum-select"
+    aria-label={param.name}
+    disabled={!isEditor}
+    value={Math.round(value)}
+    onChange={(e) => void controller.setPluginParam(pluginId, param.param_id, Number(e.target.value))}
+  >
+    {(param.enum_labels ?? []).map((label, i) => (
+      <option key={label} value={i}>
+        {label}
+      </option>
+    ))}
+  </select>
+);
+
 const DeviceParam: React.FC<ParamProps & { inlineToggle: React.ReactNode }> = ({ inlineToggle, ...props }) => {
   const { controller, pluginId, param, value, isEditor } = props;
   const taper = useMemo(() => createParamTaper(param), [param]);
-  const format = useMemo(() => (v: number) => formatParamValue(param.unit, v), [param.unit]);
+  const format = useMemo(() => (v: number) => formatParamValue(param.unit, v, param.enum_labels), [param]);
   const target = useMemo(
     () => ({ kind: "plugin_param" as const, pluginId, paramId: param.param_id }),
     [pluginId, param.param_id],
@@ -377,7 +408,8 @@ const DeviceParam: React.FC<ParamProps & { inlineToggle: React.ReactNode }> = ({
         </span>
         {param.unit === "bool" ? <BoolLed {...props} /> : inlineToggle}
       </div>
-      {param.unit !== "bool" && (
+      {param.unit === "enum" && <EnumSelect {...props} />}
+      {param.unit !== "bool" && param.unit !== "enum" && (
         <FaderControl
           controller={controller}
           target={target}

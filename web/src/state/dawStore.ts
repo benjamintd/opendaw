@@ -1533,6 +1533,19 @@ export class DawController {
     await this.commit(this.describeTarget(target), [this.paramWrite(target, value)]);
   }
 
+  /** Sets every parameter in one batch: those that the preset leaves out go to their defaults. */
+  async applyPluginPreset(pluginId: EntityId, name: string, params: Readonly<Record<string, number>>): Promise<void> {
+    const plugin = this.state.song.plugins[pluginId];
+    const descriptor = this.crdt.getBuiltinPlugins().find((d) => d.uri === plugin?.plugin_uri);
+    if (!descriptor || plugin.deleted) return;
+    await this.commit(
+      `Preset ${name}`,
+      descriptor.params.map((p) =>
+        this.paramWrite({ kind: "plugin_param", pluginId, paramId: p.param_id }, params[p.key] ?? p.default),
+      ),
+    );
+  }
+
   private async commitChunked(label: string, writes: CellWriteDto[]): Promise<void> {
     const commits: Array<Promise<boolean>> = [];
     for (let at = 0; at < writes.length; ) {

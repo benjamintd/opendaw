@@ -396,8 +396,8 @@ export type ClientMessageDto =
 
 // ─── Built-In Plugin Descriptors (mirrors `builtin_plugins_v1.json`) ──────────
 
-export type PluginCategory = "eq" | "dynamics" | "delay" | "reverb" | "instrument";
-export type ParamUnit = "db" | "hz" | "ms" | "percent" | "ratio" | "linear" | "bool";
+export type PluginCategory = "eq" | "dynamics" | "delay" | "reverb" | "instrument" | "utility";
+export type ParamUnit = "db" | "hz" | "ms" | "percent" | "ratio" | "linear" | "bool" | "enum";
 
 export interface ParamDescriptorDto {
   readonly param_id: number;
@@ -408,6 +408,8 @@ export interface ParamDescriptorDto {
   readonly max: number;
   readonly default: number;
   readonly step: number | null;
+  /** The choices of an `enum`, by value. */
+  readonly enum_labels?: readonly string[];
 }
 
 export interface PluginDescriptorDto {

@@ -130,6 +130,28 @@
       "sha256": "782e7d2fa47af845a4a7efd6d4d2a967cf2ee883cb8a89154241c55f0c78b8e6",
       "song_state_file": "instruments.song.json",
       "start_sample": 0
+    },
+    {
+      "assets": [
+        {
+          "channels": 2,
+          "file": "assets/aa00000000000000000000000000000000000000000000000000000000000007.pcmf32le",
+          "hash": "aa00000000000000000000000000000000000000000000000000000000000007",
+          "total_samples": 8192
+        }
+      ],
+      "compiled_graph_file": "studio_fx.dgrf",
+      "debug_assert_finite": true,
+      "description": "Gate, all drive models, all mod modes, utility and a latent limiter bus (PRD 0016)",
+      "end_sample": 9600,
+      "expected_nan_guard_faults": 0,
+      "layout": "planar_stereo_f32_le",
+      "name": "studio_fx",
+      "pdc_master_latency": 64,
+      "requires_test_plugins": false,
+      "sha256": "df06ed9583f332e87de3dacb7d8d7671d443a7fbcbb2a9db2d605a153624e6a3",
+      "song_state_file": "studio_fx.song.json",
+      "start_sample": 0
     }
   ],
   "hash_algorithm": "sha256_planar_stereo_f32_le_canonical_zero",

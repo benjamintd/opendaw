@@ -686,7 +686,14 @@ fn onsets_and_slice_quantize() {
 fn inspect_topics() {
     let (mock, sandbox) = (Mock::start(), Sandbox::new());
     let plugins = sandbox.ok(&["inspect", "plugins"]);
-    assert_eq!(plugins["available"].as_array().unwrap().len(), 6);
+    let available = plugins["available"].as_array().unwrap();
+    assert_eq!(available.len(), 11);
+    let drive = available
+        .iter()
+        .find(|p| p["plugin_uri"] == "daw://builtin/drive")
+        .unwrap();
+    assert_eq!(drive["params"][0]["unit"], "enum");
+    assert_eq!(drive["params"][0]["enum_labels"][2], "Tube");
     let lead = with_track(&mock, &sandbox);
     let plugin = "\n[[plugins]]\nplugin_uri = \"daw://builtin/eq4\"\n[plugins.params]\n";
     let key = plugins["available"][0]["params"][0]["key"]

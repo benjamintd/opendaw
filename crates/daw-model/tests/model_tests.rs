@@ -438,7 +438,7 @@ fn validate_song_catches_invariants() {
 
 #[test]
 fn builtin_plugins_self_validate_and_match_vector_file() {
-    assert_eq!(BUILTIN_PLUGINS.len(), 6);
+    assert_eq!(BUILTIN_PLUGINS.len(), 11);
     assert!(find_builtin(URI_BUILTIN_EQ4).is_some());
     assert!(find_builtin(URI_BUILTIN_COMP).is_some());
     assert!(find_builtin(URI_BUILTIN_DELAY).is_some());
@@ -488,6 +488,20 @@ fn builtin_plugins_self_validate_and_match_vector_file() {
             if p.unit == ParamUnit::Bool {
                 assert_eq!(p.min, 0.0);
                 assert_eq!(p.max, 1.0);
+            }
+            if p.unit == ParamUnit::Enum {
+                assert_eq!((p.min, p.step), (0.0, Some(1.0)));
+                assert_eq!(p.enum_labels.len(), (p.max - p.min + 1.0) as usize);
+                for (i, label) in p.enum_labels.iter().enumerate() {
+                    assert!(!label.is_empty());
+                    assert_eq!(p.enum_label(i as f32), Some(label.as_ref()));
+                    assert_eq!(p.enum_value(&label.to_uppercase()), Some(i as f32));
+                }
+                assert_eq!(p.enum_label(p.max + 1.0), None);
+                assert_eq!(p.enum_label(0.5), None);
+                assert_eq!(p.enum_value("nonsense"), None);
+            } else {
+                assert!(p.enum_labels.is_empty());
             }
             assert_eq!(plugin.param_by_id(p.param_id), Some(p));
             assert_eq!(plugin.param_by_key(&p.key), Some(p));

@@ -7,7 +7,7 @@
 //! - Flush all recursive DSP states `< 1e-20` or non-finite to exact `0.0`.
 
 use core::f32::consts::{FRAC_PI_2, FRAC_PI_4};
-use daw_model::limits::SILENCE_FLOOR_DB;
+use daw_model::limits::{CANONICAL_SAMPLE_RATE_HZ, SILENCE_FLOOR_DB};
 
 /// Flushes subnormal / near-zero (`|x| < 1e-20`) and non-finite (`NaN`, `±Inf`)
 /// samples to exact `+0.0_f32` to prevent WASM subnormal CPU spikes and preserve
@@ -61,6 +61,12 @@ pub fn linear_to_db(linear: f32) -> f32 {
     } else {
         20.0 * libm::log10f(linear)
     }
+}
+
+/// One-pole smoothing coefficient that covers 63% of the way in `time_ms`.
+#[inline]
+pub(crate) fn one_pole_coeff(time_ms: f32) -> f32 {
+    libm::expf(-1000.0 / (time_ms * CANONICAL_SAMPLE_RATE_HZ as f32))
 }
 
 /// Constant-power `-3 dB` center pan law (ADR 0001 §2.3):

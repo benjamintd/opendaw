@@ -1,12 +1,12 @@
 /**
  * Reads the clip table out of a binary `CompiledGraph` (`crates/daw-graph/src/codec.rs`,
- * format 2). The IO worker needs only what stream scheduling needs; the WASM decoder remains
+ * format 3). The IO worker needs only what stream scheduling needs; the WASM decoder remains
  * the authority on validity.
  */
 import { bytesToHex, bytesToUuid } from "./ids.ts";
 
 export const GRAPH_MAGIC = "DGRF";
-export const GRAPH_FORMAT_VERSION = 2;
+export const GRAPH_FORMAT_VERSION = 3;
 export const GRAPH_HEADER_BYTES = 56;
 export const TRACK_BYTES = 68;
 export const PDC_SLOT_BYTES = 21;

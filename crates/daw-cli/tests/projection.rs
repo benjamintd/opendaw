@@ -11,6 +11,7 @@ use daw_crdt::{
     CellKey, CellValue, CrdtStore, TableId, clip_field, compute_asset_hash, materialize,
     note_field, plugin_field, track_field,
 };
+use daw_model::plugins::{URI_BUILTIN_DRIVE, drive_model, drive_params};
 use daw_model::{
     AssetHash, AudioAsset, AudioCodec, AutomationCurve, AutomationPoint, AutomationTarget, Clip,
     ClipKind, EntityId, FiniteF32, Note, PluginInstance, Rank, Route, SongState, TempoEvent,
@@ -19,13 +20,14 @@ use daw_model::{
 use std::collections::BTreeMap;
 
 const MASTER: u32 = 1;
-const URIS: [&str; 7] = [
+const URIS: [&str; 8] = [
     "daw://builtin/eq4",
     "daw://builtin/comp",
     "daw://builtin/delay",
     "daw://builtin/reverb",
     "daw://builtin/synth",
     "daw://builtin/drums",
+    "daw://builtin/drive",
     "vendor://un\"known/π",
 ];
 
@@ -665,6 +667,43 @@ fn identity_ignores_filenames_and_new_entities_get_ids_and_defaults() {
     // Writing the ids back makes the edit stable.
     let again = plan_files(&s, &project(&plan.desired));
     assert_eq!((again.minted, again.writes.len()), (0, plan.writes.len()));
+}
+
+#[test]
+fn choices_are_written_as_labels_and_read_as_labels_or_numbers() {
+    let mut s = demo();
+    s.plugins.get_mut(&eid(30)).unwrap().plugin_uri = URI_BUILTIN_DRIVE.into();
+    s.plugin_params.clear();
+    s.plugin_params.insert(
+        (eid(30), drive_params::MODEL),
+        FiniteF32::new(drive_model::TUBE as f32).unwrap(),
+    );
+    let files = project(&s);
+    let text = file(&mut files.clone(), "tracks/a-").clone();
+    assert!(text.contains("\nmodel = \"Tube\"\n"), "{text}");
+    assert!(plan_files(&s, &files).writes.is_empty());
+
+    let key = CellKey::new(TableId::PluginParam, eid(30), drive_params::MODEL);
+    let fuzz = CellValue::FiniteF32(FiniteF32::new(drive_model::FUZZ as f32).unwrap());
+    for value in ["\"Fuzz\"", "\"fuzz\"", "3", "3.0"] {
+        let mut files = files.clone();
+        replace(&mut files, "tracks/a-", "\"Tube\"", value);
+        assert_eq!(plan_files(&s, &files).writes, vec![(key, fuzz.clone())]);
+    }
+    let mut files = files.clone();
+    replace(&mut files, "tracks/a-", "\"Tube\"", "\"Mesa\"");
+    let error = format!("{:?}", plan(&store_of(&s), &[], &files).unwrap_err());
+    assert!(error.contains("Clean, Crunch, Tube, Fuzz"), "{error}");
+
+    // Between two choices there is no label, and nothing may get lost.
+    s.plugin_params
+        .insert((eid(30), drive_params::MODEL), FiniteF32::new(1.5).unwrap());
+    let mut files = project(&s);
+    assert!(file(&mut files, "tracks/a-").contains("\nmodel = 1.5\n"));
+    s.plugin_params.clear();
+    let mut files = project(&s);
+    let default = "# model = \"Crunch\"  # default (Clean | Crunch | Tube | Fuzz)";
+    assert!(file(&mut files, "tracks/a-").contains(default));
 }
 
 #[test]

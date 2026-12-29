@@ -1,0 +1,80 @@
+/**
+ * What the studio effects do to a signal, from the same formulas as `crates/daw-dsp/src`
+ * ({limiter,gate,drive,modulation,utility}.rs). `fxDsp.test.ts` compares them with values
+ * measured on the Rust nodes.
+ */
+
+import { biquadDb, highpass } from "./dsp";
+
+const dbToLinear = (db: number) => 10 ** (db / 20);
+
+/** What the limiter stays below its ceiling. */
+const LIMITER_SAFETY_DB = 0.1;
+
+/** Output level for a steady input. */
+export const limiterOutputDb = (p: { gain_db: number; ceiling_db: number }, inDb: number) =>
+  Math.min(inDb + p.gain_db, p.ceiling_db - LIMITER_SAFETY_DB);
+
+export const GATE_HYSTERESIS_DB = 3;
+
+/** Gain for a steady input that comes from below. */
+export const gateGainDb = (p: { threshold_db: number; range_db: number }, inDb: number) =>
+  inDb >= p.threshold_db ? 0 : p.range_db;
+
+// ─── drive.rs ────────────────────────────────────────────────────────────────
+
+const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
+
+function soft(x: number): number {
+  const u = clamp(x, -3, 3);
+  return (u * (27 + u * u)) / (27 + 9 * u * u);
+}
+
+const TUBE_BIAS = 0.4;
+const TUBE_REST = soft(TUBE_BIAS);
+
+/** By the value of `model`. */
+const SHAPES: ReadonlyArray<(u: number) => number> = [
+  (u) => 2 * soft(u / 2),
+  (u) => {
+    const v = clamp(u, -1.5, 1.5);
+    return v - (4 / 27) * v ** 3;
+  },
+  (u) => (soft(u + TUBE_BIAS) - TUBE_REST) / (1 - TUBE_REST ** 2),
+  (u) => clamp(4 * u, -0.6, 1),
+];
+
+/** One sample through the shaper and the mix, before the filters and the output gain. */
+export function driveSample(p: { model: number; drive_db: number; mix_pct: number }, x: number): number {
+  const shape = SHAPES[clamp(Math.round(p.model), 0, SHAPES.length - 1)];
+  const wet = shape(x * dbToLinear(p.drive_db)) * dbToLinear(-p.drive_db / 2);
+  return x + (wet - x) * (p.mix_pct / 100);
+}
+
+// ─── modulation.rs ───────────────────────────────────────────────────────────
+
+export const TREMOLO = 2;
+const FLANGER = 1;
+
+/** Delay in ms, or the gain of the tremolo, `sec` after the start. The right LFO is a quarter ahead. */
+export function modAt(p: { mode: number; rate_hz: number; depth_pct: number }, sec: number, channel: "l" | "r"): number {
+  const mode = Math.round(p.mode);
+  const depth = p.depth_pct / 100;
+  const quarter = channel === "r" && mode !== TREMOLO ? 0.25 : 0;
+  const lfo = Math.sin(2 * Math.PI * (p.rate_hz * sec + quarter));
+  if (mode === TREMOLO) return 1 - (depth / 2) * (1 - lfo);
+  return mode === FLANGER ? 0.5 + 3 * depth * (1 + lfo) : 14 + 7 * depth * lfo;
+}
+
+/** The highest value of `modAt`, by the value of `mode`. */
+export const MOD_MAX = [21, 6.5, 1] as const;
+
+// ─── utility.rs ──────────────────────────────────────────────────────────────
+
+const MIN_MONO_BELOW_HZ = 10;
+
+/** Gain of the side signal: 0 is mono, 1 leaves the stereo image alone. */
+export function utilitySideGain(p: { width_pct: number; mono_below_hz: number }, freqHz: number): number {
+  const filterDb = p.mono_below_hz < MIN_MONO_BELOW_HZ ? 0 : biquadDb(highpass(p.mono_below_hz), freqHz);
+  return (p.width_pct / 100) * dbToLinear(filterDb);
+}

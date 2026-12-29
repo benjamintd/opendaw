@@ -388,12 +388,16 @@ impl<'a> Parser<'a> {
             let at = format!("params.{key}");
             let param = param_id(uri, key)
                 .ok_or_else(|| t.err(&at, format!("unknown parameter{}", known_keys(uri))))?;
-            let unit = find_builtin(uri)
-                .and_then(|d| d.param_by_id(param))
-                .map(|p| p.unit);
-            let number = match (value, unit) {
-                (Value::Boolean(b), Some(ParamUnit::Bool)) => {
+            let descriptor = find_builtin(uri).and_then(|d| d.param_by_id(param));
+            let number = match (value, descriptor) {
+                (Value::Boolean(b), Some(p)) if p.unit == ParamUnit::Bool => {
                     FiniteF32::new(f32::from(u8::from(*b))).ok()
+                }
+                (Value::String(label), Some(p)) if p.unit == ParamUnit::Enum => {
+                    let value = p.enum_value(label).ok_or_else(|| {
+                        t.err(&at, format!("must be one of {}", p.enum_labels.join(", ")))
+                    })?;
+                    FiniteF32::new(value).ok()
                 }
                 _ => finite(value),
             }

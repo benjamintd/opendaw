@@ -6,17 +6,22 @@
 
 use crate::comp::CompNode;
 use crate::delay::DelayNode;
+use crate::drive::DriveNode;
 use crate::eq4::Eq4Node;
+use crate::gate::GateNode;
 use crate::instruments::{NoteEvent, drums::DrumsNode, synth::SynthNode};
+use crate::limiter::LimiterNode;
 use crate::math::{
     canonical_f32, constant_power_pan, db_to_linear, equal_power_fade_in, equal_power_fade_out,
     stereo_balance_pan,
 };
 use crate::metronome::Metronome;
+use crate::modulation::ModNode;
 use crate::node::DspNode;
 #[cfg(feature = "test-plugins")]
 use crate::node::test_plugins::FixedLatency64Node;
 use crate::pdc::PdcPool;
+use crate::utility::UtilityNode;
 use daw_graph::{
     AutomationTargetKind, BuiltinPluginKind, CompiledAutomationLane, CompiledClip, CompiledGraph,
     CompiledNote, CompiledPlugin, CompiledRoute, CompiledTrack, GraphCodecError,
@@ -24,9 +29,9 @@ use daw_graph::{
 };
 use daw_model::limits::{
     MASTER_SAFETY_CEILING_LINEAR, MAX_DELAY_INSTANCES, MAX_DRUM_INSTANCES, MAX_INSTRUMENT_VOICES,
-    MAX_PAN, MAX_REVERB_INSTANCES, MAX_ROUTE_GAIN_DB, MAX_ROUTES, MAX_SIMULTANEOUS_VOICES,
-    MAX_SONG_SAMPLES, MAX_SYNTH_INSTANCES, MAX_TRACK_GAIN_DB, MAX_TRACKS, MIN_PAN,
-    MIN_ROUTE_GAIN_DB, MIN_TRACK_GAIN_DB, RENDER_QUANTUM_SAMPLES,
+    MAX_LIMITER_INSTANCES, MAX_MOD_INSTANCES, MAX_PAN, MAX_REVERB_INSTANCES, MAX_ROUTE_GAIN_DB,
+    MAX_ROUTES, MAX_SIMULTANEOUS_VOICES, MAX_SONG_SAMPLES, MAX_SYNTH_INSTANCES, MAX_TRACK_GAIN_DB,
+    MAX_TRACKS, MIN_PAN, MIN_ROUTE_GAIN_DB, MIN_TRACK_GAIN_DB, RENDER_QUANTUM_SAMPLES,
 };
 use daw_model::{AutomationCurve, EntityId, TrackKind};
 use std::mem::MaybeUninit;
@@ -41,7 +46,7 @@ pub const MAX_PARAM_OVERRIDES: usize = 256;
 pub const MAX_NOTE_ONS_PER_QUANTUM: usize = 64;
 
 /// One more than the highest `BuiltinPluginKind`.
-const PLUGIN_KINDS: usize = 8;
+const PLUGIN_KINDS: usize = 13;
 
 #[cfg(feature = "test-plugins")]
 const MAX_TEST_FIXED_LATENCY_INSTANCES: usize = 16;
@@ -231,6 +236,26 @@ macro_rules! with_pool {
                 let $pool = &mut *$engine.drums_pool;
                 $body
             }
+            BuiltinPluginKind::Limiter => {
+                let $pool = &mut *$engine.limiter_pool;
+                $body
+            }
+            BuiltinPluginKind::Gate => {
+                let $pool = &mut *$engine.gate_pool;
+                $body
+            }
+            BuiltinPluginKind::Drive => {
+                let $pool = &mut *$engine.drive_pool;
+                $body
+            }
+            BuiltinPluginKind::Mod => {
+                let $pool = &mut *$engine.mod_pool;
+                $body
+            }
+            BuiltinPluginKind::Utility => {
+                let $pool = &mut *$engine.utility_pool;
+                $body
+            }
             #[cfg(feature = "test-plugins")]
             BuiltinPluginKind::TestFixedLatency64 => {
                 let $pool = &mut *$engine.fixed_lat64_pool;
@@ -331,6 +356,13 @@ unsafe fn init_comp_in_place(dst: *mut CompNode) {
     }
 }
 
+unsafe fn init_default_in_place<T: Default>(dst: *mut T) {
+    // SAFETY: Caller guarantees valid, aligned, writable uninit pointer.
+    unsafe {
+        dst.write(T::default());
+    }
+}
+
 #[cfg(feature = "test-plugins")]
 unsafe fn init_fixed_lat64_in_place(dst: *mut FixedLatency64Node) {
     // SAFETY: Caller guarantees valid, aligned, writable uninit pointer.
@@ -365,6 +397,11 @@ pub struct AudioEngine {
     reverb_pool: Box<EntityPool<crate::reverb::ReverbNode, MAX_REVERB_INSTANCES>>,
     synth_pool: Box<EntityPool<SynthNode, MAX_SYNTH_INSTANCES>>,
     drums_pool: Box<EntityPool<DrumsNode, MAX_DRUM_INSTANCES>>,
+    limiter_pool: Box<EntityPool<LimiterNode, MAX_LIMITER_INSTANCES>>,
+    gate_pool: Box<EntityPool<GateNode, MAX_TOTAL_PLUGINS>>,
+    drive_pool: Box<EntityPool<DriveNode, MAX_TOTAL_PLUGINS>>,
+    mod_pool: Box<EntityPool<ModNode, MAX_MOD_INSTANCES>>,
+    utility_pool: Box<EntityPool<UtilityNode, MAX_TOTAL_PLUGINS>>,
     #[cfg(feature = "test-plugins")]
     fixed_lat64_pool: Box<EntityPool<FixedLatency64Node, MAX_TEST_FIXED_LATENCY_INSTANCES>>,
 
@@ -422,6 +459,11 @@ impl AudioEngine {
         let reverb_pool = EntityPool::new_boxed_with(crate::reverb::ReverbNode::init_in_place);
         let synth_pool = EntityPool::new_boxed_with(SynthNode::init_in_place);
         let drums_pool = EntityPool::new_boxed_with(DrumsNode::init_in_place);
+        let limiter_pool = EntityPool::new_boxed_with(init_default_in_place::<LimiterNode>);
+        let gate_pool = EntityPool::new_boxed_with(init_default_in_place::<GateNode>);
+        let drive_pool = EntityPool::new_boxed_with(init_default_in_place::<DriveNode>);
+        let mod_pool = EntityPool::new_boxed_with(init_default_in_place::<ModNode>);
+        let utility_pool = EntityPool::new_boxed_with(init_default_in_place::<UtilityNode>);
         #[cfg(feature = "test-plugins")]
         let fixed_lat64_pool = EntityPool::new_boxed_with(init_fixed_lat64_in_place);
 
@@ -445,6 +487,11 @@ impl AudioEngine {
             ptr::addr_of_mut!((*dst).reverb_pool).write(reverb_pool);
             ptr::addr_of_mut!((*dst).synth_pool).write(synth_pool);
             ptr::addr_of_mut!((*dst).drums_pool).write(drums_pool);
+            ptr::addr_of_mut!((*dst).limiter_pool).write(limiter_pool);
+            ptr::addr_of_mut!((*dst).gate_pool).write(gate_pool);
+            ptr::addr_of_mut!((*dst).drive_pool).write(drive_pool);
+            ptr::addr_of_mut!((*dst).mod_pool).write(mod_pool);
+            ptr::addr_of_mut!((*dst).utility_pool).write(utility_pool);
             #[cfg(feature = "test-plugins")]
             ptr::addr_of_mut!((*dst).fixed_lat64_pool).write(fixed_lat64_pool);
             ptr::addr_of_mut!((*dst).plugin_pool_slot).write([None; MAX_TOTAL_PLUGINS]);
@@ -591,6 +638,11 @@ impl AudioEngine {
         self.reverb_pool.reset_all();
         self.synth_pool.reset_all();
         self.drums_pool.reset_all();
+        self.limiter_pool.reset_all();
+        self.gate_pool.reset_all();
+        self.drive_pool.reset_all();
+        self.mod_pool.reset_all();
+        self.utility_pool.reset_all();
         self.held_notes.fill(None);
         self.next_song_sample = None;
         #[cfg(feature = "test-plugins")]
@@ -611,6 +663,11 @@ impl AudioEngine {
         self.reverb_pool.reset_all();
         self.synth_pool.reset_all();
         self.drums_pool.reset_all();
+        self.limiter_pool.reset_all();
+        self.gate_pool.reset_all();
+        self.drive_pool.reset_all();
+        self.mod_pool.reset_all();
+        self.utility_pool.reset_all();
         self.held_notes.fill(None);
         self.next_song_sample = None;
         #[cfg(feature = "test-plugins")]
@@ -1819,8 +1876,28 @@ impl AudioEngine {
             }
         }
 
+        // The input is ahead of the output of a plugin with latency, so mixing them would comb.
+        // It switches at once instead, and the master de-click covers the step.
+        let latency_samples = with_pool!(
+            self, plugin.builtin_kind,
+            pool => pool.items[slot].descriptor().latency_samples as usize, 0
+        );
         match transition {
             PluginTransition::SteadyBypassed => {}
+            PluginTransition::FadeInFromBypass if latency_samples > 0 => {
+                self.run_pool_dsp(plugin.builtin_kind, slot, t_idx);
+                // Nothing comes out before the latency is over, and then the signal would cut in.
+                let fade_len = RENDER_QUANTUM_SAMPLES.saturating_sub(latency_samples);
+                for i in 0..fade_len {
+                    let gain = (i as f32 + 1.0) / fade_len as f32;
+                    self.track_l[t_idx][latency_samples + i] *= gain;
+                    self.track_r[t_idx][latency_samples + i] *= gain;
+                }
+                self.plugin_transitions[p_idx] = PluginTransition::SteadyActive;
+            }
+            PluginTransition::FadeOutToBypass if latency_samples > 0 => {
+                self.release_bypassed_plugin(p_idx, plugin.builtin_kind, slot);
+            }
             PluginTransition::SteadyActive => {
                 self.run_pool_dsp(plugin.builtin_kind, slot, t_idx);
             }
@@ -1850,13 +1927,17 @@ impl AudioEngine {
                     self.track_r[t_idx][i] =
                         self.scratch_r[i] * dry_w + self.track_r[t_idx][i] * wet_w;
                 }
-                // Nothing may stay frozen in a bypassed plugin: voices would count as sounding,
-                // and an old tail would come back with the plugin.
-                self.plugin_transitions[p_idx] = PluginTransition::SteadyBypassed;
-                self.plugin_pool_slot[p_idx] = None;
-                with_pool!(self, plugin.builtin_kind, pool => pool.release(slot), ());
+                self.release_bypassed_plugin(p_idx, plugin.builtin_kind, slot);
             }
         }
+    }
+
+    /// Nothing may stay frozen in a bypassed plugin: voices would count as sounding, and an old
+    /// tail would come back with the plugin.
+    fn release_bypassed_plugin(&mut self, p_idx: usize, kind: BuiltinPluginKind, slot: usize) {
+        self.plugin_transitions[p_idx] = PluginTransition::SteadyBypassed;
+        self.plugin_pool_slot[p_idx] = None;
+        with_pool!(self, kind, pool => pool.release(slot), ());
     }
 
     #[inline]

@@ -1,6 +1,6 @@
 # PRD 0016: Sound Palette — Essential Studio FX, Sampled Instruments & Third-Party Plugins (WebCLAP / VST3 Bridge)
 
-- **Status:** Proposed (v2 — Audited)
+- **Status:** Proposed (v2 — Audited); phase 1 implemented
 - **Date:** 2026-12-29
 - **Builds on:** ADR 0003 (`<= 100 MiB` WASM linear memory gate, `< 100 MB` audio RAM), ADR 0004 (Plugin ABI, WebCLAP, Local VST3 Bridge + `TrackFreeze`), ADR 0008 (UI tokens & `280 px` Right Drawer), ADR 0009 (Phase 5 Acoustic Drum Kit & Instruments), PRD 0015 (FLAC decode)
 
@@ -29,23 +29,32 @@ Musicians tracking guitars, vocals, and beats—and mixing a full song to releas
 ### 2.1 `ParamUnit::Enum` + Five Studio Built-In FX (`daw://builtin/*`, Pure Rust `libm`, Zero Alloc)
 
 - **First-class `ParamUnit::Enum` (Phase 1 prerequisite):**
-  - Add `ParamUnit::Enum` and `enum_labels: Cow<'static, [&'static str]>` to `ParamDescriptor` in `daw-model` (validated: `min == 0.0`, `step == Some(1.0)`, `enum_labels.len() == (max - min + 1) as usize`).
-  - Retroactively migrate `synth.engine` (`["Poly", "Mono", "Bass"]`), regenerate `builtin_plugins_v1.json`, and update `BottomDock.tsx`, `tapers.ts`, `meters.ts`, and `daw-cli` TOML formatting.
+  - Add `ParamUnit::Enum` and `enum_labels: Cow<'static, [Cow<'static, str>]>` (owned labels, so that descriptors still deserialize) to `ParamDescriptor` in `daw-model` (validated: `min == 0.0`, `step == Some(1.0)`, `enum_labels.len() == (max - min + 1) as usize`).
+  - Retroactively migrate `synth.engine` (`["Analog", "FM", "Waveshaper", "Strings"]`), regenerate `builtin_plugins_v1.json`, and update `BottomDock.tsx`, `tapers.ts`, `meters.ts`, and `daw-cli` TOML formatting.
 - **Five new pure-Rust `libm` built-ins (`PLUGIN_KINDS: 8 → 13`, `CompiledGraph` `FORMAT_VERSION: 2 → 3`):**
 
 | URI | Name | Category | Latency | Pool & RAM Budget | Key Parameters |
 | :--- | :--- | :--- | ---: | :--- | :--- |
-| `daw://builtin/limiter` | `True-Peak Limiter` | `Dynamics` | **`64` smp** (`1.33 ms`) | `MAX_LIMITER_INSTANCES = 64` (`~64 KB`) | `ceiling_db`, `gain_db`, `release_ms`. **4× oversampling in sidechain detector only**, absorbed into the `64`-sample lookahead so audio latency `== 64` exact. |
-| `daw://builtin/gate` | `Noise Gate` | `Dynamics` | `0` | `512` slots (`~70 KB`) | `threshold_db`, `range_db`, `attack_ms`, `hold_ms`, `release_ms` |
-| `daw://builtin/drive` | `Amp & Drive` | `Dynamics` | `0` | `512` slots (`~90 KB`) | `model` (`Enum`: `Clean/Crunch/Tube/Fuzz`), `drive_db`, `tone_hz`, `cab_sim` (`Bool`, cascaded `<= 4` biquads), `output_db`, `mix_pct` (2× oversampled anti-aliased waveshaper) |
-| `daw://builtin/mod` | `Chorus / Tremolo` | `Delay` | `0` | **Dedicated `MAX_MOD_INSTANCES = 32` (`16 KB`/slot = `0.51 MB`)** — NOT sharing `MAX_DELAY_INSTANCES = 16`! | `mode` (`Enum`: `Chorus/Flanger/Tremolo`), `rate_hz` (free-running in Phase 1; optional defaulted `DspNode::set_tempo_bpm(&mut self, _bpm: f32) {}` for sync), `depth_pct`, `mix_pct` |
-| `daw://builtin/utility` | `Utility` | `Utility` | `0` | `512` slots (`~50 KB`) | `gain_db` (`-36..+36`), `invert_l`, `invert_r`, `width_pct` (`0..200`), `mono_below_hz` |
+| `daw://builtin/limiter` | `True-Peak Limiter` | `Dynamics` | **`64` smp** (`1.33 ms`) | `MAX_LIMITER_INSTANCES = 64` (`122 KB`) | `ceiling_db`, `gain_db`, `release_ms`. **4× oversampling in sidechain detector only**, absorbed into the `64`-sample lookahead so audio latency `== 64` exact. |
+| `daw://builtin/gate` | `Noise Gate` | `Dynamics` | `0` | `512` slots (`33 KB`) | `threshold_db`, `range_db`, `attack_ms`, `hold_ms`, `release_ms` |
+| `daw://builtin/drive` | `Amp & Drive` | `Dynamics` | `0` | `512` slots (`209 KB`) | `model` (`Enum`: `Clean/Crunch/Tube/Fuzz`), `drive_db`, `tone_hz`, `cab_sim` (`Bool`, cascaded `<= 4` biquads), `output_db`, `mix_pct` (2× oversampled anti-aliased waveshaper) |
+| `daw://builtin/mod` | `Chorus / Tremolo` | `Delay` | `0` | **Dedicated `MAX_MOD_INSTANCES = 32` (`16 KB`/slot = `0.53 MB`)** — NOT sharing `MAX_DELAY_INSTANCES = 16`! | `mode` (`Enum`: `Chorus/Flanger/Tremolo`), `rate_hz` (free-running; tempo sync is not built), `depth_pct`, `mix_pct` |
+| `daw://builtin/utility` | `Utility` | `Utility` | `0` | `512` slots (`45 KB`) | `gain_db` (`-36..+36`), `invert_l`, `invert_r`, `width_pct` (`0..200`), `mono_below_hz` |
 
-- **Total new FX pool RAM:** `~0.79 MB` (well within the `<= 100 MiB` `daw-worklet` memory gate).
+- **Total new FX pool RAM:** `0.94 MB` (well within the `<= 100 MiB` `daw-worklet` memory gate).
 - **PDC Bypass & Low-Latency Record Mode (`LL`) semantics:**
   - When bypassing a plugin with `latency_samples > 0` (`limiter`), **skip wet/dry crossfade** and rely on the master topology crossfade de-click (avoiding a 64-sample comb filter!).
   - When Low-Latency Record Mode strips `limiter` on the armed path to Master, render a dimmed `--sem-monitor` `LL` badge on the plugin card.
 - **CPU budget gate:** Add a benchmark test asserting `< 1.2 ms` p95 quantum time on a 32-track mix using all 5 new FX in WASM.
+
+**As built (phase 1), where it differs from the above or adds to it:**
+
+- **Limiter true peak:** measured, not proven, for signals up to 20 kHz: the worst case that `fx_tests.rs` measures, with a stricter meter, stays `0.036 dB` under the ceiling. The usual 12-tap 4x detector was up to 0.8 dB off there, so it has 16 taps and a parabola through the highest points. Energy between 20 and 24 kHz can still exceed the ceiling between samples (white noise: up to 1.7 dB). No sample ever does.
+- **Bypass of a latent plugin** switches at once on the way out. On the way in, the wet signal fades in after the first 64 samples, which are silent: otherwise it would cut in after the de-click.
+- **Gate:** 3 dB of hysteresis, and `hold_ms` starts at 15: without it the gate follows the waveform of a bass note.
+- **Drive:** half of the drive is taken back after the shaper. The dry part of the mix goes through the same resampling filters as the wet one, as it would comb otherwise. `cab_sim` is four biquads and not an impulse response.
+- **Presets** set every parameter in one batch: those that a preset leaves out go to their defaults. They live in the web UI (`presets.ts`), so `daw-cli` cannot list them yet.
+- **Benchmark:** `perf … fx` and `perf_wasm.mjs … 1200` (`crates/daw-integration-tests`), 32 tracks with all five effects and the cabinet on, plus a limiter on Master. WASM p95 was `0.51 ms` on a busy M-series laptop. It is run by hand, like the one of ADR 0006.
 
 ### 2.2 Sampled Instruments & Sound Browser (Split into Phase 2a & Phase 2b)
 
@@ -93,7 +102,7 @@ Musicians tracking guitars, vocals, and beats—and mixing a full song to releas
 
 | # | Phase | Result | Done when |
 | :-- | :--- | :--- | :--- |
-| 1 | `ParamUnit::Enum` + 5 studio built-in FX (`limiter`, `gate`, `drive`, `mod`, `utility`) + visual graphs + preset picker (`FORMAT_VERSION = 3`) | Complete mixing & live guitar/vocal tracking toolkit | Zero heap allocs in `zero_alloc`; golden hashes match native ↔ WASM; `limiter` exercises real 64-sample PDC; 32-track WASM benchmark `< 1.2 ms` p95 |
+| 1 (implemented) | `ParamUnit::Enum` + 5 studio built-in FX (`limiter`, `gate`, `drive`, `mod`, `utility`) + visual graphs + preset picker (`FORMAT_VERSION = 3`) | Complete mixing & live guitar/vocal tracking toolkit | Zero heap allocs in `zero_alloc`; golden hashes match native ↔ WASM; `limiter` exercises real 64-sample PDC; 32-track WASM benchmark `< 1.2 ms` p95 |
 | 2a | ADR 0009 Phase 5 (16-Pad Drum UI + CC0 Acoustic Kit in `i16` `SamplerPool`, after FLAC decode) | Realistic acoustic & electronic drums out of the box | `worklet_golden.mjs` stays `<= 100 MiB` WASM RAM; second collaborator hears full acoustic kit from R2 |
 | 2b | `daw://builtin/sampler` (Piano, EP, Bass) + CRDT pack binding + `GET /api/v1/packs/:hash` + Right Drawer `Sound` tab | Sampled acoustic instruments for browser & `daw-cli` | `daw render` and browser produce bit-exact SHA-256 on a multisampled piano + drum song |
 | 3 | *(Gate on dedicated ADR)* WebCLAP (`.wclap`) fuel-instrumented isolated WASM host + `wasmtime` fuel in `daw-cli` | Permissively licensed third-party plugins run safely in Chrome/Firefox/Safari & CLI | Infinite-loop / `NaN` `.wclap` trips fuel trap/guard cleanly without crashing `AudioWorklet` |

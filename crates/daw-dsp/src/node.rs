@@ -61,6 +61,19 @@ impl SmoothedParam {
     }
 
     #[inline]
+    pub fn set(&mut self, value: f32, immediate: bool) {
+        self.target = value;
+        if immediate {
+            self.current = value;
+        }
+    }
+
+    /// Starts at the default of a parameter in `descriptor`.
+    pub(crate) fn default_of(descriptor: &PluginDescriptor, param_id: u32) -> Self {
+        Self::new(descriptor.param_by_id(param_id).map_or(0.0, |p| p.default))
+    }
+
+    #[inline]
     pub fn is_ramping(&self) -> bool {
         self.current != self.target
     }
@@ -74,6 +87,17 @@ impl SmoothedParam {
     pub fn finish_block(&mut self) {
         self.current = self.target;
     }
+}
+
+/// `value` within the range of the parameter, or `None` if either is not usable.
+pub(crate) fn clamp_param(descriptor: &PluginDescriptor, param_id: u32, value: f32) -> Option<f32> {
+    let param = descriptor.param_by_id(param_id)?;
+    value.is_finite().then(|| value.clamp(param.min, param.max))
+}
+
+/// The choice that an enum parameter is nearest to, as automation can pass between them.
+pub(crate) fn enum_choice(value: f32) -> u32 {
+    (value + 0.5) as u32
 }
 
 /// Feature-gated exact 64-sample stereo delay plugin (`daw://test/fixed_latency_64`)

@@ -57,6 +57,12 @@ pub const MAX_DELAY_INSTANCES: usize = 16;
 /// Maximum active non-bypassed `daw://builtin/reverb` instances (4.10 MB pool cap).
 pub const MAX_REVERB_INSTANCES: usize = 16;
 
+/// Maximum active non-bypassed `daw://builtin/limiter` instances.
+pub const MAX_LIMITER_INSTANCES: usize = 64;
+
+/// Maximum active non-bypassed `daw://builtin/mod` instances (16 KB of delay line each).
+pub const MAX_MOD_INSTANCES: usize = 32;
+
 /// Maximum entries in the fixed 32 MB resident one-shot sample pool.
 pub const MAX_RESIDENT_ASSETS: usize = 256;
 

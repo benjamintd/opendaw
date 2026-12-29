@@ -16,15 +16,17 @@ use crate::compiled::{
 use crate::diagnostics::{CompileDiagnostic, EdgeId, PdcTapPoint};
 use daw_model::limits::{
     MAX_AUTOMATION_POINTS, MAX_CLIP_GAIN_DB, MAX_CLIPS, MAX_DELAY_INSTANCES, MAX_DRUM_INSTANCES,
-    MAX_MIDI_VALUE, MAX_NOTES, MAX_NOTES_PER_CLIP, MAX_PAN, MAX_PARAMS_PER_PLUGIN,
-    MAX_PLUGINS_PER_TRACK, MAX_REVERB_INSTANCES, MAX_ROUTE_GAIN_DB, MAX_ROUTES, MAX_SONG_SAMPLES,
-    MAX_SONG_TICKS, MAX_SYNTH_INSTANCES, MAX_TEMPO_EVENTS, MAX_TIME_SIG_NUM,
-    MAX_TOTAL_PDC_LATENCY_SAMPLES, MAX_TRACK_GAIN_DB, MAX_TRACKS, MIN_CLIP_GAIN_DB, MIN_PAN,
-    MIN_ROUTE_GAIN_DB, MIN_TIME_SIG_NUM, MIN_TRACK_GAIN_DB, VALID_TIME_SIG_DENS,
+    MAX_LIMITER_INSTANCES, MAX_MIDI_VALUE, MAX_MOD_INSTANCES, MAX_NOTES, MAX_NOTES_PER_CLIP,
+    MAX_PAN, MAX_PARAMS_PER_PLUGIN, MAX_PLUGINS_PER_TRACK, MAX_REVERB_INSTANCES, MAX_ROUTE_GAIN_DB,
+    MAX_ROUTES, MAX_SONG_SAMPLES, MAX_SONG_TICKS, MAX_SYNTH_INSTANCES, MAX_TEMPO_EVENTS,
+    MAX_TIME_SIG_NUM, MAX_TOTAL_PDC_LATENCY_SAMPLES, MAX_TRACK_GAIN_DB, MAX_TRACKS,
+    MIN_CLIP_GAIN_DB, MIN_PAN, MIN_ROUTE_GAIN_DB, MIN_TIME_SIG_NUM, MIN_TRACK_GAIN_DB,
+    VALID_TIME_SIG_DENS,
 };
 use daw_model::plugins::{
-    URI_BUILTIN_COMP, URI_BUILTIN_DELAY, URI_BUILTIN_DRUMS, URI_BUILTIN_EQ4, URI_BUILTIN_REVERB,
-    URI_BUILTIN_SYNTH,
+    LIMITER_LATENCY_SAMPLES, URI_BUILTIN_COMP, URI_BUILTIN_DELAY, URI_BUILTIN_DRIVE,
+    URI_BUILTIN_DRUMS, URI_BUILTIN_EQ4, URI_BUILTIN_GATE, URI_BUILTIN_LIMITER, URI_BUILTIN_MOD,
+    URI_BUILTIN_REVERB, URI_BUILTIN_SYNTH, URI_BUILTIN_UTILITY,
 };
 use daw_model::{
     AutomationCurve, AutomationTarget, ClipKind, EntityId, PluginDescriptor, PluginInstance, Rank,
@@ -138,6 +140,15 @@ fn classify_plugin(uri: &str) -> (BuiltinPluginKind, Option<&'static PluginDescr
         }
         URI_BUILTIN_SYNTH => (BuiltinPluginKind::Synth, find_builtin(uri), 0),
         URI_BUILTIN_DRUMS => (BuiltinPluginKind::Drums, find_builtin(uri), 0),
+        URI_BUILTIN_LIMITER => (
+            BuiltinPluginKind::Limiter,
+            find_builtin(uri),
+            LIMITER_LATENCY_SAMPLES,
+        ),
+        URI_BUILTIN_GATE => (BuiltinPluginKind::Gate, find_builtin(uri), 0),
+        URI_BUILTIN_DRIVE => (BuiltinPluginKind::Drive, find_builtin(uri), 0),
+        URI_BUILTIN_MOD => (BuiltinPluginKind::Mod, find_builtin(uri), 0),
+        URI_BUILTIN_UTILITY => (BuiltinPluginKind::Utility, find_builtin(uri), 0),
         #[cfg(feature = "test-plugins")]
         URI_TEST_FIXED_LATENCY_64 => (BuiltinPluginKind::TestFixedLatency64, None, 64),
         _ => (BuiltinPluginKind::Unavailable, None, 0),
@@ -570,6 +581,8 @@ pub fn compile_into(
                         | BuiltinPluginKind::Reverb
                         | BuiltinPluginKind::Synth
                         | BuiltinPluginKind::Drums
+                        | BuiltinPluginKind::Limiter
+                        | BuiltinPluginKind::Mod
                 )
             {
                 pool_candidates.push((
@@ -594,6 +607,8 @@ pub fn compile_into(
     let mut next_reverb_slot = 0u8;
     let mut next_synth_slot = 0u8;
     let mut next_drum_slot = 0u8;
+    let mut next_limiter_slot = 0u8;
+    let mut next_mod_slot = 0u8;
     for (_, _, _, plugin_id, topo_u, slot_i) in pool_candidates {
         let p = &mut pending_plugins_by_topo[topo_u][slot_i];
         let (next_slot, max) = match p.builtin_kind {
@@ -601,6 +616,8 @@ pub fn compile_into(
             BuiltinPluginKind::Reverb => (&mut next_reverb_slot, MAX_REVERB_INSTANCES),
             BuiltinPluginKind::Synth => (&mut next_synth_slot, MAX_SYNTH_INSTANCES),
             BuiltinPluginKind::Drums => (&mut next_drum_slot, MAX_DRUM_INSTANCES),
+            BuiltinPluginKind::Limiter => (&mut next_limiter_slot, MAX_LIMITER_INSTANCES),
+            BuiltinPluginKind::Mod => (&mut next_mod_slot, MAX_MOD_INSTANCES),
             _ => continue,
         };
         if usize::from(*next_slot) < max {

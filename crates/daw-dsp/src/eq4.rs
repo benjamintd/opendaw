@@ -20,7 +20,7 @@ const SAMPLE_RATE: f32 = CANONICAL_SAMPLE_RATE_HZ as f32;
 const INV_QUANTUM: f32 = 1.0 / RENDER_QUANTUM_SAMPLES as f32;
 
 #[derive(Copy, Clone, Debug, PartialEq)]
-struct BiquadCoeffs {
+pub(crate) struct BiquadCoeffs {
     b0: f32,
     b1: f32,
     b2: f32,
@@ -29,7 +29,7 @@ struct BiquadCoeffs {
 }
 
 impl BiquadCoeffs {
-    const UNITY: Self = Self {
+    pub(crate) const UNITY: Self = Self {
         b0: 1.0,
         b1: 0.0,
         b2: 0.0,
@@ -37,7 +37,7 @@ impl BiquadCoeffs {
         a2: 0.0,
     };
 
-    fn highpass(freq_hz: f32) -> Self {
+    pub(crate) fn highpass(freq_hz: f32) -> Self {
         let w0 = 2.0 * PI * (freq_hz / SAMPLE_RATE);
         let cos_w0 = libm::cosf(w0);
         let sin_w0 = libm::sinf(w0);
@@ -51,6 +51,21 @@ impl BiquadCoeffs {
             b0: (one_plus_cos * 0.5) * inv_a0,
             b1: (-one_plus_cos) * inv_a0,
             b2: (one_plus_cos * 0.5) * inv_a0,
+            a1: (-2.0 * cos_w0) * inv_a0,
+            a2: (1.0 - alpha) * inv_a0,
+        }
+    }
+
+    pub(crate) fn lowpass(freq_hz: f32, q: f32) -> Self {
+        let w0 = 2.0 * PI * (freq_hz / SAMPLE_RATE);
+        let cos_w0 = libm::cosf(w0);
+        let alpha = libm::sinf(w0) / (2.0 * q);
+        let inv_a0 = 1.0 / (1.0 + alpha);
+        let b1 = (1.0 - cos_w0) * inv_a0;
+        Self {
+            b0: b1 * 0.5,
+            b1,
+            b2: b1 * 0.5,
             a1: (-2.0 * cos_w0) * inv_a0,
             a2: (1.0 - alpha) * inv_a0,
         }
@@ -118,7 +133,7 @@ impl BiquadCoeffs {
         }
     }
 
-    fn peaking(freq_hz: f32, gain_db: f32, q: f32) -> Self {
+    pub(crate) fn peaking(freq_hz: f32, gain_db: f32, q: f32) -> Self {
         if gain_db.abs() < 1e-5 {
             return Self::UNITY;
         }
@@ -147,7 +162,7 @@ impl BiquadCoeffs {
 }
 
 #[derive(Copy, Clone, Debug, Default)]
-struct BiquadState {
+pub(crate) struct BiquadState {
     z1_l: f32,
     z2_l: f32,
     z1_r: f32,
@@ -155,11 +170,35 @@ struct BiquadState {
 }
 
 impl BiquadState {
-    fn reset(&mut self) {
+    pub(crate) fn reset(&mut self) {
         self.z1_l = 0.0;
         self.z2_l = 0.0;
         self.z1_r = 0.0;
         self.z2_r = 0.0;
+    }
+
+    pub(crate) fn is_zero(&self) -> bool {
+        [self.z1_l, self.z2_l, self.z1_r, self.z2_r] == [0.0; 4]
+    }
+
+    /// Ends a tail that is at -300 dB. A low filter can otherwise keep circling around the level
+    /// at which `flush_denormal` rounds to zero, and never arrive.
+    pub(crate) fn settle(&mut self) {
+        let memory = [self.z1_l, self.z2_l, self.z1_r, self.z2_r];
+        if memory.iter().all(|z| z.abs() < 1e-15) || !memory.iter().all(|z| z.is_finite()) {
+            self.reset();
+        }
+    }
+
+    /// One stereo sample, for a caller that runs [`Self::settle`] after every quantum.
+    #[inline]
+    pub(crate) fn tick(&mut self, c: &BiquadCoeffs, x: [f32; 2]) -> [f32; 2] {
+        let y = [c.b0 * x[0] + self.z1_l, c.b0 * x[1] + self.z1_r];
+        self.z1_l = c.b1 * x[0] - c.a1 * y[0] + self.z2_l;
+        self.z1_r = c.b1 * x[1] - c.a1 * y[1] + self.z2_r;
+        self.z2_l = c.b2 * x[0] - c.a2 * y[0];
+        self.z2_r = c.b2 * x[1] - c.a2 * y[1];
+        y
     }
 
     #[inline]
@@ -179,7 +218,7 @@ impl BiquadState {
         (y_l, y_r)
     }
 
-    fn process_block(
+    pub(crate) fn process_block(
         &mut self,
         cur: &mut BiquadCoeffs,
         target: &BiquadCoeffs,

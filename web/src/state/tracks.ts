@@ -28,3 +28,19 @@ export const trackAudibility: (song: SongStateDto) => TrackAudibility = memoBySo
 export function routeTargets(song: SongStateDto, srcId: EntityId): TrackDto[] {
   return orderedTracks(song).filter((t) => (t.kind === "bus" || t.kind === "master") && t.id !== srcId);
 }
+
+/** Whether low-latency mode takes plugins with latency out of this track (`compiler.rs`, step 7). */
+export function isOnLowLatencyPath(
+  song: SongStateDto,
+  { lowLatencyMode, armedTrackId }: { lowLatencyMode: boolean; armedTrackId: string | null },
+  trackId: string,
+): boolean {
+  const seen = new Set<string>();
+  let at = lowLatencyMode ? armedTrackId : null;
+  while (at && !seen.has(at) && song.tracks[at] && !song.tracks[at].deleted) {
+    if (at === trackId) return true;
+    seen.add(at);
+    at = song.tracks[at].output_track_id;
+  }
+  return false;
+}

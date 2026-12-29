@@ -291,11 +291,17 @@
         "param_id": 1,
         "key": "engine",
         "name": "Engine",
-        "unit": "linear",
+        "unit": "enum",
         "min": 0.0,
         "max": 3.0,
         "default": 0.0,
-        "step": 1.0
+        "step": 1.0,
+        "enum_labels": [
+          "Analog",
+          "FM",
+          "Waveshaper",
+          "Strings"
+        ]
       },
       {
         "param_id": 2,
@@ -532,6 +538,287 @@
         "unit": "db",
         "min": -48.0,
         "max": 12.0,
+        "default": 0.0,
+        "step": null
+      }
+    ]
+  },
+  {
+    "uri": "daw://builtin/limiter",
+    "name": "True-Peak Limiter",
+    "category": "dynamics",
+    "latency_samples": 64,
+    "params": [
+      {
+        "param_id": 1,
+        "key": "ceiling_db",
+        "name": "Ceiling",
+        "unit": "db",
+        "min": -24.0,
+        "max": 0.0,
+        "default": -1.0,
+        "step": null
+      },
+      {
+        "param_id": 2,
+        "key": "gain_db",
+        "name": "Input Gain",
+        "unit": "db",
+        "min": -12.0,
+        "max": 24.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 3,
+        "key": "release_ms",
+        "name": "Release",
+        "unit": "ms",
+        "min": 1.0,
+        "max": 1000.0,
+        "default": 100.0,
+        "step": null
+      }
+    ]
+  },
+  {
+    "uri": "daw://builtin/gate",
+    "name": "Noise Gate",
+    "category": "dynamics",
+    "latency_samples": 0,
+    "params": [
+      {
+        "param_id": 1,
+        "key": "threshold_db",
+        "name": "Threshold",
+        "unit": "db",
+        "min": -80.0,
+        "max": 0.0,
+        "default": -45.0,
+        "step": null
+      },
+      {
+        "param_id": 2,
+        "key": "range_db",
+        "name": "Range",
+        "unit": "db",
+        "min": -80.0,
+        "max": 0.0,
+        "default": -60.0,
+        "step": null
+      },
+      {
+        "param_id": 3,
+        "key": "attack_ms",
+        "name": "Attack",
+        "unit": "ms",
+        "min": 0.1,
+        "max": 50.0,
+        "default": 1.0,
+        "step": null
+      },
+      {
+        "param_id": 4,
+        "key": "hold_ms",
+        "name": "Hold",
+        "unit": "ms",
+        "min": 15.0,
+        "max": 500.0,
+        "default": 50.0,
+        "step": null
+      },
+      {
+        "param_id": 5,
+        "key": "release_ms",
+        "name": "Release",
+        "unit": "ms",
+        "min": 5.0,
+        "max": 2000.0,
+        "default": 150.0,
+        "step": null
+      }
+    ]
+  },
+  {
+    "uri": "daw://builtin/drive",
+    "name": "Amp & Drive",
+    "category": "dynamics",
+    "latency_samples": 0,
+    "params": [
+      {
+        "param_id": 1,
+        "key": "model",
+        "name": "Model",
+        "unit": "enum",
+        "min": 0.0,
+        "max": 3.0,
+        "default": 1.0,
+        "step": 1.0,
+        "enum_labels": [
+          "Clean",
+          "Crunch",
+          "Tube",
+          "Fuzz"
+        ]
+      },
+      {
+        "param_id": 2,
+        "key": "drive_db",
+        "name": "Drive",
+        "unit": "db",
+        "min": 0.0,
+        "max": 40.0,
+        "default": 12.0,
+        "step": null
+      },
+      {
+        "param_id": 3,
+        "key": "tone_hz",
+        "name": "Tone",
+        "unit": "hz",
+        "min": 500.0,
+        "max": 16000.0,
+        "default": 8000.0,
+        "step": null
+      },
+      {
+        "param_id": 4,
+        "key": "cab_sim",
+        "name": "Cabinet",
+        "unit": "bool",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.0,
+        "step": 1.0
+      },
+      {
+        "param_id": 5,
+        "key": "output_db",
+        "name": "Output",
+        "unit": "db",
+        "min": -24.0,
+        "max": 12.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 6,
+        "key": "mix_pct",
+        "name": "Mix",
+        "unit": "percent",
+        "min": 0.0,
+        "max": 100.0,
+        "default": 100.0,
+        "step": null
+      }
+    ]
+  },
+  {
+    "uri": "daw://builtin/mod",
+    "name": "Chorus / Tremolo",
+    "category": "delay",
+    "latency_samples": 0,
+    "params": [
+      {
+        "param_id": 1,
+        "key": "mode",
+        "name": "Mode",
+        "unit": "enum",
+        "min": 0.0,
+        "max": 2.0,
+        "default": 0.0,
+        "step": 1.0,
+        "enum_labels": [
+          "Chorus",
+          "Flanger",
+          "Tremolo"
+        ]
+      },
+      {
+        "param_id": 2,
+        "key": "rate_hz",
+        "name": "Rate",
+        "unit": "hz",
+        "min": 0.05,
+        "max": 10.0,
+        "default": 0.8,
+        "step": null
+      },
+      {
+        "param_id": 3,
+        "key": "depth_pct",
+        "name": "Depth",
+        "unit": "percent",
+        "min": 0.0,
+        "max": 100.0,
+        "default": 50.0,
+        "step": null
+      },
+      {
+        "param_id": 4,
+        "key": "mix_pct",
+        "name": "Mix",
+        "unit": "percent",
+        "min": 0.0,
+        "max": 100.0,
+        "default": 50.0,
+        "step": null
+      }
+    ]
+  },
+  {
+    "uri": "daw://builtin/utility",
+    "name": "Utility",
+    "category": "utility",
+    "latency_samples": 0,
+    "params": [
+      {
+        "param_id": 1,
+        "key": "gain_db",
+        "name": "Gain",
+        "unit": "db",
+        "min": -36.0,
+        "max": 36.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 2,
+        "key": "invert_l",
+        "name": "Invert Left",
+        "unit": "bool",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.0,
+        "step": 1.0
+      },
+      {
+        "param_id": 3,
+        "key": "invert_r",
+        "name": "Invert Right",
+        "unit": "bool",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.0,
+        "step": 1.0
+      },
+      {
+        "param_id": 4,
+        "key": "width_pct",
+        "name": "Width",
+        "unit": "percent",
+        "min": 0.0,
+        "max": 200.0,
+        "default": 100.0,
+        "step": null
+      },
+      {
+        "param_id": 5,
+        "key": "mono_below_hz",
+        "name": "Mono Below",
+        "unit": "hz",
+        "min": 0.0,
+        "max": 500.0,
         "default": 0.0,
         "step": null
       }

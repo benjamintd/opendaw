@@ -2,7 +2,8 @@
 
 use daw_model::{
     AutomationCurve, AutomationPoint, AutomationTarget, Clip, ClipKind, EntityId, FiniteF32, Note,
-    ParamUnit, PluginInstance, SongState, TempoMap, TimelinePos, Track, TrackKind, find_builtin,
+    ParamDescriptor, ParamUnit, PluginInstance, SongState, TempoMap, TimelinePos, Track, TrackKind,
+    find_builtin,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -102,6 +103,15 @@ pub fn unit_label(unit: ParamUnit) -> &'static str {
         ParamUnit::Ratio => "ratio",
         ParamUnit::Linear => "linear",
         ParamUnit::Bool => "bool",
+        ParamUnit::Enum => "enum",
+    }
+}
+
+/// The label of a choice, or the number.
+fn param_value(param: &ParamDescriptor, value: FiniteF32) -> String {
+    match param.enum_label(value.get()) {
+        Some(label) => toml_string(label),
+        None => toml_f32(value),
     }
 }
 
@@ -257,10 +267,14 @@ fn plugin_block(o: &mut String, id: EntityId, plugin: &PluginInstance, v: &SongS
     let _ = writeln!(o, "\n[plugins.params]");
     for p in known.iter().flat_map(|d| d.params.iter()) {
         if let Some((_, value)) = set.iter().find(|(param_id, _)| *param_id == p.param_id) {
-            let _ = writeln!(o, "{} = {}", p.key, toml_f32(*value));
+            let _ = writeln!(o, "{} = {}", p.key, param_value(p, *value));
         } else {
-            let default = toml_f32(FiniteF32::new(p.default).unwrap_or_default());
-            let unit = unit_label(p.unit);
+            let default = param_value(p, FiniteF32::new(p.default).unwrap_or_default());
+            let unit = if p.unit == ParamUnit::Enum {
+                p.enum_labels.join(" | ")
+            } else {
+                unit_label(p.unit).to_string()
+            };
             let _ = writeln!(o, "# {} = {default}  # default ({unit})", p.key);
         }
     }

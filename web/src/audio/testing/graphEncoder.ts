@@ -1,4 +1,4 @@
-/** Test helper: encodes a small `CompiledGraph` (`crates/daw-graph/src/codec.rs`, format 2). */
+/** Test helper: encodes a small `CompiledGraph` (`crates/daw-graph/src/codec.rs`, format 3). */
 import { hexToBytes, uuidToBytes } from "../shared/ids.ts";
 import {
   CLIP_BYTES,

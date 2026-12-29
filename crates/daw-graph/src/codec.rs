@@ -16,7 +16,7 @@ use daw_model::{AssetHash, AutomationCurve, EntityId, TempoSegment, TrackKind};
 use std::fmt;
 
 const MAGIC: [u8; 4] = *b"DGRF";
-const FORMAT_VERSION: u32 = 2;
+const FORMAT_VERSION: u32 = 3;
 
 const HEADER_BYTES: usize = 4 + 4 + 2 + 4 + 1 + 1 + (10 * 4); // 56 bytes
 const TRACK_BYTES: usize = 16 + 8 + 8 + 8 + 4 + 4 + 4 + 4 + 2 + 2 + 2 + 2 + 2 + 1 + 1; // 68 bytes
