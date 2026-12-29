@@ -4,14 +4,26 @@ A pack is a table of recordings compiled into `daw_model::packs`, and one FLAC f
 in R2 under `packs/<BLAKE3>`. The files are shared by all songs and never change; they are not in
 this repository.
 
-To build the grand piano again (needs `flac` and about 20 seconds):
+`recipes.py` names the source of each pack, pinned to a version, and which recordings it takes.
+To build one again (needs `flac` and less than a minute):
 
 ```sh
-python3 -I tools/packs/build_grand_piano.py <recordings> <out> zones.json
-node tools/packs/register_grand_piano.mjs zones.json <out>   # writes grand_piano.rs
-UPDATE_VECTORS=1 cargo test -p daw-model                     # and the web app's copy
-node tools/packs/upload.mjs grand_piano <out> --local        # or --remote
+python3 -I tools/packs/fetch.py <pack> <recordings>            # not for grand_piano, see below
+python3 -I tools/packs/build.py <pack> <recordings> <out> zones.json
+node tools/packs/register.mjs <pack> zones.json <out>          # writes crates/daw-model/src/packs/<pack>.rs
+UPDATE_VECTORS=1 cargo test -p daw-model                       # and the web app's copy
+node tools/packs/upload.mjs <pack> <out> --local               # or --remote
 ```
 
-`<recordings>` is `src/s` of the repository named in `THIRD_PARTY_NOTICES.md`, at that commit.
-Upload before deploying an app that uses the pack.
+For `grand_piano`, `<recordings>` is `src/s` of the repository named in `THIRD_PARTY_NOTICES.md`,
+at that commit. Upload before deploying an app that uses the pack.
+
+A new pack needs a recipe, an entry at the end of `SAMPLE_PACKS`, its name in the labels of the
+sampler's `pack` parameter, and its licence in `THIRD_PARTY_NOTICES.md`. Songs store the place of
+a pack in `SAMPLE_PACKS`: never reorder the table.
+
+The build measures the pitch and the loudness of every recording and corrects them, trims the
+silence and the finger noise before the note, and fades the end out.
+
+`DAW_PACKS_DIR=<dir>`, with one folder of FLAC files per pack, turns on the browser test that plays
+all packs (`e2e/`).

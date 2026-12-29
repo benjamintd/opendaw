@@ -11,8 +11,39 @@ The "Grand Piano" sample pack is derived from **Salamander Grand Piano V3** by
   `3382bf9496bba2486f5ab0de55a264d1dfc38404`.
 - License: [Creative Commons Attribution 3.0 Unported](https://creativecommons.org/licenses/by/3.0/).
 - Changes: 4 of the 16 velocity layers are kept. Each recording is trimmed, faded out, normalized,
-  and stored as 16-bit FLAC at 24, 32 or 48 kHz (`tools/packs/build_grand_piano.py`). The
+  and stored as 16-bit FLAC at 24, 32 or 48 kHz (`tools/packs/build.py`). The
   release, resonance and pedal noises are left out.
+
+## Electric piano samples (`daw://builtin/sampler`)
+
+The "Electric Piano" sample pack is based on **jRhodes3d** by **Jeff Learman**, a recording of a
+1977 Rhodes Mark I Stage 73: <https://github.com/sfzinstruments/jlearman.jRhodes3d>.
+
+- Version: commit `4508215a0ec6613a2af19d6f4dc7b329e0e7bba0`, folder `jRhodes3d-st`.
+- License: [Creative Commons Attribution 4.0 International](https://creativecommons.org/licenses/by/4.0/),
+  by the `LICENSE` file at that commit. Some file headers there still name older licenses; the
+  author says in issue 14 of that repository that they are out of date.
+- Changes: each recording is tuned, trimmed, faded out, normalized, and stored as 16-bit FLAC
+  (`tools/packs/build.py`).
+
+## Fingered bass samples (`daw://builtin/sampler`)
+
+The "Fingered Bass" sample pack is made from **Black And Blue Basses** by **Karoryfer Samples**:
+<https://github.com/sfzinstruments/karoryfer.black-and-blue-basses>.
+
+- Version: commit `6e7d674cdb41be7a54dbccb15472401ad01099b9`, folder `Samples/darkblack/reg`
+  (a Washburn AB-95, played with the fingers).
+- License: [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
+- Changes: as for the electric piano, with some of the notes.
+
+## Acoustic guitar samples (`daw://builtin/sampler`)
+
+The "Acoustic Guitar" sample pack is made from **Meta Steel Guitar** by **Meta Open Sound**:
+<https://github.com/facebookincubator/Meta-open-sound>.
+
+- Version: release `meta-steel-guitar-v1.0.0`.
+- License: [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
+- Changes: as for the electric piano, with some of the notes.
 
 ## Instrument models (`crates/daw-dsp/src/instruments/`)
 
