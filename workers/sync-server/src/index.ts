@@ -1,0 +1,203 @@
+/** Stateless Worker router: authenticates at the edge, then calls the Song DO or R2. */
+import {
+  isAgentToken,
+  isRole,
+  mintAgentToken,
+  mintAssetToken,
+  mintTicket,
+  verifyAgentToken,
+  verifyAssetToken,
+  verifyJwt,
+  verifyTicket,
+  type EdgeIdentity,
+  type HumanIdentity,
+} from "./auth";
+import { blobsExist, getBlob, putBlob } from "./blobs";
+import { parseUuid } from "./bytes";
+import { HttpError, errorResponse, readJsonObject, readText } from "./http";
+import * as L from "./limits";
+import { ProtocolError, type Role } from "./protocol";
+import { TICKET_HEADER, type Outcome, type SongDurableObject } from "./song-do";
+import { asText } from "./validator";
+
+export { SongDurableObject } from "./song-do";
+
+const ROUTE_RE = /^\/api\/v1\/songs\/([A-Za-z0-9_-]{1,64})\/(.+)$/;
+
+function bearer(request: Request): string {
+  const token = /^Bearer (\S+)$/i.exec(request.headers.get("authorization") ?? "")?.[1];
+  if (!token) throw new HttpError(401, "unauthenticated", "missing bearer token");
+  return token;
+}
+
+function rejectToken(): never {
+  throw new HttpError(401, "unauthenticated", "invalid or expired token");
+}
+
+/** Human JWT or agent token. Both are bound to `songId` before any DO is addressed. */
+async function authenticate(request: Request, env: Env, songId: string): Promise<EdgeIdentity> {
+  const token = bearer(request);
+  const identity = isAgentToken(token)
+    ? await verifyAgentToken(env.EDGE_TOKEN_SECRET, token, songId)
+    : await verifyJwt(env.JWT_SECRET, token, songId, Date.now());
+  return identity ?? rejectToken();
+}
+
+async function authenticateHumanEditor(request: Request, env: Env, songId: string): Promise<HumanIdentity> {
+  const identity = await authenticate(request, env, songId);
+  if (identity.kind !== "human" || identity.role !== "editor") {
+    throw new HttpError(403, "forbidden", "only human editors may manage agent tokens");
+  }
+  return identity;
+}
+
+/** R2 routes: human JWT or `asset_token`. Agent tokens would need a DO lookup, so they don't work here. */
+async function authenticateBlob(request: Request, env: Env, songId: string, needs: Role): Promise<void> {
+  const token = bearer(request);
+  const nowMs = Date.now();
+  const role =
+    (await verifyAssetToken(env.EDGE_TOKEN_SECRET, token, songId, nowMs)) ??
+    (await verifyJwt(env.JWT_SECRET, token, songId, nowMs))?.role ??
+    rejectToken();
+  if (needs === "editor" && role !== "editor") throw new HttpError(403, "forbidden", "editor role required");
+}
+
+function parseUintParam(url: URL, name: string, fallback: number): number {
+  const raw = url.searchParams.get(name);
+  if (raw === null) return fallback;
+  const value = /^\d+$/.test(raw) ? Number(raw) : NaN;
+  if (!Number.isSafeInteger(value)) throw new HttpError(400, "bad_request", `${name} must be an unsigned integer`);
+  return value;
+}
+
+function requireUuid(raw: unknown, name: string): string {
+  const id = parseUuid(raw);
+  if (!id) throw new HttpError(400, "bad_request", `${name} must be a UUID`);
+  return id;
+}
+
+/** Unwraps an RPC outcome, turning rejections into their HTTP response. */
+function respond<T>(outcome: Outcome<T>, toBody: (value: T) => unknown = (value) => value): Response {
+  return outcome.ok ? Response.json(toBody(outcome.value)) : errorResponse(outcome.status, outcome.error);
+}
+
+async function createWsTicket(request: Request, env: Env, songId: string, song: SongStub): Promise<Response> {
+  const identity = await authenticate(request, env, songId);
+  let subject: string;
+  let role: Role;
+  let displayName: string;
+  if (identity.kind === "human") {
+    ({ user_id: subject, role, display_name: displayName } = identity);
+  } else {
+    const agent = await song().describeAgent(identity);
+    if (!agent.ok) return errorResponse(agent.status, agent.error);
+    ({ token_id: subject, role, display_name: displayName } = agent.value);
+  }
+  const claims = { song_id: songId, actor_kind: identity.kind, subject, role, display_name: displayName };
+  return Response.json({ ticket: await mintTicket(env.EDGE_TOKEN_SECRET, claims, Date.now()) });
+}
+
+async function upgradeWs(request: Request, env: Env, songId: string, url: URL, song: SongStub): Promise<Response> {
+  if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") {
+    throw new HttpError(426, "bad_request", "expected a WebSocket upgrade");
+  }
+  const ticket = url.searchParams.get("ticket") ?? "";
+  const claims = (await verifyTicket(env.EDGE_TOKEN_SECRET, ticket, songId, Date.now())) ?? rejectToken();
+  // Fresh headers: nothing the client sent can pose as verified claims.
+  const headers = { Upgrade: "websocket", [TICKET_HEADER]: encodeURIComponent(JSON.stringify(claims)) };
+  return song().fetch("https://song-do/ws", { headers });
+}
+
+type SongStub = () => DurableObjectStub<SongDurableObject>;
+
+async function route(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  const match = ROUTE_RE.exec(url.pathname);
+  if (!match) throw new HttpError(404, "not_found", "no such route");
+  const songId = match[1]!;
+  const [resource, id, action, ...rest] = match[2]!.split("/");
+  const song: SongStub = () => env.SONG_DO.getByName(songId);
+  const shape = `${request.method} ${resource}${id === undefined ? "" : id === "exists" ? "/exists" : "/:id"}${
+    action === undefined ? "" : `/${action}`
+  }${rest.length > 0 ? "/…" : ""}`;
+
+  switch (shape) {
+    case "POST ws-ticket":
+      return createWsTicket(request, env, songId, song);
+    case "GET ws":
+      return upgradeWs(request, env, songId, url, song);
+    case "GET sync": {
+      const identity = await authenticate(request, env, songId);
+      const outcome = await song().sync(identity, parseUintParam(url, "since_seq", 0));
+      if (!outcome.ok) return errorResponse(outcome.status, outcome.error);
+      const { role, ...body } = outcome.value;
+      const assetToken = await mintAssetToken(env.EDGE_TOKEN_SECRET, songId, role, Date.now());
+      return Response.json({ ...body, asset_token: assetToken });
+    }
+    case "GET history": {
+      const identity = await authenticate(request, env, songId);
+      const limit = parseUintParam(url, "limit", L.DEFAULT_HISTORY_PAGE_ENTRIES);
+      if (limit < 1 || limit > L.MAX_HISTORY_PAGE_ENTRIES) {
+        throw new HttpError(422, "limit_exceeded", `limit must be in 1..=${L.MAX_HISTORY_PAGE_ENTRIES}`);
+      }
+      return respond(await song().history(identity, limit, parseUintParam(url, "before_seq", Number.MAX_SAFE_INTEGER)));
+    }
+    case "POST batches": {
+      const identity = await authenticate(request, env, songId);
+      const json = await readText(request, L.MAX_BATCH_JSON_BYTES);
+      return respond(await song().applyBatchJson(identity, json));
+    }
+    case "POST batches/:id/revert": {
+      const identity = await authenticate(request, env, songId);
+      const target = requireUuid(id, "batch_id");
+      const body = await readJsonObject(request);
+      const newBatchId = requireUuid(body.new_batch_id, "new_batch_id");
+      const label = body.label == null ? null : asText(body.label, L.MAX_STRING_BYTES, "label");
+      return respond(await song().revert(identity, target, newBatchId, label));
+    }
+    case "GET agent-tokens":
+      return respond(await song().listAgentTokens(await authenticateHumanEditor(request, env, songId)));
+    case "POST agent-tokens": {
+      const identity = await authenticateHumanEditor(request, env, songId);
+      const body = await readJsonObject(request);
+      const label = asText(body.label, L.MAX_STRING_BYTES, "label");
+      if (!isRole(body.role)) throw new HttpError(422, "invalid_batch", "role must be editor or viewer");
+      const { token, token_hash: tokenHash } = await mintAgentToken(env.EDGE_TOKEN_SECRET, songId);
+      const outcome = await song().createAgentToken(identity, tokenHash, label, body.role);
+      return respond(outcome, (created) => ({ ...created, secret_token: token }));
+    }
+    case "DELETE agent-tokens/:id": {
+      const identity = await authenticateHumanEditor(request, env, songId);
+      const outcome = await song().revokeAgentToken(identity, requireUuid(id, "token_id"));
+      if (outcome.ok && outcome.value === null) throw new HttpError(404, "not_found", "no such agent token");
+      return respond(outcome);
+    }
+    case "POST assets/exists":
+      await authenticateBlob(request, env, songId, "viewer");
+      return blobsExist(request, env, songId);
+    case "PUT assets/:id":
+    case "PUT peaks/:id":
+      await authenticateBlob(request, env, songId, "editor");
+      return putBlob(request, env, songId, resource === "assets" ? "chunks" : "peaks", id!);
+    case "GET assets/:id":
+    case "GET peaks/:id":
+      await authenticateBlob(request, env, songId, "viewer");
+      return getBlob(env, songId, resource === "assets" ? "chunks" : "peaks", id!);
+    default:
+      throw new HttpError(404, "not_found", "no such route");
+  }
+}
+
+export default {
+  async fetch(request, env): Promise<Response> {
+    try {
+      return await route(request, env);
+    } catch (error) {
+      if (error instanceof HttpError) return errorResponse(error.status, { code: error.code, message: error.message });
+      if (error instanceof ProtocolError) return errorResponse(error.status, error.toBody());
+      const detail = error instanceof Error ? (error.stack ?? error.message) : String(error);
+      console.error(JSON.stringify({ event: "unhandled_error", method: request.method, error: detail }));
+      return errorResponse(500, { code: "internal", message: "internal error" });
+    }
+  },
+} satisfies ExportedHandler<Env>;

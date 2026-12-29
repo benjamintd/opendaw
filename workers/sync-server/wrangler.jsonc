@@ -1,0 +1,14 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "daw-sync-server",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-08-01",
+  "durable_objects": {
+    "bindings": [{ "name": "SONG_DO", "class_name": "SongDurableObject" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["SongDurableObject"] }],
+  "r2_buckets": [{ "binding": "AUDIO_BUCKET", "bucket_name": "daw-audio" }],
+  // Set both with `wrangler secret put <NAME>`; locally use `.dev.vars`.
+  "secrets": { "required": ["JWT_SECRET", "EDGE_TOKEN_SECRET"] },
+  "observability": { "enabled": true, "head_sampling_rate": 1 }
+}

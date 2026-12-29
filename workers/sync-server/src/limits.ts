@@ -1,0 +1,55 @@
+/** Hard limits: mirrors `daw_model::limits` (ADR 0001 §2.4) and ADR 0002 §2.7. */
+
+// ADR 0001 (daw-model)
+export const CANONICAL_SAMPLE_RATE_HZ = 48_000;
+export const PPQ = 960;
+export const MIN_BPM_MILLI = 20_000;
+export const MAX_BPM_MILLI = 400_000;
+export const DEFAULT_BPM_MILLI = 120_000;
+export const MAX_SONG_SAMPLES = 172_800_000;
+export const MAX_SONG_TICKS = 23_040_000;
+export const ASSET_CHUNK_SAMPLES = 96_000;
+export const MAX_ASSET_SAMPLES = 172_800_000;
+export const MAX_NAME_BYTES = 64;
+export const MAX_RANK_BYTES = 64;
+export const MAX_STRING_BYTES = 128;
+export const MIN_GAIN_DB = -96;
+export const MAX_TRACK_GAIN_DB = 12;
+export const MAX_ROUTE_GAIN_DB = 12;
+export const MAX_CLIP_GAIN_DB = 24;
+export const MAX_COLOR_RGB = 0x00ff_ffff;
+export const MASTER_DEFAULT_COLOR_RGB = 0x7b_8794;
+export const MAX_TIME_SIG_NUM = 32;
+export const VALID_TIME_SIG_DENS: readonly number[] = [1, 2, 4, 8, 16, 32];
+
+// ADR 0002 (sync protocol)
+export const PROTOCOL_VERSION = 1;
+export const MAX_CLOCK_DRIFT_MS = 60_000;
+export const MAX_WRITES_PER_BATCH = 1_024;
+export const MAX_ASSETS_PER_BATCH = 4;
+export const MAX_BATCH_JSON_BYTES = 524_288;
+export const MAX_DELTA_CELLS = 2_048;
+export const MAX_DELTA_FRAME_BYTES = 786_432;
+export const MAX_WS_FRAME_BYTES = 1_048_576;
+export const MAX_EPHEMERAL_FRAME_BYTES = 512;
+export const MAX_CHUNK_BYTES = 786_432;
+export const MAX_PEAKS_BYTES = 6_291_456;
+export const MAX_HISTORY_BATCHES = 500;
+export const MAX_CONNECTED_PEERS = 32;
+export const MAX_TOTAL_CELLS = 500_000;
+export const MAX_TOTAL_ASSETS = 4_096;
+export const MAX_AGENT_TOKENS_PER_SONG = 32;
+
+// HTTP / auth
+export const MAX_HISTORY_PAGE_ENTRIES = 100;
+export const DEFAULT_HISTORY_PAGE_ENTRIES = 50;
+export const MAX_EXISTS_HASHES = 128;
+export const MAX_SMALL_JSON_BYTES = 16_384;
+export const MAX_DISPLAY_NAME_BYTES = 64;
+export const MAX_USER_ID_BYTES = 64;
+export const WS_TICKET_TTL_MS = 30_000;
+export const ASSET_TOKEN_TTL_MS = 15 * 60_000;
+
+export const MAX_U8 = 0xff;
+export const MAX_U16 = 0xffff;
+export const MAX_U32 = 0xffff_ffff;

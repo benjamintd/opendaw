@@ -1,0 +1,153 @@
+/**
+ * Canonical per-table `FieldId` registry.
+ *
+ * Mirrors the `*_field` modules in `crates/daw-crdt/src/types.rs`: ADR 0001 §2.3
+ * declaration order from 0, with `ClipKind::Audio` flattened in place.
+ */
+import * as L from "./limits";
+import { utf8Length } from "./bytes";
+import { AutomationCurve, ClipKindTag, TableId, TrackKind, type CellValue } from "./protocol";
+
+export const SongMetaField = {
+  Title: 0,
+  SampleRateHz: 1,
+  Ppq: 2,
+  TimeSigNum: 3,
+  TimeSigDen: 4,
+  MasterTrackId: 5,
+} as const;
+export const TempoEventField = { Tick: 0, BpmMilli: 1, Deleted: 2 } as const;
+export const TrackField = {
+  Name: 0,
+  Kind: 1,
+  Rank: 2,
+  ColorRgb: 3,
+  GainDb: 4,
+  Pan: 5,
+  Mute: 6,
+  Solo: 7,
+  OutputTrackId: 8,
+  Deleted: 9,
+} as const;
+export const ClipField = {
+  TrackId: 0,
+  Name: 1,
+  Start: 2,
+  Mute: 3,
+  KindTag: 4,
+  AssetHash: 5,
+  AssetOffsetSamples: 6,
+  LengthSamples: 7,
+  GainDb: 8,
+  FadeInSamples: 9,
+  FadeOutSamples: 10,
+  Deleted: 11,
+} as const;
+export const PluginField = { TrackId: 0, SlotRank: 1, PluginUri: 2, Bypass: 3, Deleted: 4 } as const;
+export const AutomationField = { Target: 0, Tick: 1, Value: 2, Curve: 3, Deleted: 4 } as const;
+export const RouteField = {
+  SrcTrackId: 0,
+  DstTrackId: 1,
+  GainDb: 2,
+  PreFader: 3,
+  Mute: 4,
+  Deleted: 5,
+} as const;
+
+type ValueOf<T extends CellValue["type"]> = Extract<CellValue, { type: T; value: unknown }>["value"];
+
+export interface FieldSpec {
+  readonly type: CellValue["type"];
+  /** Domain check, run after the value has been parsed as `type`. */
+  readonly isValid: (value: CellValue) => boolean;
+}
+
+function field<T extends Exclude<CellValue["type"], "unset">>(
+  type: T,
+  isValid: (value: ValueOf<T>) => boolean = () => true,
+): FieldSpec {
+  return {
+    type,
+    isValid: (cell) => cell.type === type && "value" in cell && isValid(cell.value as ValueOf<T>),
+  };
+}
+
+const inRange = (min: number, max: number) => (v: number) => v >= min && v <= max;
+const text = (minBytes: number, maxBytes: number) =>
+  field("str", (v) => {
+    const bytes = utf8Length(v);
+    return bytes >= minBytes && bytes <= maxBytes;
+  });
+const tag = (tags: Record<string, number>) => field("enum_tag", (v) => Object.values(tags).includes(v));
+const bool = field("bool");
+const entity = field("entity_id");
+
+/** Fields indexed by `field_id`. `PluginParam` is open: its field id is a `param_id`. */
+export const TABLE_FIELDS: Record<TableId, readonly FieldSpec[] | null> = {
+  [TableId.SongMeta]: [
+    text(0, L.MAX_STRING_BYTES),
+    field("u32", (v) => v === L.CANONICAL_SAMPLE_RATE_HZ),
+    field("u32", (v) => v === L.PPQ),
+    field("u8", inRange(1, L.MAX_TIME_SIG_NUM)),
+    field("u8", (v) => L.VALID_TIME_SIG_DENS.includes(v)),
+    entity,
+  ],
+  [TableId.TempoEvent]: [
+    field("u64", inRange(0, L.MAX_SONG_TICKS)),
+    field("u32", inRange(L.MIN_BPM_MILLI, L.MAX_BPM_MILLI)),
+    bool,
+  ],
+  [TableId.Track]: [
+    text(0, L.MAX_NAME_BYTES),
+    tag(TrackKind),
+    field("rank"),
+    field("u32", inRange(0, L.MAX_COLOR_RGB)),
+    field("finite_f32", inRange(L.MIN_GAIN_DB, L.MAX_TRACK_GAIN_DB)),
+    field("finite_f32", inRange(-1, 1)),
+    bool,
+    bool,
+    field("opt_entity_id"),
+    bool,
+  ],
+  [TableId.Clip]: [
+    entity,
+    text(0, L.MAX_NAME_BYTES),
+    field("timeline_pos"),
+    bool,
+    tag(ClipKindTag),
+    field("asset_hash"),
+    field("u64", inRange(0, L.MAX_ASSET_SAMPLES)),
+    field("u64", inRange(1, L.MAX_ASSET_SAMPLES)),
+    field("finite_f32", inRange(L.MIN_GAIN_DB, L.MAX_CLIP_GAIN_DB)),
+    field("u32"),
+    field("u32"),
+    bool,
+  ],
+  [TableId.Plugin]: [entity, field("rank"), text(1, L.MAX_STRING_BYTES), bool, bool],
+  [TableId.PluginParam]: null,
+  [TableId.Automation]: [
+    field("automation_target"),
+    field("u64", inRange(0, L.MAX_SONG_TICKS)),
+    field("finite_f32"),
+    tag(AutomationCurve),
+    bool,
+  ],
+  [TableId.Route]: [
+    entity,
+    entity,
+    field("finite_f32", inRange(L.MIN_GAIN_DB, L.MAX_ROUTE_GAIN_DB)),
+    bool,
+    bool,
+    bool,
+  ],
+};
+
+/** `Field::Deleted` per table; absent for tables without tombstones. */
+export const DELETED_FIELD: Partial<Record<TableId, number>> = {
+  [TableId.TempoEvent]: TempoEventField.Deleted,
+  [TableId.Track]: TrackField.Deleted,
+  [TableId.Clip]: ClipField.Deleted,
+  [TableId.Plugin]: PluginField.Deleted,
+  [TableId.Automation]: AutomationField.Deleted,
+  [TableId.Route]: RouteField.Deleted,
+};
