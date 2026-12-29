@@ -1,6 +1,6 @@
 # PRD 0016: Sound Palette — Essential Studio FX, Sampled Instruments & Third-Party Plugins (WebCLAP / VST3 Bridge)
 
-- **Status:** In progress. Built: phase 1 (DSP + basic graphs/select), and of 2b the sampler + Grand Piano pack. Next batches specced below: 1b (AAA UI parity for all 12 built-ins), 1c (Left Pane Preset Browser + full factory/user preset bank), 2a/2b (Acoustic Drum Kit + EP/Bass/Guitar sample packs), 1d (External Sidechain + Tempo-Sync + Auto-Filter & Tape FX), then 3 & 4.
+- **Status:** In progress. Built: phase 1 (DSP + basic graphs/select), 2a, and of 2b the sampler + Grand Piano pack. Next batches specced below: 1b (AAA UI parity for all 12 built-ins), 1c (Left Pane Preset Browser + full factory/user preset bank), 2b (EP/Bass/Guitar sample packs), 1d (External Sidechain + Tempo-Sync + Auto-Filter & Tape FX), then 3 & 4.
 - **Date:** 2026-12-29
 - **Builds on:** ADR 0003 (`<= 100 MiB` WASM linear memory gate, `< 100 MB` audio RAM), ADR 0004 (Plugin ABI, WebCLAP, Local VST3 Bridge + `TrackFreeze`), ADR 0008 (UI tokens & `280 px` Right Drawer), ADR 0009 (Phase 5 Acoustic Drum Kit & Instruments), PRD 0015 (FLAC decode)
 
@@ -107,6 +107,13 @@ Musicians tracking guitars, vocals, and beats—and mixing a full song to releas
 - **Phase 2a — ADR 0009 Phase 5 (Acoustic Drum Kit & 16-Pad Sample Upgrades, Batch 3):**
   - Ship a CC0 multi-velocity **Acoustic Drum Kit** (Virtuosity/VCSL) hosted on the same `SharedArrayBuffer` (`daw_read_pack`) + R2 FLAC (`GET /api/v1/packs/:hash`) pipeline (`<= 12 MiB` `i16`, `<= 6–8 MB` FLAC download).
   - Extend `DrumEditor.tsx` (which already provides the playable 4×4 MPC pad matrix) with: Electronic / Acoustic kit selector, per-pad gain/pan/tune/choke groups, and drag-and-drop custom one-shot WAV drops onto any of the 16 pads.
+  - **As built, where it differs from the above or adds to it:**
+    - **Kit:** 12 recorded sounds with 3 velocities each, 9.8 MiB in memory and 3.7 MB of FLAC. The two toms of the recording serve the six tom pads, retuned. It is in `DRUM_KITS`, apart from the packs of the sampler. Loaded only when a drum machine plays it (`kit = "Acoustic"`, or automation of the kit). The knobs of the synthesized drums do nothing on it, so the editor hides them.
+    - **Pad settings are 64 plugin parameters**, `<pad>_gain_db`, `<pad>_pan`, `<pad>_tune_st` and `<pad>_choke` (Off, A to D), so automation, undo, presets and TOML need nothing new. `drums` has 76 parameters of the 128 allowed. The defaults leave the electronic kit bit-identical: the hats are in choke group A. `daw` prints one comment line per setting instead of one per pad.
+    - **Custom samples are the table `PadSample` (id 12)**, not `PluginAssetSlot`: the entity is the plugin, the field is the pad, and the value is an `AssetHash` or `Unset`. TOML has `[plugins.pad_samples]`, and `daw import <file> --track <name> --pad snare` uploads one. The sample replaces the sound of the pad in both kits. This made the sync protocol version 3 and the graph format version 4.
+    - **Limits:** 4 s per sample, checked before the upload, and 24 MiB decoded for all pad samples of a song. They stay in the resident pool of the worklet, where they go before clips and are never evicted while in use. Two people who add samples at the same moment can pass the second limit: then a sample is silent while playing, and still right in exports.
+    - A sample that is not loaded yet is silent. `daw render` and the browser's export stop with an error instead.
+    - The names of the pads moved from the web app to `daw_model::drum_kit`.
 - **Phase 2b — Additional `daw://builtin/sampler` Packs & Left Browser Integration (Batch 3):**
   - Expand `SAMPLE_PACKS` beyond `Grand Piano` with CC0/CC-BY multi-velocity starter packs on the same FLAC/R2 pipeline: **Electric Piano (Rhodes/Wurlitzer)**, **Fingered Electric Bass**, and **Warm Acoustic Guitar** (keeping each pack well within `MAX_SAMPLE_PACK_BYTES = 96 MiB`).
   - **`daw-cli` parity:** the zone table (root, tuning, gain, length, hash) is compiled into `daw_model::packs`, so browser and CLI resolve the same files without any CRDT change. Custom user one-shot pad overrides use an additive CRDT binding (`PluginAssetSlot`) or song `audio_assets`.

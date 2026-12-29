@@ -11,7 +11,7 @@ use daw_dsp::{
 };
 use daw_graph::{CompiledGraph, decode_graph_into};
 use daw_model::limits::{ASSET_CHUNK_SAMPLES, CANONICAL_SAMPLE_RATE_HZ};
-use daw_model::packs::SAMPLE_PACKS;
+use daw_model::packs;
 use daw_model::{AssetHash, EntityId};
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -299,8 +299,7 @@ impl OfflineExporter {
 
     /// One recording of a sample pack, decoded to interleaved 16-bit stereo.
     pub fn load_zone(&mut self, pack: usize, zone: usize, pcm: Vec<i16>) -> Result<(), String> {
-        let frames = SAMPLE_PACKS
-            .get(pack)
+        let frames = packs::pack(pack)
             .and_then(|p| p.zones.get(zone))
             .ok_or_else(|| "no such recording".to_string())?
             .frames;

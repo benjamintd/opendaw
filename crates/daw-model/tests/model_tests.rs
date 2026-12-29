@@ -758,9 +758,12 @@ fn proptest_quantize_tick_invariants() {
 #[test]
 fn sample_packs_are_consistent_and_match_the_web_registry() {
     use daw_model::limits::MAX_SAMPLE_PACK_BYTES;
-    use daw_model::packs::SAMPLE_PACKS;
+    use daw_model::packs::{DRUM_KITS, PACK_ACOUSTIC_KIT, SAMPLE_PACKS, pack};
 
-    for pack in SAMPLE_PACKS {
+    assert_eq!(pack(0).unwrap().key, "grand_piano");
+    assert_eq!(pack(PACK_ACOUSTIC_KIT).unwrap().key, "acoustic_kit");
+    assert!(pack(SAMPLE_PACKS.len() + DRUM_KITS.len()).is_none());
+    for pack in SAMPLE_PACKS.iter().chain(DRUM_KITS) {
         let layers = pack.layer_velocities.len();
         assert!(layers > 0 && pack.zones.len().is_multiple_of(layers));
         assert!(pack.layer_velocities.is_sorted_by(|a, b| a < b));
@@ -788,7 +791,12 @@ fn sample_packs_are_consistent_and_match_the_web_registry() {
         [0, 0, 1, 2, 3, 3]
     );
 
-    let packs: Vec<_> = SAMPLE_PACKS
+    check_pack_vectors("sample_packs_v1.json", SAMPLE_PACKS);
+    check_pack_vectors("drum_kits_v1.json", DRUM_KITS);
+}
+
+fn check_pack_vectors(file: &str, packs: &[daw_model::packs::SamplePack]) {
+    let packs: Vec<_> = packs
         .iter()
         .map(|p| {
             serde_json::json!({
@@ -806,14 +814,16 @@ fn sample_packs_are_consistent_and_match_the_web_registry() {
         })
         .collect();
     let rendered = format!("{}\n", serde_json::to_string_pretty(&packs).unwrap());
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/vectors/sample_packs_v1.json");
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/vectors")
+        .join(file);
     if std::env::var("UPDATE_VECTORS").as_deref() == Ok("1") {
         std::fs::write(&path, &rendered).unwrap();
     } else {
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
             rendered,
-            "sample_packs_v1.json drifted"
+            "{file} drifted"
         );
     }
 }
@@ -936,7 +946,6 @@ fn drum_pads_match_the_parameters_the_kit_and_the_web_registry() {
         "first_pad_param": daw_model::drum_kit::FIRST_PAD_PARAM,
         "max_sample_frames": MAX_PAD_SAMPLE_FRAMES,
         "max_samples_bytes": MAX_PAD_SAMPLES_BYTES,
-        "acoustic_kit": kit.key,
         "pads": DRUM_PADS.iter().map(|p| serde_json::json!({
             "key": p.key,
             "name": p.name,

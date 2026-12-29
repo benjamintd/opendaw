@@ -14,7 +14,7 @@ use daw_graph::{CompiledGraph, decode_graph_into};
 use daw_model::AssetHash;
 use daw_model::drum_kit::acoustic_kit;
 use daw_model::limits::CANONICAL_SAMPLE_RATE_HZ;
-use daw_model::packs::SAMPLE_PACKS;
+use daw_model::packs;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fs;
@@ -124,7 +124,8 @@ fn streaming_offline_exporter_matches_golden_fixtures_and_all_wav_formats_byte_f
     let fixtures = manifest["fixtures"].as_array().expect("fixtures array");
     assert_eq!(fixtures.len(), 9, "expected all golden fixtures");
     let zones = |pack: usize| {
-        SAMPLE_PACKS[pack]
+        packs::pack(pack)
+            .unwrap()
             .zones
             .iter()
             .enumerate()

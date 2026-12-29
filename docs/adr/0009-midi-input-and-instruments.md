@@ -1,6 +1,6 @@
 # ADR 0009: MIDI Input, Note Clips & Instruments
 
-- **Status:** Phases 1 to 4 implemented; phase 5 proposed
+- **Status:** Implemented; phase 5 as built is described in PRD 0016 §2.2
 - **Date:** 2026-12-29
 - **Builds on:** ADR 0001 (`TrackKind::Midi = 3` and `ClipKind::Midi` are reserved there), ADR 0002 (cells, batches, undo), ADR 0003 (command ring, graph transfer), ADR 0004 (`PluginCategory::Instrument`)
 

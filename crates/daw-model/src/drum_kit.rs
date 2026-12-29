@@ -2,7 +2,7 @@
 //! the recordings of the acoustic kit. The only place that lists them; the web app reads
 //! `tests/vectors/drum_pads_v1.json`.
 
-use crate::packs::{SAMPLE_PACKS, SamplePack};
+use crate::packs::{DRUM_KITS, PACK_ACOUSTIC_KIT, SamplePack};
 use crate::plugins::drum_pad;
 use std::borrow::Cow;
 
@@ -69,16 +69,9 @@ pub fn pad_by_key(key: &str) -> Option<usize> {
     DRUM_PADS.iter().position(|p| p.key == key)
 }
 
-/// The pack with the recordings of the acoustic kit.
-pub const ACOUSTIC_KIT: &str = "acoustic_kit";
-
-/// Index of the acoustic kit in `SAMPLE_PACKS`.
-pub fn acoustic_kit() -> (usize, &'static SamplePack) {
-    SAMPLE_PACKS
-        .iter()
-        .enumerate()
-        .find(|(_, p)| p.key == ACOUSTIC_KIT)
-        .expect("the acoustic kit is registered")
+/// The recordings of the acoustic kit, with their index for `packs::pack`.
+pub const fn acoustic_kit() -> (usize, &'static SamplePack) {
+    (PACK_ACOUSTIC_KIT, &DRUM_KITS[0])
 }
 
 /// Values of `drum_params::KIT`.
