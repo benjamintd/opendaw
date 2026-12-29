@@ -1,0 +1,638 @@
+use daw_model::limits::*;
+use daw_model::plugins::{
+    BUILTIN_PLUGINS, ParamUnit, URI_BUILTIN_COMP, URI_BUILTIN_DELAY, URI_BUILTIN_EQ4,
+    URI_BUILTIN_REVERB, find_builtin,
+};
+use daw_model::{
+    ActorId, AssetHash, AudioAsset, AudioCodec, AutomationCurve, AutomationPoint, AutomationTarget,
+    Clip, ClipKind, EntityId, FiniteF32, PluginInstance, Rank, Route, SongMeta, SongState,
+    TempoEvent, TempoMap, TimebaseError, TimelinePos, Track, TrackKind, ValidationError,
+    quantize_tick, validate_song,
+};
+use proptest::prelude::*;
+use proptest::test_runner::{Config as ProptestConfig, RngAlgorithm, TestRng, TestRunner};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
+use std::str::FromStr;
+
+fn make_id(last_byte: u8) -> EntityId {
+    let mut b = [0u8; 16];
+    b[0] = 0x01;
+    b[15] = last_byte;
+    EntityId::from_bytes(b)
+}
+
+fn make_hash(byte: u8) -> AssetHash {
+    AssetHash::from_bytes([byte; 32])
+}
+
+fn minimal_valid_song() -> SongState {
+    let master_id = make_id(1);
+    let mut tracks = BTreeMap::new();
+    tracks.insert(
+        master_id,
+        Track {
+            name: "Master".to_string(),
+            kind: TrackKind::Master,
+            rank: Rank::first(),
+            color_rgb: MASTER_DEFAULT_COLOR_RGB,
+            gain_db: FiniteF32::ZERO,
+            pan: FiniteF32::ZERO,
+            mute: false,
+            solo: false,
+            output_track_id: None,
+            deleted: false,
+        },
+    );
+    let mut tempo_events = BTreeMap::new();
+    tempo_events.insert(
+        make_id(2),
+        TempoEvent {
+            tick: 0,
+            bpm_milli: DEFAULT_BPM_MILLI,
+            deleted: false,
+        },
+    );
+    SongState {
+        meta: SongMeta {
+            title: "Test Song".to_string(),
+            sample_rate_hz: CANONICAL_SAMPLE_RATE_HZ,
+            ppq: PPQ,
+            time_sig_num: 4,
+            time_sig_den: 4,
+            master_track_id: master_id,
+        },
+        tempo_events,
+        tracks,
+        audio_assets: BTreeMap::new(),
+        clips: BTreeMap::new(),
+        plugins: BTreeMap::new(),
+        plugin_params: BTreeMap::new(),
+        automation_points: BTreeMap::new(),
+        routes: BTreeMap::new(),
+    }
+}
+
+#[test]
+fn id_and_hash_serde_roundtrip() {
+    let id = EntityId::from_str("019b65c0-1a2b-7000-8000-000000000003").unwrap();
+    let json = serde_json::to_string(&id).unwrap();
+    assert_eq!(json, "\"019b65c0-1a2b-7000-8000-000000000003\"");
+    assert_eq!(serde_json::from_str::<EntityId>(&json).unwrap(), id);
+    assert_eq!(
+        EntityId::NIL.to_string(),
+        "00000000-0000-0000-0000-000000000000"
+    );
+
+    let actor = ActorId::from_str("019b65c0-1a2b-7000-8000-abcdef012345").unwrap();
+    assert_eq!(
+        serde_json::from_str::<ActorId>(&serde_json::to_string(&actor).unwrap()).unwrap(),
+        actor
+    );
+
+    let hash = make_hash(0xab);
+    let hjson = serde_json::to_string(&hash).unwrap();
+    assert_eq!(hjson.len(), 66); // 64 hex + 2 quotes
+    assert_eq!(serde_json::from_str::<AssetHash>(&hjson).unwrap(), hash);
+}
+
+#[test]
+fn repr_u8_discriminants_frozen() {
+    assert_eq!(TrackKind::Audio as u8, 0);
+    assert_eq!(TrackKind::Bus as u8, 1);
+    assert_eq!(TrackKind::Master as u8, 2);
+    assert_eq!(TrackKind::from_u8(0), Some(TrackKind::Audio));
+    assert_eq!(TrackKind::from_u8(1), Some(TrackKind::Bus));
+    assert_eq!(TrackKind::from_u8(2), Some(TrackKind::Master));
+    assert_eq!(TrackKind::from_u8(3), None);
+
+    assert_eq!(AudioCodec::Flac as u8, 0);
+    assert_eq!(AudioCodec::PcmF32Le as u8, 1);
+    assert_eq!(AudioCodec::from_u8(0), Some(AudioCodec::Flac));
+    assert_eq!(AudioCodec::from_u8(1), Some(AudioCodec::PcmF32Le));
+    assert_eq!(AudioCodec::from_u8(2), None);
+
+    assert_eq!(AutomationCurve::Linear as u8, 0);
+    assert_eq!(AutomationCurve::Step as u8, 1);
+    assert_eq!(AutomationCurve::from_u8(0), Some(AutomationCurve::Linear));
+    assert_eq!(AutomationCurve::from_u8(1), Some(AutomationCurve::Step));
+    assert_eq!(AutomationCurve::from_u8(2), None);
+}
+
+#[test]
+fn finite_f32_rejects_non_finite_and_canonicalizes_neg_zero() {
+    assert!(FiniteF32::new(f32::NAN).is_err());
+    assert!(FiniteF32::new(f32::INFINITY).is_err());
+    assert!(FiniteF32::new(f32::NEG_INFINITY).is_err());
+
+    let neg_zero = FiniteF32::new(-0.0).unwrap();
+    assert_eq!(neg_zero.get().to_bits(), 0.0f32.to_bits());
+    assert_eq!(neg_zero, FiniteF32::ZERO);
+
+    let from_json: FiniteF32 = serde_json::from_str("-0.0").unwrap();
+    assert_eq!(from_json.get().to_bits(), 0.0f32.to_bits());
+}
+
+#[test]
+fn rank_extremes_and_ordering() {
+    assert_eq!(Rank::first().as_str(), "V");
+    assert!(Rank::new("").is_err());
+    assert!(Rank::new("A0").is_err());
+    assert!(Rank::new("0").is_err());
+    assert!(Rank::new("a-b").is_err());
+    assert!(Rank::new("a".repeat(MAX_RANK_BYTES + 1)).is_err());
+
+    // 64-byte extremes return None on before/after.
+    let min_64 = Rank::new(format!("{}1", "0".repeat(MAX_RANK_BYTES - 1))).unwrap();
+    assert_eq!(min_64.before(), None);
+
+    let max_64 = Rank::new("z".repeat(MAX_RANK_BYTES)).unwrap();
+    assert_eq!(max_64.after(), None);
+
+    // Adjacent 64-byte ranks return None on between.
+    let a = Rank::new(format!("A{}", "z".repeat(MAX_RANK_BYTES - 1))).unwrap();
+    let b = Rank::new("B").unwrap();
+    assert_eq!(Rank::between(&a, &b), None);
+
+    // a >= b returns None.
+    let r = Rank::first();
+    assert_eq!(Rank::between(&r, &r), None);
+    let r2 = r.after().unwrap();
+    assert_eq!(Rank::between(&r2, &r), None);
+}
+
+#[test]
+fn tempomap_exact_120_bpm_and_400_bpm_galois_inverse() {
+    let map120 = TempoMap::constant(120_000);
+    assert_eq!(map120.tick_to_sample(0), Ok(0));
+    assert_eq!(map120.tick_to_sample(960), Ok(24_000));
+    assert_eq!(map120.tick_to_sample(1), Ok(25));
+    assert_eq!(map120.sample_to_tick(24_000), 960);
+
+    // 400 BPM has NUM/DEN = 7.5 (non-integer): naive inverse is off by -1, Galois inverse is exact.
+    let map400 = TempoMap::constant(400_000);
+    for t in 0..10_000u64 {
+        let s = map400.tick_to_sample(t).unwrap();
+        assert_eq!(map400.sample_to_tick(s), t);
+    }
+
+    assert_eq!(
+        map400.tick_to_sample(MAX_SONG_TICKS + 1),
+        Err(TimebaseError::TickOutOfBounds {
+            tick: MAX_SONG_TICKS + 1,
+            max: MAX_SONG_TICKS,
+        })
+    );
+}
+
+#[test]
+fn tempomap_coalesces_redundant_same_bpm_events() {
+    let mut events = BTreeMap::new();
+    events.insert(
+        make_id(1),
+        TempoEvent {
+            tick: 0,
+            bpm_milli: 123_456,
+            deleted: false,
+        },
+    );
+    let base = TempoMap::from_events(&events);
+
+    // Insert redundant identical-BPM markers at arbitrary ticks.
+    events.insert(
+        make_id(2),
+        TempoEvent {
+            tick: 123,
+            bpm_milli: 123_456,
+            deleted: false,
+        },
+    );
+    events.insert(
+        make_id(3),
+        TempoEvent {
+            tick: 9_876,
+            bpm_milli: 123_456,
+            deleted: false,
+        },
+    );
+    let with_dups = TempoMap::from_events(&events);
+    assert_eq!(base.segments(), with_dups.segments());
+    for t in [0, 1, 123, 960, 9_876, 100_000, MAX_SONG_TICKS] {
+        assert_eq!(base.tick_to_sample(t), with_dups.tick_to_sample(t));
+    }
+}
+
+#[test]
+fn quantize_tick_swing_idempotency_and_edge_cases() {
+    // grid == 0 never panics and clamps to MAX_SONG_TICKS.
+    assert_eq!(quantize_tick(1_234, 0, 5_000, 10_000), 1_234);
+    assert_eq!(
+        quantize_tick(MAX_SONG_TICKS + 999, 0, 5_000, 10_000),
+        MAX_SONG_TICKS
+    );
+
+    // 75% swing on 1/16 grid (240 ticks): pair = 480, swung_mid = 360.
+    // Tick 240 is 120 from 360 and 240 from 0 -> snaps to 360; second call stays 360!
+    let q1 = quantize_tick(240, 240, 7_500, 10_000);
+    assert_eq!(q1, 360);
+    let q2 = quantize_tick(q1, 240, 7_500, 10_000);
+    assert_eq!(q2, 360);
+
+    // Tie breaks upward: midpoint between 0 and 240 is 120 -> snaps to 240.
+    assert_eq!(quantize_tick(120, 240, 5_000, 10_000), 240);
+
+    // 0% strength = identity.
+    assert_eq!(quantize_tick(137, 240, 6_600, 0), 137);
+}
+
+#[test]
+fn validate_song_catches_invariants() {
+    let song = minimal_valid_song();
+    assert_eq!(validate_song(&song), Ok(()));
+
+    // Singleton Master: second Master track rejected.
+    let mut dup_master = song.clone();
+    dup_master.tracks.insert(
+        make_id(99),
+        Track {
+            name: "Fake Master".to_string(),
+            kind: TrackKind::Master,
+            rank: Rank::first().after().unwrap(),
+            color_rgb: 0,
+            gain_db: FiniteF32::ZERO,
+            pan: FiniteF32::ZERO,
+            mute: false,
+            solo: false,
+            output_track_id: None,
+            deleted: false,
+        },
+    );
+    assert_eq!(
+        validate_song(&dup_master),
+        Err(ValidationError::DuplicateMasterTrack {
+            track_id: make_id(99)
+        })
+    );
+
+    // NUL byte rejected.
+    let mut nul_song = song.clone();
+    nul_song.meta.title = "bad\0title".to_string();
+    assert_eq!(
+        validate_song(&nul_song),
+        Err(ValidationError::StringContainsNul {
+            field: "song_meta.title"
+        })
+    );
+
+    // u32 fade-sum overflow checked in u64.
+    let mut fade_song = song.clone();
+    let audio_track_id = make_id(10);
+    fade_song.tracks.insert(
+        audio_track_id,
+        Track {
+            name: "Audio 1".to_string(),
+            kind: TrackKind::Audio,
+            rank: Rank::first().before().unwrap(),
+            color_rgb: 0x00D9_4F5C,
+            gain_db: FiniteF32::ZERO,
+            pan: FiniteF32::ZERO,
+            mute: false,
+            solo: false,
+            output_track_id: Some(fade_song.meta.master_track_id),
+            deleted: false,
+        },
+    );
+    let asset_hash = make_hash(1);
+    fade_song.audio_assets.insert(
+        asset_hash,
+        AudioAsset {
+            hash: asset_hash,
+            sample_rate_hz: CANONICAL_SAMPLE_RATE_HZ,
+            channels: 2,
+            total_samples: 96_000,
+            chunk_hashes: vec![make_hash(2)],
+            peaks_hash: make_hash(3),
+            codec: AudioCodec::PcmF32Le,
+        },
+    );
+    fade_song.clips.insert(
+        make_id(20),
+        Clip {
+            track_id: audio_track_id,
+            name: "Take 1".to_string(),
+            start: TimelinePos::Ticks(0),
+            mute: false,
+            kind: ClipKind::Audio {
+                asset_hash,
+                asset_offset_samples: 0,
+                length_samples: 96_000,
+                gain_db: FiniteF32::ZERO,
+                fade_in_samples: u32::MAX,
+                fade_out_samples: u32::MAX,
+            },
+            deleted: false,
+        },
+    );
+    assert!(matches!(
+        validate_song(&fade_song),
+        Err(ValidationError::FadeSumExceedsClipLength { .. })
+    ));
+
+    // u64 asset-slice overflow checked cleanly.
+    let mut slice_song = fade_song.clone();
+    let ClipKind::Audio {
+        asset_offset_samples,
+        fade_in_samples,
+        fade_out_samples,
+        ..
+    } = &mut slice_song.clips.get_mut(&make_id(20)).unwrap().kind;
+    *fade_in_samples = 0;
+    *fade_out_samples = 0;
+    *asset_offset_samples = 50_000;
+    assert!(matches!(
+        validate_song(&slice_song),
+        Err(ValidationError::ClipExceedsAssetBounds { .. })
+    ));
+
+    // Route from Master rejected.
+    let mut route_song = song.clone();
+    route_song.routes.insert(
+        make_id(30),
+        Route {
+            src_track_id: route_song.meta.master_track_id,
+            dst_track_id: route_song.meta.master_track_id,
+            gain_db: FiniteF32::ZERO,
+            pre_fader: false,
+            mute: false,
+            deleted: false,
+        },
+    );
+    assert!(matches!(
+        validate_song(&route_song),
+        Err(ValidationError::InvalidRouteSource { .. })
+    ));
+
+    // Non-canonical sample rate & chunk count rejected.
+    let mut bad_rate = song.clone();
+    bad_rate.meta.sample_rate_hz = 44_100;
+    assert!(matches!(
+        validate_song(&bad_rate),
+        Err(ValidationError::NonCanonicalSampleRate { .. })
+    ));
+
+    // Valid full SongState JSON round-trip.
+    let mut full = song;
+    let t_id = make_id(10);
+    full.tracks.insert(
+        t_id,
+        Track {
+            name: "Guitar".to_string(),
+            kind: TrackKind::Audio,
+            rank: Rank::first().before().unwrap(),
+            color_rgb: 0x00D9_4F5C,
+            gain_db: FiniteF32::new(-3.5).unwrap(),
+            pan: FiniteF32::new(-0.25).unwrap(),
+            mute: false,
+            solo: false,
+            output_track_id: Some(full.meta.master_track_id),
+            deleted: false,
+        },
+    );
+    let p_id = make_id(40);
+    full.plugins.insert(
+        p_id,
+        PluginInstance {
+            track_id: t_id,
+            slot_rank: Rank::first(),
+            plugin_uri: URI_BUILTIN_EQ4.to_string(),
+            bypass: false,
+            deleted: false,
+        },
+    );
+    full.plugin_params
+        .insert((p_id, 2), FiniteF32::new(100.0).unwrap());
+    full.automation_points.insert(
+        make_id(50),
+        AutomationPoint {
+            target: AutomationTarget::PluginParam {
+                plugin_id: p_id,
+                param_id: 2,
+            },
+            tick: 960,
+            value: FiniteF32::new(120.0).unwrap(),
+            curve: AutomationCurve::Linear,
+            deleted: false,
+        },
+    );
+    assert_eq!(validate_song(&full), Ok(()));
+    let json = serde_json::to_string(&full).unwrap();
+    let decoded: SongState = serde_json::from_str(&json).unwrap();
+    assert_eq!(decoded, full);
+}
+
+#[test]
+fn builtin_plugins_self_validate_and_match_vector_file() {
+    assert_eq!(BUILTIN_PLUGINS.len(), 4);
+    assert!(find_builtin(URI_BUILTIN_EQ4).is_some());
+    assert!(find_builtin(URI_BUILTIN_COMP).is_some());
+    assert!(find_builtin(URI_BUILTIN_DELAY).is_some());
+    assert!(find_builtin(URI_BUILTIN_REVERB).is_some());
+    assert!(find_builtin("daw://builtin/nonexistent").is_none());
+
+    let mut seen_uris = BTreeSet::new();
+    for plugin in BUILTIN_PLUGINS {
+        assert!(!plugin.uri.is_empty());
+        assert!(plugin.uri.len() <= MAX_STRING_BYTES);
+        assert!(!plugin.name.is_empty());
+        assert!(plugin.name.len() <= MAX_NAME_BYTES);
+        assert!(
+            seen_uris.insert(plugin.uri.as_ref()),
+            "duplicate plugin URI"
+        );
+        assert!(plugin.params.len() <= MAX_PARAMS_PER_PLUGIN);
+
+        let mut seen_ids = BTreeSet::new();
+        let mut seen_keys = BTreeSet::new();
+        for p in plugin.params.iter() {
+            assert!(seen_ids.insert(p.param_id), "duplicate param_id");
+            assert!(seen_keys.insert(p.key.as_ref()), "duplicate param key");
+            assert!(!p.key.is_empty());
+            assert!(
+                p.key.bytes().enumerate().all(|(i, b)| if i == 0 {
+                    b.is_ascii_lowercase()
+                } else {
+                    b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'
+                }),
+                "invalid snake_case key: {}",
+                p.key
+            );
+            assert!(
+                !(p.key.starts_with("param_") && p.key[6..].parse::<u32>().is_ok()),
+                "key collides with fallback param_<u32>: {}",
+                p.key
+            );
+            assert!(p.min.is_finite() && p.max.is_finite() && p.default.is_finite());
+            assert!(p.min < p.max);
+            assert!(p.min <= p.default && p.default <= p.max);
+            if let Some(step) = p.step {
+                assert!(step.is_finite() && step > 0.0);
+            }
+            if p.unit == ParamUnit::Bool {
+                assert_eq!(p.min, 0.0);
+                assert_eq!(p.max, 1.0);
+            }
+            assert_eq!(plugin.param_by_id(p.param_id), Some(p));
+            assert_eq!(plugin.param_by_key(&p.key), Some(p));
+        }
+    }
+
+    // Drift check against crates/daw-model/tests/vectors/builtin_plugins_v1.json
+    let rendered = format!(
+        "{}\n",
+        serde_json::to_string_pretty(BUILTIN_PLUGINS).unwrap()
+    );
+    let vector_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("vectors")
+        .join("builtin_plugins_v1.json");
+
+    if std::env::var("UPDATE_VECTORS").as_deref() == Ok("1") {
+        if let Some(parent) = vector_path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(&vector_path, &rendered).unwrap();
+    } else {
+        let on_disk = std::fs::read_to_string(&vector_path).expect(
+            "missing tests/vectors/builtin_plugins_v1.json; run UPDATE_VECTORS=1 cargo test -p daw-model",
+        );
+        assert_eq!(
+            on_disk, rendered,
+            "builtin_plugins_v1.json drifted from BUILTIN_PLUGINS"
+        );
+    }
+}
+
+fn arb_rank() -> impl Strategy<Value = Rank> {
+    const ALPHA: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+    const NON_ZERO: &[u8] = b"123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+    (
+        proptest::collection::vec(0usize..ALPHA.len(), 0..24),
+        0usize..NON_ZERO.len(),
+    )
+        .prop_map(|(prefix, last)| {
+            let mut s = String::with_capacity(prefix.len() + 1);
+            for i in prefix {
+                s.push(ALPHA[i] as char);
+            }
+            s.push(NON_ZERO[last] as char);
+            Rank::new(s).unwrap()
+        })
+}
+
+fn deterministic_runner(cases: u32) -> TestRunner {
+    let config = ProptestConfig {
+        cases,
+        failure_persistence: None,
+        ..ProptestConfig::default()
+    };
+    let rng = TestRng::from_seed(RngAlgorithm::ChaCha, &[0x44u8; 32]);
+    TestRunner::new_with_rng(config, rng)
+}
+
+#[test]
+fn proptest_tempomap_monotonic_and_exact_inverse() {
+    let mut runner = deterministic_runner(256);
+    let strategy = (
+        proptest::collection::vec(
+            (0u64..=MAX_SONG_TICKS, MIN_BPM_MILLI..=MAX_BPM_MILLI),
+            0..16,
+        ),
+        proptest::collection::vec(0u64..=MAX_SONG_TICKS, 1..32),
+    );
+    runner
+        .run(&strategy, |(raw_events, mut ticks)| {
+            let mut map_events = BTreeMap::new();
+            for (idx, (tick, bpm)) in raw_events.into_iter().enumerate() {
+                let mut id = [0u8; 16];
+                id[14] = (idx >> 8) as u8;
+                id[15] = idx as u8;
+                map_events.insert(
+                    EntityId::from_bytes(id),
+                    TempoEvent {
+                        tick,
+                        bpm_milli: bpm,
+                        deleted: false,
+                    },
+                );
+            }
+            let tmap = TempoMap::from_events(&map_events);
+            ticks.sort_unstable();
+            ticks.dedup();
+            let mut prev_sample: Option<u64> = None;
+            for t in ticks {
+                let s = tmap.tick_to_sample(t).unwrap();
+                if let Some(ps) = prev_sample {
+                    prop_assert!(s > ps, "not strictly monotonic at tick {t}: {s} <= {ps}");
+                }
+                prev_sample = Some(s);
+                prop_assert_eq!(tmap.sample_to_tick(s), t);
+            }
+            Ok(())
+        })
+        .unwrap();
+}
+
+#[test]
+fn proptest_rank_before_after_between() {
+    let mut runner = deterministic_runner(512);
+    runner
+        .run(&(arb_rank(), arb_rank()), |(a, b)| {
+            if let Some(lo) = a.before() {
+                prop_assert!(lo < a);
+                prop_assert!(Rank::validate_str(lo.as_str()).is_ok());
+            }
+            if let Some(hi) = a.after() {
+                prop_assert!(hi > a);
+                prop_assert!(Rank::validate_str(hi.as_str()).is_ok());
+            }
+            match a.cmp(&b) {
+                std::cmp::Ordering::Less => {
+                    if let Some(mid) = Rank::between(&a, &b) {
+                        prop_assert!(a < mid && mid < b);
+                        prop_assert!(Rank::validate_str(mid.as_str()).is_ok());
+                    }
+                }
+                _ => {
+                    prop_assert_eq!(Rank::between(&a, &b), None);
+                }
+            }
+            Ok(())
+        })
+        .unwrap();
+}
+
+#[test]
+fn proptest_quantize_tick_invariants() {
+    let mut runner = deterministic_runner(512);
+    let strategy = (
+        0u64..=MAX_SONG_TICKS,
+        0u64..=15_360u64,
+        0u16..=10_000u16,
+        0u16..=10_000u16,
+    );
+    runner
+        .run(&strategy, |(tick, grid, swing, strength)| {
+            let out = quantize_tick(tick, grid, swing, strength);
+            prop_assert!(out <= MAX_SONG_TICKS);
+
+            // Identity at strength == 0.
+            prop_assert_eq!(quantize_tick(tick, grid, swing, 0), tick);
+
+            // Idempotent at strength == 10_000.
+            let q1 = quantize_tick(tick, grid, swing, 10_000);
+            let q2 = quantize_tick(q1, grid, swing, 10_000);
+            prop_assert_eq!(q1, q2);
+            Ok(())
+        })
+        .unwrap();
+}

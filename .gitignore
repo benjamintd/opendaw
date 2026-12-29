@@ -1,0 +1,17 @@
+# Rust
+/target
+**/*.rs.bk
+
+# Node / pnpm / Vite / Cloudflare
+node_modules/
+dist/
+.wrangler/
+.dev.vars
+*.log
+
+# Local DAW workspaces & caches
+.daw/
+*.wav
+
+# OS
+.DS_Store

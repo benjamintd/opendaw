@@ -1,0 +1,234 @@
+# ADR 0008: UI Design System, Spatial Layout, Tokens & Copy Discipline
+
+- **Status:** Accepted (v2 — Final Audit Complete)
+- **Date:** 2026-12-29
+- **Owned Paths (Chunk 7b):** `web/src/ui/tokens.ts` (sole canonical source of truth), `web/src/ui/tokens.css`, `web/src/ui/**`
+
+---
+
+## 1. Context & Problem
+
+Most browser DAWs fail visually for one of two reasons: either they copy SaaS web-app aesthetics (oversized padding, verbose onboarding sentences, low information density), or they improvise ad-hoc colors, opacities, and pixel dimensions across DOM and Canvas until the interface feels incoherent and fatiguing.
+
+Musicians coming from **Logic Pro** and **Ableton Live** expect a **precision dark-studio instrument**:
+1. **Immediate spatial familiarity** (top transport LCD, aligned left track headers, zoomable timeline canvas, bottom dockable Mixer / horizontal Device Chain, right collapsible Activity/Audio drawer).
+2. **High information density without visual noise** (10–12 px typography, `4 px` spatial grid, `tabular-nums` monospace readouts, crisp `1 px` hairlines).
+3. **Zero unnecessary copy** — controls communicate through universal DAW glyphs, physical unit readouts, and color/shape states rather than prose paragraphs.
+4. **One canonical token source of truth** (`web/src/ui/tokens.ts`) driving both CSS custom properties and Canvas 2D draw calls with mechanical parity enforcement.
+
+---
+
+## 2. Decisions
+
+### 2.1 Copy Discipline ("Instrument, Not a Website")
+
+Every component in `web/src/ui/**` MUST obey these hard copy rules:
+
+1. **Zero explanatory prose in persistent chrome.** Never render helper sentences, welcome copy, or instructional subtitles (`"Drag clips here"`, `"Click Record to start overdubbing"`, `"Adjust EQ bands below"`).
+2. **Universal DAW micro-abbreviations & icons only:**
+   - Track toggles: **`M`** (Mute), **`S`** (Solo), **`R`** (Record Arm), **`I`** (Input Monitor).
+   - Transport buttons: pure vector glyphs (`|<`, `■`, `▶`, `●`, Loop arrows, Metronome icon + gain chevron, `1234` count-in cycle `0|1|2`) — **zero text labels**.
+   - Inline numeric readouts carry physical units directly:
+     - `Db`: `-3.5 dB` (`<= -96.0 dB` displays `-∞ dB`)
+     - `Hz`: `100 Hz` (`>= 1000 Hz` displays `1.20 kHz`)
+     - `Ms`: `14.2 ms`
+     - `Percent`: `35%`
+     - `Ratio`: `4.0:1`
+     - `Linear`: `1.00`
+     - `Pan`: `L35` / `C` / `R20`
+   - Compact status/control pills: `LL` (Low-Latency Record Mode), `Snap: 1/16` (`Off | 1 bar | 1/4 | 1/8 | 1/16`), `Ch1` (`mono_ch0`) / `Ch2` (`mono_ch1`) / `St` (`stereo`), `Mst`, `View` (when `role === "viewer"`), `N/A` (when `quantumUsMax === -1` in Safari).
+3. **Tooltips carry full names + hotkeys** (on `400 ms` hover, never cluttering idle layout): e.g., `Record (R)`, `Record Arm (Shift+R)`, `Low-Latency Record Mode`, `Revert batch`.
+4. **Permitted short copy (strictly `<= 8 words`):**
+   - Blocking / safety / fault states ONLY:
+     - `Cross-origin isolation required — reload` (5 words)
+     - `Device ${rateKhz} kHz — switch to 48 kHz` (7 words)
+     - `Use headphones to avoid feedback` (5 words; inline non-modal badge when `I` enabled)
+     - `Capture overrun — samples dropped` (4 words)
+     - `Loopback SNR too low — check input` (6 words)
+   - Empty states render a single compact action button (`+ Track`, `+ Plugin`, `+ Token`) — zero prose or illustrations.
+
+---
+
+### 2.2 Spatial Architecture & Fixed Geometry (`100vw × 100vh`, Zero Page Scroll)
+
+The viewport is locked to `100vw × 100vh; overflow: hidden` on a strict **`4 px` grid**:
+
+```text
+┌────────────────────────────────────────────────────────────────────────────────────────┐
+│ TOP TRANSPORT BAR (40 px fixed; [Title] has min-width: 0; text-overflow: ellipsis)     │
+│ [Title][↩ ↪] │ [|< ■ ▶ ●] [005.1.000 | 120.00 | 4/4] [1234 ▲▾ ⟳ LL] [1/16] │ [Peers][● 1.2ms|N/A][Mix FX Act ⚙]
+├────────────────────┬────────────────────────────────────────────────────┬──────────────┤
+│ HEADER BAR (24 px) │ TIME RULER (24 px; top 8 px loop brace)            │ RIGHT DRAWER │
+│ [+ Track] [S M L]  │   1        2        3        4        5            │ (0 | 280 px) │
+├────────────────────┼────────────────────────────────────────────────────┤              │
+│ TRACK HEADERS      │ TIMELINE CANVAS (Canvas 2D, flex: 1, DPR-scaled)   │ [Activity]   │
+│ (240 px, 200–320)  │                                                    │  • History   │
+│ ┌────────────────┐ │ ┌────────────────────────────────────────────────┐ │  • Tokens*   │
+│ │3px│Drums  MSRI▌│ │ │ Track 1 Lane (72 px) — Clips + Waveforms       │ │              │
+│ │   │━━● -3dB C  │ │ │ Track 2 Lane (72 px) — Live Red Take / CountIn │ │ [Audio ⚙]    │
+│ ├────────────────┤ │ │ ...                                            │ │  • Devices   │
+│ │3px│Guitar MSRI▌│ │ │                                                │ │  • Ch1/2/St  │
+│ └────────────────┘ │ └────────────────────────────────────────────────┘ │  • Calibrate │
+│                    │                                                    │  • Auto-mute │
+├────────────────────┴────────────────────────────────────────────────────┴──────────────┤
+│ BOTTOM DOCK (0 px collapsed | 260 px open — [Mixer | FX] toggle)                       │
+│ • FX Mode: Horizontal Device Chain (208 px cards, 216 px tall; eq4 HPF toggle inline)  │
+│ • Mixer Mode: 84 px channel strips (2×2 M/S + R/I, >= 100 px fader; Master pinned R)   │
+└────────────────────────────────────────────────────────────────────────────────────────┘
+```
+*(`Tokens` tab hidden when `role === "viewer"`.)*
+
+#### Frozen Layout Dimensions & Pixel-Sync Rules
+| Region / Control | Dimension | Notes |
+| :--- | :--- | :--- |
+| Top Transport Bar | `40 px` height | Single dense row; `[Title]` truncates with ellipsis (`min-width: 0`) so bar never wraps at `1024 px`. |
+| Top-Left Header Spacer | `24 px` height | Matches Time Ruler height (`24 px`) pixel-for-pixel; houses `+ Track` and lane-height toggle `S/M/L` (`44/72/120 px`). |
+| Track Header Column | `240 px` default (`200–320 px` resizable) | Left `3 px` track-color strip; synchronized vertical `scrollTop` read inside single `rAF` loop (zero frame shear). |
+| Track Lane Height | `72 px` default (`44 px` compact / `120 px` expanded) | `44 px` = 1 row (Name + `M/S/R/I` + mini meter); `72 px` = 2 rows (Row 1: Name + `M/S/R/I`; Row 2: Fader + dB + Pan + `Ch1` badge if `R`-armed); `120 px` adds Output Bus & Sends. |
+| Time Ruler | `24 px` height | Top `8 px` draggable loop brace; bottom `16 px` bar numbers & beat ticks. Canvas scales by `devicePixelRatio` with `0.5 px` hairline snapping. |
+| Clip Header Bar | `16 px` height | `2 px` solid `trackColor` top accent edge + `38%` fill + clip name; remainder draws min/max waveform. |
+| Bottom Dock (`Mixer` / `FX`) | `260 px` height (collapsible to `0 px`) | `28 px` tab header + `232 px` content (`216 px` device cards, `>= 100 px` mixer fader throw). |
+| Mixer Channel Strip | `84 px` width | Vertical fader (`>= 100 px`), dual `5 px` L/R peak meters with `-18`/`-6`/`0` dB ticks + `4 px` clip LED cap, `2×2` `M/S` + `R/I` (`18×18 px`), pan, compact `Snd` popover, output bus selector; `Master` pinned right. |
+| Device Chain Plugin Card | `208 px` width × `216 px` height | Bypass LED + name + `×`; 2-column compact parameter grid (`eq4` places `hpf_enabled` LED inline with `hpf_hz` so all 9 params fit cleanly in 4 rows). |
+| Right Drawer (`Activity` / `Audio`) | `280 px` width (collapsible to `0 px`) | Keeping `Audio Setup & Calibration` in the Right Drawer (reconciling ADR 0007 §2.3.1) leaves the live pre-record meter visible during calibration. Includes Input/Output pickers, `Ch1|Ch2|St`, `48 kHz` badge, RTL readout + `±` nudge + `Calibrate`, and `Auto-mute overlapped clips` toggle (default ON). |
+| Track Header Toggle (`M`/`S`/`R`/`I`) | `20 × 20 px` (`2 px` gap) | `Master` hides Delete, `S`, `R`, `I`, `Ch`, Output Bus; `Bus` hides `R`, `I`, `Ch`; `viewer` disables all mutating controls & drags. |
+| Mini Track Meter (Header) | `4 px` × 2 channels (`1 px` gap) | Right-aligned inside track header; driven by shared 60 Hz `rAF` loop. |
+
+**Transport LCD & Count-In Formatting:**
+- Displays `BBB.b.ttt` (`PPQ = 960`, ticks `000..959`, bars/beats adaptive to `SongMeta.time_sig_num / time_sig_den`).
+- During Count-In (`captureState === 1`, `transportSample < 0`), displays negative bar countdown (`-001.1.000`) plus a clean centered Canvas beat overlay (`1 — 2 — 3 — 4`).
+
+---
+
+### 2.3 Design Tokens: Surface Elevation, WCAG-Verified Semantics, Opacities & Typography
+
+**Single Source of Truth:** `web/src/ui/tokens.ts` is the sole canonical definition. `tokens.css` custom properties MUST match `tokens.ts` bit-for-bit (enforced by a mandatory Chunk 7b Vitest parity test, or injected at boot via `applyTokensToRoot()`).
+
+#### A. Neutral Dark-Studio Surface Ladder (Zero Pure `#000`, Zero Blue-Tint Bias)
+| Token | Hex | Role |
+| :--- | :--- | :--- |
+| `--bg-0` | `#111214` | Recessed troughs: LCD well, meter wells, timeline empty void |
+| `--bg-1` | `#17181B` | Primary timeline lane canvas & mixer channel wells |
+| `--bg-2` | `#1E2024` | Structural chrome: transport bar, track headers, bottom dock, right drawer |
+| `--bg-3` | `#26292E` | Raised controls, plugin device cards, active tab surfaces |
+| `--bg-4` | `#30343B` | Hover states, pressed buttons, selected track/row highlight |
+| `--ink-on-accent` | `#111214` | Foreground text/glyphs on **all** active solid semantic fills (guarantees WCAG AA `4.74:1`–`8.73:1` across all 6 accents!) |
+| `--ink-bright` | `#F4F4F6` | High-contrast ink for clip headers & local playhead |
+
+#### B. Semantic DAW Accent Tokens (Never Reused for Arbitrary Chrome!)
+| Token | Hex | Ink | Contrast | Exclusive Semantic Meaning |
+| :--- | :--- | :--- | ---: | :--- |
+| `--sem-record` | `#EF4444` | `--ink-on-accent` | `4.74:1` | Record button, `R` arm active, live recording waveform, meter clip (`>= 0 dBFS`), overrun error |
+| `--sem-solo` | `#F59E0B` | `--ink-on-accent` | `8.73:1` | `S` solo active, loop brace active, meter caution (`-6..0 dBFS`), `CompileDiagnostic` / stale warning |
+| `--sem-mute` | `#3B82F6` | `--ink-on-accent` | `5.25:1` | `M` mute active, selected clip/focus ring (`:focus-visible`), primary active tab indicator |
+| `--sem-monitor` | `#F97316` | `--ink-on-accent` | `6.85:1` | `I` input monitor active, `LL` low-latency mode active |
+| `--sem-healthy` | `#22C55E` | `--ink-on-accent` | `8.29:1` | Play active, `Synced` status dot, nominal meter range (`< -6 dBFS`), calibration pass |
+| `--sem-agent` | `#A855F7` | `--ink-on-accent` | `4.92:1` | AI agent peer badge (`[A]`), agent activity rows, agent token indicators |
+| `--sem-playhead` | `#F4F4F6` | — | — | Local playhead hairline & top triangle |
+
+#### C. Strict Opacity Scale (Exactly 7 Legal Alpha Tokens — Zero Ad-Hoc `rgba()`!)
+Numeric base tokens (`--alpha-06`..`--alpha-92`) with semantic aliases; every CSS & Canvas alpha MUST reference one of these 7 values (using `rgb24WithAlpha(rgb, alpha)` in `tokens.ts` for runtime `Track.color_rgb`):
+
+| Base Token | Semantic Alias | Value | Use |
+| :--- | :--- | ---: | :--- |
+| `--alpha-06` | `--alpha-hairline` | `0.06` | Sub-beat gridlines, alternate lane zebra tint |
+| `--alpha-10` | `--alpha-border` | `0.10` | Panel 1 px dividers, beat gridlines, inactive meter ticks |
+| `--alpha-18` | `--alpha-border-strong` | `0.18` | Bar gridlines, control borders, unhydrated clip hatch |
+| `--alpha-22` | `--alpha-tint` | `0.22` | Clip body fill, marquee selection fill, live recording fill |
+| `--alpha-38` | `--alpha-muted` | `0.38` | Clip header fill (WCAG AA!), fade-out shade overlay, disabled/muted/solo-dimmed alpha |
+| `--alpha-64` | `--alpha-secondary` | `0.64` | Secondary icons, unit suffixes, remote peer playheads & dashed recording border |
+| `--alpha-92` | `--alpha-primary` | `0.92` | Primary text (`rgba(244, 244, 246, 0.92)`), clip waveform strokes |
+
+#### D. Curated 12-Color Studio Track Palette (Default Cycle; Master Seeded to `0x7B8794`)
+```text
+01 Crimson   #D94F5C    05 Emerald   #2EA86F    09 Indigo    #6366F1
+02 Tangerine #E07A3C    06 Teal      #22A6A8    10 Violet    #8B5CF6
+03 Amber     #D9A438    07 Cerulean  #3B82F6    11 Orchid    #C054B8
+04 Lime      #7CB342    08 Cobalt    #4F6EF7    12 Slate     #7B8794  (Master seed default)
+```
+
+#### E. Spacing, Radii, Typography & Accessibility
+- **Spacing (`4 px` base):** `--sp-0-5: 2px`, `--sp-1: 4px`, `--sp-2: 8px`, `--sp-3: 12px`, `--sp-4: 16px`, `--sp-5: 20px`.
+- **Border Radii:** `--rad-xs: 2px`, `--rad-sm: 3px`, `--rad-md: 5px`.
+- **Typography (strictly 4 sizes):**
+  - `--font-sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif`
+  - `--font-mono: ui-monospace, "SFMono-Regular", "JetBrains Mono", Menlo, monospace`
+  - `--text-xs: 10px / 14px`, `--text-sm: 11px / 16px`, `--text-base: 12px / 16px`, `--text-lcd: 14px / 18px`.
+  - Every dynamic number MUST use `--font-mono` + `font-variant-numeric: tabular-nums`.
+- **Accessibility:** All interactive elements show `2 px solid var(--sem-mute)` on `:focus-visible`; custom faders/knobs expose `role="slider"`, `aria-valuemin`, `aria-valuemax`, `aria-valuenow`, `aria-valuetext`.
+
+---
+
+### 2.4 Exact Meter, Waveform & Taper Math (First Principles)
+
+#### 1. Peak Meter Scale & Ballistics (`linearPeakToMeterNorm`)
+- Convert fixed-point peak `p = peakFixed / 1_000_000`:
+  - If `!Number.isFinite(p) || p <= 0`, `instDb = -Infinity` and meter height = `0.0`.
+  - Otherwise `instDb = clamp(20 * Math.log10(p), -60.0, 6.0)`.
+- **Closed-form piecewise mapping `dbToMeterNorm(db)`** (expanded resolution in `-18..0 dBFS`):
+  - `db <= -60` → `0.00`
+  - `[-60, -36]` → `[0.00, 0.15]`
+  - `[-36, -18]` → `[0.15, 0.35]`
+  - `[-18,   0]` → `[0.35, 0.85]`
+  - `[  0,  +6]` → `[0.85, 1.00]`
+- **dB-space ballistics** (`dt = Math.min(rawDtSec, 0.1)` so backgrounded tabs never glitch):
+  - Bar level: `displayDb = Math.max(instDb, prevDisplayDb - 24.0 * dt)`.
+  - Peak-hold hairline: holds `1.5 s`, then decays at `24.0 dB/s`.
+  - **Clip latch:** Triggered strictly on integer **`peakFixed >= 1_000_000`** (`>= 0.0 dBFS`), lighting the detached `4 px` top clip LED cap (click to clear). Scale marks drawn at `-18`, `-6`, `0` dB for colorblind readability.
+
+#### 2. Clip Waveform, Fade & Special Canvas States
+- **Clip body:** `trackColor` @ `--alpha-22`, `1 px` border @ `--alpha-18`.
+- **Clip header (`16 px`):** `2 px` solid `trackColor` top accent edge + `trackColor` @ `--alpha-38` over `--bg-1` + `--ink-bright` (`#F4F4F6`) text → guarantees WCAG AA `6.52:1`–`8.86:1` across all 12 palette hues and `>= 4.52:1` even for worst-case arbitrary `0xFFFFFF`.
+- **Waveform:** Drawn from `peaks_hash` bins (`256` samples/bin) using `mix(trackColor, #F4F4F6, 0.25)` (with minimum luminance floor `>= 0.25` so `0x000000` tracks remain visible) @ `--alpha-92`.
+- **Fade curves:** `6×6 px` draggable top-left/top-right handles over clamped effective `fade_in_samples` / `fade_out_samples` (ADR 0001 §2.5.B.3); draw quarter-sine `sin(t * PI/2)` / `cos(t * PI/2)` (`t in [0, 1]`) with a shaded polygon **above** the curve in `--bg-0` @ `--alpha-38`.
+- **Muted / Solo-dimmed:** `Clip.mute == true` renders at `ctx.globalAlpha = 0.38` (`--alpha-38`); solo-muted tracks dim lanes & mixer strips at `--alpha-38` while keeping `M`/`S` toggles at full opacity so users can click them cleanly.
+- **Unhydrated audio clips (`onAssetHydrationChange`):** Diagonal `45°` hatch overlay in `--ink-bright` @ `--alpha-18` over the clip body so downloading assets are visually distinct from silent clips.
+- **Remote peer live recording (`Presence.recording_range`):** Dashed `1 px` `--sem-record` @ `--alpha-64` border + `--sem-record` @ `--alpha-22` fill.
+- **Plugin diagnostic states (`DspPoolExhausted` / `UnavailablePlugin`):** Device Chain card renders `1 px` `--sem-solo` border + compact `!` badge (tooltip shows diagnostic reason).
+
+#### 3. Exact Forward & Inverse Slider/Knob Taper Laws (`u in [0, 1]`)
+Every control exports both `uToValue(u)` and exact inverse `valueToU(v)` in `web/src/ui/tapers.ts`:
+- **Studio Faders (`Track.gain_db`, `Route.gain_db` `-96..+12 dB`; `0 dB` at 75% travel):**
+  - `[0.00, 0.20] ↔ [-96, -36]`, `[0.20, 0.75] ↔ [-36, 0]`, `[0.75, 1.00] ↔ [0, +12]`. (`Clip.gain_db` `-96..+24 dB` maps `[0.75, 1.00] ↔ [0, +24]`.)
+- **Logarithmic (`Hz`, `Ms` with `min > 0`, `Ratio`, and `Linear` with `min > 0 && max / min >= 10` — covers `eq4.mid_q` `0.3..10.0`):**
+  - `v = min * (max / min)^u`, inverse `u = Math.log(v / min) / Math.log(max / min)`.
+- **Quadratic (`Ms` with `min == 0`, e.g., `reverb.pre_delay_ms`):**
+  - `v = max * u^2`, inverse `u = Math.sqrt(v / max)`.
+- **Linear (remaining `Db`, `Percent`, `Linear`):**
+  - `v = min + (max - min) * u`, inverse `u = (v - min) / (max - min)`.
+- **`Bool`:** Evaluates `v >= 0.5` (`0.0` / `1.0`, matching ADR 0004 §2.2), rendered as a `20×20 px` toggle LED.
+- **Drag & Reset:** `Shift+Drag` accumulates incremental pointer deltas `u += deltaPx / (rangePx * (shift ? 10 : 1))` (zero jump when toggling `Shift` mid-drag). Double-click resets to `ParamDescriptor.default`, `0.0 dB` (Track/Clip/Route gain), or `0.0` (`C` pan).
+
+---
+
+### 2.5 Keyboard-First DAW Shortcuts (Logic / Ableton Muscle Memory)
+
+**Global guard rules:**
+- Ignore all shortcuts when focus is in `input | textarea | select | [contenteditable="true"]`.
+- Ignore `Space` and `Enter` when focus is on `button | a | [role="button"]` (prevents double-firing transport + focused button).
+- Bare-key shortcuts MUST require `!e.metaKey && !e.ctrlKey && !e.altKey` (never intercepting `Cmd+R`, `Cmd+S`, `Cmd+L`, `Cmd+1`).
+- All mutating shortcuts are suppressed when `role === "viewer"`; `R` is suppressed when `sampleRateHz !== 48_000`.
+
+| Shortcut | Action |
+| :--- | :--- |
+| `Space` | Play / Stop (stops recording cleanly if recording) |
+| `R` | Record / Stop Recording (`editor` + `48 kHz` only) |
+| `Shift+R` | Toggle Record Arm on selected `Audio` track (`editor` only) |
+| `Enter` / `0` | Return Playhead to Bar 1 Beat 1 (or Loop Start) |
+| `L` | Toggle Loop |
+| `K` | Toggle Metronome |
+| `M` / `S` | Toggle Mute / Solo on selected track (`editor` only; `S` ignored on `Master`) |
+| `Cmd/Ctrl+Z` / `Cmd/Ctrl+Shift+Z` / `Ctrl+Y` | Local Selective Undo / Redo (`editor` only) |
+| `Cmd/Ctrl+E` | Split selected clip at playhead (`editor` only) |
+| `Delete` / `Backspace` | Tombstone selected clip(s) (`editor` only) |
+| `Cmd/Ctrl+Wheel` or `=` / `+` / `-` | Horizontal timeline zoom anchored at playhead/cursor |
+| `1` / `2` | Toggle Bottom Dock: `Mixer` / `FX Device Chain` |
+| `Shift+Drag` / `Double-Click` | `10×` incremental fine drag / Reset fader or knob to default |
+
+---
+
+## 3. Enforcement & Verification (Chunk 7b)
+
+- **`web/src/ui/tokens.ts`** is the single canonical token source; Vitest parity test enforces `tokens.css` matches `tokens.ts` bit-for-bit.
+- **Static token lint test** verifies zero hardcoded hex colors, `rgb()`, `rgba()`, `hsl()`, `hsla()`, or named CSS colors (other than `transparent`/`currentColor`) anywhere in `web/src/ui/**` outside `tokens.ts`/`tokens.css`.
+- **Unit tests** verify: `linearPeakToMeterNorm` piecewise breakpoints + `0.0` silence + `peakFixed >= 1_000_000` clip latch + `dt <= 0.1` decay clamping; exact `valueToU(uToValue(u)) ≈ u` round-trips across all 4 taper classes (including `reverb.pre_delay_ms` `min == 0` and `eq4.mid_q`); incremental `Shift` drag without mid-drag jump; and full keyboard shortcut modifier/focus/role/`48 kHz` guards.

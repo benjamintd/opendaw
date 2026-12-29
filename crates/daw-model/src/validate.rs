@@ -1,0 +1,608 @@
+//! Boundary validation functions returning structured, machine-readable
+//! `ValidationError`s (ADR 0001 §2.5.A).
+
+use crate::entities::{
+    AudioAsset, AutomationPoint, Clip, ClipKind, PluginInstance, Route, SongMeta, SongState,
+    TempoEvent, Track,
+};
+use crate::limits::{
+    ASSET_CHUNK_SAMPLES, CANONICAL_SAMPLE_RATE_HZ, MAX_ASSET_SAMPLES, MAX_AUTOMATION_POINTS,
+    MAX_BPM_MILLI, MAX_CHUNKS_PER_ASSET, MAX_CLIP_GAIN_DB, MAX_CLIPS, MAX_COLOR_RGB,
+    MAX_NAME_BYTES, MAX_PARAMS_PER_PLUGIN, MAX_PLUGINS_PER_TRACK, MAX_ROUTE_GAIN_DB, MAX_ROUTES,
+    MAX_SONG_SAMPLES, MAX_SONG_TICKS, MAX_STRING_BYTES, MAX_TEMPO_EVENTS, MAX_TIME_SIG_NUM,
+    MAX_TRACK_GAIN_DB, MAX_TRACKS, MIN_BPM_MILLI, MIN_CLIP_GAIN_DB, MIN_PAN, MIN_ROUTE_GAIN_DB,
+    MIN_TIME_SIG_NUM, MIN_TRACK_GAIN_DB, PPQ, VALID_TIME_SIG_DENS,
+};
+use crate::types::{AssetHash, EntityId, Rank, TimelinePos, TrackKind};
+use std::collections::BTreeMap;
+use std::fmt;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ValidationError {
+    StringTooLong {
+        field: &'static str,
+        len: usize,
+        max: usize,
+    },
+    StringEmpty {
+        field: &'static str,
+    },
+    StringContainsNul {
+        field: &'static str,
+    },
+    InvalidRank {
+        field: &'static str,
+        reason: String,
+    },
+    OutOfRangeU64 {
+        field: &'static str,
+        value: u64,
+        min: u64,
+        max: u64,
+    },
+    OutOfRangeU32 {
+        field: &'static str,
+        value: u32,
+        min: u32,
+        max: u32,
+    },
+    OutOfRangeU8 {
+        field: &'static str,
+        value: u8,
+        min: u8,
+        max: u8,
+    },
+    OutOfRangeF32 {
+        field: &'static str,
+        value_bits: u32,
+        min_bits: u32,
+        max_bits: u32,
+    },
+    InvalidTimeSigDen {
+        value: u8,
+    },
+    NonCanonicalSampleRate {
+        got: u32,
+        expected: u32,
+    },
+    NonCanonicalPpq {
+        got: u32,
+        expected: u32,
+    },
+    InvalidChannels {
+        got: u8,
+    },
+    ChunkCountMismatch {
+        got: usize,
+        expected: usize,
+    },
+    AssetHashKeyMismatch {
+        key: AssetHash,
+        asset_hash: AssetHash,
+    },
+    FadeSumExceedsClipLength {
+        fade_sum: u64,
+        length_samples: u64,
+    },
+    ClipExceedsAssetBounds {
+        offset: u64,
+        length: u64,
+        asset_total: u64,
+    },
+    MissingMasterTrack {
+        master_track_id: EntityId,
+    },
+    InvalidMasterTrack {
+        track_id: EntityId,
+        reason: &'static str,
+    },
+    DuplicateMasterTrack {
+        track_id: EntityId,
+    },
+    InvalidClipTrack {
+        clip_id: EntityId,
+        track_id: EntityId,
+    },
+    MissingAudioAsset {
+        clip_id: EntityId,
+        asset_hash: AssetHash,
+    },
+    InvalidRouteSource {
+        route_id: EntityId,
+        src_track_id: EntityId,
+    },
+    InvalidRouteTarget {
+        entity_id: EntityId,
+        dst_track_id: EntityId,
+    },
+    TableLimitExceeded {
+        table: &'static str,
+        count: usize,
+        max: usize,
+    },
+}
+
+impl fmt::Display for ValidationError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{self:?}")
+    }
+}
+
+impl std::error::Error for ValidationError {}
+
+fn check_string(
+    s: &str,
+    field: &'static str,
+    max: usize,
+    allow_empty: bool,
+) -> Result<(), ValidationError> {
+    if !allow_empty && s.is_empty() {
+        return Err(ValidationError::StringEmpty { field });
+    }
+    if s.len() > max {
+        return Err(ValidationError::StringTooLong {
+            field,
+            len: s.len(),
+            max,
+        });
+    }
+    if s.as_bytes().contains(&0) {
+        return Err(ValidationError::StringContainsNul { field });
+    }
+    Ok(())
+}
+
+fn check_f32_range(v: f32, field: &'static str, min: f32, max: f32) -> Result<(), ValidationError> {
+    if !(min..=max).contains(&v) {
+        return Err(ValidationError::OutOfRangeF32 {
+            field,
+            value_bits: v.to_bits(),
+            min_bits: min.to_bits(),
+            max_bits: max.to_bits(),
+        });
+    }
+    Ok(())
+}
+
+pub fn validate_song_meta(meta: &SongMeta) -> Result<(), ValidationError> {
+    check_string(&meta.title, "song_meta.title", MAX_STRING_BYTES, true)?;
+    if meta.sample_rate_hz != CANONICAL_SAMPLE_RATE_HZ {
+        return Err(ValidationError::NonCanonicalSampleRate {
+            got: meta.sample_rate_hz,
+            expected: CANONICAL_SAMPLE_RATE_HZ,
+        });
+    }
+    if meta.ppq != PPQ {
+        return Err(ValidationError::NonCanonicalPpq {
+            got: meta.ppq,
+            expected: PPQ,
+        });
+    }
+    if !(MIN_TIME_SIG_NUM..=MAX_TIME_SIG_NUM).contains(&meta.time_sig_num) {
+        return Err(ValidationError::OutOfRangeU8 {
+            field: "song_meta.time_sig_num",
+            value: meta.time_sig_num,
+            min: MIN_TIME_SIG_NUM,
+            max: MAX_TIME_SIG_NUM,
+        });
+    }
+    if !VALID_TIME_SIG_DENS.contains(&meta.time_sig_den) {
+        return Err(ValidationError::InvalidTimeSigDen {
+            value: meta.time_sig_den,
+        });
+    }
+    Ok(())
+}
+
+pub fn validate_tempo_event(ev: &TempoEvent) -> Result<(), ValidationError> {
+    if ev.tick > MAX_SONG_TICKS {
+        return Err(ValidationError::OutOfRangeU64 {
+            field: "tempo_event.tick",
+            value: ev.tick,
+            min: 0,
+            max: MAX_SONG_TICKS,
+        });
+    }
+    if !(MIN_BPM_MILLI..=MAX_BPM_MILLI).contains(&ev.bpm_milli) {
+        return Err(ValidationError::OutOfRangeU32 {
+            field: "tempo_event.bpm_milli",
+            value: ev.bpm_milli,
+            min: MIN_BPM_MILLI,
+            max: MAX_BPM_MILLI,
+        });
+    }
+    Ok(())
+}
+
+pub fn validate_track(track: &Track) -> Result<(), ValidationError> {
+    check_string(&track.name, "track.name", MAX_NAME_BYTES, true)?;
+    Rank::validate_str(track.rank.as_str()).map_err(|e| ValidationError::InvalidRank {
+        field: "track.rank",
+        reason: e.to_string(),
+    })?;
+    if track.color_rgb > MAX_COLOR_RGB {
+        return Err(ValidationError::OutOfRangeU32 {
+            field: "track.color_rgb",
+            value: track.color_rgb,
+            min: 0,
+            max: MAX_COLOR_RGB,
+        });
+    }
+    check_f32_range(
+        track.gain_db.get(),
+        "track.gain_db",
+        MIN_TRACK_GAIN_DB,
+        MAX_TRACK_GAIN_DB,
+    )?;
+    check_f32_range(
+        track.pan.get(),
+        "track.pan",
+        MIN_PAN,
+        crate::limits::MAX_PAN,
+    )?;
+    Ok(())
+}
+
+pub fn validate_audio_asset(asset: &AudioAsset) -> Result<(), ValidationError> {
+    if asset.sample_rate_hz != CANONICAL_SAMPLE_RATE_HZ {
+        return Err(ValidationError::NonCanonicalSampleRate {
+            got: asset.sample_rate_hz,
+            expected: CANONICAL_SAMPLE_RATE_HZ,
+        });
+    }
+    if asset.channels != 1 && asset.channels != 2 {
+        return Err(ValidationError::InvalidChannels {
+            got: asset.channels,
+        });
+    }
+    if asset.total_samples == 0 || asset.total_samples > MAX_ASSET_SAMPLES {
+        return Err(ValidationError::OutOfRangeU64 {
+            field: "audio_asset.total_samples",
+            value: asset.total_samples,
+            min: 1,
+            max: MAX_ASSET_SAMPLES,
+        });
+    }
+    let expected_chunks = asset.total_samples.div_ceil(u64::from(ASSET_CHUNK_SAMPLES)) as usize;
+    if expected_chunks > MAX_CHUNKS_PER_ASSET || asset.chunk_hashes.len() != expected_chunks {
+        return Err(ValidationError::ChunkCountMismatch {
+            got: asset.chunk_hashes.len(),
+            expected: expected_chunks,
+        });
+    }
+    Ok(())
+}
+
+pub fn validate_clip(clip: &Clip) -> Result<(), ValidationError> {
+    check_string(&clip.name, "clip.name", MAX_NAME_BYTES, true)?;
+    match clip.start {
+        TimelinePos::Ticks(t) if t > MAX_SONG_TICKS => {
+            return Err(ValidationError::OutOfRangeU64 {
+                field: "clip.start.ticks",
+                value: t,
+                min: 0,
+                max: MAX_SONG_TICKS,
+            });
+        }
+        TimelinePos::Samples(s) if s > MAX_SONG_SAMPLES => {
+            return Err(ValidationError::OutOfRangeU64 {
+                field: "clip.start.samples",
+                value: s,
+                min: 0,
+                max: MAX_SONG_SAMPLES,
+            });
+        }
+        _ => {}
+    }
+    match &clip.kind {
+        ClipKind::Audio {
+            asset_offset_samples,
+            length_samples,
+            gain_db,
+            fade_in_samples,
+            fade_out_samples,
+            ..
+        } => {
+            if *length_samples == 0 || *length_samples > MAX_ASSET_SAMPLES {
+                return Err(ValidationError::OutOfRangeU64 {
+                    field: "clip.length_samples",
+                    value: *length_samples,
+                    min: 1,
+                    max: MAX_ASSET_SAMPLES,
+                });
+            }
+            if *asset_offset_samples > MAX_ASSET_SAMPLES {
+                return Err(ValidationError::OutOfRangeU64 {
+                    field: "clip.asset_offset_samples",
+                    value: *asset_offset_samples,
+                    min: 0,
+                    max: MAX_ASSET_SAMPLES,
+                });
+            }
+            check_f32_range(
+                gain_db.get(),
+                "clip.gain_db",
+                MIN_CLIP_GAIN_DB,
+                MAX_CLIP_GAIN_DB,
+            )?;
+            let fade_sum = u64::from(*fade_in_samples) + u64::from(*fade_out_samples);
+            if fade_sum > *length_samples {
+                return Err(ValidationError::FadeSumExceedsClipLength {
+                    fade_sum,
+                    length_samples: *length_samples,
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn validate_plugin_instance(plugin: &PluginInstance) -> Result<(), ValidationError> {
+    Rank::validate_str(plugin.slot_rank.as_str()).map_err(|e| ValidationError::InvalidRank {
+        field: "plugin.slot_rank",
+        reason: e.to_string(),
+    })?;
+    check_string(
+        &plugin.plugin_uri,
+        "plugin.plugin_uri",
+        MAX_STRING_BYTES,
+        false,
+    )?;
+    Ok(())
+}
+
+pub fn validate_automation_point(point: &AutomationPoint) -> Result<(), ValidationError> {
+    if point.tick > MAX_SONG_TICKS {
+        return Err(ValidationError::OutOfRangeU64 {
+            field: "automation_point.tick",
+            value: point.tick,
+            min: 0,
+            max: MAX_SONG_TICKS,
+        });
+    }
+    Ok(())
+}
+
+pub fn validate_route(route: &Route) -> Result<(), ValidationError> {
+    check_f32_range(
+        route.gain_db.get(),
+        "route.gain_db",
+        MIN_ROUTE_GAIN_DB,
+        MAX_ROUTE_GAIN_DB,
+    )
+}
+
+/// Validates an entire `SongState` against ADR 0001 §2.5.A:
+/// - Scalar/field invariants are checked on all entries.
+/// - Cross-entity reference checks and `MAX_*` table caps are enforced on active (`!deleted`) entries.
+pub fn validate_song(song: &SongState) -> Result<(), ValidationError> {
+    validate_song_meta(&song.meta)?;
+
+    // Audio assets (immutable G-Set).
+    for (&key, asset) in &song.audio_assets {
+        if key != asset.hash {
+            return Err(ValidationError::AssetHashKeyMismatch {
+                key,
+                asset_hash: asset.hash,
+            });
+        }
+        validate_audio_asset(asset)?;
+    }
+
+    // Tempo events.
+    let mut active_tempo_events = 0usize;
+    for ev in song.tempo_events.values() {
+        validate_tempo_event(ev)?;
+        if !ev.deleted {
+            active_tempo_events += 1;
+        }
+    }
+    if active_tempo_events > MAX_TEMPO_EVENTS {
+        return Err(ValidationError::TableLimitExceeded {
+            table: "tempo_events",
+            count: active_tempo_events,
+            max: MAX_TEMPO_EVENTS,
+        });
+    }
+
+    // Tracks + singleton Master invariant.
+    let master_id = song.meta.master_track_id;
+    let master = song
+        .tracks
+        .get(&master_id)
+        .ok_or(ValidationError::MissingMasterTrack {
+            master_track_id: master_id,
+        })?;
+    if master.deleted {
+        return Err(ValidationError::InvalidMasterTrack {
+            track_id: master_id,
+            reason: "master track must not be deleted",
+        });
+    }
+    if master.kind != TrackKind::Master {
+        return Err(ValidationError::InvalidMasterTrack {
+            track_id: master_id,
+            reason: "master track must have TrackKind::Master",
+        });
+    }
+    if master.output_track_id.is_some() {
+        return Err(ValidationError::InvalidMasterTrack {
+            track_id: master_id,
+            reason: "master track output_track_id must be None",
+        });
+    }
+
+    let mut active_tracks = 0usize;
+    for (&track_id, track) in &song.tracks {
+        validate_track(track)?;
+        if track.kind == TrackKind::Master && track_id != master_id {
+            return Err(ValidationError::DuplicateMasterTrack { track_id });
+        }
+        if !track.deleted {
+            active_tracks += 1;
+        }
+    }
+    if active_tracks > MAX_TRACKS {
+        return Err(ValidationError::TableLimitExceeded {
+            table: "tracks",
+            count: active_tracks,
+            max: MAX_TRACKS,
+        });
+    }
+
+    // Active track output targets must reference active Bus | Master tracks.
+    for (&track_id, track) in &song.tracks {
+        if track.deleted {
+            continue;
+        }
+        if let Some(dst_id) = track.output_track_id {
+            let valid_dst = song.tracks.get(&dst_id).is_some_and(|dst| {
+                !dst.deleted && matches!(dst.kind, TrackKind::Bus | TrackKind::Master)
+            });
+            if !valid_dst {
+                return Err(ValidationError::InvalidRouteTarget {
+                    entity_id: track_id,
+                    dst_track_id: dst_id,
+                });
+            }
+        }
+    }
+
+    // Clips.
+    let mut active_clips = 0usize;
+    for (&clip_id, clip) in &song.clips {
+        validate_clip(clip)?;
+        if clip.deleted {
+            continue;
+        }
+        active_clips += 1;
+        let valid_track = song
+            .tracks
+            .get(&clip.track_id)
+            .is_some_and(|t| !t.deleted && t.kind == TrackKind::Audio);
+        if !valid_track {
+            return Err(ValidationError::InvalidClipTrack {
+                clip_id,
+                track_id: clip.track_id,
+            });
+        }
+        match &clip.kind {
+            ClipKind::Audio {
+                asset_hash,
+                asset_offset_samples,
+                length_samples,
+                ..
+            } => {
+                let asset = song.audio_assets.get(asset_hash).ok_or(
+                    ValidationError::MissingAudioAsset {
+                        clip_id,
+                        asset_hash: *asset_hash,
+                    },
+                )?;
+                let end_ok = asset_offset_samples
+                    .checked_add(*length_samples)
+                    .is_some_and(|end| end <= asset.total_samples);
+                if !end_ok {
+                    return Err(ValidationError::ClipExceedsAssetBounds {
+                        offset: *asset_offset_samples,
+                        length: *length_samples,
+                        asset_total: asset.total_samples,
+                    });
+                }
+            }
+        }
+    }
+    if active_clips > MAX_CLIPS {
+        return Err(ValidationError::TableLimitExceeded {
+            table: "clips",
+            count: active_clips,
+            max: MAX_CLIPS,
+        });
+    }
+
+    // Plugins & params per plugin.
+    let mut plugins_per_track: BTreeMap<EntityId, usize> = BTreeMap::new();
+    for plugin in song.plugins.values() {
+        validate_plugin_instance(plugin)?;
+        if !plugin.deleted {
+            let count = plugins_per_track.entry(plugin.track_id).or_insert(0);
+            *count += 1;
+            if *count > MAX_PLUGINS_PER_TRACK {
+                return Err(ValidationError::TableLimitExceeded {
+                    table: "plugins_per_track",
+                    count: *count,
+                    max: MAX_PLUGINS_PER_TRACK,
+                });
+            }
+        }
+    }
+
+    let mut params_per_plugin: BTreeMap<EntityId, usize> = BTreeMap::new();
+    for &(plugin_id, _) in song.plugin_params.keys() {
+        let count = params_per_plugin.entry(plugin_id).or_insert(0);
+        *count += 1;
+        if *count > MAX_PARAMS_PER_PLUGIN {
+            return Err(ValidationError::TableLimitExceeded {
+                table: "params_per_plugin",
+                count: *count,
+                max: MAX_PARAMS_PER_PLUGIN,
+            });
+        }
+    }
+
+    // Automation points.
+    let mut active_auto = 0usize;
+    for point in song.automation_points.values() {
+        validate_automation_point(point)?;
+        if !point.deleted {
+            active_auto += 1;
+        }
+    }
+    if active_auto > MAX_AUTOMATION_POINTS {
+        return Err(ValidationError::TableLimitExceeded {
+            table: "automation_points",
+            count: active_auto,
+            max: MAX_AUTOMATION_POINTS,
+        });
+    }
+
+    // Routes.
+    let mut active_routes = 0usize;
+    for (&route_id, route) in &song.routes {
+        validate_route(route)?;
+        if route.deleted {
+            continue;
+        }
+        active_routes += 1;
+        if route.src_track_id == master_id
+            || song
+                .tracks
+                .get(&route.src_track_id)
+                .is_none_or(|t| t.deleted)
+        {
+            return Err(ValidationError::InvalidRouteSource {
+                route_id,
+                src_track_id: route.src_track_id,
+            });
+        }
+        let valid_dst = song
+            .tracks
+            .get(&route.dst_track_id)
+            .is_some_and(|t| !t.deleted && matches!(t.kind, TrackKind::Bus | TrackKind::Master));
+        if !valid_dst {
+            return Err(ValidationError::InvalidRouteTarget {
+                entity_id: route_id,
+                dst_track_id: route.dst_track_id,
+            });
+        }
+    }
+    if active_routes > MAX_ROUTES {
+        return Err(ValidationError::TableLimitExceeded {
+            table: "routes",
+            count: active_routes,
+            max: MAX_ROUTES,
+        });
+    }
+
+    Ok(())
+}

@@ -1,0 +1,32 @@
+//! `daw-model`: Pure domain model, dual integer timebase, grid quantization,
+//! canonical built-in plugin registry, static limits, and validation invariants.
+//!
+//! Frozen contract: ADR 0001 (v3) & ADR 0004 (v3).
+
+pub mod entities;
+pub mod limits;
+pub mod plugins;
+pub mod quantize;
+pub mod timebase;
+pub mod types;
+pub mod validate;
+
+pub use entities::{
+    AudioAsset, AutomationPoint, AutomationTarget, Clip, ClipKind, PluginInstance, Route, SongMeta,
+    SongState, TempoEvent, Track,
+};
+pub use plugins::{
+    BUILTIN_PLUGINS, ParamDescriptor, ParamUnit, PluginCategory, PluginDescriptor, find_builtin,
+};
+pub use quantize::quantize_tick;
+pub use timebase::{TempoMap, TempoSegment, TimebaseError};
+pub use types::{
+    ActorId, AssetHash, AudioCodec, AutomationCurve, EntityId, FiniteF32, FiniteF32Error,
+    IdParseError, Rank, RankError, SampleFrame, SampleOffset, Tick, TickOffset, TimelinePos,
+    TrackKind,
+};
+pub use validate::{
+    ValidationError, validate_audio_asset, validate_automation_point, validate_clip,
+    validate_plugin_instance, validate_route, validate_song, validate_song_meta,
+    validate_tempo_event, validate_track,
+};

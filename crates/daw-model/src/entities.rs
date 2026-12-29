@@ -1,0 +1,177 @@
+//! Flat normalized entity tables and canonical `SongState` container (ADR 0001 §2.3).
+
+use crate::types::{
+    AssetHash, AudioCodec, AutomationCurve, EntityId, FiniteF32, Rank, Tick, TimelinePos, TrackKind,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// Singleton song metadata.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SongMeta {
+    pub title: String,
+    pub sample_rate_hz: u32,
+    pub ppq: u32,
+    pub time_sig_num: u8,
+    pub time_sig_den: u8,
+    pub master_track_id: EntityId,
+}
+
+/// Piecewise-constant tempo marker anchored at a musical tick.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TempoEvent {
+    pub tick: Tick,
+    pub bpm_milli: u32,
+    pub deleted: bool,
+}
+
+/// Audio, Bus, or singleton Master track.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Track {
+    pub name: String,
+    pub kind: TrackKind,
+    pub rank: Rank,
+    pub color_rgb: u32,
+    pub gain_db: FiniteF32,
+    pub pan: FiniteF32,
+    pub mute: bool,
+    pub solo: bool,
+    pub output_track_id: Option<EntityId>,
+    pub deleted: bool,
+}
+
+/// Immutable content-addressed audio asset descriptor (G-Set + `max(peaks_hash)` semilattice).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AudioAsset {
+    pub hash: AssetHash,
+    pub sample_rate_hz: u32,
+    pub channels: u8,
+    pub total_samples: u64,
+    pub chunk_hashes: Vec<AssetHash>,
+    pub peaks_hash: AssetHash,
+    pub codec: AudioCodec,
+}
+
+/// Clip media payload (audio-only in v0.1; `Midi` cleanly additive in v0.2).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "value", rename_all = "snake_case")]
+pub enum ClipKind {
+    Audio {
+        asset_hash: AssetHash,
+        asset_offset_samples: u64,
+        length_samples: u64,
+        gain_db: FiniteF32,
+        fade_in_samples: u32,
+        fade_out_samples: u32,
+    },
+}
+
+/// Non-destructive timeline clip on an audio track.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Clip {
+    pub track_id: EntityId,
+    pub name: String,
+    pub start: TimelinePos,
+    pub mute: bool,
+    pub kind: ClipKind,
+    pub deleted: bool,
+}
+
+/// Serial plugin insert on a track.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginInstance {
+    pub track_id: EntityId,
+    pub slot_rank: Rank,
+    pub plugin_uri: String,
+    pub bypass: bool,
+    pub deleted: bool,
+}
+
+/// Target parameter of an `AutomationPoint` (canonical JSON tagging per ADR 0002 §2.1).
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(tag = "type", content = "value", rename_all = "snake_case")]
+pub enum AutomationTarget {
+    TrackGain(EntityId),
+    TrackPan(EntityId),
+    PluginParam { plugin_id: EntityId, param_id: u32 },
+    RouteGain(EntityId),
+}
+
+/// Single breakpoint on an automation lane.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutomationPoint {
+    pub target: AutomationTarget,
+    pub tick: Tick,
+    pub value: FiniteF32,
+    pub curve: AutomationCurve,
+    pub deleted: bool,
+}
+
+/// Auxiliary send route (`src_track_id -> dst_track_id`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Route {
+    pub src_track_id: EntityId,
+    pub dst_track_id: EntityId,
+    pub gain_db: FiniteF32,
+    pub pre_fader: bool,
+    pub mute: bool,
+    pub deleted: bool,
+}
+
+/// Canonical deterministic song container (`BTreeMap`-backed across native & `wasm32`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SongState {
+    pub meta: SongMeta,
+    pub tempo_events: BTreeMap<EntityId, TempoEvent>,
+    pub tracks: BTreeMap<EntityId, Track>,
+    pub audio_assets: BTreeMap<AssetHash, AudioAsset>,
+    pub clips: BTreeMap<EntityId, Clip>,
+    pub plugins: BTreeMap<EntityId, PluginInstance>,
+    #[serde(with = "plugin_params_serde")]
+    pub plugin_params: BTreeMap<(EntityId, u32), FiniteF32>,
+    pub automation_points: BTreeMap<EntityId, AutomationPoint>,
+    pub routes: BTreeMap<EntityId, Route>,
+}
+
+mod plugin_params_serde {
+    use super::*;
+    use serde::{Deserializer, Serializer, de};
+    use std::str::FromStr;
+
+    pub fn serialize<S: Serializer>(
+        map: &BTreeMap<(EntityId, u32), FiniteF32>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        if serializer.is_human_readable() {
+            use serde::ser::SerializeMap;
+            let mut s = serializer.serialize_map(Some(map.len()))?;
+            for (&(plugin_id, param_id), &val) in map {
+                let key = format!("{plugin_id}:{param_id}");
+                s.serialize_entry(&key, &val)?;
+            }
+            s.end()
+        } else {
+            map.serialize(serializer)
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<BTreeMap<(EntityId, u32), FiniteF32>, D::Error> {
+        if deserializer.is_human_readable() {
+            let raw = BTreeMap::<String, FiniteF32>::deserialize(deserializer)?;
+            let mut out = BTreeMap::new();
+            for (k, v) in raw {
+                let (id_str, param_str) = k
+                    .split_once(':')
+                    .ok_or_else(|| de::Error::custom("plugin_params key must be '<uuid>:<u32>'"))?;
+                let plugin_id = EntityId::from_str(id_str).map_err(de::Error::custom)?;
+                let param_id = param_str.parse::<u32>().map_err(de::Error::custom)?;
+                out.insert((plugin_id, param_id), v);
+            }
+            Ok(out)
+        } else {
+            BTreeMap::<(EntityId, u32), FiniteF32>::deserialize(deserializer)
+        }
+    }
+}

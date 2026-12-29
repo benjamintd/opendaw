@@ -1,0 +1,9 @@
+{
+  "name": "daw-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test"
+  }
+}
