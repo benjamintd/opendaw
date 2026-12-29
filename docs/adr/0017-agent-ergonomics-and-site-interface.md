@@ -104,7 +104,8 @@ One Rust crate, `daw-ops`, holds what is now in `daw-cli` and doesn't touch disk
 
   Thresholds are named constants, tuned on real songs before release. The last two are hints about taste, so they never fail a push. Sections are PRD 0013 markers when there are any, else windows of 8 bars.
 - **`render`** returns a WAV link that expires, plus the SHA-256. The samples are identical to those of `daw render`.
-- **Where it runs is open** (§6). Whatever we pick, one request renders a bounded range, and going over the limit is an error that states the limit, never a partial result.
+- **It runs in a Worker of its own**, as WASM, behind a service binding (§6). Sync and the web app never share memory with a render.
+- One request renders at most `MAX_SITE_RENDER_SECONDS = 600`. Over it, the answer is an error that states the limit, never a partial result. `daw` has no such limit.
 
 ### 3.4 Big edits
 
@@ -175,12 +176,12 @@ Giving both forms is an error. Beats are rounded to the nearest tick, so triplet
 
 | # | Phase | Result | Done when |
 | :-- | :--- | :--- | :--- |
-| 1 | `/llms.txt`, `GET /api/v1`, pointers, `401` text, agent invite, `build_id` and `catalog_hash` | An agent with only the URL finds the way in | A fresh agent makes its first labelled edit without opening the bundle |
+| 1 | `/llms.txt`, `GET /api/v1`, pointers, `401` text, agent invite, `daw` downloads, `build_id` and `catalog_hash` | An agent with only the URL finds the way in | A fresh agent makes its first labelled edit without opening the bundle |
 | 2 | Grouped pushes, warnings, shorthand, `duplicate`, catalog names — in `daw` first | The CLI is pleasant for a whole song | The trial song (7,774 writes) goes in with one `daw push` and out with one revert |
 | 3 | `daw-ops` crate, `files`, `inspect`, `diff`, `push` over HTTP and `/mcp` | The site edits like `daw` | The same workspace and edit give identical writes and errors through both doors, in one shared test suite |
-| 4 | `check`, then `analyze`, `compare` and `render` on the site | The site has ears | Both doors give the same SHA-256 and the same numbers for the test songs |
+| 4 | Render Worker (§6.1), `check`, then `analyze`, `compare` and `render` on the site | The site has ears | Both doors give the same SHA-256 and the same numbers for the test songs |
 
-Phase 1 is small and removes the largest obstacle, even while the operations are still CLI-only. The spike in §6 can start right away, because it decides phase 4.
+Phase 1 is small and removes the largest obstacle, even while the operations are still CLI-only.
 
 ### How we measure it
 
@@ -196,11 +197,44 @@ We repeat the trial after every phase: a fresh agent, an empty song on a local s
 
 ---
 
-## 6. Open Questions
+## 6. Decisions
 
-1. **Where does the site render?** The candidates are WASM in a Worker, or the native `daw` in a Cloudflare Container. A Worker is simpler, but the engine may use up to 100 MiB (ADR 0003), which is close to a Worker's memory limit, and CPU time per request is limited. **Proposal:** a spike that renders the trial song (about 3¼ minutes, 9 instruments) both ways and measures time, memory and cost. Prefer the Worker if a whole song fits with room to spare. If neither is good enough, the site offers `inspect` and `diff` only and points to `daw` for sound.
-2. **How does an agent get `daw`?** There are no published binaries. **Proposal:** macOS arm64 and Linux x64 builds served by the site, with checksums, listed in `/llms.txt`. This must not block phase 1.
-3. **Who pays for renders when songs are public?** Only editors and viewers with a token can render until PRD 0010 has accounts and quotas.
+### 6.1 The site renders in a Worker
+
+Measured on 2026-12-29 with the trial song (3:17, 9 instruments), on a busy Apple Silicon laptop. The first two rows ran in `workerd`, the runtime behind Workers, with the browser's export module, which also meters loudness and writes the WAV.
+
+| | Measured | Limit (Workers Paid) |
+| :--- | ---: | ---: |
+| CPU for the whole song | about 22 s | 300 s per request (30 s unless configured) |
+| WASM memory, one render | 37 MiB | 128 MB per isolate, shared by its requests |
+| WASM memory, two / three live renders | 59 / 85 MiB | same |
+| The whole piano, decoded | 87 MiB | same |
+| The piano zones this song plays (38 of 120) | 28 MiB decoded, 7 MB as FLAC | same |
+
+So the engine fits, and the simple approach of loading all samples does not: engine and full piano come to 124 MiB before any JavaScript. The rules that make it fit:
+
+- **One render at a time per isolate.** A second one waits briefly, then gets `429` with `Retry-After`.
+- **Piano zones in a bounded cache** (32 MiB decoded). The notes are known in advance, so zones are loaded between steps, just before they are needed. The engine already reads them through a callback.
+- **Audio chunks are dropped once played.** Today's exporter keeps every chunk it loads. 16 stereo tracks over this song would be 1.2 GB.
+- **The WAV is streamed to R2**, never held in memory.
+- `limits.cpu_ms = 300000` on the render Worker only.
+- Budget: 37 MiB engine, 32 MiB samples and 24 MiB audio (16 stereo voices, two chunks each) are 93 MiB. A test fails above 100 MiB.
+
+At $0.02 per million CPU milliseconds, this song costs about $0.0005 to render. The 30 million included each month are about 1,300 renders.
+
+**Still to check on Cloudflare, before the rest of phase 4:** the CPU time on their hardware, and that the account is on the paid plan, because the free plan allows 10 ms per request. Not measured either: FLAC decoding, audio tracks, and per-track analysis. If a song at the limit takes more than 200 s of CPU there, we lower `MAX_SITE_RENDER_SECONDS`.
+
+The native `daw` in a Container stays the fallback.
+
+### 6.2 The site serves `daw`
+
+- `GET /cli/<version>/<target>` serves macOS arm64 and Linux x64 builds, and `/llms.txt` lists them with their SHA-256.
+- They are built from the same commit as the site and published with it, so a fresh download always knows the site's plugins (§3.7).
+- They are behind the password gate like everything else.
+
+### 6.3 Open
+
+**Who pays for renders when songs are public?** Until PRD 0010 has accounts and quotas, only holders of a token can render.
 
 ---
 
