@@ -1,0 +1,56 @@
+import { MOD_MAX, TREMOLO, modAt } from "./fxDsp";
+import { GRAPH_HEIGHT as H, clamp, defineGraph, tracePath } from "./graphSpec";
+
+const W = 280;
+const PAD = 10;
+const SECONDS = 2;
+const MIN_HZ = 0.05;
+const MAX_HZ = 10;
+const SPAN = Math.log(MAX_HZ / MIN_HZ);
+
+const hzToX = (hz: number) => PAD + (Math.log(hz / MIN_HZ) / SPAN) * (W - 2 * PAD);
+const depthToY = (pct: number) => PAD + (1 - pct / 100) * (H - 2 * PAD);
+
+/** Two seconds of the LFO, with a node for rate and depth on top. */
+export const MOD_GRAPH = defineGraph({
+  keys: ["mode", "rate_hz", "depth_pct"],
+  width: W,
+  scene: (
+    <>
+      {[0.5, 1, 1.5].map((sec) => (
+        <path key={sec} className="daw-graph__grid" d={`M${(sec / SECONDS) * W} 0V${H}`} />
+      ))}
+      <text className="daw-graph__label" x={W / 2 + 3} y={H - 4}>
+        1 s
+      </text>
+      <text className="daw-graph__label" x={3} y={12} data-part="max" />
+      <path className="daw-graph__curve daw-graph__curve--faint" data-part="right" />
+      <path className="daw-graph__curve" data-part="curve" />
+    </>
+  ),
+  nodes: [
+    {
+      id: "lfo",
+      tip: "Rate and depth",
+      x: {
+        key: "rate_hz",
+        toPx: (v) => hzToX(v.rate_hz),
+        toValue: (px) => MIN_HZ * Math.exp(((px - PAD) / (W - 2 * PAD)) * SPAN),
+      },
+      y: {
+        key: "depth_pct",
+        toPx: (v) => depthToY(v.depth_pct),
+        toValue: (px) => (1 - (px - PAD) / (H - 2 * PAD)) * 100,
+      },
+    },
+  ],
+  draw(canvas, v) {
+    const mode = clamp(Math.round(v.mode), 0, MOD_MAX.length - 1);
+    const trace = (channel: "l" | "r") =>
+      tracePath(0, W, (x) => depthToY((modAt(v, (x / W) * SECONDS, channel) / MOD_MAX[mode]) * 100));
+    canvas.path("curve", trace("l"));
+    canvas.path("right", mode === TREMOLO ? "" : trace("r"));
+    canvas.text("max", mode === TREMOLO ? "0 dB" : `${MOD_MAX[mode]} ms`);
+    canvas.move("lfo", hzToX(v.rate_hz), depthToY(v.depth_pct));
+  },
+});

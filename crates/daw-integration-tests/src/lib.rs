@@ -2,7 +2,9 @@
 
 use daw_model::limits::{CANONICAL_SAMPLE_RATE_HZ, PPQ};
 use daw_model::plugins::{
-    URI_BUILTIN_COMP, URI_BUILTIN_DELAY, URI_BUILTIN_EQ4, URI_BUILTIN_REVERB,
+    URI_BUILTIN_COMP, URI_BUILTIN_DELAY, URI_BUILTIN_DRIVE, URI_BUILTIN_EQ4, URI_BUILTIN_GATE,
+    URI_BUILTIN_LIMITER, URI_BUILTIN_MOD, URI_BUILTIN_REVERB, URI_BUILTIN_UTILITY, drive_params,
+    limiter_params, mod_params, utility_params,
 };
 use daw_model::{
     AssetHash, AudioAsset, AudioCodec, Clip, ClipKind, EntityId, FiniteF32, PluginInstance, Rank,
@@ -29,6 +31,60 @@ fn id(kind: u8, n: usize) -> EntityId {
 
 fn db(value: f32) -> FiniteF32 {
     FiniteF32::new(value).expect("finite")
+}
+
+fn add_plugins(song: &mut SongState, track_id: EntityId, uris: &[&str]) {
+    let mut slot_rank = Rank::first();
+    for uri in uris {
+        let plugin_id = id(4, song.plugins.len());
+        let next = Rank::after(&slot_rank).expect("rank space");
+        song.plugins.insert(
+            plugin_id,
+            PluginInstance {
+                track_id,
+                slot_rank: std::mem::replace(&mut slot_rank, next),
+                plugin_uri: (*uri).into(),
+                bypass: false,
+                deleted: false,
+            },
+        );
+    }
+}
+
+/// PRD 0016 §2.1: the same 32 tracks, each with all five effects of phase 1 and the cabinet on,
+/// and a limiter on Master.
+pub fn fx_benchmark_song() -> SongState {
+    let mut song = benchmark_song();
+    song.plugins.clear();
+    for n in 0..STREAMING_TRACKS + RESIDENT_TRACKS {
+        let first = song.plugins.len();
+        add_plugins(
+            &mut song,
+            id(3, n),
+            &[
+                URI_BUILTIN_GATE,
+                URI_BUILTIN_DRIVE,
+                URI_BUILTIN_MOD,
+                URI_BUILTIN_UTILITY,
+                URI_BUILTIN_LIMITER,
+            ],
+        );
+        let step = |n: usize| f32::from(u8::try_from(n).expect("fits"));
+        for (slot, param, value) in [
+            (1, drive_params::MODEL, step(n % 4)),
+            (1, drive_params::CAB_SIM, 1.0),
+            (1, drive_params::MIX_PCT, 80.0),
+            (2, mod_params::MODE, step(n % 3)),
+            (3, utility_params::MONO_BELOW_HZ, 120.0),
+            (4, limiter_params::GAIN_DB, 12.0),
+        ] {
+            song.plugin_params
+                .insert((id(4, first + slot), param), db(value));
+        }
+    }
+    let master = song.meta.master_track_id;
+    add_plugins(&mut song, master, &[URI_BUILTIN_LIMITER]);
+    song
 }
 
 /// ADR 0006 Pillar 3.2 worst case: 16 streaming tracks with the full channel strip, 16 resident
@@ -83,24 +139,6 @@ pub fn benchmark_song() -> SongState {
             deleted: false,
         },
     );
-
-    let add_plugins = |song: &mut SongState, track_id, uris: &[&str]| {
-        let mut slot_rank = Rank::first();
-        for uri in uris {
-            let plugin_id = id(4, song.plugins.len());
-            let next = Rank::after(&slot_rank).expect("rank space");
-            song.plugins.insert(
-                plugin_id,
-                PluginInstance {
-                    track_id,
-                    slot_rank: std::mem::replace(&mut slot_rank, next),
-                    plugin_uri: (*uri).into(),
-                    bypass: false,
-                    deleted: false,
-                },
-            );
-        }
-    };
 
     for n in 0..STREAMING_TRACKS + RESIDENT_TRACKS {
         let streaming = n < STREAMING_TRACKS;

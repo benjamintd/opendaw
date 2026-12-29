@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -7,7 +8,13 @@ import { REPO, SECRETS, WEB_PORT, WEB_URL, WORKER_PORT } from "./env.ts";
 // The Worker also serves the built app, and wrangler wants that directory to exist.
 mkdirSync(path.join(REPO, "web/dist"), { recursive: true });
 const workerUrl = `http://127.0.0.1:${WORKER_PORT}`;
+const isFirstLoad = !process.env.E2E_STATE_DIR; // Every test process loads this file again.
 const state = process.env.E2E_STATE_DIR ?? (process.env.E2E_STATE_DIR = mkdtempSync(path.join(tmpdir(), "daw-e2e-")));
+if (isFirstLoad && process.env.DAW_PACK_DIR) {
+  // Before the server starts, which does not expect others to write to its storage.
+  const args = ["tools/packs/upload.mjs", "grand_piano", process.env.DAW_PACK_DIR, "--local", state];
+  execFileSync(process.execPath, args, { cwd: REPO, stdio: ["ignore", "ignore", "inherit"] });
+}
 const vars = Object.entries(SECRETS).map(([key, value]) => `--var ${key}:${value}`).join(" ");
 
 export default defineConfig({

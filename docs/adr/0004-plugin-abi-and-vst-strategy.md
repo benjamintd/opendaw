@@ -41,7 +41,7 @@ pub struct ParamDescriptor {
     pub param_id: u32,                               // Opaque stable ID (matches CLAP/VST3 stable param IDs)
     pub key: Cow<'static, str>,                      // ASCII snake_case slug for agents/TOML (e.g. "hpf_hz")
     pub name: Cow<'static, str>,                     // Human display label (e.g. "High-Pass Freq")
-    pub unit: ParamUnit,                             // Db | Hz | Ms | Percent | Ratio | Linear | Bool (v0.2 adds Enum + enum_labels)
+    pub unit: ParamUnit,                             // Db | Hz | Ms | Percent | Ratio | Linear | Bool | Enum (labels in enum_labels, PRD 0016 §2.1)
     pub min: f32,
     pub max: f32,
     pub default: f32,
@@ -52,7 +52,7 @@ pub struct ParamDescriptor {
 pub enum PluginCategory { Eq, Dynamics, Delay, Reverb, Utility, Other }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum ParamUnit { Db, Hz, Ms, Percent, Ratio, Linear, Bool }
+pub enum ParamUnit { Db, Hz, Ms, Percent, Ratio, Linear, Bool, Enum }
 ```
 
 **Canonical Helpers & Descriptor Invariants (tested in Chunk 1):**

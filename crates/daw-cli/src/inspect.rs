@@ -220,7 +220,7 @@ fn descriptors() -> Vec<Value> {
                 .params
                 .iter()
                 .map(|p| {
-                    json!({
+                    let mut param = json!({
                         "key": p.key,
                         "param_id": p.param_id,
                         "name": p.name,
@@ -228,7 +228,11 @@ fn descriptors() -> Vec<Value> {
                         "min": p.min,
                         "max": p.max,
                         "default": p.default,
-                    })
+                    });
+                    if !p.enum_labels.is_empty() {
+                        param["enum_labels"] = json!(p.enum_labels);
+                    }
+                    param
                 })
                 .collect();
             json!({ "plugin_uri": d.uri, "name": d.name, "params": params })

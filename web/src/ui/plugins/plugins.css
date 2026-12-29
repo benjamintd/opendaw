@@ -147,3 +147,25 @@
   --plugin-color: var(--text-secondary) !important;
   opacity: var(--alpha-muted);
 }
+
+.daw-select.daw-preset-select {
+  height: 18px;
+  max-width: 88px;
+}
+
+.daw-select.daw-enum-select {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 18px;
+}
+
+/* A plugin that low-latency mode takes out of the signal. */
+.daw-ll-badge {
+  padding: 0 var(--sp-0-5);
+  border: 1px solid var(--sem-monitor);
+  border-radius: var(--rad-xs);
+  color: var(--sem-monitor);
+  font-size: var(--text-xs);
+  line-height: 14px;
+  opacity: var(--alpha-secondary);
+}

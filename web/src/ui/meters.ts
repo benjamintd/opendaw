@@ -150,7 +150,7 @@ export function formatPan(pan: number): string {
   return pct < 0 ? `L${Math.abs(pct)}` : `R${pct}`;
 }
 
-export function formatParamValue(unit: ParamUnit, value: number): string {
+export function formatParamValue(unit: ParamUnit, value: number, enumLabels: readonly string[] = []): string {
   switch (unit) {
     case "db":
       return formatDb(value);
@@ -166,6 +166,8 @@ export function formatParamValue(unit: ParamUnit, value: number): string {
       return formatLinear(value);
     case "bool":
       return value >= 0.5 ? "ON" : "OFF";
+    case "enum":
+      return enumLabels[Math.round(value)] ?? String(value);
   }
 }
 

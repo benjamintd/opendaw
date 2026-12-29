@@ -75,6 +75,16 @@ pub enum BuiltinPluginKind {
     Synth = 6,
     /// `daw://builtin/drums` (consumes 1 slot from `MAX_DRUM_INSTANCES`)
     Drums = 7,
+    /// `daw://builtin/limiter` (64 samples of latency, 1 slot from `MAX_LIMITER_INSTANCES`)
+    Limiter = 8,
+    /// `daw://builtin/gate`
+    Gate = 9,
+    /// `daw://builtin/drive`
+    Drive = 10,
+    /// `daw://builtin/mod` (consumes 1 slot from `MAX_MOD_INSTANCES`)
+    Mod = 11,
+    /// `daw://builtin/utility`
+    Utility = 12,
     /// `daw://builtin/sampler` (consumes 1 slot from `MAX_SAMPLER_INSTANCES`)
     Sampler = 13,
 }
@@ -91,6 +101,11 @@ impl BuiltinPluginKind {
             5 => Some(Self::TestFixedLatency64),
             6 => Some(Self::Synth),
             7 => Some(Self::Drums),
+            8 => Some(Self::Limiter),
+            9 => Some(Self::Gate),
+            10 => Some(Self::Drive),
+            11 => Some(Self::Mod),
+            12 => Some(Self::Utility),
             13 => Some(Self::Sampler),
             _ => None,
         }

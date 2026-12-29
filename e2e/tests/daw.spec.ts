@@ -1,8 +1,6 @@
-import { spawnSync } from "node:child_process";
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
-import { REPO } from "../env.ts";
 import { agentWorkspace, join, meterIsLit, readHealth, serverSong, trackHeader, uniqueSong, writeToneWav } from "./helpers.ts";
 
 const CLIP_TABLE = 3;
@@ -334,16 +332,7 @@ test("shows an agent's tempo changes in a lane, and edits them there", async ({ 
 });
 
 test("plays the sampled piano in the browser and renders it with daw", async ({ browser }, info) => {
-  const dir = process.env.DAW_PACK_DIR;
-  test.skip(!dir, "DAW_PACK_DIR: the built FLAC files of the grand piano (tools/packs)");
-  test.setTimeout(180_000); // The upload alone takes a third of a minute.
-  const upload = spawnSync(
-    process.execPath,
-    [path.join(REPO, "tools/packs/upload.mjs"), "grand_piano", dir!, "--local", process.env.E2E_STATE_DIR!],
-    { encoding: "utf8" },
-  );
-  expect(upload.status, upload.stdout + upload.stderr).toBe(0);
-
+  test.skip(!process.env.DAW_PACK_DIR, "DAW_PACK_DIR: the built FLAC files of the grand piano (tools/packs)");
   const song = uniqueSong();
   const page = await join(browser, song, "Alice");
   await page.getByRole("button", { name: "+ Inst" }).click();
@@ -392,5 +381,32 @@ test("plays the sampled piano in the browser and renders it with daw", async ({ 
   agent.daw("push", "-m", "Add a chord");
   // Downloads the four recordings from the server.
   agent.daw("render", "--out", info.outputPath("piano.wav"));
+  expect((await readHealth(page)).nanFaults).toBe(0);
+});
+
+test("adds the studio effects, picks a mode, and plays through them", async ({ browser }, info) => {
+  const song = uniqueSong();
+  const page = await join(browser, song, "Alice");
+  await page.getByRole("button", { name: "+ Inst" }).click();
+  await page.getByTestId("context-menu").getByText("Add synth").click();
+  await expect(trackHeader(page, "Synth 1")).toHaveCount(1);
+  await page.keyboard.press("2");
+  const chain = page.getByTestId("fx-device-chain");
+  const names = ["Noise Gate", "Amp & Drive", "Chorus / Tremolo", "Utility", "True-Peak Limiter"];
+  for (const [i, name] of names.entries()) {
+    await page.getByLabel("Add Plugin").selectOption({ label: name });
+    await expect(chain.locator("article")).toHaveCount(i + 2);
+  }
+  const drive = chain.locator("article").filter({ hasText: "Amp & Drive" });
+  await drive.getByRole("combobox", { name: "Model" }).selectOption({ label: "Fuzz" });
+  await expect(drive.getByRole("combobox", { name: "Model" })).toHaveValue("3");
+  await page.getByRole("button", { name: "Computer keys" }).click();
+  await page.keyboard.down("a");
+  await expect.poll(() => meterIsLit(page, "Synth 1"), { intervals: [50] }).toBe(true);
+  await drive.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: info.outputPath("fx-1.png") });
+  await chain.locator("article").last().scrollIntoViewIfNeeded();
+  await page.screenshot({ path: info.outputPath("fx-2.png") });
+  await page.keyboard.up("a");
   expect((await readHealth(page)).nanFaults).toBe(0);
 });

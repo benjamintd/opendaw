@@ -3,18 +3,19 @@
 // The graph file comes from the `perf` example, or from the `voice_cost` test of daw-dsp:
 //   VOICE_GRAPH_DIR=<dir> cargo test --release -p daw-dsp --test instrument_tests -- --ignored
 //   node … <graph file> 100 1000   (warmup and measured quanta, as the notes end after 3 s)
+//   node … <graph file of `perf … fx`> 2000 18000 1200   (and the target in us, PRD 0016)
 // ABI: crates/daw-wasm/worklet/ABI.md.
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-const [wasmFile, graphFile, warmup, measured] = process.argv.slice(2);
-assert(wasmFile && graphFile, "usage: perf_wasm.mjs <wasm> <graph> [warmup measured]");
+const [wasmFile, graphFile, warmup, measured, target] = process.argv.slice(2);
+assert(wasmFile && graphFile, "usage: perf_wasm.mjs <wasm> <graph> [warmup measured target]");
 
 const Q = 128;
 const WARMUP = Number(warmup ?? 2_000);
 const MEASURED = Number(measured ?? 18_000);
-const TARGET_US = 1_000;
+const TARGET_US = Number(target ?? 1_000);
 const RESIDENT_FRAMES = 96_000;
 const id = (kind, n) => {
   const bytes = new Uint8Array(16);
@@ -24,9 +25,9 @@ const id = (kind, n) => {
   return bytes;
 };
 
-const { instance } = await WebAssembly.instantiate(readFileSync(wasmFile), {});
+const { instance } = await WebAssembly.instantiate(readFileSync(wasmFile), { env: { daw_read_pack: () => 0 } });
 const wasm = instance.exports;
-assert.equal(wasm.daw_init(1), 1);
+assert.equal(wasm.daw_init(1), 3);
 const view = (Type, region, length) =>
   new Type(wasm.memory.buffer, wasm.daw_region_ptr(region), length);
 const transport = view(Int32Array, 0, 16);
@@ -92,4 +93,4 @@ const at = (p) => times[Math.floor(MEASURED * p)];
 console.log(
   `wasm: p50 ${at(0.5).toFixed(1)} us, p95 ${at(0.95).toFixed(1)} us, p99 ${at(0.99).toFixed(1)} us per quantum (target ${TARGET_US} us)`,
 );
-assert(at(0.95) < TARGET_US, "p95 is over the ADR 0006 target");
+assert(at(0.95) < TARGET_US, "p95 is over the target");

@@ -585,7 +585,15 @@ fn assert_shape(value: &Value, interface: &str) {
         .keys()
         .cloned()
         .collect();
-    assert_eq!(fields, ts_fields(interface), "{interface}");
+    // An optional field (`name?`) is only expected where the value has it.
+    let expected: BTreeSet<String> = ts_fields(interface)
+        .into_iter()
+        .filter_map(|field| match field.strip_suffix('?') {
+            Some(name) => fields.contains(name).then(|| name.to_string()),
+            None => Some(field),
+        })
+        .collect();
+    assert_eq!(fields, expected, "{interface}");
 }
 
 /// A song with at least one entity in every table, from the shared validation vectors.
@@ -669,15 +677,16 @@ fn batches_and_plugins_match_the_typescript_interfaces() {
     assert_shape(&undo["writes"][0][0], "CellKeyDto");
 
     let plugins: Value = serde_json::from_str(&daw_client::builtin_plugins_json()).unwrap();
-    assert_eq!(plugins.as_array().unwrap().len(), 7);
+    assert_eq!(plugins.as_array().unwrap().len(), 12);
     for plugin in plugins.as_array().unwrap() {
         assert_shape(plugin, "PluginDescriptorDto");
         assert!(
-            ["eq", "dynamics", "delay", "reverb", "instrument"]
+            ["eq", "dynamics", "delay", "reverb", "instrument", "utility"]
                 .contains(&plugin["category"].as_str().unwrap())
         );
         for param in plugin["params"].as_array().unwrap() {
             assert_shape(param, "ParamDescriptorDto");
+            assert_eq!(param["unit"] == "enum", param.get("enum_labels").is_some());
         }
     }
     let vectors = concat!(

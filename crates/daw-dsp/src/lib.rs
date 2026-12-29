@@ -1,5 +1,5 @@
 //! `daw-dsp`: Zero-allocation real-time audio engine, pure-Rust `libm` built-in studio
-//! channel strip (`eq4`, `comp`, `delay`, `reverb`), built-in instruments (`synth`, `drums`), multi-tap PDC pool, sample-accurate
+//! channel strip (`eq4`, `comp`, `delay`, `reverb`, `limiter`, `gate`, `drive`, `mod`, `utility`), built-in instruments (`synth`, `drums`), multi-tap PDC pool, sample-accurate
 //! metronome, and deterministic `OfflineRenderer`.
 //!
 //! Frozen contracts: ADR 0001 §2.1/§2.3/§2.5.B.5, ADR 0003 §2.6/§3, ADR 0004 §2.1–2.2,
@@ -7,30 +7,39 @@
 
 pub mod comp;
 pub mod delay;
+pub mod drive;
 pub mod engine;
 pub mod eq4;
+pub mod gate;
 pub mod instruments;
+pub mod limiter;
 pub mod math;
 pub mod metronome;
+pub mod modulation;
 pub mod node;
 pub mod offline;
 pub mod pdc;
 pub mod reverb;
+pub mod utility;
 
 pub use comp::CompNode;
 pub use delay::DelayNode;
+pub use drive::DriveNode;
 pub use engine::{
     AudioEngine, EngineConfig, MAX_NOTE_ONS_PER_QUANTUM, MAX_PARAM_OVERRIDES, ParamOverrideTarget,
     QuantumTransport, SilenceVoiceSource, VoiceSource, eval_automation_lane,
 };
 pub use eq4::Eq4Node;
+pub use gate::GateNode;
 pub use instruments::{NoteEvent, drums::DrumsNode, sampler::SamplerNode, synth::SynthNode};
+pub use limiter::LimiterNode;
 pub use math::{
     Sha256, canonical_f32, constant_power_pan, db_to_linear, db_to_linear_unfloored,
     equal_power_fade_in, equal_power_fade_out, flush_denormal, hash_planar_stereo_f32,
     linear_to_db, sha256_hex, stereo_balance_pan,
 };
 pub use metronome::Metronome;
+pub use modulation::ModNode;
 #[cfg(feature = "test-plugins")]
 pub use node::test_plugins::{
     DESCRIPTOR_FIXED_LATENCY_64, FIXED_LATENCY_64_SAMPLES, FixedLatency64Node,
@@ -39,3 +48,4 @@ pub use node::{DspNode, SmoothedParam};
 pub use offline::{AssetReader, OfflineRenderer, RenderOutput, TrackTap, align_up_128};
 pub use pdc::{PDC_RING_LEN, PdcPool, PdcRingBuffer};
 pub use reverb::ReverbNode;
+pub use utility::UtilityNode;

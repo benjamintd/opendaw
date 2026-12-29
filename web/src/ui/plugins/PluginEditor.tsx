@@ -5,9 +5,14 @@ import { COLORS, mixRgb24 } from "../tokens";
 import { COMP_GRAPH } from "./compGraph";
 import { DELAY_GRAPH } from "./delayGraph";
 import { EQ4_GRAPH } from "./eq4Graph";
+import { DRIVE_GRAPH } from "./driveGraph";
+import { GATE_GRAPH } from "./gateGraph";
 import type { GraphSpec } from "./graphSpec";
+import { LIMITER_GRAPH } from "./limiterGraph";
+import { MOD_GRAPH } from "./modGraph";
 import { PluginGraph } from "./PluginGraph";
 import { REVERB_GRAPH } from "./reverbGraph";
+import { UTILITY_GRAPH } from "./utilityGraph";
 import "./plugins.css";
 
 const GRAPHS: Readonly<Record<string, GraphSpec<string>>> = {
@@ -15,6 +20,11 @@ const GRAPHS: Readonly<Record<string, GraphSpec<string>>> = {
   "daw://builtin/comp": COMP_GRAPH,
   "daw://builtin/delay": DELAY_GRAPH,
   "daw://builtin/reverb": REVERB_GRAPH,
+  "daw://builtin/limiter": LIMITER_GRAPH,
+  "daw://builtin/gate": GATE_GRAPH,
+  "daw://builtin/drive": DRIVE_GRAPH,
+  "daw://builtin/mod": MOD_GRAPH,
+  "daw://builtin/utility": UTILITY_GRAPH,
 };
 
 /** `null` for a plugin without a visual editor, or one whose parameters it does not know. */

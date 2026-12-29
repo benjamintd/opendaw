@@ -12,9 +12,11 @@ use daw_dsp::{
 use daw_graph::{CompileOptions, CompiledGraph, compile_into, encode_graph_into};
 use daw_model::limits::CANONICAL_SAMPLE_RATE_HZ;
 use daw_model::plugins::{
-    URI_BUILTIN_COMP, URI_BUILTIN_DELAY, URI_BUILTIN_DRUMS, URI_BUILTIN_EQ4, URI_BUILTIN_REVERB,
-    URI_BUILTIN_SAMPLER, URI_BUILTIN_SYNTH, comp_params, delay_params, eq4_params, reverb_params,
-    sampler_params, synth_params,
+    URI_BUILTIN_COMP, URI_BUILTIN_DELAY, URI_BUILTIN_DRIVE, URI_BUILTIN_DRUMS, URI_BUILTIN_EQ4,
+    URI_BUILTIN_GATE, URI_BUILTIN_LIMITER, URI_BUILTIN_MOD, URI_BUILTIN_REVERB,
+    URI_BUILTIN_SAMPLER, URI_BUILTIN_SYNTH, URI_BUILTIN_UTILITY, comp_params, delay_params,
+    drive_params, eq4_params, gate_params, limiter_params, mod_params, reverb_params,
+    sampler_params, synth_params, utility_params,
 };
 use daw_model::{
     AssetHash, AudioAsset, AudioCodec, AutomationCurve, AutomationPoint, AutomationTarget, Clip,
@@ -924,6 +926,190 @@ fn build_instruments() -> GoldenCase {
     }
 }
 
+/// Every drive model and mod mode, with gate, utility and a limiter on a bus. The last track goes
+/// straight to Master, so it has to wait for the limiter.
+fn build_studio_fx() -> GoldenCase {
+    let (mut song, master_id) = base_song("studio_fx");
+    let bus_id = id(2);
+    let h = asset_hash(7);
+    let len = 8_192usize;
+    let fin = |v| FiniteF32::new(v).unwrap();
+    let add_track = |song: &mut SongState, track, name: &str, rank: &str, kind, output| {
+        song.tracks.insert(
+            track,
+            Track {
+                name: name.into(),
+                kind,
+                rank: Rank::new(rank).unwrap(),
+                color_rgb: 0x0044_88FF,
+                gain_db: fin(-6.0),
+                pan: fin(0.0),
+                mute: false,
+                solo: false,
+                output_track_id: Some(output),
+                deleted: false,
+            },
+        );
+    };
+    let mut next_plugin = 20u8;
+    let mut add_plugin = |song: &mut SongState, track_id, uri: &str, params: &[(u32, f32)]| {
+        let plugin_id = id(next_plugin);
+        next_plugin += 1;
+        let rank = ["A", "B", "C", "D"][song
+            .plugins
+            .values()
+            .filter(|p| p.track_id == track_id)
+            .count()];
+        song.plugins.insert(
+            plugin_id,
+            PluginInstance {
+                track_id,
+                slot_rank: Rank::new(rank).unwrap(),
+                plugin_uri: uri.into(),
+                bypass: false,
+                deleted: false,
+            },
+        );
+        for &(param, value) in params {
+            song.plugin_params.insert((plugin_id, param), fin(value));
+        }
+    };
+
+    add_track(
+        &mut song,
+        bus_id,
+        "Loud Bus",
+        "M",
+        TrackKind::Bus,
+        master_id,
+    );
+    add_plugin(
+        &mut song,
+        bus_id,
+        URI_BUILTIN_LIMITER,
+        &[
+            (limiter_params::GAIN_DB, 9.0),
+            (limiter_params::CEILING_DB, -3.0),
+            (limiter_params::RELEASE_MS, 20.0),
+        ],
+    );
+    for n in 0..4u8 {
+        let track = id(3 + n);
+        let rank = ["A", "B", "C", "D"][usize::from(n)];
+        let output = if n == 3 { master_id } else { bus_id };
+        add_track(&mut song, track, "FX", rank, TrackKind::Audio, output);
+        add_plugin(
+            &mut song,
+            track,
+            URI_BUILTIN_GATE,
+            &[
+                (gate_params::THRESHOLD_DB, -14.0),
+                (gate_params::HOLD_MS, 15.0),
+                (gate_params::RELEASE_MS, 20.0),
+            ],
+        );
+        add_plugin(
+            &mut song,
+            track,
+            URI_BUILTIN_DRIVE,
+            &[
+                (drive_params::MODEL, f32::from(n)),
+                (drive_params::DRIVE_DB, 18.0),
+                (drive_params::CAB_SIM, f32::from(n % 2)),
+                (drive_params::MIX_PCT, 100.0 - 10.0 * f32::from(n)),
+            ],
+        );
+        add_plugin(
+            &mut song,
+            track,
+            URI_BUILTIN_MOD,
+            &[
+                (mod_params::MODE, f32::from(n % 3)),
+                (mod_params::RATE_HZ, 4.0),
+                (mod_params::DEPTH_PCT, 80.0),
+            ],
+        );
+        add_plugin(
+            &mut song,
+            track,
+            URI_BUILTIN_UTILITY,
+            &[
+                (utility_params::GAIN_DB, -3.0),
+                (utility_params::INVERT_R, f32::from(n % 2)),
+                (utility_params::WIDTH_PCT, 60.0 * f32::from(n)),
+                (utility_params::MONO_BELOW_HZ, 90.0 * f32::from(n)),
+            ],
+        );
+        song.clips.insert(
+            id(10 + n),
+            Clip {
+                track_id: track,
+                name: "Riff".into(),
+                start: TimelinePos::Samples(u64::from(n) * 300),
+                mute: false,
+                kind: ClipKind::Audio {
+                    asset_hash: h,
+                    asset_offset_samples: 0,
+                    length_samples: len as u64,
+                    gain_db: fin(0.0),
+                    fade_in_samples: 32,
+                    fade_out_samples: 64,
+                },
+                deleted: false,
+            },
+        );
+    }
+    // The drive opens up during the clip.
+    for (n, tick, value) in [(40, 0, 0.0), (41, 320, 30.0)] {
+        song.automation_points.insert(
+            id(n),
+            AutomationPoint {
+                target: AutomationTarget::PluginParam {
+                    plugin_id: id(22),
+                    param_id: drive_params::DRIVE_DB,
+                },
+                tick,
+                value: fin(value),
+                curve: AutomationCurve::Linear,
+                deleted: false,
+            },
+        );
+    }
+
+    // Decays, so that the gates close.
+    let (mut l, mut r) = synth_stereo_tone(len, 146.83, 220.0, 0.6);
+    for (i, (l, r)) in l.iter_mut().zip(&mut r).enumerate() {
+        let envelope = libm::expf(-(i as f32) / 2_400.0);
+        *l *= envelope;
+        *r *= envelope;
+    }
+    let mut assets = GoldenAssetStore::new();
+    assets.insert(h, 2, l, r);
+    song.audio_assets.insert(
+        h,
+        AudioAsset {
+            hash: h,
+            sample_rate_hz: CANONICAL_SAMPLE_RATE_HZ,
+            channels: 2,
+            total_samples: len as u64,
+            chunk_hashes: vec![h],
+            peaks_hash: h,
+            codec: AudioCodec::PcmF32Le,
+        },
+    );
+
+    GoldenCase {
+        name: "studio_fx",
+        description: "Gate, all drive models, all mod modes, utility and a latent limiter bus (PRD 0016)",
+        requires_test_plugins: false,
+        debug_assert_finite: true,
+        start_sample: 0,
+        end_sample: 9_600,
+        song,
+        assets,
+    }
+}
+
 /// The sampler over its whole range: every layer, restrikes, releases and undamped notes.
 fn build_sampler() -> GoldenCase {
     let (mut song, master_id) = base_song("sampler");
@@ -1067,6 +1253,7 @@ fn golden_audio_hashes_match_manifest_v1() {
         build_full_channel_strip(),
         build_fault_injection(),
         build_instruments(),
+        build_studio_fx(),
         build_sampler(),
     ];
 
