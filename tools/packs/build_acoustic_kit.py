@@ -32,16 +32,16 @@ QUIET_DB = -58
 # Pad pitch, folder, hit, takes from soft to hard, close microphone and its level next to the
 # overheads, longest length in seconds, loudest 50 ms in dBFS at full velocity.
 PIECES = [
-    (36, "kick", "kick_snon", ("vl2_rr1", "vl3_rr1", "vl4_rr1"), ("kickmic", 1.0), 0.9, -13),
+    (36, "kick", "kick_snon", ("vl2_rr1", "vl3_rr1", "vl4_rr1"), ("kickmic", 1.0), 0.9, -8),
     (37, "snare", "snare_crossstick", ("vl4", "vl9", "vl15"), ("snaremic", 0.7), 0.45, -20),
     (38, "snare", "snare_center", ("vl8", "vl21", "vl34"), ("snaremic", 0.7), 0.8, -14),
     (39, None, "SoloClap", ("vl1", "vl2", "vl4"), None, 0.6, -18),
     (40, "snare", "snare_rimshot", ("vl3", "vl7", "vl11"), ("snaremic", 0.7), 0.8, -13),
     (42, "hh", "hh_closed", ("vl1_rr1", "vl2_rr1", "vl4_rr1"), ("mid", 0.5), 0.5, -22),
-    (43, "ltom", "ltom_center", ("vl4", "vl10", "vl15"), ("mid", 0.7), 1.8, -14),
+    (43, "ltom", "ltom_center", ("vl4", "vl10", "vl15"), ("mid", 0.7), 1.8, -11),
     (44, "hh", "hh_pedal", ("vl1_rr1", "vl2_rr1", "vl3_rr1"), ("mid", 0.5), 0.5, -25),
     (46, "hh", "hh_open", ("vl1_rr1", "vl2_rr1", "vl4_rr1"), ("mid", 0.5), 2.4, -21),
-    (48, "htom", "htom_center", ("vl4", "vl10", "vl15"), ("mid", 0.7), 1.4, -14),
+    (48, "htom", "htom_center", ("vl4", "vl10", "vl15"), ("mid", 0.7), 1.4, -11),
     (49, "crash", "crash_crash", ("vl1_rr1", "vl2_rr1", "vl3_rr1"), ("mid", 0.4), 4.5, -18),
     (51, "ride", "ride_ride", ("vl1_rr1", "vl2_rr1", "vl3_rr1"), ("mid", 0.4), 3.5, -23),
 ]

@@ -192,7 +192,7 @@
       "name": "drum_kit",
       "pdc_master_latency": 0,
       "requires_test_plugins": false,
-      "sha256": "350232e617243276d494427d0e88e150c966c339a2a2dd23f9f6ab1a40a1cbeb",
+      "sha256": "b848c24b8203984efa2b6126eca6e0a808d6932df84b45f241c7eab4f5280571",
       "song_state_file": "drum_kit.song.json",
       "start_sample": 0
     }
