@@ -5,7 +5,7 @@
   "scripts": {
     "dev:local": "node scripts/dev-local.mjs",
     "build:wasm": "crates/daw-wasm/build.sh",
-    "deploy:site": "pnpm build:wasm && pnpm --filter ./web build && pnpm --filter ./workers/sync-server run deploy",
+    "deploy:site": "node scripts/deploy-site.mjs",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test"
   }

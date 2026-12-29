@@ -14,6 +14,13 @@ import * as L from "./limits";
 const COOKIE = "__Host-daw-gate";
 const PASSWORD_HEADER = "x-site-password";
 
+/** The only thing that strangers can read. It says how to sign in, and nothing about the site. */
+const PASSWORD_REQUIRED = `Password required.
+
+Programs send the password in an "X-Site-Password" header. "Authorization: Bearer" stays free
+for the token. Whoever gave you this address knows the password.
+`;
+
 export type GateResult =
   /** `name` is null when no person signed in: the gate is off, or a tool sent the password. */
   { ok: true; name: string | null; setCookie: string | null } | { ok: false; response: Response };
@@ -71,5 +78,5 @@ export async function checkGate(request: Request, env: Env, nowMs: number): Prom
     const setCookie = `${COOKIE}=${value}; Path=/; Max-Age=${L.GATE_COOKIE_TTL_MS / 1_000}; Secure; HttpOnly; SameSite=Lax`;
     return { ok: true, name: basic.name, setCookie };
   }
-  return refuse(401, "Password required", { "WWW-Authenticate": 'Basic realm="Private preview", charset="UTF-8"' });
+  return refuse(401, PASSWORD_REQUIRED, { "WWW-Authenticate": 'Basic realm="Private preview", charset="UTF-8"' });
 }

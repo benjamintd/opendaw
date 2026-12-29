@@ -14,10 +14,13 @@ import {
   type HumanIdentity,
 } from "./auth";
 import { blobsExist, getBlob, getPackFile, putBlob } from "./blobs";
+import { buildInfo, buildVersion } from "./build-info";
 import { parseUuid, truncateUtf8 } from "./bytes";
 import { checkGate } from "./gate";
 import { HttpError, errorResponse, readJsonObject, readText } from "./http";
 import * as L from "./limits";
+import { llmsText } from "./llms";
+import { describeApi, matchRoute } from "./operations";
 import { ProtocolError, type Role } from "./protocol";
 import { TICKET_HEADER, type Outcome, type SongDurableObject } from "./song-do";
 import { asText } from "./validator";
@@ -25,7 +28,8 @@ import { asText } from "./validator";
 export { SongDurableObject } from "./song-do";
 
 const SONG_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
-const ROUTE_RE = /^\/api\/v1\/songs\/([A-Za-z0-9_-]{1,64})\/(.+)$/;
+/** Where agents look first (PRD 0017 §3.1). */
+const DOCS_LINK = '</llms.txt>; rel="alternate"; type="text/markdown", </api/v1>; rel="service-desc"; type="application/json"';
 
 function bearer(request: Request): string {
   const token = /^Bearer (\S+)$/i.exec(request.headers.get("authorization") ?? "")?.[1];
@@ -134,27 +138,31 @@ async function serveApp(request: Request, env: Env): Promise<Response> {
   response.headers.set("X-Robots-Tag", "noindex");
   // Never in a shared cache: that would serve it to people without the password.
   response.headers.set("Cache-Control", "private, no-cache");
+  if (new URL(request.url).pathname === "/") response.headers.set("Link", DOCS_LINK);
   return response;
 }
 
 type SongStub = () => DurableObjectStub<SongDurableObject>;
 
-async function route(request: Request, env: Env, name: string | null): Promise<Response> {
+async function dispatch(request: Request, env: Env, name: string | null): Promise<Response> {
   const url = new URL(request.url);
+  if (url.pathname === "/llms.txt" && request.method === "GET") {
+    const headers = { "Content-Type": "text/markdown; charset=utf-8", "Cache-Control": "private, no-cache" };
+    return new Response(llmsText(url.origin, buildInfo(env), (env.ACCESS_GATE as string) !== "off"), { headers });
+  }
   if (!url.pathname.startsWith("/api/")) return serveApp(request, env);
-  if (request.method === "POST" && url.pathname === "/api/v1/session") return createSession(request, env, name);
-  const packFile = /^\/api\/v1\/packs\/([^/]+)$/.exec(url.pathname);
-  if (packFile && request.method === "GET") return getPackFile(env, packFile[1]!);
-  const match = ROUTE_RE.exec(url.pathname);
-  if (!match) throw new HttpError(404, "not_found", "no such route");
-  const songId = match[1]!;
-  const [resource, id, action, ...rest] = match[2]!.split("/");
+  const matched = matchRoute(request.method, url.pathname);
+  if (!matched) throw new HttpError(404, "not_found", "no such route; GET /api/v1 lists them, and /llms.txt explains them");
+  const { route, songId, id } = matched;
   const song: SongStub = () => env.SONG_DO.getByName(songId);
-  const shape = `${request.method} ${resource}${id === undefined ? "" : id === "exists" ? "/exists" : "/:id"}${
-    action === undefined ? "" : `/${action}`
-  }${rest.length > 0 ? "/…" : ""}`;
 
-  switch (shape) {
+  switch (route) {
+    case "GET /api/v1":
+      return Response.json({ ...buildVersion(env), ...describeApi() });
+    case "POST /api/v1/session":
+      return createSession(request, env, name);
+    case "GET /api/v1/packs/:file":
+      return getPackFile(env, id);
     case "POST ws-ticket":
       return createWsTicket(request, env, songId, song);
     case "GET ws":
@@ -165,7 +173,7 @@ async function route(request: Request, env: Env, name: string | null): Promise<R
       if (!outcome.ok) return errorResponse(outcome.status, outcome.error);
       const { role, ...body } = outcome.value;
       const assetToken = await mintAssetToken(env.EDGE_TOKEN_SECRET, songId, role, Date.now());
-      return Response.json({ ...body, asset_token: assetToken });
+      return Response.json({ ...body, asset_token: assetToken, ...buildVersion(env) });
     }
     case "GET history": {
       const identity = await authenticate(request, env, songId);
@@ -211,19 +219,29 @@ async function route(request: Request, env: Env, name: string | null): Promise<R
     case "PUT assets/:id":
     case "PUT peaks/:id":
       await authenticateBlob(request, env, songId, "editor");
-      return putBlob(request, env, songId, resource === "assets" ? "chunks" : "peaks", id!);
+      return putBlob(request, env, songId, route.includes(" assets/") ? "chunks" : "peaks", id);
     case "GET assets/:id":
     case "GET peaks/:id":
       await authenticateBlob(request, env, songId, "viewer");
-      return getBlob(env, songId, resource === "assets" ? "chunks" : "peaks", id!);
+      return getBlob(env, songId, route.includes(" assets/") ? "chunks" : "peaks", id);
     default:
-      throw new HttpError(404, "not_found", "no such route");
+      // Does not compile when a listed route has no case.
+      return route satisfies never;
   }
 }
 
 async function handle(request: Request, env: Env, name: string | null): Promise<Response> {
+  const response = await answer(request, env, name);
+  if (response.status < 400 || !new URL(request.url).pathname.startsWith("/api/")) return response;
+  // A copy, because the headers of an answer from the Durable Object are read-only.
+  const error = new Response(response.body, response);
+  error.headers.set("Link", DOCS_LINK);
+  return error;
+}
+
+async function answer(request: Request, env: Env, name: string | null): Promise<Response> {
   try {
-    return await route(request, env, name);
+    return await dispatch(request, env, name);
   } catch (error) {
     if (error instanceof HttpError) return errorResponse(error.status, { code: error.code, message: error.message });
     if (error instanceof ProtocolError) return errorResponse(error.status, error.toBody());

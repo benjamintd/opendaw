@@ -9,6 +9,7 @@ const ISOLATION_HEADERS = {
 // The sync server sends no CORS headers, so the browser has to see it on this origin.
 const API_PROXY = {
   "/api": { target: process.env.DAW_API_TARGET ?? "http://127.0.0.1:8787", ws: true },
+  "/llms.txt": { target: process.env.DAW_API_TARGET ?? "http://127.0.0.1:8787" },
 };
 
 export default defineConfig({

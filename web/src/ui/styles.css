@@ -1433,7 +1433,7 @@
 
 .daw-secret-box {
   display: flex;
-  align-items: center;
+  flex-direction: column;
   gap: var(--sp-1);
   user-select: text;
   padding: var(--sp-1) var(--sp-2);
@@ -1442,8 +1442,12 @@
   border-radius: var(--rad-sm);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
-  word-break: break-all;
+  overflow-wrap: anywhere;
   color: var(--ink-bright);
+}
+
+.daw-secret-box__invite {
+  white-space: pre-wrap;
 }
 
 .daw-readout-percent {

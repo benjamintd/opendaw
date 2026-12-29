@@ -121,11 +121,34 @@ const Activity: React.FC<RightDrawerProps> = ({ controller, snapshot }) => {
   );
 };
 
+/** All that an agent needs to start, except the site password: that one is for the person to pass on. */
+export function agentInvite(origin: string, songId: string, secret: string): string {
+  return `Please work on this song with me: ${origin}/#song=${songId}
+Read ${origin}/llms.txt first. It explains how.
+Token for this song: ${secret}
+If the site asks for a password, ask me for it.`;
+}
+
 const AgentTokens: React.FC<{ controller: DawController; snapshot: DawUiSnapshot }> = ({ controller, snapshot }) => {
   const [label, setLabel] = useState("");
   const [role, setRole] = useState<Role>("editor");
   const secret = snapshot.lastMintedToken?.secretToken;
-  const [copiedSecret, setCopiedSecret] = useState<string | null>(null);
+  const [copied, setCopied] = useState<string | null>(null);
+  const copyButton = (name: string, text: string) => (
+    <button
+      type="button"
+      className="daw-btn daw-btn--xs"
+      onClick={() =>
+        void navigator.clipboard?.writeText(text).then(
+          () => setCopied(text),
+          () => undefined, // the text is selectable
+        )
+      }
+    >
+      {copied === text ? "Copied" : name}
+    </button>
+  );
+  const invite = secret && agentInvite(window.location.origin, controller.getExportSessionConfig().songId, secret);
   return (
     <div className="daw-list" data-testid="agent-tokens-drawer">
       <form
@@ -157,22 +180,15 @@ const AgentTokens: React.FC<{ controller: DawController; snapshot: DawUiSnapshot
           + Token
         </button>
       </form>
-      {secret && (
+      {secret && invite && (
         <div className="daw-secret-box">
-          <span data-testid="minted-token-secret">{secret}</span>
-          <button
-            type="button"
-            className="daw-btn daw-btn--xs"
-            data-tip="Copy token"
-            onClick={() =>
-              void navigator.clipboard?.writeText(secret).then(
-                () => setCopiedSecret(secret),
-                () => undefined, // the secret is selectable
-              )
-            }
-          >
-            {copiedSecret === secret ? "Copied" : "Copy"}
-          </button>
+          <div className="daw-secret-box__invite" data-testid="agent-invite">
+            {invite}
+          </div>
+          <div className="daw-row">
+            {copyButton("Copy invite", invite)}
+            {copyButton("Copy token only", secret)}
+          </div>
         </div>
       )}
       {snapshot.agentTokens.map((token) => (

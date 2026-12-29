@@ -621,3 +621,28 @@ fn render(
     }
     Ok(Output::new(data, text))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Cli;
+    use clap::CommandFactory;
+    use std::collections::BTreeSet;
+
+    /// Agents that only have the site learn the commands from there.
+    #[test]
+    fn the_site_documents_every_command_and_no_other() {
+        let page = include_str!("../../../workers/sync-server/src/llms.ts").replace("\\`", "`");
+        let documented: BTreeSet<&str> = page
+            .match_indices("`daw ")
+            .filter_map(|(at, start)| {
+                page[at + start.len()..]
+                    .split(|c: char| !c.is_ascii_lowercase() && c != '-')
+                    .next()
+            })
+            .filter(|name| !name.is_empty())
+            .collect();
+        let cli = Cli::command();
+        let commands: BTreeSet<&str> = cli.get_subcommands().map(|c| c.get_name()).collect();
+        assert_eq!(documented, commands);
+    }
+}

@@ -288,6 +288,8 @@ export interface WelcomeDto {
   head_seq: number;
   assigned_actor_id: ActorId;
   peers: PeerInfoDto[];
+  build_id?: string;
+  catalog_hash?: string | null;
 }
 
 export interface HistoryEntryDto {

@@ -6,6 +6,7 @@
 // Leaves one song called `check-<time>` behind.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -37,6 +38,19 @@ const closed = await new Promise((done) => {
 });
 assert(closed);
 ok("so does the WebSocket");
+
+const withPassword = { headers: { "X-Site-Password": password } };
+const docs = await (await fetch(`${origin}/llms.txt`, withPassword)).text();
+const downloads = [...docs.matchAll(/^\| `[^`]+` \| (\S+) \| `([0-9a-f]{64})` \|$/gm)];
+assert.equal(downloads.length, 2);
+for (const [, url, sha256] of downloads) {
+  assert.equal((await fetch(url)).status, 401);
+  const bytes = Buffer.from(await (await fetch(url, withPassword)).arrayBuffer());
+  assert.equal(createHash("sha256").update(bytes).digest("hex"), sha256, url);
+}
+const api = await (await fetch(`${origin}/api/v1`, withPassword)).json();
+assert.notEqual(api.build_id, "dev");
+ok(`agents find the docs and two downloads of daw (build ${api.build_id})`);
 
 const browser = await chromium.launch({
   channel: process.env.CI ? undefined : "chrome",

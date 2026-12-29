@@ -749,3 +749,59 @@ fn concurrent_commands_serialize_on_the_lock() {
     assert_eq!(mock.song().head, 2 + 6);
     clean(&sandbox);
 }
+
+#[test]
+fn pull_warns_when_the_site_has_other_plugins() {
+    let (mock, sandbox) = (Mock::start(), Sandbox::new());
+    let own = sandbox.ok(&["inspect", "plugins"])["catalog_hash"].clone();
+    mock.song().catalog_hash = Some(own.as_str().unwrap().to_string());
+    let quiet = sandbox.pull(&mock);
+    assert!(quiet["catalog_mismatch"].is_null());
+
+    sandbox.write(
+        "tracks/new.toml",
+        "name = \"New\"\nkind = \"midi\"\n[[plugins]]\nplugin_uri = \"daw://builtin/later\"\n",
+    );
+    sandbox.ok(&["push", "-m", "Add a plugin from the future"]);
+    mock.song().catalog_hash = Some("0".repeat(64));
+    let warned = &sandbox.ok(&["pull"])["catalog_mismatch"];
+    assert_eq!(warned["unknown_plugins"], json!(["daw://builtin/later"]));
+    assert!(warned["message"].as_str().unwrap().contains("/llms.txt"));
+}
+
+/// The examples in the site's `/llms.txt`, written to a new song and pushed at once.
+#[test]
+fn the_examples_on_the_site_work() {
+    let page = include_str!("../../../workers/sync-server/src/llms.ts").replace("\\`", "`");
+    let (mock, sandbox) = (Mock::start(), Sandbox::new());
+    sandbox.pull(&mock);
+    let mut files = Vec::new();
+    for block in page.split("```toml\n").skip(1) {
+        let text = block.split("```").next().unwrap();
+        let path = text.lines().next().unwrap().strip_prefix("# ").unwrap();
+        let text = text
+            .replace("<new-uuid-1>", "3f2a9c01-7d1e-4b52-9a63-0c5d8e7f1a2b")
+            .replace("<new-uuid-2>", "3f2a9c01-7d1e-4b52-9a63-0c5d8e7f1a2c");
+        std::fs::create_dir_all(sandbox.ws().join(path).parent().unwrap()).unwrap();
+        sandbox.write(path, &text);
+        files.push(path.to_string());
+    }
+    assert_eq!(files.len(), 4);
+
+    let report = sandbox.ok(&["analyze", "--per-track"]);
+    assert_eq!(report["compile_diagnostics"], json!([]), "{report}");
+    let pushed = sandbox.ok(&["push", "-m", "Follow the docs"]);
+    assert_eq!(pushed["compile_warnings"], json!([]));
+    files.sort();
+    assert_eq!(pushed["files_removed"], json!(files));
+    assert_eq!(pushed["files_added"].as_array().unwrap().len(), 4);
+    clean(&sandbox);
+
+    let (state, _) = materialize(&mock.song().store);
+    assert_eq!(state.automation_points.len(), 3);
+    assert_eq!(state.routes.len(), 1);
+    let master = state.meta.master_track_id;
+    for (id, track) in state.tracks.iter().filter(|(id, _)| **id != master) {
+        assert_eq!(track.output_track_id, Some(master), "{} {id}", track.name);
+    }
+}

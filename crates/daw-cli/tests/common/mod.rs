@@ -63,6 +63,8 @@ pub struct Song {
     /// Answer the next N requests with this raw body and status.
     pub garbage: Vec<(u16, String)>,
     pub requests: Vec<String>,
+    /// Plugin catalog that the site claims to have.
+    pub catalog_hash: Option<String>,
     /// Runs once while the next batch is being handled.
     pub during_batch: Option<Box<dyn FnOnce() + Send>>,
 }
@@ -103,6 +105,7 @@ impl Song {
             drop_acks: 0,
             garbage: Vec::new(),
             requests: Vec::new(),
+            catalog_hash: None,
             during_batch: None,
         }
     }
@@ -363,6 +366,7 @@ impl Song {
                 ok(json!({
                     "delta": self.delta(since), "server_now_ms": self.now_ms(),
                     "head_seq": self.head, "assigned_actor_id": who, "asset_token": ASSET_TOKEN,
+                    "build_id": "test", "catalog_hash": self.catalog_hash,
                 }))
             }
             ("GET", ["history"]) => {

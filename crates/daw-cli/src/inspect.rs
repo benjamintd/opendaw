@@ -28,9 +28,11 @@ pub fn inspect(start: &Path, topic: &Topic<'_>) -> Result<Output> {
             Err(e) if e.code == "not_a_workspace" => Vec::new(),
             Err(e) => return Err(e),
         };
-        return Ok(Output::tree(
-            json!({ "available": descriptors(), "instances": instances }),
-        ));
+        return Ok(Output::tree(json!({
+            "catalog_hash": catalog_hash(),
+            "available": descriptors(),
+            "instances": instances,
+        })));
     }
     let (ws, plan) = load(start)?;
     let view = project::view(&plan.desired);
@@ -210,6 +212,13 @@ fn track(v: &SongState, id: EntityId) -> Value {
         "routes": routes,
         "automation": points,
     })
+}
+
+/// Changes when a built-in plugin or one of its parameters does. The site reports its own, so
+/// that an outdated `daw` notices (PRD 0017 §3.7).
+pub fn catalog_hash() -> String {
+    let catalog = serde_json::to_vec(BUILTIN_PLUGINS).expect("descriptors always serialize");
+    blake3::hash(&catalog).to_hex().to_string()
 }
 
 fn descriptors() -> Vec<Value> {
