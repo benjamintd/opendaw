@@ -14,7 +14,7 @@ const id = (n) => `01900000-0000-7000-8000-${String(n).padStart(12, "0")}`;
 const [me, server, master, tempo] = [1, 2, 3, 4].map(id);
 const now = 1_700_000_000_000;
 
-assert.equal(JSON.parse(builtin_plugins_json()).length, 12);
+assert.equal(JSON.parse(builtin_plugins_json()).length, 14);
 assert.throws(() => new CrdtEngine("nope"), /actorId/);
 assert.equal(new CrdtEngine(me).canUndo(), false);
 

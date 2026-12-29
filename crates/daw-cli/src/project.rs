@@ -268,6 +268,17 @@ fn plugin_block(o: &mut String, id: EntityId, plugin: &PluginInstance, v: &SongS
     let _ = writeln!(o, "\n[[plugins]]\nid = \"{id}\"");
     let _ = writeln!(o, "plugin_uri = {}", toml_string(uri));
     let _ = writeln!(o, "bypass = {}", plugin.bypass);
+    if let Some(source) = plugin.sidechain_track_id {
+        track_ref(o, "sidechain", source, v);
+    }
+    if plugin.sidechain_track_id.is_some() || plugin.sidechain_pre_fader {
+        let tap = if plugin.sidechain_pre_fader {
+            "pre"
+        } else {
+            "post"
+        };
+        let _ = writeln!(o, "sidechain_tap = \"{tap}\"");
+    }
     let set: Vec<(u32, FiniteF32)> = v
         .plugin_params
         .range((id, 0)..=(id, u32::MAX))

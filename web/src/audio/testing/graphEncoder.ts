@@ -95,6 +95,7 @@ export function encodeGraph(
     v.setUint32(at + 20, 1, true);
     out[at + 28] = i; // pool slot
     out[at + 29] = kind; // `BuiltinPluginKind`
+    for (const slot of [32, 34, 36]) v.setUint16(at + slot, NONE, true); // no sidechain
     at += TABLE_RECORD_BYTES[3];
   });
   for (const { param, value } of plugins) {

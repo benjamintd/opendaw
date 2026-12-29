@@ -14,15 +14,16 @@ use daw_model::drum_kit::{pad_param, pad_setting};
 use daw_model::limits::CANONICAL_SAMPLE_RATE_HZ;
 use daw_model::plugins::{
     URI_BUILTIN_COMP, URI_BUILTIN_DELAY, URI_BUILTIN_DRIVE, URI_BUILTIN_DRUMS, URI_BUILTIN_EQ4,
-    URI_BUILTIN_GATE, URI_BUILTIN_LIMITER, URI_BUILTIN_MOD, URI_BUILTIN_REVERB,
-    URI_BUILTIN_SAMPLER, URI_BUILTIN_SYNTH, URI_BUILTIN_UTILITY, comp_params, delay_params,
-    drive_params, drum_params, eq4_params, gate_params, limiter_params, mod_params, reverb_params,
-    sampler_params, synth_params, utility_params,
+    URI_BUILTIN_FILTER, URI_BUILTIN_GATE, URI_BUILTIN_LIMITER, URI_BUILTIN_MOD, URI_BUILTIN_REVERB,
+    URI_BUILTIN_SAMPLER, URI_BUILTIN_SYNTH, URI_BUILTIN_TAPE, URI_BUILTIN_UTILITY, comp_params,
+    delay_params, drive_params, drum_params, eq4_params, filter_params, gate_params,
+    limiter_params, mod_params, reverb_params, sampler_params, synth_params, tape_params,
+    utility_params,
 };
 use daw_model::{
     AssetHash, AudioAsset, AudioCodec, AutomationCurve, AutomationPoint, AutomationTarget, Clip,
-    ClipKind, EntityId, FiniteF32, Note, PluginInstance, Rank, SongMeta, SongState, TimelinePos,
-    Track, TrackKind,
+    ClipKind, EntityId, FiniteF32, Note, PluginInstance, Rank, SongMeta, SongState, TempoEvent,
+    TimelinePos, Track, TrackKind,
 };
 use serde_json::Value;
 #[cfg(feature = "test-plugins")]
@@ -459,6 +460,8 @@ fn build_pdc_parallel_bus() -> GoldenCase {
             plugin_uri: URI_TEST_FIXED_LATENCY_64.into(),
             bypass: false,
             deleted: false,
+            sidechain_track_id: None,
+            sidechain_pre_fader: false,
         },
     );
 
@@ -567,6 +570,8 @@ fn build_full_channel_strip() -> GoldenCase {
             plugin_uri: URI_BUILTIN_EQ4.into(),
             bypass: false,
             deleted: false,
+            sidechain_track_id: None,
+            sidechain_pre_fader: false,
         },
     );
     song.plugins.insert(
@@ -577,6 +582,8 @@ fn build_full_channel_strip() -> GoldenCase {
             plugin_uri: URI_BUILTIN_COMP.into(),
             bypass: false,
             deleted: false,
+            sidechain_track_id: None,
+            sidechain_pre_fader: false,
         },
     );
     song.plugins.insert(
@@ -587,6 +594,8 @@ fn build_full_channel_strip() -> GoldenCase {
             plugin_uri: URI_BUILTIN_DELAY.into(),
             bypass: false,
             deleted: false,
+            sidechain_track_id: None,
+            sidechain_pre_fader: false,
         },
     );
     song.plugins.insert(
@@ -597,6 +606,8 @@ fn build_full_channel_strip() -> GoldenCase {
             plugin_uri: URI_BUILTIN_REVERB.into(),
             bypass: false,
             deleted: false,
+            sidechain_track_id: None,
+            sidechain_pre_fader: false,
         },
     );
 
@@ -875,6 +886,8 @@ fn build_instruments() -> GoldenCase {
                 plugin_uri: uri.into(),
                 bypass: false,
                 deleted: false,
+                sidechain_track_id: None,
+                sidechain_pre_fader: false,
             },
         );
         if !drums {
@@ -970,6 +983,8 @@ fn build_studio_fx() -> GoldenCase {
                 plugin_uri: uri.into(),
                 bypass: false,
                 deleted: false,
+                sidechain_track_id: None,
+                sidechain_pre_fader: false,
             },
         );
         for &(param, value) in params {
@@ -1112,6 +1127,298 @@ fn build_studio_fx() -> GoldenCase {
     }
 }
 
+/// Every filter mode into tape that wobbles and hisses, with a synced delay and tremolo through a
+/// tempo change.
+fn build_filter_tape_sync() -> GoldenCase {
+    let (mut song, master_id) = base_song("filter_tape_sync");
+    let fin = |v| FiniteF32::new(v).unwrap();
+    let h = asset_hash(8);
+    let len = 9_600usize;
+    for n in 0..4u8 {
+        let track = id(3 + n);
+        let mode = f32::from(n);
+        song.tracks.insert(
+            track,
+            Track {
+                name: "Sweep".into(),
+                kind: TrackKind::Audio,
+                rank: Rank::new(["A", "B", "C", "D"][usize::from(n)]).unwrap(),
+                color_rgb: 0x0044_88FF,
+                gain_db: fin(-9.0),
+                pan: fin(-0.6 + 0.4 * mode),
+                mute: false,
+                solo: false,
+                output_track_id: Some(master_id),
+                deleted: false,
+            },
+        );
+        let chain: [(&str, Vec<(u32, f32)>); 3] = [
+            (
+                URI_BUILTIN_FILTER,
+                vec![
+                    (filter_params::MODE, mode),
+                    (filter_params::CUTOFF_HZ, 900.0),
+                    (filter_params::RESONANCE_PCT, 30.0 * mode),
+                    (filter_params::LFO_RATE_HZ, 6.0),
+                    (filter_params::LFO_DEPTH_PCT, 60.0),
+                    (filter_params::ENV_AMOUNT_PCT, 40.0 - 30.0 * mode),
+                ],
+            ),
+            (
+                URI_BUILTIN_TAPE,
+                vec![
+                    (tape_params::DRIVE_DB, 6.0 * mode),
+                    (tape_params::WOW_PCT, 80.0),
+                    (tape_params::FLUTTER_PCT, 60.0),
+                    (tape_params::TONE_HZ, 7_000.0),
+                    (tape_params::NOISE_PCT, 50.0),
+                    (tape_params::MIX_PCT, 100.0 - 20.0 * mode),
+                ],
+            ),
+            if n < 2 {
+                (
+                    URI_BUILTIN_DELAY,
+                    vec![
+                        (delay_params::SYNC, 4.0 - mode),
+                        (delay_params::MIX_PCT, 50.0),
+                    ],
+                )
+            } else {
+                (
+                    URI_BUILTIN_MOD,
+                    vec![
+                        (mod_params::SYNC, 1.0 + mode),
+                        (mod_params::MODE, 2.0 - f32::from(n % 2)),
+                        (mod_params::DEPTH_PCT, 90.0),
+                    ],
+                )
+            },
+        ];
+        for ((uri, params), slot) in chain.into_iter().zip(0u8..) {
+            let plugin_id = id(20 + 3 * n + slot);
+            song.plugins.insert(
+                plugin_id,
+                PluginInstance {
+                    track_id: track,
+                    slot_rank: Rank::new(["A", "B", "C"][usize::from(slot)]).unwrap(),
+                    plugin_uri: uri.into(),
+                    bypass: false,
+                    deleted: false,
+                    sidechain_track_id: None,
+                    sidechain_pre_fader: false,
+                },
+            );
+            for (param, value) in params {
+                song.plugin_params.insert((plugin_id, param), fin(value));
+            }
+        }
+        song.clips.insert(
+            id(10 + n),
+            Clip {
+                track_id: track,
+                name: "Chord".into(),
+                start: TimelinePos::Samples(0),
+                mute: false,
+                kind: ClipKind::Audio {
+                    asset_hash: h,
+                    asset_offset_samples: 0,
+                    length_samples: len as u64,
+                    gain_db: fin(0.0),
+                    fade_in_samples: 32,
+                    fade_out_samples: 2_400,
+                },
+                deleted: false,
+            },
+        );
+    }
+    for (n, tick, bpm_milli) in [(50, 0, 120_000), (51, 480, 176_000)] {
+        song.tempo_events.insert(
+            id(n),
+            TempoEvent {
+                tick,
+                bpm_milli,
+                curve: AutomationCurve::Step,
+                deleted: false,
+            },
+        );
+    }
+
+    let (l, r) = synth_stereo_tone(len, 110.0, 165.0, 0.5);
+    let mut assets = GoldenAssetStore::new();
+    assets.insert(h, 2, l, r);
+    song.audio_assets.insert(
+        h,
+        AudioAsset {
+            hash: h,
+            sample_rate_hz: CANONICAL_SAMPLE_RATE_HZ,
+            channels: 2,
+            total_samples: len as u64,
+            chunk_hashes: vec![h],
+            peaks_hash: h,
+            codec: AudioCodec::PcmF32Le,
+        },
+    );
+    GoldenCase {
+        name: "filter_tape_sync",
+        description: "All filter modes, tape, and a synced delay and mod through a tempo change (PRD 0016)",
+        requires_test_plugins: false,
+        debug_assert_finite: true,
+        start_sample: 0,
+        end_sample: 24_000,
+        song,
+        assets,
+    }
+}
+
+/// Compressors and gates that listen to a ghost kick, to a later track and to an earlier one.
+fn build_sidechain() -> GoldenCase {
+    let (mut song, master_id) = base_song("sidechain");
+    let fin = |v| FiniteF32::new(v).unwrap();
+    let h = asset_hash(9);
+    let len = 19_200usize;
+    let (kick, bass, pad, keys, late) = (id(3), id(4), id(5), id(6), id(7));
+    for (track, rank, gain_db, start, mute) in [
+        (kick, "D", -3.0, 0, true),
+        (bass, "A", -6.0, 0, false),
+        (pad, "B", -9.0, 1_000, false),
+        (keys, "C", -9.0, 500, false),
+        (late, "E", -12.0, 4_800, false),
+    ] {
+        song.tracks.insert(
+            track,
+            Track {
+                name: "Track".into(),
+                kind: TrackKind::Audio,
+                rank: Rank::new(rank).unwrap(),
+                color_rgb: 0x0044_88FF,
+                gain_db: fin(gain_db),
+                pan: fin(gain_db / 24.0),
+                mute,
+                solo: false,
+                output_track_id: Some(master_id),
+                deleted: false,
+            },
+        );
+        let mut clip_id = *track.as_bytes();
+        clip_id[1] = 1;
+        song.clips.insert(
+            EntityId::from_bytes(clip_id),
+            Clip {
+                track_id: track,
+                name: "Hits".into(),
+                start: TimelinePos::Samples(start),
+                mute: false,
+                kind: ClipKind::Audio {
+                    asset_hash: h,
+                    asset_offset_samples: 0,
+                    length_samples: len as u64,
+                    gain_db: fin(0.0),
+                    fade_in_samples: 32,
+                    fade_out_samples: 480,
+                },
+                deleted: false,
+            },
+        );
+    }
+    type Slot<'a> = (
+        EntityId,
+        &'a str,
+        &'a str,
+        Option<(EntityId, bool)>,
+        &'a [(u32, f32)],
+    );
+    let chain: [Slot<'_>; 6] = [
+        // Ducked by the muted kick, through both detector filters.
+        (
+            bass,
+            "A",
+            URI_BUILTIN_COMP,
+            Some((kick, true)),
+            &[
+                (comp_params::THRESHOLD_DB, -40.0),
+                (comp_params::ATTACK_MS, 1.0),
+                (comp_params::SC_HPF_HZ, 60.0),
+                (comp_params::SC_LPF_HZ, 500.0),
+            ],
+        ),
+        // The key waits for the limiter in front of the gate.
+        (pad, "A", URI_BUILTIN_LIMITER, None, &[]),
+        (
+            pad,
+            "B",
+            URI_BUILTIN_GATE,
+            Some((bass, false)),
+            &[(gate_params::THRESHOLD_DB, -20.0)],
+        ),
+        // The input waits for the limiter of the key.
+        (
+            keys,
+            "A",
+            URI_BUILTIN_COMP,
+            Some((late, false)),
+            &[(comp_params::THRESHOLD_DB, -50.0)],
+        ),
+        (late, "A", URI_BUILTIN_LIMITER, None, &[]),
+        // Its own signal, with a filter.
+        (
+            late,
+            "B",
+            URI_BUILTIN_GATE,
+            None,
+            &[(gate_params::SC_HPF_HZ, 200.0)],
+        ),
+    ];
+    for ((track_id, rank, uri, sidechain, params), n) in chain.into_iter().zip(20u8..) {
+        song.plugins.insert(
+            id(n),
+            PluginInstance {
+                track_id,
+                slot_rank: Rank::new(rank).unwrap(),
+                plugin_uri: uri.into(),
+                bypass: false,
+                deleted: false,
+                sidechain_track_id: sidechain.map(|(source, _)| source),
+                sidechain_pre_fader: sidechain.is_some_and(|(_, pre)| pre),
+            },
+        );
+        for &(param, value) in params {
+            song.plugin_params.insert((id(n), param), fin(value));
+        }
+    }
+
+    // Four hits, so that everything opens, closes, ducks and comes back.
+    let (mut l, mut r) = synth_stereo_tone(len, 82.41, 329.63, 0.7);
+    for (i, (l, r)) in l.iter_mut().zip(&mut r).enumerate() {
+        let envelope = libm::expf(-((i % 4_800) as f32) / 900.0);
+        *l *= envelope;
+        *r *= envelope;
+    }
+    let mut assets = GoldenAssetStore::new();
+    assets.insert(h, 2, l, r);
+    song.audio_assets.insert(
+        h,
+        AudioAsset {
+            hash: h,
+            sample_rate_hz: CANONICAL_SAMPLE_RATE_HZ,
+            channels: 2,
+            total_samples: len as u64,
+            chunk_hashes: vec![h],
+            peaks_hash: h,
+            codec: AudioCodec::PcmF32Le,
+        },
+    );
+    GoldenCase {
+        name: "sidechain",
+        description: "Sidechained comps and gates: a ghost kick, latency on either side, detector filters (PRD 0016)",
+        requires_test_plugins: false,
+        debug_assert_finite: true,
+        start_sample: 0,
+        end_sample: 24_000,
+        song,
+        assets,
+    }
+}
+
 /// The sampler over its whole range: every layer, restrikes, releases and undamped notes.
 fn build_sampler() -> GoldenCase {
     let (mut song, master_id) = base_song("sampler");
@@ -1139,6 +1446,8 @@ fn build_sampler() -> GoldenCase {
             plugin_uri: URI_BUILTIN_SAMPLER.into(),
             bypass: false,
             deleted: false,
+            sidechain_track_id: None,
+            sidechain_pre_fader: false,
         },
     );
     for (param, value) in [
@@ -1218,16 +1527,16 @@ fn build_drum_kit() -> GoldenCase {
     let mut assets = GoldenAssetStore::new();
     let (left, right) = synth_stereo_tone(9_600, 220.0, 330.0, 0.6);
     let mono = AudioAsset {
-        hash: asset_hash(8),
+        hash: asset_hash(10),
         sample_rate_hz: CANONICAL_SAMPLE_RATE_HZ,
         channels: 1,
         total_samples: 9_600,
-        chunk_hashes: vec![asset_hash(8)],
-        peaks_hash: asset_hash(8),
+        chunk_hashes: vec![asset_hash(10)],
+        peaks_hash: asset_hash(10),
         codec: AudioCodec::PcmF32Le,
     };
     let stereo = AudioAsset {
-        hash: asset_hash(9),
+        hash: asset_hash(11),
         channels: 2,
         ..mono.clone()
     };
@@ -1310,6 +1619,8 @@ fn golden_audio_hashes_match_manifest_v1() {
         build_fault_injection(),
         build_instruments(),
         build_studio_fx(),
+        build_filter_tape_sync(),
+        build_sidechain(),
         build_sampler(),
         build_drum_kit(),
     ];

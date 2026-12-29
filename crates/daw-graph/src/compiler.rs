@@ -10,8 +10,8 @@
 use crate::compiled::{
     AutomationTargetKind, BuiltinPluginKind, CompiledAutomationLane, CompiledAutomationPoint,
     CompiledClip, CompiledGraph, CompiledNote, CompiledPadSample, CompiledPdcSlot, CompiledPlugin,
-    CompiledPluginParam, CompiledRoute, CompiledTrack, IndexRange, MAX_AUTOMATION_LANES,
-    MAX_PDC_SLOTS, MAX_TOTAL_COMPILED_PARAMS,
+    CompiledPluginParam, CompiledRoute, CompiledSidechain, CompiledTrack, IndexRange,
+    MAX_AUTOMATION_LANES, MAX_PDC_SLOTS, MAX_TOTAL_COMPILED_PARAMS,
 };
 use crate::diagnostics::{CompileDiagnostic, EdgeId, PdcTapPoint};
 use daw_model::drum_kit::MAX_PAD_SAMPLE_FRAMES;
@@ -20,14 +20,15 @@ use daw_model::limits::{
     MAX_LIMITER_INSTANCES, MAX_MIDI_VALUE, MAX_MOD_INSTANCES, MAX_NOTES, MAX_NOTES_PER_CLIP,
     MAX_PAN, MAX_PARAMS_PER_PLUGIN, MAX_PLUGINS_PER_TRACK, MAX_REVERB_INSTANCES, MAX_ROUTE_GAIN_DB,
     MAX_ROUTES, MAX_SAMPLER_INSTANCES, MAX_SONG_SAMPLES, MAX_SONG_TICKS, MAX_SYNTH_INSTANCES,
-    MAX_TEMPO_SEGMENTS, MAX_TIME_SIG_NUM, MAX_TOTAL_PDC_LATENCY_SAMPLES, MAX_TRACK_GAIN_DB,
-    MAX_TRACKS, MIN_CLIP_GAIN_DB, MIN_PAN, MIN_ROUTE_GAIN_DB, MIN_TIME_SIG_NUM, MIN_TRACK_GAIN_DB,
-    VALID_TIME_SIG_DENS,
+    MAX_TAPE_INSTANCES, MAX_TEMPO_SEGMENTS, MAX_TIME_SIG_NUM, MAX_TOTAL_PDC_LATENCY_SAMPLES,
+    MAX_TRACK_GAIN_DB, MAX_TRACKS, MIN_CLIP_GAIN_DB, MIN_PAN, MIN_ROUTE_GAIN_DB, MIN_TIME_SIG_NUM,
+    MIN_TRACK_GAIN_DB, VALID_TIME_SIG_DENS,
 };
 use daw_model::plugins::{
     LIMITER_LATENCY_SAMPLES, URI_BUILTIN_COMP, URI_BUILTIN_DELAY, URI_BUILTIN_DRIVE,
-    URI_BUILTIN_DRUMS, URI_BUILTIN_EQ4, URI_BUILTIN_GATE, URI_BUILTIN_LIMITER, URI_BUILTIN_MOD,
-    URI_BUILTIN_REVERB, URI_BUILTIN_SAMPLER, URI_BUILTIN_SYNTH, URI_BUILTIN_UTILITY, drum_pad,
+    URI_BUILTIN_DRUMS, URI_BUILTIN_EQ4, URI_BUILTIN_FILTER, URI_BUILTIN_GATE, URI_BUILTIN_LIMITER,
+    URI_BUILTIN_MOD, URI_BUILTIN_REVERB, URI_BUILTIN_SAMPLER, URI_BUILTIN_SYNTH, URI_BUILTIN_TAPE,
+    URI_BUILTIN_UTILITY, drum_pad, takes_sidechain,
 };
 use daw_model::{
     AutomationCurve, AutomationTarget, ClipKind, EntityId, PluginDescriptor, PluginInstance, Rank,
@@ -72,6 +73,7 @@ struct PendingPlugin<'a> {
     effective_bypass: bool,
     pool_slot: Option<u8>,
     latency_samples: u32,
+    sidechain: CompiledSidechain,
 }
 
 /// The audible window of a MIDI clip.
@@ -151,6 +153,8 @@ fn classify_plugin(uri: &str) -> (BuiltinPluginKind, Option<&'static PluginDescr
         URI_BUILTIN_DRIVE => (BuiltinPluginKind::Drive, find_builtin(uri), 0),
         URI_BUILTIN_MOD => (BuiltinPluginKind::Mod, find_builtin(uri), 0),
         URI_BUILTIN_UTILITY => (BuiltinPluginKind::Utility, find_builtin(uri), 0),
+        URI_BUILTIN_FILTER => (BuiltinPluginKind::Filter, find_builtin(uri), 0),
+        URI_BUILTIN_TAPE => (BuiltinPluginKind::Tape, find_builtin(uri), 0),
         #[cfg(feature = "test-plugins")]
         URI_TEST_FIXED_LATENCY_64 => (BuiltinPluginKind::TestFixedLatency64, None, 64),
         _ => (BuiltinPluginKind::Unavailable, None, 0),
@@ -384,6 +388,46 @@ pub fn compile_into(
         });
     }
 
+    // 3c. Sidechains in ascending plugin.id order, last so that they never cost an audible route.
+    let mut plugins_by_raw: Vec<Vec<(EntityId, &PluginInstance)>> = vec![Vec::new(); n];
+    for (&plugin_id, plugin) in &state.plugins {
+        if let Some(&raw_u) = id_to_raw.get(&plugin.track_id)
+            && !plugin.deleted
+        {
+            plugins_by_raw[raw_u].push((plugin_id, plugin));
+        }
+    }
+    let mut sidechain_requests: Vec<(EntityId, EntityId, usize)> = Vec::new();
+    for (raw_u, list) in plugins_by_raw.iter_mut().enumerate() {
+        list.sort_by(|(id_a, a), (id_b, b)| {
+            a.slot_rank.cmp(&b.slot_rank).then_with(|| id_a.cmp(id_b))
+        });
+        for &(plugin_id, plugin) in list.iter().take(MAX_PLUGINS_PER_TRACK) {
+            if let Some(source_id) = plugin.sidechain_track_id
+                && !plugin.bypass
+                && takes_sidechain(&plugin.plugin_uri)
+            {
+                sidechain_requests.push((plugin_id, source_id, raw_u));
+            }
+        }
+    }
+    sidechain_requests.sort_unstable();
+    let mut sidechain_sources: BTreeMap<EntityId, usize> = BTreeMap::new();
+    for (plugin_id, source_id, v) in sidechain_requests {
+        let edge = EdgeId::Sidechain(plugin_id);
+        let Some(&u) = id_to_raw.get(&source_id) else {
+            diagnostics.push(CompileDiagnostic::InvalidRouteTarget(edge));
+            continue;
+        };
+        // The master comes after everything, even after a track with no output.
+        if u == master_raw_idx || can_reach(&adj, v, u) {
+            diagnostics.push(CompileDiagnostic::CycleSuppressed(edge));
+            continue;
+        }
+        adj[u].push(v);
+        sidechain_sources.insert(plugin_id, u);
+    }
+
     // -------------------------------------------------------------------------
     // 4. Deterministic Topological Sort (leaves -> buses -> Master)
     // -------------------------------------------------------------------------
@@ -516,31 +560,17 @@ pub fn compile_into(
     // -------------------------------------------------------------------------
     // 6. Plugins per track, URI resolution, instrument selection & DSP pool caps
     // -------------------------------------------------------------------------
-    let mut plugins_by_topo: Vec<Vec<(EntityId, &PluginInstance)>> = vec![Vec::new(); n];
-    for (&plugin_id, plugin) in &state.plugins {
-        if plugin.deleted {
-            continue;
-        }
-        let Some(&raw_u) = id_to_raw.get(&plugin.track_id) else {
-            continue;
-        };
-        let topo_u = raw_to_topo[raw_u];
-        plugins_by_topo[topo_u].push((plugin_id, plugin));
-    }
-
     let mut pending_plugins_by_topo: Vec<Vec<PendingPlugin<'_>>> =
         (0..n).map(|_| Vec::new()).collect();
-    for (topo_u, list) in plugins_by_topo.iter_mut().enumerate() {
-        list.sort_by(|(id_a, a), (id_b, b)| {
-            a.slot_rank.cmp(&b.slot_rank).then_with(|| id_a.cmp(id_b))
-        });
+    for (topo_u, &raw_u) in topo_raw.iter().enumerate() {
+        let mut list = plugins_by_raw[raw_u].as_slice();
         if list.len() > MAX_PLUGINS_PER_TRACK {
             diagnostics.push(CompileDiagnostic::LimitExceeded("plugins_per_track"));
-            list.truncate(MAX_PLUGINS_PER_TRACK);
+            list = &list[..MAX_PLUGINS_PER_TRACK];
         }
         // The first active instrument of a MIDI track plays; any other is bypassed.
         let mut needs_instrument = kept_tracks[topo_raw[topo_u]].effective_kind == TrackKind::Midi;
-        for &(plugin_id, plugin) in list.iter() {
+        for &(plugin_id, plugin) in list {
             let (builtin_kind, descriptor, latency_samples) = classify_plugin(&plugin.plugin_uri);
             let effective_bypass = if builtin_kind == BuiltinPluginKind::Unavailable {
                 diagnostics.push(CompileDiagnostic::UnavailablePlugin {
@@ -566,6 +596,15 @@ pub fn compile_into(
                 effective_bypass,
                 pool_slot: None,
                 latency_samples,
+                sidechain: sidechain_sources
+                    .get(&plugin_id)
+                    .map(|&src_raw| CompiledSidechain {
+                        src_track_idx: Some(raw_to_topo[src_raw] as u16),
+                        pre_fader: plugin.sidechain_pre_fader,
+                        src_muted: kept_tracks[src_raw].track.is_none_or(|t| t.mute),
+                        ..CompiledSidechain::default()
+                    })
+                    .unwrap_or_default(),
             });
         }
     }
@@ -586,6 +625,7 @@ pub fn compile_into(
                         | BuiltinPluginKind::Limiter
                         | BuiltinPluginKind::Mod
                         | BuiltinPluginKind::Sampler
+                        | BuiltinPluginKind::Tape
                 )
             {
                 pool_candidates.push((
@@ -613,6 +653,7 @@ pub fn compile_into(
     let mut next_limiter_slot = 0u8;
     let mut next_mod_slot = 0u8;
     let mut next_sampler_slot = 0u8;
+    let mut next_tape_slot = 0u8;
     for (_, _, _, plugin_id, topo_u, slot_i) in pool_candidates {
         let p = &mut pending_plugins_by_topo[topo_u][slot_i];
         let (next_slot, max) = match p.builtin_kind {
@@ -623,6 +664,7 @@ pub fn compile_into(
             BuiltinPluginKind::Limiter => (&mut next_limiter_slot, MAX_LIMITER_INSTANCES),
             BuiltinPluginKind::Mod => (&mut next_mod_slot, MAX_MOD_INSTANCES),
             BuiltinPluginKind::Sampler => (&mut next_sampler_slot, MAX_SAMPLER_INSTANCES),
+            BuiltinPluginKind::Tape => (&mut next_tape_slot, MAX_TAPE_INSTANCES),
             _ => continue,
         };
         if usize::from(*next_slot) < max {
@@ -676,6 +718,7 @@ pub fn compile_into(
     let mut incoming_max_latency = vec![0u32; n];
     let mut cumulative_latency = vec![0u32; n];
     let mut pdc_limit_reported = false;
+    let mut pdc_slot_len = 0usize;
 
     for u in 0..n {
         let in_max = incoming_edges[u]
@@ -685,12 +728,42 @@ pub fn compile_into(
             .unwrap_or(0);
         incoming_max_latency[u] = in_max;
 
-        let own_lat: u32 = pending_plugins_by_topo[u]
-            .iter()
-            .filter(|p| !p.effective_bypass)
-            .fold(0u32, |acc, p| acc.saturating_add(p.latency_samples));
+        // Latency at the input of each plugin. A key and its plugin's input meet at the later one.
+        let mut raw_cum = in_max;
+        for p in &mut pending_plugins_by_topo[u] {
+            if p.effective_bypass {
+                continue;
+            }
+            if let Some(src) = p.sidechain.src_track_idx {
+                let key_latency = cumulative_latency[usize::from(src)];
+                let input_wait = key_latency.saturating_sub(raw_cum);
+                // An armed track stays direct, even if its key is then late.
+                if input_wait > 0 && !in_low_latency_chain[u] {
+                    // These slots go first, as the latency of the track counts on them.
+                    if pdc_slot_len < MAX_PDC_SLOTS {
+                        out.pdc_slots[pdc_slot_len] = CompiledPdcSlot {
+                            track_id: p.plugin_id,
+                            max_delay_samples: input_wait,
+                            tap_point: PdcTapPoint::PluginInput,
+                        };
+                        p.sidechain.input_pdc_slot = Some(pdc_slot_len as u16);
+                        p.sidechain.input_pdc_delay = input_wait;
+                        pdc_slot_len += 1;
+                        raw_cum = key_latency;
+                    } else {
+                        diagnostics.push(CompileDiagnostic::PdcPoolExhausted(
+                            p.plugin_id,
+                            PdcTapPoint::PluginInput,
+                        ));
+                    }
+                }
+                p.sidechain.key_pdc_delay = raw_cum
+                    .saturating_sub(key_latency)
+                    .min(MAX_TOTAL_PDC_LATENCY_SAMPLES);
+            }
+            raw_cum = raw_cum.saturating_add(p.latency_samples);
+        }
 
-        let raw_cum = in_max.saturating_add(own_lat);
         if raw_cum > MAX_TOTAL_PDC_LATENCY_SAMPLES {
             if !pdc_limit_reported {
                 diagnostics.push(CompileDiagnostic::LimitExceeded("pdc_latency"));
@@ -738,6 +811,18 @@ pub fn compile_into(
         }
     }
 
+    // Every key is taken before the fader: the engine applies the fader for a post-fader one.
+    for sc in pending_plugins_by_topo
+        .iter()
+        .flatten()
+        .map(|p| p.sidechain)
+    {
+        if let Some(src) = sc.src_track_idx {
+            let max = &mut max_pre_fader_delay[usize::from(src)];
+            *max = (*max).max(sc.key_pdc_delay);
+        }
+    }
+
     // Allocate 64-slot multi-tap PDC pool deterministically in ascending (track.rank, track.id, tap_point).
     let mut pdc_candidates: Vec<(u16, EntityId, PdcTapPoint, usize, u32)> = Vec::new();
     for (topo_u, &raw_u) in topo_raw.iter().enumerate() {
@@ -769,7 +854,6 @@ pub fn compile_into(
 
     let mut pre_fader_pdc_slot: Vec<Option<u16>> = vec![None; n];
     let mut post_fader_pdc_slot: Vec<Option<u16>> = vec![None; n];
-    let mut pdc_slot_len = 0usize;
 
     for (_, track_id, tap_point, topo_u, max_delay) in pdc_candidates {
         if pdc_slot_len < MAX_PDC_SLOTS {
@@ -783,12 +867,31 @@ pub fn compile_into(
             match tap_point {
                 PdcTapPoint::PreFader => pre_fader_pdc_slot[topo_u] = Some(slot_idx),
                 PdcTapPoint::PostFader => post_fader_pdc_slot[topo_u] = Some(slot_idx),
+                PdcTapPoint::PluginInput => {}
             }
         } else {
             diagnostics.push(CompileDiagnostic::PdcPoolExhausted(track_id, tap_point));
         }
     }
     out.pdc_slot_len = pdc_slot_len as u16;
+
+    // A muted or unsoloed track still has to play for the detectors that listen to it.
+    let mut plays_key = vec![false; n];
+    for sc in pending_plugins_by_topo
+        .iter_mut()
+        .flatten()
+        .map(|p| &mut p.sidechain)
+    {
+        if let Some(src) = sc.src_track_idx.map(usize::from) {
+            plays_key[src] |= sc.pre_fader || !sc.src_muted;
+            if sc.key_pdc_delay > 0 {
+                sc.key_pdc_slot = pre_fader_pdc_slot[src];
+                if sc.key_pdc_slot.is_none() {
+                    sc.key_pdc_delay = 0;
+                }
+            }
+        }
+    }
 
     // -------------------------------------------------------------------------
     // 8. Emit Plugins + Resolved Plugin Params into CompiledGraph
@@ -853,6 +956,7 @@ pub fn compile_into(
                 builtin_kind: p.builtin_kind,
                 bypass: p.bypass,
                 effective_bypass: p.effective_bypass,
+                sidechain: p.sidechain,
             };
             plugin_cursor += 1;
 
@@ -1167,7 +1271,7 @@ pub fn compile_into(
             continue;
         }
         // Muting removes the notes, so the engine releases those that sound (ADR 0009 §2.3).
-        if !audible[clip.topo_track] {
+        if !audible[clip.topo_track] && !plays_key[clip.topo_track] {
             continue;
         }
         let end_in_clip = into_clip

@@ -4,7 +4,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import { BUILTIN_PLUGINS, createTelemetryView, type PluginDescriptorDto } from "../../contracts";
 import { SAMPLE_PACKS } from "../../audio/shared/packs";
 import { TEST_SESSION, bootHarness, createHarness, type HarnessOptions } from "../../state/testHarness";
+import { sidechainSources } from "../../state/tracks";
 import { DawApp } from "../DawApp";
+import { diagnosticLabel } from "../diagnostics";
 import { createTimelineLink } from "../timelineLink";
 import { keyAt, pitchesAt } from "./MiniKeyboard";
 import { hasStudioEditor } from "./PluginEditor";
@@ -13,7 +15,7 @@ import { PACK_PARAM_KEY, SamplerEditor } from "./SamplerEditor";
 const uri = (name: string) => `daw://builtin/${name}`;
 const descriptor = (name: string) => BUILTIN_PLUGINS.find((d) => d.uri === uri(name))!;
 const paramId = (plugin: string, key: string) => descriptor(plugin).params.find((p) => p.key === key)!.param_id;
-const EFFECTS = ["limiter", "gate", "drive", "mod", "utility"];
+const EFFECTS = ["limiter", "gate", "drive", "mod", "utility", "comp", "delay", "filter", "tape"];
 
 afterEach(cleanup);
 
@@ -106,6 +108,104 @@ describe("studio editors", () => {
   it("shows slow rates with their decimals", async () => {
     const { card } = await mountEffect("mod");
     expect(card.getByRole("slider", { name: "Rate" })).toHaveAttribute("aria-valuetext", "0.80 Hz");
+  });
+
+  const nodeX = (id: string, node: string) =>
+    Number(/\(([-\d.]+)/.exec(screen.getByTestId(`plugin-node-${id}-${node}`).getAttribute("transform")!)![1]);
+  const dragX = (id: string, node: string) => {
+    const el = screen.getByTestId(`plugin-node-${id}-${node}`);
+    fireEvent.pointerDown(el, { pointerId: 1, button: 0, clientX: 100, clientY: 100 });
+    fireEvent.pointerMove(el, { pointerId: 1, clientX: 130, clientY: 100 });
+    fireEvent.pointerUp(el, { pointerId: 1 });
+    fireEvent.doubleClick(el);
+  };
+
+  it("shows the synced time of the delay on a grid of beats, and follows the tempo", async () => {
+    const { card, controller, id, sync } = await mountEffect("delay");
+    await act(() => controller.setTempo(120_000));
+    const time = card.getByRole("slider", { name: "Left Time" });
+    const graph = screen.getByTestId(`plugin-graph-${id}`);
+    const beats = () => graph.querySelector('[data-part="beats"]')!.getAttribute("d");
+    expect(beats()).toBe("");
+    fireEvent.click(card.getByRole("radio", { name: "1/8D" }));
+    await waitFor(() => expect(time).toHaveAttribute("aria-valuetext", "375 ms"));
+    expect(time).toHaveAttribute("aria-disabled", "true");
+    expect(nodeX(id, "left")).toBeCloseTo(nodeX(id, "right"));
+    expect(beats()!.match(/M/g)).toHaveLength(4);
+    expect(graph.querySelector('[data-part="mark-3"]')).toHaveTextContent("3");
+    const at = nodeX(id, "left");
+    await act(() => controller.setTempo(90_000));
+    expect(time).toHaveAttribute("aria-valuetext", "500 ms");
+    expect(nodeX(id, "left")).toBeGreaterThan(at);
+    // The tempo rules now, so neither a drag nor a double-click changes the free time.
+    const before = sync.appliedBatches.length;
+    dragX(id, "left");
+    await act(async () => {});
+    expect(sync.appliedBatches).toHaveLength(before);
+    fireEvent.click(card.getByRole("radio", { name: "Free" }));
+    await waitFor(() => expect(time).toHaveAttribute("aria-disabled", "false"));
+    dragX(id, "left");
+    await waitFor(() => expect(sync.appliedBatches.length).toBeGreaterThan(before + 1));
+  });
+
+  it("shows the synced rate of the modulation, and still sets the depth", async () => {
+    const { card, controller, crdt, id } = await mountEffect("mod");
+    await act(() => controller.setTempo(120_000));
+    fireEvent.click(card.getByRole("radio", { name: "1/8" }));
+    const rate = card.getByRole("slider", { name: "Rate" });
+    await waitFor(() => expect(rate).toHaveAttribute("aria-valuetext", "4.00 Hz"));
+    const el = screen.getByTestId(`plugin-node-${id}-lfo`);
+    fireEvent.pointerDown(el, { pointerId: 1, button: 0, clientX: 100, clientY: 100 });
+    fireEvent.pointerMove(el, { pointerId: 1, clientX: 140, clientY: 80 });
+    fireEvent.pointerUp(el, { pointerId: 1 });
+    const params = () => crdt.getSongState().plugin_params;
+    await waitFor(() => expect(params()[`${id}:${paramId("mod", "depth_pct")}`]).toBeGreaterThan(0));
+    expect(params()[`${id}:${paramId("mod", "rate_hz")}`]).toBeUndefined();
+  });
+
+  it.each(["comp", "gate"])("sets what the detector of %s listens to", async (name) => {
+    const { card, controller, crdt, id } = await mountEffect(name);
+    const plugin = () => crdt.getSongState().plugins[id];
+    const own = plugin().track_id;
+    const master = crdt.getSongState().meta.master_track_id;
+    await act(() => controller.addTrack("audio"));
+    const kick = controller.getSnapshot().selectedTrackId!;
+    act(() => controller.selectTrack(own));
+    const select = () => within(screen.getByTestId(`device-card-${id}`)).getByRole("combobox", { name: "Sidechain Source" });
+    const pre = () => within(screen.getByTestId(`device-card-${id}`)).getByRole("button", { name: "Sidechain Pre-fader" });
+    expect(select()).toHaveDisplayValue("Int");
+    expect(pre()).toBeDisabled();
+    const values = Array.from(select().querySelectorAll("option"), (o) => o.value);
+    expect(values).toContain(kick);
+    expect(values).not.toContain(own);
+    expect(values).not.toContain(master);
+    fireEvent.change(select(), { target: { value: kick } });
+    await waitFor(() => expect(plugin().sidechain_track_id).toBe(kick));
+    fireEvent.click(pre());
+    await waitFor(() => expect(plugin().sidechain_pre_fader).toBe(true));
+    expect(pre()).toHaveAttribute("aria-pressed", "true");
+    // The kick may not listen back.
+    expect(sidechainSources(crdt.getSongState(), kick, "other").map((t) => t.id)).not.toContain(own);
+    await act(() => controller.deleteTrack(kick));
+    expect(select()).toHaveDisplayValue("Deleted track");
+    fireEvent.change(select(), { target: { value: "" } });
+    await waitFor(() => expect(plugin().sidechain_track_id).toBeNull());
+    expect(card.getByRole("slider", { name: "Detector Low Cut" })).toHaveAttribute("aria-valuetext", "Off");
+  });
+
+  it("does not let viewers choose the sidechain", async () => {
+    const { card } = await mountEffect("comp", { sync: { role: "viewer" } });
+    expect(card.getByRole("combobox", { name: "Sidechain Source" })).toBeDisabled();
+  });
+
+  it("says what is wrong with a sidechain", async () => {
+    const { crdt, id } = await mountEffect("comp");
+    const song = crdt.getSongState();
+    const label = (kind: "CycleSuppressed" | "InvalidRouteTarget", entityId: string) =>
+      diagnosticLabel(song, { kind, entityId, message: "" });
+    expect(label("CycleSuppressed", id)).toMatch(/^Sidechain loop/);
+    expect(label("InvalidRouteTarget", id)).toMatch(/^Sidechain source/);
+    expect(label("CycleSuppressed", "a-track")).toBe("Routing loop");
   });
 
   it("says when the mono bass of the utility is off", async () => {

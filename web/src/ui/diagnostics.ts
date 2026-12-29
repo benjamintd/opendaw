@@ -17,6 +17,15 @@ export const DIAGNOSTIC_LABEL: Record<CompileDiagnosticKind, string> = {
   InvalidPadSample: "Pad sample missing",
 };
 
+/** What is wrong, in a few words. For a plugin, a bad route is its sidechain. */
+export function diagnosticLabel(song: SongStateDto, { kind, entityId }: CompileDiagnosticDto): string {
+  if (entityId && song.plugins[entityId]) {
+    if (kind === "CycleSuppressed") return "Sidechain loop, listens to itself";
+    if (kind === "InvalidRouteTarget") return "Sidechain source is gone, listens to itself";
+  }
+  return DIAGNOSTIC_LABEL[kind];
+}
+
 /** What the diagnostic is about, by the name the user knows it under. */
 export function diagnosticSubject(song: SongStateDto, { entityId }: CompileDiagnosticDto): string {
   if (!entityId) return "";

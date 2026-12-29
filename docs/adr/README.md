@@ -38,7 +38,7 @@ We design **TigerStyle**: safety, performance, and developer experience—in tha
 | [0013](./0013-timeline-and-mixing-ergonomics.md) | PRD: Core Timeline & Mixing Ergonomics (Trim, Clip Gain, Reorder, Copy/Paste & Markers) | **Phases 1 & 3 implemented**; phase 2 proposed |
 | [0014](./0014-recording-craft-tuner-comping-and-audio-quantize.md) | PRD: Recording Craft — Tuner, Loop-Punch Comping & In-Browser Audio Quantize | **Implemented** |
 | [0015](./0015-collaboration-comments-checkpoints-and-agent-ux.md) | PRD: Collaborative Feedback, Song Checkpoints & First-Class Agent Workflow | **Proposed (v2 — Audited)** |
-| [0016](./0016-sound-palette-fx-instruments-and-plugins.md) | PRD: Sound Palette — Essential Studio FX, Sampled Instruments & Third-Party Plugins | **Phase 1a & Sampler Grand Piano implemented**; batches 1b–1d, 2a–2b & phases 3–4 proposed |
+| [0016](./0016-sound-palette-fx-instruments-and-plugins.md) | PRD: Sound Palette — Essential Studio FX, Sampled Instruments & Third-Party Plugins | **Phases 1 & 2 implemented**; phases 3–4 proposed |
 | [0017](./0017-agent-ergonomics-and-site-interface.md) | PRD: Agent Ergonomics — the Site Helps Like `daw` Does | **Proposed**; phase 1 implemented |
 
 ---

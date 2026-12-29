@@ -52,7 +52,24 @@ export const REQUIRED_CLIP_FIELDS: Readonly<Record<number, ReadonlySet<number>>>
   [ClipKindTag.Audio]: new Set([...SHARED_CLIP_FIELDS, 5, 6, 7, 8, 9, 10]),
   [ClipKindTag.Midi]: new Set([...SHARED_CLIP_FIELDS, 12, 13]),
 };
-export const PluginField = { TrackId: 0, SlotRank: 1, PluginUri: 2, Bypass: 3, Deleted: 4 } as const;
+/** The sidechain fields are optional, off if absent: songs from before them have no such cells. */
+export const PluginField = {
+  TrackId: 0,
+  SlotRank: 1,
+  PluginUri: 2,
+  Bypass: 3,
+  Deleted: 4,
+  SidechainTrackId: 5,
+  SidechainPreFader: 6,
+} as const;
+/** Fields that a new entity may leave out, and what an undo writes to take them back. */
+export const OPTIONAL_FIELDS: Partial<Record<TableId, ReadonlyMap<number, CellValue>>> = {
+  [TableId.TempoEvent]: new Map([[TempoEventField.Curve, { type: "enum_tag", value: AutomationCurve.Step }]]),
+  [TableId.Plugin]: new Map<number, CellValue>([
+    [PluginField.SidechainTrackId, { type: "opt_entity_id", value: null }],
+    [PluginField.SidechainPreFader, { type: "bool", value: false }],
+  ]),
+};
 export const AutomationField = { Target: 0, Tick: 1, Value: 2, Curve: 3, Deleted: 4 } as const;
 export const RouteField = {
   SrcTrackId: 0,
@@ -138,7 +155,7 @@ export const TABLE_FIELDS: Record<TableId, readonly FieldSpec[] | null> = {
     field("u64", inRange(1, L.MAX_SONG_TICKS)),
     field("u64", inRange(0, L.MAX_SONG_TICKS)),
   ],
-  [TableId.Plugin]: [entity, field("rank"), text(1, L.MAX_STRING_BYTES), bool, bool],
+  [TableId.Plugin]: [entity, field("rank"), text(1, L.MAX_STRING_BYTES), bool, bool, field("opt_entity_id"), bool],
   [TableId.PluginParam]: null,
   [TableId.PadSample]: null,
   [TableId.Automation]: [

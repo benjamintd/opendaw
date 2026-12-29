@@ -112,6 +112,13 @@ pub struct PluginInstance {
     pub plugin_uri: String,
     pub bypass: bool,
     pub deleted: bool,
+    /// Track whose signal drives the detector instead of the plugin's own input
+    /// (`takes_sidechain`). Songs from before it have no such field.
+    #[serde(default)]
+    pub sidechain_track_id: Option<EntityId>,
+    /// Takes that signal before the source's fader, so a muted track still drives it.
+    #[serde(default)]
+    pub sidechain_pre_fader: bool,
 }
 
 /// Target parameter of an `AutomationPoint` (canonical JSON tagging per ADR 0002 §2.1).

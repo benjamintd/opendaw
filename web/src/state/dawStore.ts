@@ -2469,6 +2469,26 @@ export class DawController {
     ]);
   }
 
+  /** What the detector of a compressor or gate listens to: `null` is its own track. */
+  async setPluginSidechain(pluginId: EntityId, sourceId: EntityId | null): Promise<void> {
+    const plugin = this.state.song.plugins[pluginId];
+    if (!plugin || plugin.deleted || plugin.sidechain_track_id === sourceId) return;
+    await this.commit("Sidechain", [
+      cellWrite(TableId.Plugin, pluginId, PluginField.SidechainTrackId, { type: "opt_entity_id", value: sourceId }),
+    ]);
+  }
+
+  async togglePluginSidechainTap(pluginId: EntityId): Promise<void> {
+    const plugin = this.state.song.plugins[pluginId];
+    if (!plugin || plugin.deleted) return;
+    await this.commit("Sidechain tap", [
+      cellWrite(TableId.Plugin, pluginId, PluginField.SidechainPreFader, {
+        type: "bool",
+        value: !plugin.sidechain_pre_fader,
+      }),
+    ]);
+  }
+
   async removePlugin(pluginId: EntityId): Promise<void> {
     await this.commit("Remove plugin", [
       cellWrite(TableId.Plugin, pluginId, PluginField.Deleted, { type: "bool", value: true }),

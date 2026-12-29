@@ -10,7 +10,7 @@
 
 mod drum_samples;
 pub mod drums;
-mod filter;
+pub(crate) mod filter;
 mod oscillators;
 pub mod sampler;
 pub mod synth;

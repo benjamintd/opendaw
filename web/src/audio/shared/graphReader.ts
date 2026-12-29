@@ -14,7 +14,7 @@ export const TRACK_BYTES = 68;
 export const PDC_SLOT_BYTES = 21;
 export const CLIP_BYTES = 91;
 /** Record sizes in table order: tracks, PDC slots, clips, plugins, params, routes, lanes, points, tempo, notes, pad samples. */
-export const TABLE_RECORD_BYTES = [TRACK_BYTES, PDC_SLOT_BYTES, CLIP_BYTES, 32, 8, 32, 31, 13, 20, 11, 40] as const;
+export const TABLE_RECORD_BYTES = [TRACK_BYTES, PDC_SLOT_BYTES, CLIP_BYTES, 48, 8, 32, 31, 13, 20, 11, 40] as const;
 
 const TRACK_AUDIBLE_OFFSET = 67;
 const TRACK_PLUGIN_RANGE_OFFSET = 24;

@@ -1,6 +1,6 @@
 # PRD 0016: Sound Palette — Essential Studio FX, Sampled Instruments & Third-Party Plugins (WebCLAP / VST3 Bridge)
 
-- **Status:** In progress. Built: phase 1 (DSP + basic graphs/select), batch 1b (editors for all 12 built-ins), batch 1c (left pane preset browser, factory and user presets), 2a (acoustic drum kit, pad settings and own samples on pads), and 2b (sampler with Grand Piano, Electric Piano, Fingered Bass and Acoustic Guitar). Next batches specced below: 1d (External Sidechain + Tempo-Sync + Auto-Filter & Tape FX), then 3 & 4.
+- **Status:** In progress. Built: phase 1 (1a–1d: the studio effects, the editors and presets of all built-ins, external sidechain, tempo sync, Auto-Filter and Tape) and phase 2 (2a: acoustic drum kit, pad settings and own samples on pads; 2b: sampler with Grand Piano, Electric Piano, Fingered Bass and Acoustic Guitar). Next: 3 & 4, each behind its own ADR.
 - **Date:** 2026-12-29
 - **Builds on:** ADR 0003 (`<= 100 MiB` WASM linear memory gate, `< 100 MB` audio RAM), ADR 0004 (Plugin ABI, WebCLAP, Local VST3 Bridge + `TrackFreeze`), ADR 0008 (UI tokens & `280 px` Right Drawer), ADR 0009 (Phase 5 Acoustic Drum Kit & Instruments), PRD 0015 (FLAC decode)
 
@@ -38,7 +38,7 @@ Musicians tracking guitars, vocals, and beats—and mixing a full song to releas
 | `daw://builtin/limiter` | `True-Peak Limiter` | `Dynamics` | **`64` smp** (`1.33 ms`) | `MAX_LIMITER_INSTANCES = 64` (`122 KB`) | `ceiling_db`, `gain_db`, `release_ms`. **4× oversampling in sidechain detector only**, absorbed into the `64`-sample lookahead so audio latency `== 64` exact. |
 | `daw://builtin/gate` | `Noise Gate` | `Dynamics` | `0` | `512` slots (`33 KB`) | `threshold_db`, `range_db`, `attack_ms`, `hold_ms`, `release_ms` |
 | `daw://builtin/drive` | `Amp & Drive` | `Dynamics` | `0` | `512` slots (`209 KB`) | `model` (`Enum`: `Clean/Crunch/Tube/Fuzz`), `drive_db`, `tone_hz`, `cab_sim` (`Bool`, cascaded `<= 4` biquads), `output_db`, `mix_pct` (2× oversampled anti-aliased waveshaper) |
-| `daw://builtin/mod` | `Chorus / Tremolo` | `Delay` | `0` | **Dedicated `MAX_MOD_INSTANCES = 32` (`16 KB`/slot = `0.53 MB`)** — NOT sharing `MAX_DELAY_INSTANCES = 16`! | `mode` (`Enum`: `Chorus/Flanger/Tremolo`), `rate_hz` (free-running; tempo sync is not built), `depth_pct`, `mix_pct` |
+| `daw://builtin/mod` | `Chorus / Tremolo` | `Delay` | `0` | **Dedicated `MAX_MOD_INSTANCES = 32` (`16 KB`/slot = `0.53 MB`)** — NOT sharing `MAX_DELAY_INSTANCES = 16`! | `mode` (`Enum`: `Chorus/Flanger/Tremolo`), `rate_hz` (free-running, or synced to the tempo: §2.1c), `depth_pct`, `mix_pct` |
 | `daw://builtin/utility` | `Utility` | `Utility` | `0` | `512` slots (`45 KB`) | `gain_db` (`-36..+36`), `invert_l`, `invert_r`, `width_pct` (`0..200`), `mono_below_hz` |
 
 - **Total new FX pool RAM:** `0.94 MB` (well within the `<= 100 MiB` `daw-worklet` memory gate).
@@ -90,6 +90,20 @@ Musicians tracking guitars, vocals, and beats—and mixing a full song to releas
 | :--- | :--- | :--- | ---: | :--- | :--- |
 | `daw://builtin/filter` | `Auto-Filter` | `Eq` | `0` | `512` slots (`~64 KB`) | `mode` (`Enum`: `LP/BP/HP/Notch`), `cutoff_hz`, `resonance_pct`, `lfo_rate_hz`, `lfo_depth_pct`, `env_amount_pct`, `mix_pct`. Interactive XY frequency/resonance graph with live LFO/envelope sweep preview + segmented mode selector. |
 | `daw://builtin/tape` | `Tape / Lo-Fi` | `Dynamics` | `0` | `MAX_TAPE_INSTANCES = 32` (`~256 KB` delay/flutter lines) | `drive_db`, `wow_pct`, `flutter_pct`, `tone_hz`, `noise_pct`, `mix_pct`. Bespoke tape saturation/transfer visual + rotary `DRIVE / WARBLE / TONE` bays. |
+
+**As built (1d), where it differs from the above or adds to it:**
+
+- **Versions:** `CompiledGraph` `FORMAT_VERSION` is 4. `PROTOCOL_VERSION` stays 2: the two sidechain cells are optional, and a plugin without them is complete. A Worker from before this batch refuses writes to them, so the Worker and the web app must be deployed together.
+- **Loops:** the diagnostic is the existing `CycleSuppressed`, on the plugin. Outputs and sends come first and sidechains after them in the order of plugin ids, so a sidechain never breaks a route. Master cannot be a source. A deleted source gives `InvalidRouteTarget`. In both cases the plugin listens to its own track again, and its card shows a badge. The list of sources in the editor leaves out what would loop.
+- **Delay compensation works both ways:** if the key arrives later than the track, the input of the plugin waits for it, which adds to the latency of the track. An armed track in Low-Latency Record Mode does not wait.
+- **What the detector hears:** a pre-fader key ignores the fader and the mute of its source. A post-fader key follows both. The solo of another track silences neither, so that a bass ducks in solo as it does in the mix. A bus as the source still loses what the solo silences in the tracks that feed it.
+- **Detector filters:** `sc_hpf_hz` (20 Hz is off) and `sc_lpf_hz` (20 kHz is off), 12 dB per octave each. They also work without a sidechain. Off by default, and then skipped, so old songs sound the same.
+- **`daw`** writes `sidechain = "<id>" # "Drums"`, like every other reference to a track, and reads an id or a name. `sidechain_tap` is `post` by default.
+- **Sync:** `DspNode::set_tempo(bpm, beat)` also gives the position, so that a synced modulation is in the same place on every pass. Tempo ramps are followed; a jump of the tempo crossfades over one quantum. A note longer than the 2 s of the delay is halved until it fits. Both sides of the delay use the same note.
+- **Tape:** the hiss comes from a fixed seed and plays only while the song plays. Without wow and flutter there is no delay, so a partial mix does not comb.
+- **Editors:** the sidechain has a bay of its own next to `DETECTOR` in `Comp` and `Gate`: there was no room for four more controls inside it. While synced, the times of the delay and the rate of the modulation show what the tempo makes of them and cannot be dragged. The Auto-Filter draws the lowest and highest position of the LFO and where a loud input takes the cutoff, and moves them with every drag; it does not animate, as the engine does not report where the LFO is.
+- **Presets:** five each for Auto-Filter and Tape. A preset does not hold a sidechain source.
+- **Benchmark:** 32 tracks with all seven effects and a limiter on Master, without sidechains: WASM p95 `0.95 ms`, native `0.77 ms`, on a busy M-series laptop.
 
 ### 2.2 Factory Presets, Sampled Instruments & Left Pane Sound Browser (Split into Phase 2a & Phase 2b)
 
@@ -167,7 +181,7 @@ Musicians tracking guitars, vocals, and beats—and mixing a full song to releas
 | Sampled piano pack loaded on a song with 20 audio tracks | The recordings live outside WASM memory, which stays `<= 100 MiB`; the plugin card shows `Loading 40%` and other tracks keep playing |
 | `.wclap` plugin fails to download or hits infinite loop on Safari | Download failure falls back to `UnavailablePlugin` 0-latency bypass with retry; infinite loop trips WASM fuel trap and auto-bypasses cleanly |
 | Preset saved for `synth`, `eq4`, or `drive` | Plain `Record<param_key, number>` map — readable and applicable by agents via `daw-cli` |
-| Mutual sidechain (`Kick → Bass` and `Bass → Kick`) or muted ghost kick (`pre_fader`) | Cycle breaker drops the conflicting sidechain edge deterministically (`CycleBroken`) and falls back to internal detection; muted `pre_fader` ghost kick still renders its buffer for the detector without summing to Master |
+| Mutual sidechain (`Kick → Bass` and `Bass → Kick`) or muted ghost kick (`pre_fader`) | Cycle breaker drops the conflicting sidechain edge deterministically (`CycleSuppressed`) and falls back to internal detection; muted `pre_fader` ghost kick still renders its buffer for the detector without summing to Master |
 
 ---
 
@@ -180,7 +194,7 @@ Musicians tracking guitars, vocals, and beats—and mixing a full song to releas
 | 1c *(Done)* | Collapsible `220 px` Left Pane Preset Browser (`Cmd/Ctrl+Opt+B`) + 24 Operator-style Synth presets + Drum/FX factory presets + header `Save` & local `PresetStore` (PRD 0010 §5.7 ready) | Fast Ableton-style preset discovery, hot-swap audition, and personal preset saving | `↑`/`↓` hot-swap commits 1 atomic undo step; saved user presets persist across reloads and copy-on-load cleanly for collaborators |
 | 2a *(Done)* | ADR 0009 Phase 5: CC0 Acoustic Drum Kit on `SharedArrayBuffer`/R2 FLAC pipeline + `DrumEditor` kit mode, per-pad gain/pan/tune/choke, and custom one-shot WAV pad drops | Realistic acoustic & customizable sampled drums out of the box | `worklet_golden.mjs` stays `<= 100 MiB` WASM RAM; second collaborator hears full acoustic kit & custom pads from R2 |
 | 2b *(Done)* | `daw://builtin/sampler` (`Grand Piano`, `Electric Piano`, `Fingered Bass`, `Acoustic Guitar`) + Left Browser sample pack audition | Complete sampled acoustic instrument suite for browser & `daw-cli` | `daw render` and browser produce bit-exact SHA-256 on a multisampled piano + EP + bass + acoustic drum song |
-| 1d *(Batch 4)* | External sidechain routing & detector HPF/LPF (`Comp`, `Gate`) + tempo-synced `Delay`/`Mod` (`set_tempo_bpm`) + Wave 2 FX (`Auto-Filter`, `Tape / Lo-Fi`) with bespoke AAA UIs | Kick-to-bass pumping, synced delays/mod, resonant filter sweeps & tape/lo-fi character | Mutual sidechain breaks cleanly with `CycleBroken`; sidechain across `64`-sample latency stays sample-aligned; `zero_alloc` passes with `<= 64 KB` scratch RAM |
+| 1d *(Done)* | External sidechain routing & detector HPF/LPF (`Comp`, `Gate`) + tempo-synced `Delay`/`Mod` (`set_tempo`) + Wave 2 FX (`Auto-Filter`, `Tape / Lo-Fi`) with bespoke AAA UIs | Kick-to-bass pumping, synced delays/mod, resonant filter sweeps & tape/lo-fi character | Mutual sidechain breaks cleanly with `CycleSuppressed`; sidechain across `64`-sample latency stays sample-aligned; `zero_alloc` passes with `<= 64 KB` scratch RAM |
 | 3 | *(Gate on dedicated ADR)* WebCLAP (`.wclap`) fuel-instrumented isolated WASM host + `wasmtime` fuel in `daw-cli` | Permissively licensed third-party plugins run safely in Chrome/Firefox/Safari & CLI | Infinite-loop / `NaN` `.wclap` trips fuel trap/guard cleanly without crashing `AudioWorklet` |
 | 4 | *(Gate on dedicated ADR)* Subprocess-isolated `daw-vst-bridge` + `TableId::TrackFreeze = 11` | Commercial desktop VST3/AU plugins collaborate via frozen stems | Collaborator without the VST3 hears the exact frozen mix; upstream edit flags `Stale · Re-freeze` |
 

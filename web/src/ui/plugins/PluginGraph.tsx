@@ -22,6 +22,7 @@ export interface PluginGraphProps {
   pluginId: string;
   descriptor: PluginDescriptorDto;
   spec: GraphSpec<string>;
+  /** The parameters, and the context of the graph, by key. */
   values: Values;
   disabled: boolean;
 }
@@ -111,11 +112,14 @@ export const PluginGraph: React.FC<PluginGraphProps> = ({
   useLayoutEffect(() => {
     const before = durableRef.current;
     durableRef.current = values;
-    const changed = spec.keys.filter((key) => before?.[key] !== values[key]);
+    const changed = [...spec.keys, ...(spec.context ?? [])].filter((key) => before?.[key] !== values[key]);
     if (changed.length === 0) return;
     show(
       Object.fromEntries(
-        changed.map((key) => [key, controller.draggedParamValue(params.get(key)!.target) ?? values[key]]),
+        changed.map((key) => {
+          const param = params.get(key);
+          return [key, (param && controller.draggedParamValue(param.target)) ?? values[key]];
+        }),
       ),
     );
   }, [values, spec, params, controller, show]);
@@ -139,8 +143,10 @@ export const PluginGraph: React.FC<PluginGraphProps> = ({
   const moveAxis = (px: Drag["px"], axis: GraphAxis<string> | undefined, deltaPx: number) => {
     if (!axis || deltaPx === 0) return;
     const at = (px.get(axis) ?? axis.toPx(liveRef.current)) + deltaPx;
+    const value = axis.toValue(at, liveRef.current);
+    if (value === null) return;
     px.set(axis, at);
-    gesture.set(axis.key, axis.toValue(at, liveRef.current));
+    gesture.set(axis.key, value);
   };
 
   // React's wheel listeners are passive, and this one has to keep the device chain from scrolling.
@@ -208,7 +214,7 @@ export const PluginGraph: React.FC<PluginGraphProps> = ({
   const reset = (node: GraphNodeSpec<string>) => {
     if (disabled) return;
     for (const axis of [node.x, node.y, node.alt]) {
-      if (!axis) continue;
+      if (!axis || axis.toValue(axis.toPx(liveRef.current), liveRef.current) === null) continue;
       const value = params.get(axis.key)!.param.default;
       if (liveRef.current[axis.key] !== value) gesture.set(axis.key, value);
     }

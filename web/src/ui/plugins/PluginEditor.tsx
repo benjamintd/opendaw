@@ -4,12 +4,16 @@ import type { DawController } from "../../state/dawStore";
 import type { TimelineLink } from "../timelineLink";
 import { COLORS, mixRgb24 } from "../tokens";
 import { COMP_GRAPH } from "./compGraph";
+import { CompEditor } from "./CompEditor";
 import { DELAY_GRAPH } from "./delayGraph";
+import { DelayEditor } from "./DelayEditor";
 import { DrumEditor } from "./DrumEditor";
 import { EQ4_GRAPH } from "./eq4Graph";
 import { DRIVE_GRAPH } from "./driveGraph";
 import { DriveEditor } from "./DriveEditor";
 import type { EditorProps } from "./editorKit";
+import { FILTER_GRAPH } from "./filterGraph";
+import { FilterEditor } from "./FilterEditor";
 import { GATE_GRAPH } from "./gateGraph";
 import { GateEditor } from "./GateEditor";
 import type { GraphSpec } from "./graphSpec";
@@ -22,6 +26,8 @@ import { PluginGraph } from "./PluginGraph";
 import { REVERB_GRAPH } from "./reverbGraph";
 import { SamplerEditor } from "./SamplerEditor";
 import { SynthEditor } from "./SynthEditor";
+import { TAPE_GRAPH } from "./tapeGraph";
+import { TapeEditor } from "./TapeEditor";
 import { UTILITY_GRAPH } from "./utilityGraph";
 import { UtilityEditor } from "./UtilityEditor";
 import "./plugins.css";
@@ -37,16 +43,22 @@ const GRAPHS: Readonly<Record<string, GraphSpec<string>>> = {
   "daw://builtin/drive": DRIVE_GRAPH,
   "daw://builtin/mod": MOD_GRAPH,
   "daw://builtin/utility": UTILITY_GRAPH,
+  "daw://builtin/filter": FILTER_GRAPH,
+  "daw://builtin/tape": TAPE_GRAPH,
 };
 
 /** Editors in files of their own. Those with a graph above also need its parameters. */
 const EDITORS: Readonly<Record<string, React.FC<EditorProps>>> = {
   "daw://builtin/sampler": SamplerEditor,
+  "daw://builtin/comp": CompEditor,
+  "daw://builtin/delay": DelayEditor,
   "daw://builtin/limiter": LimiterEditor,
   "daw://builtin/gate": GateEditor,
   "daw://builtin/drive": DriveEditor,
   "daw://builtin/mod": ModEditor,
   "daw://builtin/utility": UtilityEditor,
+  "daw://builtin/filter": FilterEditor,
+  "daw://builtin/tape": TapeEditor,
 };
 
 const INSTRUMENT_EDITORS = new Set(["daw://builtin/synth", "daw://builtin/drums", "daw://builtin/sampler"]);
@@ -166,7 +178,7 @@ export const PluginEditor: React.FC<PluginEditorProps> = ({
   );
 };
 
-/** Rotary knobs, laid out by hand for EQ, compressor, delay and reverb. */
+/** Rotary knobs, laid out by hand for EQ and reverb. */
 const EffectKnobBay: React.FC<{
   controller: DawController;
   pluginId: string;
@@ -230,57 +242,6 @@ const EffectKnobBay: React.FC<{
             {knob("mid_q", "Mid Q")}
             {knob("high_freq_hz", "H Freq")}
             {knob("high_gain_db", "H Gain")}
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  if (descriptor.uri === "daw://builtin/comp") {
-    return (
-      <div className="daw-plugin__bay">
-        <div className="daw-plugin__section">
-          <div className="daw-plugin__section-head">
-            <span>Detector</span>
-          </div>
-          <div className="daw-plugin__knob-row">
-            {knob("threshold_db", "Thresh", "lg")}
-            {knob("ratio", "Ratio", "lg")}
-          </div>
-          <div className="daw-plugin__knob-row">
-            {knob("knee_db", "Knee", "sm")}
-            {knob("mix_pct", "Mix", "sm")}
-          </div>
-        </div>
-        <div className="daw-plugin__section">
-          <div className="daw-plugin__section-head">
-            <span>Envelope</span>
-          </div>
-          <div className="daw-plugin__knob-grid-2">
-            {knob("attack_ms", "Attack", "sm")}
-            {knob("release_ms", "Release", "sm")}
-            {knob("makeup_db", "Makeup", "md")}
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  if (descriptor.uri === "daw://builtin/delay") {
-    return (
-      <div className="daw-plugin__bay">
-        <div className="daw-plugin__section">
-          <div className="daw-plugin__section-head">
-            <span>Stereo Echo</span>
-          </div>
-          <div className="daw-plugin__knob-row">
-            {knob("time_l_ms", "Time L", "lg")}
-            {knob("time_r_ms", "Time R", "lg")}
-          </div>
-          <div className="daw-plugin__knob-row">
-            {knob("feedback_pct", "Fdbk", "sm")}
-            {knob("high_cut_hz", "Hi Cut", "sm")}
-            {knob("mix_pct", "Mix", "sm")}
           </div>
         </div>
       </div>

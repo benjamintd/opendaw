@@ -9,8 +9,9 @@
 use crate::packs::SAMPLE_PACKS;
 use crate::plugins::{
     PluginDescriptor, URI_BUILTIN_COMP, URI_BUILTIN_DELAY, URI_BUILTIN_DRIVE, URI_BUILTIN_DRUMS,
-    URI_BUILTIN_EQ4, URI_BUILTIN_GATE, URI_BUILTIN_LIMITER, URI_BUILTIN_MOD, URI_BUILTIN_REVERB,
-    URI_BUILTIN_SAMPLER, URI_BUILTIN_SYNTH, URI_BUILTIN_UTILITY, find_builtin,
+    URI_BUILTIN_EQ4, URI_BUILTIN_FILTER, URI_BUILTIN_GATE, URI_BUILTIN_LIMITER, URI_BUILTIN_MOD,
+    URI_BUILTIN_REVERB, URI_BUILTIN_SAMPLER, URI_BUILTIN_SYNTH, URI_BUILTIN_TAPE,
+    URI_BUILTIN_UTILITY, find_builtin,
 };
 use serde::Serialize;
 use serde::ser::{SerializeMap, Serializer};
@@ -364,4 +365,34 @@ pub const FACTORY_PRESETS: &[FactoryPreset] = &[
     preset(URI_BUILTIN_UTILITY, "", "Mono", &[("width_pct", 0.0)]),
     preset(URI_BUILTIN_UTILITY, "", "Wider", &[("width_pct", 140.0), ("mono_below_hz", 150.0)]),
     preset(URI_BUILTIN_UTILITY, "", "Mono Bass", &[("mono_below_hz", 120.0)]),
+    preset(URI_BUILTIN_FILTER, "", "Slow Sweep", &[
+        ("mode", 0.0), ("cutoff_hz", 900.0), ("resonance_pct", 40.0), ("lfo_rate_hz", 0.12), ("lfo_depth_pct", 55.0),
+    ]),
+    preset(URI_BUILTIN_FILTER, "", "Auto-Wah", &[
+        ("mode", 1.0), ("cutoff_hz", 450.0), ("resonance_pct", 45.0), ("lfo_depth_pct", 0.0), ("env_amount_pct", 60.0),
+    ]),
+    preset(URI_BUILTIN_FILTER, "", "Bass Wobble", &[
+        ("mode", 0.0), ("cutoff_hz", 400.0), ("resonance_pct", 45.0), ("lfo_rate_hz", 4.0), ("lfo_depth_pct", 60.0),
+    ]),
+    preset(URI_BUILTIN_FILTER, "", "Behind the Door", &[
+        ("mode", 0.0), ("cutoff_hz", 500.0), ("resonance_pct", 10.0), ("lfo_depth_pct", 0.0),
+    ]),
+    preset(URI_BUILTIN_FILTER, "", "Moving Notch", &[
+        ("mode", 3.0), ("cutoff_hz", 1000.0), ("resonance_pct", 10.0), ("lfo_rate_hz", 0.25), ("lfo_depth_pct", 60.0),
+    ]),
+    preset(URI_BUILTIN_TAPE, "", "Warm Bus", &[
+        ("drive_db", 4.0), ("wow_pct", 0.0), ("flutter_pct", 0.0), ("tone_hz", 16000.0),
+    ]),
+    preset(URI_BUILTIN_TAPE, "", "Hot Reel", &[
+        ("drive_db", 14.0), ("wow_pct", 4.0), ("flutter_pct", 8.0), ("tone_hz", 11000.0),
+    ]),
+    preset(URI_BUILTIN_TAPE, "", "Worn Cassette", &[
+        ("drive_db", 8.0), ("wow_pct", 40.0), ("flutter_pct", 40.0), ("tone_hz", 6500.0), ("noise_pct", 15.0),
+    ]),
+    preset(URI_BUILTIN_TAPE, "", "Dusty Keys", &[
+        ("drive_db", 6.0), ("wow_pct", 55.0), ("flutter_pct", 15.0), ("tone_hz", 4000.0), ("noise_pct", 8.0),
+    ]),
+    preset(URI_BUILTIN_TAPE, "", "Broken Deck", &[
+        ("drive_db", 10.0), ("wow_pct", 100.0), ("flutter_pct", 90.0), ("tone_hz", 3500.0), ("noise_pct", 35.0),
+    ]),
 ];

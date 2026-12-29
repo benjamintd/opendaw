@@ -115,6 +115,8 @@ fn plugin_instances(v: &SongState, track_id: Option<EntityId>) -> Vec<Value> {
                 "id": id,
                 "track_id": p.track_id,
                 "plugin_uri": p.plugin_uri,
+                "sidechain_track_id": p.sidechain_track_id,
+                "sidechain_pre_fader": p.sidechain_pre_fader,
                 "bypass": p.bypass,
                 "params": params,
             });

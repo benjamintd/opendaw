@@ -102,6 +102,8 @@ pub const URI_BUILTIN_GATE: &str = "daw://builtin/gate";
 pub const URI_BUILTIN_DRIVE: &str = "daw://builtin/drive";
 pub const URI_BUILTIN_MOD: &str = "daw://builtin/mod";
 pub const URI_BUILTIN_UTILITY: &str = "daw://builtin/utility";
+pub const URI_BUILTIN_FILTER: &str = "daw://builtin/filter";
+pub const URI_BUILTIN_TAPE: &str = "daw://builtin/tape";
 
 /// Exact delay of `daw://builtin/limiter`: its lookahead.
 pub const LIMITER_LATENCY_SAMPLES: u32 = 64;
@@ -126,7 +128,15 @@ pub mod comp_params {
     pub const KNEE_DB: u32 = 5;
     pub const MAKEUP_DB: u32 = 6;
     pub const MIX_PCT: u32 = 7;
+    /// Detector only. Off at `SC_HPF_OFF_HZ`.
+    pub const SC_HPF_HZ: u32 = 8;
+    /// Detector only. Off at `SC_LPF_OFF_HZ`.
+    pub const SC_LPF_HZ: u32 = 9;
 }
+
+/// The detector filters are out of the path at these ends of their ranges.
+pub const SC_HPF_OFF_HZ: f32 = 20.0;
+pub const SC_LPF_OFF_HZ: f32 = 20_000.0;
 
 pub mod delay_params {
     pub const TIME_L_MS: u32 = 1;
@@ -134,6 +144,27 @@ pub mod delay_params {
     pub const FEEDBACK_PCT: u32 = 3;
     pub const HIGH_CUT_HZ: u32 = 4;
     pub const MIX_PCT: u32 = 5;
+    pub const SYNC: u32 = 6;
+}
+
+/// Values of `delay_params::SYNC` and `mod_params::SYNC`: a note length instead of a free time.
+pub mod sync_note {
+    pub const FREE: u32 = 0;
+    pub const QUARTER: u32 = 1;
+    pub const EIGHTH: u32 = 2;
+    pub const DOTTED_EIGHTH: u32 = 3;
+    pub const SIXTEENTH: u32 = 4;
+
+    /// Length of a choice in quarter notes, or `None` for `FREE`.
+    pub fn beats(note: u32) -> Option<f32> {
+        match note {
+            QUARTER => Some(1.0),
+            EIGHTH => Some(0.5),
+            DOTTED_EIGHTH => Some(0.75),
+            SIXTEENTH => Some(0.25),
+            _ => None,
+        }
+    }
 }
 
 pub mod reverb_params {
@@ -228,6 +259,10 @@ pub mod gate_params {
     pub const ATTACK_MS: u32 = 3;
     pub const HOLD_MS: u32 = 4;
     pub const RELEASE_MS: u32 = 5;
+    /// Detector only. Off at `SC_HPF_OFF_HZ`.
+    pub const SC_HPF_HZ: u32 = 6;
+    /// Detector only. Off at `SC_LPF_OFF_HZ`.
+    pub const SC_LPF_HZ: u32 = 7;
 }
 
 pub mod drive_params {
@@ -252,6 +287,7 @@ pub mod mod_params {
     pub const RATE_HZ: u32 = 2;
     pub const DEPTH_PCT: u32 = 3;
     pub const MIX_PCT: u32 = 4;
+    pub const SYNC: u32 = 5;
 }
 
 /// Values of `mod_params::MODE`.
@@ -267,6 +303,33 @@ pub mod utility_params {
     pub const INVERT_R: u32 = 3;
     pub const WIDTH_PCT: u32 = 4;
     pub const MONO_BELOW_HZ: u32 = 5;
+}
+
+pub mod filter_params {
+    pub const MODE: u32 = 1;
+    pub const CUTOFF_HZ: u32 = 2;
+    pub const RESONANCE_PCT: u32 = 3;
+    pub const LFO_RATE_HZ: u32 = 4;
+    pub const LFO_DEPTH_PCT: u32 = 5;
+    pub const ENV_AMOUNT_PCT: u32 = 6;
+    pub const MIX_PCT: u32 = 7;
+}
+
+/// Values of `filter_params::MODE`.
+pub mod filter_mode {
+    pub const LOW_PASS: u32 = 0;
+    pub const BAND_PASS: u32 = 1;
+    pub const HIGH_PASS: u32 = 2;
+    pub const NOTCH: u32 = 3;
+}
+
+pub mod tape_params {
+    pub const DRIVE_DB: u32 = 1;
+    pub const WOW_PCT: u32 = 2;
+    pub const FLUTTER_PCT: u32 = 3;
+    pub const TONE_HZ: u32 = 4;
+    pub const NOISE_PCT: u32 = 5;
+    pub const MIX_PCT: u32 = 6;
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -314,6 +377,14 @@ pub(crate) const fn enum_param(
         enum_labels: Cow::Borrowed(labels),
     }
 }
+
+const SYNC_LABELS: &[Cow<'static, str>] = &[
+    Cow::Borrowed("Free"),
+    Cow::Borrowed("1/4"),
+    Cow::Borrowed("1/8"),
+    Cow::Borrowed("1/8D"),
+    Cow::Borrowed("1/16"),
+];
 
 const EQ4_PARAMS: &[ParamDescriptor] = &[
     ParamDescriptor {
@@ -495,6 +566,26 @@ const COMP_PARAMS: &[ParamDescriptor] = &[
         step: None,
         enum_labels: NO_LABELS,
     },
+    param(
+        comp_params::SC_HPF_HZ,
+        "sc_hpf_hz",
+        "Detector Low Cut",
+        ParamUnit::Hz,
+        SC_HPF_OFF_HZ,
+        2_000.0,
+        SC_HPF_OFF_HZ,
+        None,
+    ),
+    param(
+        comp_params::SC_LPF_HZ,
+        "sc_lpf_hz",
+        "Detector High Cut",
+        ParamUnit::Hz,
+        200.0,
+        SC_LPF_OFF_HZ,
+        SC_LPF_OFF_HZ,
+        None,
+    ),
 ];
 
 const DELAY_PARAMS: &[ParamDescriptor] = &[
@@ -553,6 +644,13 @@ const DELAY_PARAMS: &[ParamDescriptor] = &[
         step: None,
         enum_labels: NO_LABELS,
     },
+    enum_param(
+        delay_params::SYNC,
+        "sync",
+        "Sync",
+        SYNC_LABELS,
+        sync_note::FREE,
+    ),
 ];
 
 const REVERB_PARAMS: &[ParamDescriptor] = &[
@@ -941,6 +1039,26 @@ const GATE_PARAMS: &[ParamDescriptor] = &[
         150.0,
         None,
     ),
+    param(
+        gate_params::SC_HPF_HZ,
+        "sc_hpf_hz",
+        "Detector Low Cut",
+        ParamUnit::Hz,
+        SC_HPF_OFF_HZ,
+        2_000.0,
+        SC_HPF_OFF_HZ,
+        None,
+    ),
+    param(
+        gate_params::SC_LPF_HZ,
+        "sc_lpf_hz",
+        "Detector High Cut",
+        ParamUnit::Hz,
+        200.0,
+        SC_LPF_OFF_HZ,
+        SC_LPF_OFF_HZ,
+        None,
+    ),
 ];
 
 const DRIVE_PARAMS: &[ParamDescriptor] = &[
@@ -1049,6 +1167,13 @@ const MOD_PARAMS: &[ParamDescriptor] = &[
         100.0,
         50.0,
         None,
+    ),
+    enum_param(
+        mod_params::SYNC,
+        "sync",
+        "Sync",
+        SYNC_LABELS,
+        sync_note::FREE,
     ),
 ];
 
@@ -1169,6 +1294,144 @@ const SAMPLER_PACKS: &[Cow<'static, str>] = &[
     Cow::Borrowed("Acoustic Guitar"),
 ];
 
+const FILTER_PARAMS: &[ParamDescriptor] = &[
+    enum_param(
+        filter_params::MODE,
+        "mode",
+        "Mode",
+        &[
+            Cow::Borrowed("LP"),
+            Cow::Borrowed("BP"),
+            Cow::Borrowed("HP"),
+            Cow::Borrowed("Notch"),
+        ],
+        filter_mode::LOW_PASS,
+    ),
+    param(
+        filter_params::CUTOFF_HZ,
+        "cutoff_hz",
+        "Cutoff",
+        ParamUnit::Hz,
+        20.0,
+        20_000.0,
+        1_200.0,
+        None,
+    ),
+    param(
+        filter_params::RESONANCE_PCT,
+        "resonance_pct",
+        "Resonance",
+        ParamUnit::Percent,
+        0.0,
+        100.0,
+        30.0,
+        None,
+    ),
+    param(
+        filter_params::LFO_RATE_HZ,
+        "lfo_rate_hz",
+        "LFO Rate",
+        ParamUnit::Hz,
+        0.05,
+        20.0,
+        0.5,
+        None,
+    ),
+    param(
+        filter_params::LFO_DEPTH_PCT,
+        "lfo_depth_pct",
+        "LFO Depth",
+        ParamUnit::Percent,
+        0.0,
+        100.0,
+        30.0,
+        None,
+    ),
+    param(
+        filter_params::ENV_AMOUNT_PCT,
+        "env_amount_pct",
+        "Envelope",
+        ParamUnit::Percent,
+        -100.0,
+        100.0,
+        0.0,
+        None,
+    ),
+    param(
+        filter_params::MIX_PCT,
+        "mix_pct",
+        "Mix",
+        ParamUnit::Percent,
+        0.0,
+        100.0,
+        100.0,
+        None,
+    ),
+];
+
+const TAPE_PARAMS: &[ParamDescriptor] = &[
+    param(
+        tape_params::DRIVE_DB,
+        "drive_db",
+        "Drive",
+        ParamUnit::Db,
+        0.0,
+        24.0,
+        6.0,
+        None,
+    ),
+    param(
+        tape_params::WOW_PCT,
+        "wow_pct",
+        "Wow",
+        ParamUnit::Percent,
+        0.0,
+        100.0,
+        15.0,
+        None,
+    ),
+    param(
+        tape_params::FLUTTER_PCT,
+        "flutter_pct",
+        "Flutter",
+        ParamUnit::Percent,
+        0.0,
+        100.0,
+        15.0,
+        None,
+    ),
+    param(
+        tape_params::TONE_HZ,
+        "tone_hz",
+        "Tone",
+        ParamUnit::Hz,
+        1_000.0,
+        20_000.0,
+        12_000.0,
+        None,
+    ),
+    param(
+        tape_params::NOISE_PCT,
+        "noise_pct",
+        "Noise",
+        ParamUnit::Percent,
+        0.0,
+        100.0,
+        0.0,
+        None,
+    ),
+    param(
+        tape_params::MIX_PCT,
+        "mix_pct",
+        "Mix",
+        ParamUnit::Percent,
+        0.0,
+        100.0,
+        100.0,
+        None,
+    ),
+];
+
 /// Canonical v0.1 built-in studio plugin registry (single source of truth across all crates).
 pub const BUILTIN_PLUGINS: &[PluginDescriptor] = &[
     PluginDescriptor {
@@ -1255,7 +1518,26 @@ pub const BUILTIN_PLUGINS: &[PluginDescriptor] = &[
         latency_samples: 0,
         params: Cow::Borrowed(SAMPLER_PARAMS),
     },
+    PluginDescriptor {
+        uri: Cow::Borrowed(URI_BUILTIN_FILTER),
+        name: Cow::Borrowed("Auto-Filter"),
+        category: PluginCategory::Eq,
+        latency_samples: 0,
+        params: Cow::Borrowed(FILTER_PARAMS),
+    },
+    PluginDescriptor {
+        uri: Cow::Borrowed(URI_BUILTIN_TAPE),
+        name: Cow::Borrowed("Tape / Lo-Fi"),
+        category: PluginCategory::Dynamics,
+        latency_samples: 0,
+        params: Cow::Borrowed(TAPE_PARAMS),
+    },
 ];
+
+/// Whether the detector of this plugin can listen to another track.
+pub fn takes_sidechain(uri: &str) -> bool {
+    matches!(uri, URI_BUILTIN_COMP | URI_BUILTIN_GATE)
+}
 
 /// Lookup a built-in plugin descriptor by canonical URI.
 pub fn find_builtin(uri: &str) -> Option<&'static PluginDescriptor> {

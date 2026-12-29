@@ -1,4 +1,5 @@
 import { delayTapDb } from "./dsp";
+import { syncedDelayMs } from "./fxDsp";
 import { GRAPH_HEIGHT as H, clamp, defineGraph, type GraphAxis } from "./graphSpec";
 
 const W = 264;
@@ -14,7 +15,29 @@ const msToX = (ms: number) => PAD + (ms / MAX_MS) * (W - 2 * PAD);
 const xToMs = (x: number) => ((x - PAD) / (W - 2 * PAD)) * MAX_MS;
 const dbToPx = (db: number) => clamp(1 - db / FLOOR_DB, 0, 1) * TAP_PX;
 
-const timeAxis = <K extends string>(key: K): GraphAxis<K> => ({ key, toPx: (v) => msToX(v[key]), toValue: xToMs });
+type TimeKey = "time_l_ms" | "time_r_ms";
+type Values = Record<TimeKey | "sync" | "bpm", number>;
+
+const timeOf = (key: TimeKey, v: Values) => syncedDelayMs(v.sync, v.bpm) ?? v[key];
+
+const timeAxis = (key: TimeKey): GraphAxis<TimeKey | "sync" | "bpm" | "feedback_pct" | "mix_pct"> => ({
+  key,
+  toPx: (v) => msToX(timeOf(key, v)),
+  toValue: (px, v) => (syncedDelayMs(v.sync, v.bpm) === null ? xToMs(px) : null),
+});
+
+const MIN_LINE_PX = 4;
+const MIN_LABEL_PX = 18;
+const BEAT_LABELS = [1, 2, 3, 4, 5, 6, 7, 8] as const;
+
+/** Lines every `beats`, unless they would run together. */
+function gridLines(beats: number, bpm: number): string {
+  const ms = (beats * 60_000) / bpm;
+  if (msToX(ms) - msToX(0) < MIN_LINE_PX) return "";
+  let d = "";
+  for (let n = 1; n * ms <= MAX_MS + 0.5; n += 1) d += `M${msToX(n * ms).toFixed(1)} 0V${H}`;
+  return d;
+}
 
 /** Left goes up from the middle line, right goes down. */
 function taps(timeMs: number, v: { feedback_pct: number; mix_pct: number }, up: 1 | -1): { stems: string; env: string } {
@@ -36,17 +59,16 @@ function taps(timeMs: number, v: { feedback_pct: number; mix_pct: number }, up: 
 }
 
 export const DELAY_GRAPH = defineGraph({
-  keys: ["time_l_ms", "time_r_ms", "feedback_pct", "mix_pct"],
+  keys: ["time_l_ms", "time_r_ms", "feedback_pct", "mix_pct", "sync"],
+  context: ["bpm"],
   width: W,
   scene: (
     <>
-      {[0, 250, 500, 750, 1000, 1250, 1500, 1750, 2000].map((ms) => (
-        <path key={ms} className="daw-graph__grid" d={`M${msToX(ms)} 0V${H}`} />
-      ))}
-      {[500, 1000, 1500].map((ms) => (
-        <text key={ms} className="daw-graph__label" x={msToX(ms) + 3} y={H - 4}>
-          {ms / 1000}s
-        </text>
+      {/* Seconds while the times are free, sixteenths and beats of the song while they are synced. */}
+      <path className="daw-graph__grid" data-part="grid" />
+      <path className="daw-graph__axis" data-part="beats" />
+      {BEAT_LABELS.map((n) => (
+        <text key={n} className="daw-graph__label" x={3} y={H - 4} data-part={`mark-${n}`} />
       ))}
       <text className="daw-graph__label" x={PAD + 4} y={13}>
         L
@@ -69,15 +91,30 @@ export const DELAY_GRAPH = defineGraph({
   draw(canvas, v) {
     const dry = dbToPx(20 * Math.log10(Math.max(1e-10, 1 - v.mix_pct / 100)));
     canvas.path("dry", dry > 0 ? `M${msToX(0)} ${MID_Y - dry}v${2 * dry}` : "");
-    const left = taps(v.time_l_ms, v, 1);
-    const right = taps(v.time_r_ms, v, -1);
+    const synced = syncedDelayMs(v.sync, v.bpm) !== null;
+    const [timeL, timeR] = [timeOf("time_l_ms", v), timeOf("time_r_ms", v)];
+    canvas.path("grid", synced ? gridLines(0.25, v.bpm) : gridLines(0.5, 120));
+    canvas.path("beats", synced ? gridLines(1, v.bpm) : "");
+    const beatMs = synced ? 60_000 / v.bpm : 500;
+    let step = 1;
+    while ((step * beatMs * (W - 2 * PAD)) / MAX_MS < MIN_LABEL_PX) step *= 2;
+    for (const n of BEAT_LABELS) {
+      const ms = n * step * beatMs;
+      // The last one would be cut off at the edge.
+      const fits = ms < MAX_MS - 100;
+      canvas.text(`mark-${n}`, !fits ? "" : synced ? `${n * step}` : `${ms / 1000}s`);
+      if (fits) canvas.move(`mark-${n}`, msToX(ms), 0);
+    }
+    const left = taps(timeL, v, 1);
+    const right = taps(timeR, v, -1);
     const allStems = left.stems + right.stems;
     canvas.path("taps", allStems);
     canvas.path("taps-glow", allStems);
     canvas.path("env", left.env + right.env);
     const first = Math.max(MIN_NODE_PX, dbToPx(delayTapDb(v, 1)));
-    canvas.move("left", msToX(v.time_l_ms), MID_Y - first);
-    canvas.move("right", msToX(v.time_r_ms), MID_Y + first);
-    canvas.text("hud", `${Math.round(v.time_l_ms)} / ${Math.round(v.time_r_ms)} ms`);
+    canvas.move("left", msToX(timeL), MID_Y - first);
+    canvas.move("right", msToX(timeR), MID_Y + first);
+    for (const node of ["left", "right"]) canvas.toggle(node, "daw-graph__node--off", synced);
+    canvas.text("hud", synced ? `${Math.round(timeL)} ms` : `${Math.round(timeL)} / ${Math.round(timeR)} ms`);
   },
 });

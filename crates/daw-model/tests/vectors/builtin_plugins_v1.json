@@ -172,6 +172,26 @@
         "max": 100.0,
         "default": 100.0,
         "step": null
+      },
+      {
+        "param_id": 8,
+        "key": "sc_hpf_hz",
+        "name": "Detector Low Cut",
+        "unit": "hz",
+        "min": 20.0,
+        "max": 2000.0,
+        "default": 20.0,
+        "step": null
+      },
+      {
+        "param_id": 9,
+        "key": "sc_lpf_hz",
+        "name": "Detector High Cut",
+        "unit": "hz",
+        "min": 200.0,
+        "max": 20000.0,
+        "default": 20000.0,
+        "step": null
       }
     ]
   },
@@ -230,6 +250,23 @@
         "max": 100.0,
         "default": 25.0,
         "step": null
+      },
+      {
+        "param_id": 6,
+        "key": "sync",
+        "name": "Sync",
+        "unit": "enum",
+        "min": 0.0,
+        "max": 4.0,
+        "default": 0.0,
+        "step": 1.0,
+        "enum_labels": [
+          "Free",
+          "1/4",
+          "1/8",
+          "1/8D",
+          "1/16"
+        ]
       }
     ]
   },
@@ -1402,6 +1439,26 @@
         "max": 2000.0,
         "default": 150.0,
         "step": null
+      },
+      {
+        "param_id": 6,
+        "key": "sc_hpf_hz",
+        "name": "Detector Low Cut",
+        "unit": "hz",
+        "min": 20.0,
+        "max": 2000.0,
+        "default": 20.0,
+        "step": null
+      },
+      {
+        "param_id": 7,
+        "key": "sc_lpf_hz",
+        "name": "Detector High Cut",
+        "unit": "hz",
+        "min": 200.0,
+        "max": 20000.0,
+        "default": 20000.0,
+        "step": null
       }
     ]
   },
@@ -1529,6 +1586,23 @@
         "max": 100.0,
         "default": 50.0,
         "step": null
+      },
+      {
+        "param_id": 5,
+        "key": "sync",
+        "name": "Sync",
+        "unit": "enum",
+        "min": 0.0,
+        "max": 4.0,
+        "default": 0.0,
+        "step": 1.0,
+        "enum_labels": [
+          "Free",
+          "1/4",
+          "1/8",
+          "1/8D",
+          "1/16"
+        ]
       }
     ]
   },
@@ -1661,6 +1735,158 @@
           "Fingered Bass",
           "Acoustic Guitar"
         ]
+      }
+    ]
+  },
+  {
+    "uri": "daw://builtin/filter",
+    "name": "Auto-Filter",
+    "category": "eq",
+    "latency_samples": 0,
+    "params": [
+      {
+        "param_id": 1,
+        "key": "mode",
+        "name": "Mode",
+        "unit": "enum",
+        "min": 0.0,
+        "max": 3.0,
+        "default": 0.0,
+        "step": 1.0,
+        "enum_labels": [
+          "LP",
+          "BP",
+          "HP",
+          "Notch"
+        ]
+      },
+      {
+        "param_id": 2,
+        "key": "cutoff_hz",
+        "name": "Cutoff",
+        "unit": "hz",
+        "min": 20.0,
+        "max": 20000.0,
+        "default": 1200.0,
+        "step": null
+      },
+      {
+        "param_id": 3,
+        "key": "resonance_pct",
+        "name": "Resonance",
+        "unit": "percent",
+        "min": 0.0,
+        "max": 100.0,
+        "default": 30.0,
+        "step": null
+      },
+      {
+        "param_id": 4,
+        "key": "lfo_rate_hz",
+        "name": "LFO Rate",
+        "unit": "hz",
+        "min": 0.05,
+        "max": 20.0,
+        "default": 0.5,
+        "step": null
+      },
+      {
+        "param_id": 5,
+        "key": "lfo_depth_pct",
+        "name": "LFO Depth",
+        "unit": "percent",
+        "min": 0.0,
+        "max": 100.0,
+        "default": 30.0,
+        "step": null
+      },
+      {
+        "param_id": 6,
+        "key": "env_amount_pct",
+        "name": "Envelope",
+        "unit": "percent",
+        "min": -100.0,
+        "max": 100.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 7,
+        "key": "mix_pct",
+        "name": "Mix",
+        "unit": "percent",
+        "min": 0.0,
+        "max": 100.0,
+        "default": 100.0,
+        "step": null
+      }
+    ]
+  },
+  {
+    "uri": "daw://builtin/tape",
+    "name": "Tape / Lo-Fi",
+    "category": "dynamics",
+    "latency_samples": 0,
+    "params": [
+      {
+        "param_id": 1,
+        "key": "drive_db",
+        "name": "Drive",
+        "unit": "db",
+        "min": 0.0,
+        "max": 24.0,
+        "default": 6.0,
+        "step": null
+      },
+      {
+        "param_id": 2,
+        "key": "wow_pct",
+        "name": "Wow",
+        "unit": "percent",
+        "min": 0.0,
+        "max": 100.0,
+        "default": 15.0,
+        "step": null
+      },
+      {
+        "param_id": 3,
+        "key": "flutter_pct",
+        "name": "Flutter",
+        "unit": "percent",
+        "min": 0.0,
+        "max": 100.0,
+        "default": 15.0,
+        "step": null
+      },
+      {
+        "param_id": 4,
+        "key": "tone_hz",
+        "name": "Tone",
+        "unit": "hz",
+        "min": 1000.0,
+        "max": 20000.0,
+        "default": 12000.0,
+        "step": null
+      },
+      {
+        "param_id": 5,
+        "key": "noise_pct",
+        "name": "Noise",
+        "unit": "percent",
+        "min": 0.0,
+        "max": 100.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 6,
+        "key": "mix_pct",
+        "name": "Mix",
+        "unit": "percent",
+        "min": 0.0,
+        "max": 100.0,
+        "default": 100.0,
+        "step": null
       }
     ]
   }

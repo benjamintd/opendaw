@@ -378,6 +378,8 @@ fn entity_id_keyed_dsp_state_persists_across_track_insert_reorder_and_delete() {
             plugin_uri: URI_BUILTIN_DELAY.into(),
             bypass: false,
             deleted: false,
+            sidechain_track_id: None,
+            sidechain_pre_fader: false,
         },
     );
     song_a.plugins.insert(
@@ -388,6 +390,8 @@ fn entity_id_keyed_dsp_state_persists_across_track_insert_reorder_and_delete() {
             plugin_uri: URI_BUILTIN_REVERB.into(),
             bypass: false,
             deleted: false,
+            sidechain_track_id: None,
+            sidechain_pre_fader: false,
         },
     );
     song_a.plugin_params.insert(
@@ -899,6 +903,8 @@ fn offline_renderer_pdc_alignment_and_trimmed_track_tap_at_start_zero() {
             plugin_uri: URI_TEST_FIXED_LATENCY_64.into(),
             bypass: false,
             deleted: false,
+            sidechain_track_id: None,
+            sidechain_pre_fader: false,
         },
     );
 
@@ -1069,6 +1075,8 @@ fn bypass_transitions_crossfade_smoothly_without_clicks() {
             plugin_uri: URI_BUILTIN_EQ4.into(),
             bypass: false,
             deleted: false,
+            sidechain_track_id: None,
+            sidechain_pre_fader: false,
         },
     );
     song_on.plugin_params.insert(

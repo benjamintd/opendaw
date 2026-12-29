@@ -1,14 +1,17 @@
 //! What the five effects of PRD 0016 phase 1 do to a signal, on the nodes and in the engine.
 
 use daw_dsp::{
-    AudioEngine, DriveNode, DspNode, EngineConfig, GateNode, LimiterNode, ModNode,
-    ParamOverrideTarget, QuantumTransport, UtilityNode, VoiceSource,
+    AudioEngine, DriveNode, DspNode, EngineConfig, FilterNode, GateNode, LimiterNode, ModNode,
+    ParamOverrideTarget, QuantumTransport, TapeNode, UtilityNode, VoiceSource,
 };
 use daw_graph::{CompileOptions, CompiledClip, compile_into};
-use daw_model::limits::{CANONICAL_SAMPLE_RATE_HZ, MAX_LIMITER_INSTANCES, MAX_MOD_INSTANCES};
+use daw_model::limits::{
+    CANONICAL_SAMPLE_RATE_HZ, MAX_LIMITER_INSTANCES, MAX_MOD_INSTANCES, MAX_TAPE_INSTANCES,
+};
 use daw_model::plugins::{
-    LIMITER_LATENCY_SAMPLES, URI_BUILTIN_LIMITER, URI_BUILTIN_MOD, drive_model, drive_params,
-    gate_params, limiter_params, mod_mode, mod_params, utility_params,
+    LIMITER_LATENCY_SAMPLES, URI_BUILTIN_LIMITER, URI_BUILTIN_MOD, URI_BUILTIN_TAPE, drive_model,
+    drive_params, filter_params, gate_params, limiter_params, mod_mode, mod_params, tape_params,
+    utility_params,
 };
 use daw_model::{
     AssetHash, AudioAsset, AudioCodec, Clip, ClipKind, EntityId, FiniteF32, PluginInstance, Rank,
@@ -632,13 +635,15 @@ fn utility_makes_only_the_bass_mono() {
 
 // ─── All nodes ───────────────────────────────────────────────────────────────
 
-fn nodes() -> [(&'static str, Box<dyn DspNode>); 5] {
+fn nodes() -> [(&'static str, Box<dyn DspNode>); 7] {
     [
         ("limiter", Box::new(LimiterNode::new())),
         ("gate", Box::new(GateNode::new())),
         ("drive", Box::new(DriveNode::new())),
         ("mod", Box::new(ModNode::new())),
         ("utility", Box::new(UtilityNode::new())),
+        ("filter", Box::new(FilterNode::new())),
+        ("tape", Box::new(TapeNode::new())),
     ]
 }
 
@@ -713,6 +718,10 @@ fn silence_ends_in_exact_zeros_without_subnormals() {
     let mut drive = DriveNode::new();
     let mut modulation = ModNode::new();
     let mut utility = UtilityNode::new();
+    let mut filter = FilterNode::new();
+    let mut tape = TapeNode::new();
+    filter.set_param_immediate(filter_params::RESONANCE_PCT, 100.0);
+    tape.set_param_immediate(tape_params::MIX_PCT, 60.0);
     limiter.set_param_immediate(limiter_params::GAIN_DB, 24.0);
     drive.set_param_immediate(drive_params::CAB_SIM, 1.0);
     drive.set_param_immediate(drive_params::MIX_PCT, 60.0);
@@ -721,12 +730,14 @@ fn silence_ends_in_exact_zeros_without_subnormals() {
     let mut signal = noise(13, 0.9, 4_800);
     signal.resize(48_000 * 8, 0.0);
     let input = (signal.clone(), signal.iter().map(|x| -x * 0.5).collect());
-    let nodes: [(&str, &mut dyn DspNode); 5] = [
+    let nodes: [(&str, &mut dyn DspNode); 7] = [
         ("limiter", &mut limiter),
         ("gate", &mut gate),
         ("drive", &mut drive),
         ("mod", &mut modulation),
         ("utility", &mut utility),
+        ("filter", &mut filter),
+        ("tape", &mut tape),
     ];
     for (name, node) in nodes {
         let out = run(node, &input);
@@ -746,6 +757,8 @@ fn silence_ends_in_exact_zeros_without_subnormals() {
     assert!(drive.is_state_zero());
     assert!(modulation.is_state_zero());
     assert!(utility.is_state_zero());
+    assert!(filter.is_state_zero());
+    assert!(tape.is_state_zero());
 }
 
 #[test]
@@ -892,6 +905,8 @@ fn insert(song: &mut SongState, n: u8, track_id: EntityId, uri: &str) -> EntityI
             plugin_uri: uri.into(),
             bypass: false,
             deleted: false,
+            sidechain_track_id: None,
+            sidechain_pre_fader: false,
         },
     );
     plugin_id
@@ -1053,6 +1068,7 @@ fn pools_are_bounded() {
     for (uri, max) in [
         (URI_BUILTIN_LIMITER, MAX_LIMITER_INSTANCES),
         (URI_BUILTIN_MOD, MAX_MOD_INSTANCES),
+        (URI_BUILTIN_TAPE, MAX_TAPE_INSTANCES),
     ] {
         let mut song = song(10);
         for n in 0..70u8 {
@@ -1091,6 +1107,11 @@ fn cost_per_quantum() {
             ),
         ),
         ("chorus", with(ModNode::new(), &[])),
+        ("filter", with(FilterNode::new(), &[])),
+        (
+            "tape",
+            with(TapeNode::new(), &[(tape_params::MIX_PCT, 80.0)]),
+        ),
         (
             "utility",
             with(

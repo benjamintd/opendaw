@@ -63,6 +63,9 @@ pub const MAX_LIMITER_INSTANCES: usize = 64;
 /// Maximum active non-bypassed `daw://builtin/mod` instances (16 KB of delay line each).
 pub const MAX_MOD_INSTANCES: usize = 32;
 
+/// Maximum active non-bypassed `daw://builtin/tape` instances (8 KB of delay line each).
+pub const MAX_TAPE_INSTANCES: usize = 32;
+
 /// Maximum entries in the fixed 32 MB resident one-shot sample pool.
 pub const MAX_RESIDENT_ASSETS: usize = 256;
 

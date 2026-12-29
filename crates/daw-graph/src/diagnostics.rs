@@ -10,6 +10,8 @@ pub enum EdgeId {
     TrackOutput(EntityId),
     /// Auxiliary send edge identified by its `Route` entity ID.
     SendRoute(EntityId),
+    /// Sidechain into the detector of the given plugin, which falls back to its own input.
+    Sidechain(EntityId),
 }
 
 /// Signal tap point on a track where a multi-tap PDC delay buffer is placed (ADR 0003 §2.5.2).
@@ -23,6 +25,8 @@ pub enum PdcTapPoint {
     PreFader = 0,
     /// Post-fader, post-pan tap (feeds main track output and post-fader sends).
     PostFader = 1,
+    /// Input of a plugin that waits for a later sidechain. Its slot is keyed by the plugin's ID.
+    PluginInput = 2,
 }
 
 impl PdcTapPoint {
@@ -30,6 +34,7 @@ impl PdcTapPoint {
         match v {
             0 => Some(Self::PreFader),
             1 => Some(Self::PostFader),
+            2 => Some(Self::PluginInput),
             _ => None,
         }
     }
@@ -56,6 +61,7 @@ pub enum CompileDiagnostic {
     /// and was deterministically bypassed.
     DspPoolExhausted(EntityId),
     /// The 64-slot multi-tap PDC pool was exhausted; the tap was left uncompensated (`0` delay).
+    /// The ID is that of the track, or of the plugin for `PluginInput`.
     PdcPoolExhausted(EntityId, PdcTapPoint),
     /// An active plugin's `plugin_uri` is unknown/unavailable in this runtime; compiled as 0-latency bypass.
     UnavailablePlugin {
@@ -82,7 +88,7 @@ impl fmt::Display for CompileDiagnostic {
             Self::LimitExceeded(limit) => write!(f, "static limit exceeded: {limit}"),
             Self::DspPoolExhausted(id) => write!(f, "DSP pool exhausted for plugin {id}"),
             Self::PdcPoolExhausted(id, tap) => {
-                write!(f, "PDC pool exhausted for track {id} ({tap:?})")
+                write!(f, "PDC pool exhausted for {id} ({tap:?})")
             }
             Self::UnavailablePlugin {
                 plugin_id,

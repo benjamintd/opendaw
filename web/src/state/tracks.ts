@@ -29,6 +29,24 @@ export function routeTargets(song: SongStateDto, srcId: EntityId): TrackDto[] {
   return orderedTracks(song).filter((t) => (t.kind === "bus" || t.kind === "master") && t.id !== srcId);
 }
 
+/**
+ * Tracks that the detector of `pluginId` on `trackId` may listen to: any other but Master, and none that `trackId`
+ * itself feeds, which would be a loop (`compiler.rs`, step 3).
+ */
+export function sidechainSources(song: SongStateDto, trackId: EntityId, pluginId: EntityId): TrackDto[] {
+  const fed = new Set([trackId]);
+  const feeds = [
+    ...orderedTracks(song).map((t) => [t.id, t.output_track_id]),
+    ...Object.values(song.routes).flatMap((r) => (r.deleted ? [] : [[r.src_track_id, r.dst_track_id]])),
+    ...Object.values(song.plugins).flatMap((p) =>
+      p.deleted || p.bypass || p.id === pluginId ? [] : [[p.sidechain_track_id, p.track_id]],
+    ),
+  ];
+  // A set goes on to what is added to it on the way.
+  for (const from of fed) for (const [src, dst] of feeds) if (src === from && dst) fed.add(dst);
+  return orderedTracks(song).filter((t) => t.kind !== "master" && !fed.has(t.id));
+}
+
 /** Whether low-latency mode takes plugins with latency out of this track (`compiler.rs`, step 7). */
 export function isOnLowLatencyPath(
   song: SongStateDto,

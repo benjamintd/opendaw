@@ -6,7 +6,7 @@
  */
 import { blake3 } from "@noble/hashes/blake3.js";
 import { bytesToHex, hexToBytes, parseHash, parseUuid, utf8, utf8Length } from "./bytes";
-import { ClipField, REQUIRED_CLIP_FIELDS, SongMetaField, TABLE_FIELDS, TempoEventField, TrackField } from "./fields";
+import { ClipField, OPTIONAL_FIELDS, REQUIRED_CLIP_FIELDS, SongMetaField, TABLE_FIELDS, TrackField } from "./fields";
 import * as L from "./limits";
 import {
   AUDIO_CODEC_TAGS,
@@ -257,8 +257,10 @@ export function cellKeyString(key: CellKey): string {
 
 /** Whether `written` has every field that a new entity needs. */
 function isComplete(table: TableId, written: ReadonlyMap<number, CellValue>): boolean {
-  if (table === TableId.TempoEvent) {
-    return written.size - Number(written.has(TempoEventField.Curve)) >= TABLE_FIELDS[table]!.length - 1;
+  const optional = OPTIONAL_FIELDS[table];
+  if (optional) {
+    const required = [...written.keys()].filter((field) => !optional.has(field));
+    return required.length >= TABLE_FIELDS[table]!.length - optional.size;
   }
   // Keys are unique and known, so an equal count means every field is present.
   if (table !== TableId.Clip) return written.size >= (TABLE_FIELDS[table]?.length ?? 0);

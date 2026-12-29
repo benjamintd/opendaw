@@ -209,6 +209,10 @@ pub mod plugin_field {
     pub const PLUGIN_URI: u32 = 2;
     pub const BYPASS: u32 = 3;
     pub const DELETED: u32 = 4;
+    /// Optional, no sidechain if absent: songs from before it have no such cell. Not in `COUNT`.
+    pub const SIDECHAIN_TRACK_ID: u32 = 5;
+    /// Optional, `false` if absent. Not in `COUNT`.
+    pub const SIDECHAIN_PRE_FADER: u32 = 6;
     pub const COUNT: usize = 5;
 }
 

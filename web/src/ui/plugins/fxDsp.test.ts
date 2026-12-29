@@ -1,5 +1,22 @@
 import { describe, expect, it } from "vitest";
-import { driveSample, driveToneDb, gateGainDb, limiterOutputDb, modAt, utilitySideGain } from "./fxDsp";
+import {
+  driveSample,
+  driveToneDb,
+  filterQ,
+  filterResonancePct,
+  filterResponseDb,
+  gateGainDb,
+  limiterOutputDb,
+  modAt,
+  sweptCutoffHz,
+  syncedDelayMs,
+  syncedRateHz,
+  tapeDelayMs,
+  tapePitchCents,
+  tapeSample,
+  tapeToneDb,
+  utilitySideGain,
+} from "./fxDsp";
 
 // Every expected value below was measured on the daw-dsp nodes, not computed here.
 
@@ -64,5 +81,70 @@ describe("studio effects", () => {
     [30, 100, 400, 2000].forEach((hz, i) =>
       expect(utilitySideGain({ width_pct, mono_below_hz }, hz)).toBeCloseTo(expected[i], 3),
     );
+  });
+
+  // The same cases as in `crates/daw-dsp/tests/sync_tests.rs`.
+  it("matches the synced times of DelayNode and ModNode", () => {
+    expect([1, 2, 3, 4].map((sync) => syncedDelayMs(sync, 120))).toEqual([500, 250, 375, 125]);
+    expect(syncedDelayMs(0, 120)).toBeNull();
+    expect([syncedDelayMs(1, 30), syncedDelayMs(1, 20), syncedDelayMs(3, 20)]).toEqual([2000, 1500, 1125]);
+    expect([syncedRateHz(0, 120), syncedRateHz(1, 120), syncedRateHz(4, 90)]).toEqual([null, 2, 6]);
+  });
+
+  it.each([
+    [0, 1000, 0, 100, [0, -0.26, -3.01, -19.34, -42.74]],
+    [0, 1000, 80, 100, [0.09, 2.45, 16.66, -18.3, -42.68]],
+    [1, 1000, 40, 100, [-26.76, -10.75, 0, -15.59, -28.14]],
+    [2, 300, 20, 100, [-18.44, 1.93, 0.52, 0.06, 0]],
+    [3, 1000, 50, 100, [-0.01, -0.22, -139.01, -0.07, 0]],
+    [0, 1000, 30, 50, [0.03, 0.81, -0.3, -7.09, -6.08]],
+  ])("matches FilterNode in mode %d at %d Hz, %d%% resonance, %d%% mix", (mode, cutoff_hz, resonance_pct, mix_pct, expected) => {
+    [100, 500, 1000, 3000, 10000].forEach((hz, i) => {
+      const db = filterResponseDb({ mode, cutoff_hz, resonance_pct, mix_pct }, hz);
+      // Nothing is left at the notch, there or here.
+      if (expected[i] < -100) expect(db).toBeLessThan(-100);
+      else expect(Math.abs(db - expected[i])).toBeLessThan(0.03);
+    });
+  });
+
+  it("sweeps the filter as FilterNode does", () => {
+    const p = { cutoff_hz: 1000, lfo_depth_pct: 100, env_amount_pct: -40 };
+    expect([sweptCutoffHz(p, 1, 0), sweptCutoffHz(p, -1, 0), sweptCutoffHz(p, 0, 1)]).toEqual([8000, 125, 250]);
+    expect(sweptCutoffHz({ ...p, cutoff_hz: 9000 }, 1, 0)).toBe(20_000);
+    expect(filterQ(100)).toBeCloseTo(12);
+    expect(filterResonancePct(filterQ(35))).toBeCloseTo(35);
+  });
+
+  it.each([
+    [0, 100, [-0.7299, -0.1977, 0.0997, 0.382, 0.7299]],
+    [12, 100, [-0.5012, -0.3372, 0.1906, 0.4731, 0.5012]],
+    [24, 60, [-0.5107, -0.2307, 0.1821, 0.3107, 0.5107]],
+  ])("matches the saturation of TapeNode at %d dB, %d%% mix", (drive_db, mix_pct, expected) => {
+    [-0.9, -0.2, 0.1, 0.4, 0.9].forEach((x, i) =>
+      expect(Math.abs(tapeSample({ drive_db, mix_pct }, x) - expected[i])).toBeLessThan(0.001),
+    );
+  });
+
+  it("matches the tone of TapeNode", () => {
+    // The shaper takes 0.02 dB from the level that this was measured at, and the oversampling a little more.
+    [-0.02, -0.28, -3.03, -25.71].forEach((db, i) =>
+      expect(Math.abs(tapeToneDb(2000, [100, 1000, 2000, 8000][i]) - db)).toBeLessThan(0.05),
+    );
+    [-0.48, -5.91].forEach((db, i) =>
+      expect(Math.abs(tapeToneDb(12000, [8000, 14000][i]) - db)).toBeLessThan(0.1),
+    );
+  });
+
+  it.each([
+    [100, 0, [12.511, 12.989, 5.18, 4.213]],
+    [0, 100, [0.039, 0.423, 0.069, 0.16]],
+    [50, 50, [6.275, 6.706, 2.625, 2.187]],
+  ])("matches the wobble of TapeNode at %d%% wow, %d%% flutter", (wow_pct, flutter_pct, expected) => {
+    const p = { wow_pct, flutter_pct };
+    [0.25, 0.5, 1, 1.6].forEach((sec, i) => {
+      expect(Math.abs(tapeDelayMs(p, sec) - expected[i])).toBeLessThan(0.02);
+      const slope = (tapeDelayMs(p, sec + 1e-5) - tapeDelayMs(p, sec - 1e-5)) / 2e-5 / 1000;
+      expect(tapePitchCents(p, sec)).toBeCloseTo(1200 * Math.log2(1 - slope), 3);
+    });
   });
 });

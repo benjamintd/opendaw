@@ -998,6 +998,123 @@
     }
   },
   {
+    "plugin_uri": "daw://builtin/filter",
+    "category": "",
+    "name": "Slow Sweep",
+    "params": {
+      "mode": 0.0,
+      "cutoff_hz": 900.0,
+      "resonance_pct": 40.0,
+      "lfo_rate_hz": 0.12,
+      "lfo_depth_pct": 55.0
+    }
+  },
+  {
+    "plugin_uri": "daw://builtin/filter",
+    "category": "",
+    "name": "Auto-Wah",
+    "params": {
+      "mode": 1.0,
+      "cutoff_hz": 450.0,
+      "resonance_pct": 45.0,
+      "lfo_depth_pct": 0.0,
+      "env_amount_pct": 60.0
+    }
+  },
+  {
+    "plugin_uri": "daw://builtin/filter",
+    "category": "",
+    "name": "Bass Wobble",
+    "params": {
+      "mode": 0.0,
+      "cutoff_hz": 400.0,
+      "resonance_pct": 45.0,
+      "lfo_rate_hz": 4.0,
+      "lfo_depth_pct": 60.0
+    }
+  },
+  {
+    "plugin_uri": "daw://builtin/filter",
+    "category": "",
+    "name": "Behind the Door",
+    "params": {
+      "mode": 0.0,
+      "cutoff_hz": 500.0,
+      "resonance_pct": 10.0,
+      "lfo_depth_pct": 0.0
+    }
+  },
+  {
+    "plugin_uri": "daw://builtin/filter",
+    "category": "",
+    "name": "Moving Notch",
+    "params": {
+      "mode": 3.0,
+      "cutoff_hz": 1000.0,
+      "resonance_pct": 10.0,
+      "lfo_rate_hz": 0.25,
+      "lfo_depth_pct": 60.0
+    }
+  },
+  {
+    "plugin_uri": "daw://builtin/tape",
+    "category": "",
+    "name": "Warm Bus",
+    "params": {
+      "drive_db": 4.0,
+      "wow_pct": 0.0,
+      "flutter_pct": 0.0,
+      "tone_hz": 16000.0
+    }
+  },
+  {
+    "plugin_uri": "daw://builtin/tape",
+    "category": "",
+    "name": "Hot Reel",
+    "params": {
+      "drive_db": 14.0,
+      "wow_pct": 4.0,
+      "flutter_pct": 8.0,
+      "tone_hz": 11000.0
+    }
+  },
+  {
+    "plugin_uri": "daw://builtin/tape",
+    "category": "",
+    "name": "Worn Cassette",
+    "params": {
+      "drive_db": 8.0,
+      "wow_pct": 40.0,
+      "flutter_pct": 40.0,
+      "tone_hz": 6500.0,
+      "noise_pct": 15.0
+    }
+  },
+  {
+    "plugin_uri": "daw://builtin/tape",
+    "category": "",
+    "name": "Dusty Keys",
+    "params": {
+      "drive_db": 6.0,
+      "wow_pct": 55.0,
+      "flutter_pct": 15.0,
+      "tone_hz": 4000.0,
+      "noise_pct": 8.0
+    }
+  },
+  {
+    "plugin_uri": "daw://builtin/tape",
+    "category": "",
+    "name": "Broken Deck",
+    "params": {
+      "drive_db": 10.0,
+      "wow_pct": 100.0,
+      "flutter_pct": 90.0,
+      "tone_hz": 3500.0,
+      "noise_pct": 35.0
+    }
+  },
+  {
     "plugin_uri": "daw://builtin/sampler",
     "category": "",
     "name": "Grand Piano",

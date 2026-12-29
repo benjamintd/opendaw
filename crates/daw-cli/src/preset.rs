@@ -252,6 +252,8 @@ fn add_plugin(
         plugin_uri: descriptor.uri.to_string(),
         bypass: false,
         deleted: false,
+        sidechain_track_id: None,
+        sidechain_pre_fader: false,
     };
     writes.extend(new_plugin_writes(id, &plugin));
     Ok(id)

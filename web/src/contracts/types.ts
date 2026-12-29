@@ -130,6 +130,8 @@ export const PluginField = {
   PluginUri: 2,
   Bypass: 3,
   Deleted: 4,
+  SidechainTrackId: 5,
+  SidechainPreFader: 6,
 } as const;
 
 export const AutomationField = {
@@ -511,6 +513,9 @@ export interface PluginInstanceDto {
   plugin_uri: string;
   bypass: boolean;
   deleted: boolean;
+  /** Track that drives the detector of a compressor or gate. `null` is the plugin's own input. */
+  sidechain_track_id: EntityId | null;
+  sidechain_pre_fader: boolean;
 }
 
 export interface AutomationPointDto {

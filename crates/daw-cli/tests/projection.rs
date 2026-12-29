@@ -15,7 +15,7 @@ use daw_model::plugins::{URI_BUILTIN_DRIVE, drive_model, drive_params};
 use daw_model::{
     AssetHash, AudioAsset, AudioCodec, AutomationCurve, AutomationPoint, AutomationTarget, Clip,
     ClipKind, EntityId, FiniteF32, Note, PluginInstance, Rank, Route, SongState, TempoEvent,
-    TimelinePos, Track, TrackKind, find_builtin,
+    TimelinePos, Track, TrackKind, find_builtin, takes_sidechain,
 };
 use std::collections::BTreeMap;
 
@@ -203,6 +203,8 @@ fn random_state(seed: u64) -> SongState {
             plugin_uri: uri.to_string(),
             bypass: chance(rng, 30),
             deleted: chance(rng, 20),
+            sidechain_track_id: chance(rng, 50).then(|| any_track(rng)),
+            sidechain_pre_fader: chance(rng, 50),
         };
         s.plugins.insert(id, p);
         plugins.push(id);
@@ -342,6 +344,11 @@ fn editing_toml_into_any_other_state_reaches_exactly_that_state() {
             *n += 1;
             *n <= 8
         });
+        for p in wanted.plugins.values_mut() {
+            p.sidechain_track_id = p
+                .sidechain_track_id
+                .filter(|id| kinds.contains_key(id) && takes_sidechain(&p.plugin_uri));
+        }
 
         let plan = plan(&store_of(&base), &[], &project(&wanted))
             .unwrap_or_else(|e| panic!("seed {seed}: {e}"));
@@ -419,6 +426,8 @@ fn demo() -> SongState {
             plugin_uri: uri.into(),
             bypass: false,
             deleted: false,
+            sidechain_track_id: None,
+            sidechain_pre_fader: false,
         };
         s.plugins.insert(eid(id), p);
         r = r.after().unwrap();
@@ -851,6 +860,62 @@ fn a_cycle_is_a_diagnostic_and_not_an_error() {
         .find(|d| d.code == "cycle_suppressed")
         .unwrap();
     assert!(!d.pre_existing);
+}
+
+#[test]
+fn a_sidechain_is_a_track_name_or_id_and_a_tap() {
+    let s = demo();
+    let mut files = project(&s);
+    let comp = "plugin_uri = \"daw://builtin/comp\"\n";
+    let with = |lines: &str| format!("{comp}{lines}");
+    replace(&mut files, "tracks/a-", comp, &with("sidechain = \"B\"\n"));
+    let key = |field| CellKey::new(TableId::Plugin, eid(31), field);
+    let source = (
+        key(plugin_field::SIDECHAIN_TRACK_ID),
+        CellValue::OptEntityId(Some(eid(11))),
+    );
+    let after = plan_files(&s, &files);
+    assert_eq!(after.writes, vec![source.clone()]);
+
+    let mut files = project(&after.desired);
+    let text = file(&mut files, "tracks/a-").clone();
+    let id = eid(11);
+    let lines = format!("sidechain = \"{id}\" # \"B\"\nsidechain_tap = \"post\"\n");
+    assert!(text.contains(&lines), "{text}");
+    replace(&mut files, "tracks/a-", "= \"post\"", "= \"pre\"");
+    let pre = (
+        key(plugin_field::SIDECHAIN_PRE_FADER),
+        CellValue::Bool(true),
+    );
+    let plan_pre = plan_files(&after.desired, &files);
+    assert_eq!(plan_pre.writes, vec![pre]);
+
+    // The source goes away: the plugin keeps it, with a diagnostic.
+    let mut files = project(&after.desired);
+    files.retain(|name, _| !name.starts_with("tracks/b-"));
+    let gone = plan_files(&after.desired, &files);
+    let codes: Vec<_> = gone.diagnostics.iter().map(|d| d.code).collect();
+    assert_eq!(codes, ["invalid_route_target"]);
+
+    // Without the lines there is no sidechain.
+    let mut files = project(&after.desired);
+    replace(&mut files, "tracks/a-", &lines, "");
+    let off = (source.0, CellValue::OptEntityId(None));
+    assert_eq!(plan_files(&after.desired, &files).writes, vec![off]);
+
+    for (uri, lines) in [
+        ("daw://builtin/comp", "sidechain = \"Nobody\"\n"),
+        (
+            "daw://builtin/comp",
+            "sidechain = \"B\"\nsidechain_tap = \"mid\"\n",
+        ),
+        ("daw://builtin/eq4", "sidechain = \"B\"\n"),
+    ] {
+        let mut files = project(&s);
+        let line = format!("plugin_uri = \"{uri}\"\n");
+        replace(&mut files, "tracks/a-", &line, &format!("{line}{lines}"));
+        assert!(plan(&store_of(&s), &[], &files).is_err(), "{uri} {lines}");
+    }
 }
 
 #[test]

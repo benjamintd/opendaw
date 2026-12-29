@@ -122,6 +122,8 @@ fn song(preset: &FactoryPreset) -> SongState {
                 plugin_uri: preset.plugin_uri.into(),
                 bypass: false,
                 deleted: false,
+                sidechain_track_id: None,
+                sidechain_pre_fader: false,
             },
         )]),
         plugin_params: preset

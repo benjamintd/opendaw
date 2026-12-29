@@ -21,6 +21,7 @@ pub use entities::{
 };
 pub use plugins::{
     BUILTIN_PLUGINS, ParamDescriptor, ParamUnit, PluginCategory, PluginDescriptor, find_builtin,
+    takes_sidechain,
 };
 pub use presets::{FactoryPreset, factory_presets};
 pub use quantize::quantize_tick;

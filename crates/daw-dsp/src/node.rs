@@ -26,12 +26,28 @@ pub trait DspNode: Send {
     /// Starts or ends a note `offset` samples into the next processed quantum. Effects ignore it.
     fn note_event(&mut self, _offset: u8, _event: NoteEvent) {}
 
+    /// The song's tempo in the next quantum, and where it starts in quarter notes while the song
+    /// plays. Called before every quantum. Only nodes with a synced time or rate need it.
+    fn set_tempo(&mut self, _bpm: f32, _beat: Option<f64>) {}
+
     /// Processes one fixed 128-sample stereo quantum in-place with zero heap allocations.
     fn process_stereo(
         &mut self,
         left: &mut [f32; RENDER_QUANTUM_SAMPLES],
         right: &mut [f32; RENDER_QUANTUM_SAMPLES],
     );
+
+    /// The same with another signal for the detector, aligned with the input. Nodes without a
+    /// detector ignore it.
+    fn process_stereo_sidechain(
+        &mut self,
+        left: &mut [f32; RENDER_QUANTUM_SAMPLES],
+        right: &mut [f32; RENDER_QUANTUM_SAMPLES],
+        _sc_left: &[f32; RENDER_QUANTUM_SAMPLES],
+        _sc_right: &[f32; RENDER_QUANTUM_SAMPLES],
+    ) {
+        self.process_stereo(left, right);
+    }
 }
 
 /// Linear 128-sample per-quantum parameter smoother.
