@@ -1,0 +1,113 @@
+/**
+ * Frozen decoupling port interfaces (ADR 0007 §2.5).
+ *
+ * Owned by Chunk 7b; implemented by Chunk 7a (`AudioEnginePort`), Chunk 7b (`SyncClientPort`),
+ * and Wave 4 WASM bridge (`CrdtEnginePort`).
+ */
+
+import type {
+  ActorId,
+  AgentTokenSummaryDto,
+  AssetHash,
+  AudioAssetDto,
+  AudioCommand,
+  BatchAckDto,
+  ChangeBatchDto,
+  CompileDiagnosticDto,
+  ConnectionStatus,
+  DeltaDto,
+  EntityId,
+  HistoryEntryDto,
+  LivePeaksPacket,
+  LivePreviewDto,
+  PeerStateDto,
+  PluginDescriptorDto,
+  PresenceDto,
+  RecordingFinalizedEvent,
+  Role,
+  SongStateDto,
+  TelemetryView,
+} from "./types";
+
+export interface AudioEnginePort {
+  init(cfg: { songId: string; apiBaseUrl: string; getAuthToken: () => string }): Promise<{
+    sampleRateHz: number;
+    crossOriginIsolated: boolean;
+    hasPerfTimer: boolean;
+  }>;
+  resume(): Promise<void>;
+  setDevices(cfg: { inputDeviceId?: string; outputDeviceId?: string }): Promise<void>;
+  openInputStream(deviceId?: string): Promise<void>;
+  closeInputStream(): void;
+  syncSongAssets(assets: AudioAssetDto[]): void;
+  getAssetPeaks(peaksHash: AssetHash): Promise<Int16Array | null>;
+  onAssetHydrationChange(cb: (unhydratedHashes: ReadonlySet<AssetHash>) => void): () => void;
+  importAudioFile(file: File): Promise<AudioAssetDto>;
+  applyCompiledGraph(binaryGraph: Uint8Array, writeSeq: number): void;
+  sendCommand(cmd: AudioCommand): void;
+  readTelemetry(out: TelemetryView): void; // Atomics.exchange(..., 0) on peak words
+  runLoopbackCalibration(): Promise<
+    | { ok: true; rtlSamples: number; snrRatio: number }
+    | { ok: false; reason: string }
+  >;
+  onLiveRecordingPeaks(cb: (peaks: LivePeaksPacket) => void): () => void;
+  onRecordingFinalized(cb: (ev: RecordingFinalizedEvent) => void): () => void;
+}
+
+export interface CrdtEnginePort {
+  getBuiltinPlugins(): readonly PluginDescriptorDto[];
+  getSongState(): SongStateDto;
+  tickToSample(tick: number): number;
+  sampleToTick(sample: number): number;
+  mergeDelta(delta: DeltaDto): void;
+  /** The same `batch_id` with a new HLC replaces the earlier application (re-stamped retry). */
+  applyLocalBatch(batch: ChangeBatchDto): void;
+  /**
+   * Rolls back a permanently rejected local batch. Returns `false` if it is unknown or
+   * already acknowledged.
+   */
+  discardLocalBatch(batchId: EntityId): boolean;
+  /**
+   * Marks a local batch as accepted by the server, after any re-stamp of it has been applied.
+   * Returns `false` if it is unknown. Only the newest 500 unacknowledged batches are kept.
+   */
+  ackLocalBatch(batchId: EntityId): boolean;
+  buildSelectiveUndo(): ChangeBatchDto | null;
+  buildSelectiveRedo(): ChangeBatchDto | null;
+  canUndo(): boolean;
+  canRedo(): boolean;
+  compileGraph(opts: { lowLatencyArmedTrackId: EntityId | null }): {
+    binaryGraph: Uint8Array;
+    trackSlotById: ReadonlyMap<EntityId, number>;
+    diagnostics: CompileDiagnosticDto[];
+  };
+}
+
+export interface SyncClientPort {
+  connect(songId: string, token: string): Promise<void>;
+  disconnect(): void;
+  getConnectionStatus(): ConnectionStatus;
+  getRole(): Role;
+  getAssignedActorId(): ActorId | null;
+  getSongState(): SongStateDto;
+  getDiagnostics(): CompileDiagnosticDto[];
+  applyBatch(batch: ChangeBatchDto): Promise<BatchAckDto>;
+  revertBatch(targetBatchId: EntityId, label?: string): Promise<BatchAckDto>; // Internally mints/caches new_batch_id
+  undo(): Promise<BatchAckDto | null>;
+  redo(): Promise<BatchAckDto | null>;
+  canUndo(): boolean;
+  canRedo(): boolean;
+  fetchHistory(limit?: number): Promise<HistoryEntryDto[]>;
+  listAgentTokens(): Promise<AgentTokenSummaryDto[]>;
+  createAgentToken(
+    label: string,
+    role: Role,
+  ): Promise<{ tokenId: EntityId; secretToken: string }>;
+  revokeAgentToken(tokenId: EntityId): Promise<void>;
+  sendPresence(presence: PresenceDto): void;
+  sendLivePreview(preview: LivePreviewDto): void;
+  onStateChange(cb: () => void): () => void;
+  onStatusChange(cb: (status: ConnectionStatus) => void): () => void;
+  onPresenceChange(cb: (peers: PeerStateDto[]) => void): () => void;
+  onLivePreview(cb: (peerId: ActorId, preview: LivePreviewDto) => void): () => void;
+}

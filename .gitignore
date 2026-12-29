@@ -9,9 +9,17 @@ dist/
 .dev.vars
 *.log
 
+# Built by crates/daw-wasm/build.sh
+web/public/wasm/
+web/src/wasm/
+
 # Local DAW workspaces & caches
 .daw/
 *.wav
 
 # OS
 .DS_Store
+
+# Playwright
+test-results/
+playwright-report/

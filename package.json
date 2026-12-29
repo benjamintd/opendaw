@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "build:wasm": "crates/daw-wasm/build.sh",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test"
   }

@@ -1,0 +1,108 @@
+/** Complete `ChangeBatch` writes for new entities (ADR 0002 §2.3 entity-creation completeness). */
+
+import {
+  ClipField,
+  ClipKindTag,
+  PluginField,
+  RouteField,
+  TableId,
+  TrackField,
+  TrackKindTag,
+  type AssetHash,
+  type CellValueDto,
+  type CellWriteDto,
+  type EntityId,
+  type TimelinePosDto,
+} from "../contracts";
+
+export function cellWrite(
+  table: TableId,
+  entityId: EntityId,
+  fieldId: number,
+  value: CellValueDto,
+): CellWriteDto {
+  return [{ table, entity_id: entityId, field_id: fieldId }, value];
+}
+
+export function newClipWrites(
+  id: EntityId,
+  clip: {
+    trackId: EntityId;
+    name: string;
+    start: TimelinePosDto;
+    mute?: boolean;
+    assetHash: AssetHash;
+    assetOffsetSamples: number;
+    lengthSamples: number;
+    gainDb?: number;
+    fadeInSamples?: number;
+    fadeOutSamples?: number;
+  },
+): CellWriteDto[] {
+  const write = (field: number, value: CellValueDto) => cellWrite(TableId.Clip, id, field, value);
+  return [
+    write(ClipField.TrackId, { type: "entity_id", value: clip.trackId }),
+    write(ClipField.Name, { type: "str", value: clip.name }),
+    write(ClipField.Start, { type: "timeline_pos", value: clip.start }),
+    write(ClipField.Mute, { type: "bool", value: clip.mute ?? false }),
+    write(ClipField.KindTag, { type: "enum_tag", value: ClipKindTag.Audio }),
+    write(ClipField.AssetHash, { type: "asset_hash", value: clip.assetHash }),
+    write(ClipField.AssetOffsetSamples, { type: "u64", value: clip.assetOffsetSamples }),
+    write(ClipField.LengthSamples, { type: "u64", value: clip.lengthSamples }),
+    write(ClipField.GainDb, { type: "finite_f32", value: clip.gainDb ?? 0 }),
+    write(ClipField.FadeInSamples, { type: "u32", value: clip.fadeInSamples ?? 0 }),
+    write(ClipField.FadeOutSamples, { type: "u32", value: clip.fadeOutSamples ?? 0 }),
+    write(ClipField.Deleted, { type: "bool", value: false }),
+  ];
+}
+
+export function newTrackWrites(
+  id: EntityId,
+  track: { name: string; kind: "audio" | "bus"; rank: string; colorRgb: number; outputTrackId: EntityId | null },
+): CellWriteDto[] {
+  const write = (field: number, value: CellValueDto) => cellWrite(TableId.Track, id, field, value);
+  return [
+    write(TrackField.Name, { type: "str", value: track.name }),
+    write(TrackField.Kind, {
+      type: "enum_tag",
+      value: track.kind === "bus" ? TrackKindTag.Bus : TrackKindTag.Audio,
+    }),
+    write(TrackField.Rank, { type: "rank", value: track.rank }),
+    write(TrackField.ColorRgb, { type: "u32", value: track.colorRgb }),
+    write(TrackField.GainDb, { type: "finite_f32", value: 0 }),
+    write(TrackField.Pan, { type: "finite_f32", value: 0 }),
+    write(TrackField.Mute, { type: "bool", value: false }),
+    write(TrackField.Solo, { type: "bool", value: false }),
+    write(TrackField.OutputTrackId, { type: "opt_entity_id", value: track.outputTrackId }),
+    write(TrackField.Deleted, { type: "bool", value: false }),
+  ];
+}
+
+export function newPluginWrites(
+  id: EntityId,
+  plugin: { trackId: EntityId; slotRank: string; uri: string },
+): CellWriteDto[] {
+  const write = (field: number, value: CellValueDto) => cellWrite(TableId.Plugin, id, field, value);
+  return [
+    write(PluginField.TrackId, { type: "entity_id", value: plugin.trackId }),
+    write(PluginField.SlotRank, { type: "rank", value: plugin.slotRank }),
+    write(PluginField.PluginUri, { type: "str", value: plugin.uri }),
+    write(PluginField.Bypass, { type: "bool", value: false }),
+    write(PluginField.Deleted, { type: "bool", value: false }),
+  ];
+}
+
+export function newRouteWrites(
+  id: EntityId,
+  route: { srcTrackId: EntityId; dstTrackId: EntityId; gainDb: number },
+): CellWriteDto[] {
+  const write = (field: number, value: CellValueDto) => cellWrite(TableId.Route, id, field, value);
+  return [
+    write(RouteField.SrcTrackId, { type: "entity_id", value: route.srcTrackId }),
+    write(RouteField.DstTrackId, { type: "entity_id", value: route.dstTrackId }),
+    write(RouteField.GainDb, { type: "finite_f32", value: route.gainDb }),
+    write(RouteField.PreFader, { type: "bool", value: false }),
+    write(RouteField.Mute, { type: "bool", value: false }),
+    write(RouteField.Deleted, { type: "bool", value: false }),
+  ];
+}

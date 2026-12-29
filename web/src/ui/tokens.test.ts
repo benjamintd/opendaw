@@ -1,0 +1,157 @@
+import fs from "node:fs";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import {
+  ALPHAS,
+  COLORS,
+  CSS_TOKEN_MAP,
+  LEGAL_ALPHAS,
+  MASTER_TRACK_COLOR_RGB,
+  TRACK_PALETTE,
+  applyTokensToRoot,
+  mixRgb24,
+  parseHexToRgb,
+  relativeLuminance,
+  rgb24WithAlpha,
+} from "./tokens";
+
+const UI_DIR = path.resolve(process.cwd(), "src/ui");
+
+function collectUiFiles(dir: string): string[] {
+  const results: string[] = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      results.push(...collectUiFiles(full));
+    } else if (/\.(ts|tsx|css)$/.test(entry.name)) {
+      results.push(full);
+    }
+  }
+  return results;
+}
+
+describe("Design System Tokens SSOT (ADR 0008 §2.3 & §3)", () => {
+  it("enforces strict 7-value legal alpha scale and 12-color track palette with Slate Master", () => {
+    expect(LEGAL_ALPHAS).toEqual([0.06, 0.1, 0.18, 0.22, 0.38, 0.64, 0.92]);
+    expect(TRACK_PALETTE).toHaveLength(12);
+    expect(TRACK_PALETTE[11].rgb24).toBe(MASTER_TRACK_COLOR_RGB);
+    expect(MASTER_TRACK_COLOR_RGB).toBe(0x7b8794);
+    expect(rgb24WithAlpha(0x7b8794, ALPHAS.tint)).toBe("rgba(123, 135, 148, 0.22)");
+  });
+
+  it("matches tokens.css custom properties bit-for-bit against tokens.ts CSS_TOKEN_MAP", () => {
+    const cssText = fs.readFileSync(path.join(UI_DIR, "tokens.css"), "utf8");
+    const rootBlockMatch = cssText.match(/:root\s*\{([\s\S]*?)\}/);
+    expect(rootBlockMatch).not.toBeNull();
+
+    const parsedCssTokens: Record<string, string> = {};
+    const declRe = /(--[a-z0-9-]+)\s*:\s*([^;]+);/gi;
+    let m: RegExpExecArray | null;
+    while ((m = declRe.exec(rootBlockMatch![1])) !== null) {
+      parsedCssTokens[m[1]] = m[2].trim();
+    }
+
+    expect(Object.keys(parsedCssTokens).sort()).toEqual(Object.keys(CSS_TOKEN_MAP).sort());
+    for (const [key, expectedVal] of Object.entries(CSS_TOKEN_MAP)) {
+      expect(parsedCssTokens[key], `Token mismatch for ${key}`).toBe(expectedVal);
+    }
+  });
+
+  it("rejects hardcoded hex, rgb/rgba, hsl/hsla, and named CSS colors across web/src/ui/**", () => {
+    const files = collectUiFiles(UI_DIR).filter((filePath) => {
+      const base = path.basename(filePath);
+      return base !== "tokens.ts" && base !== "tokens.css" && !/\.test\.(ts|tsx)$/.test(base);
+    });
+    expect(files.length).toBeGreaterThan(0);
+
+    const hexColorRe = /#[0-9a-fA-F]{3,8}\b/g;
+    const funcColorRe = /\b(?:rgba?|hsla?)\s*\(/gi;
+    const namedColors = [
+      "white",
+      "black",
+      "red",
+      "blue",
+      "green",
+      "yellow",
+      "orange",
+      "purple",
+      "pink",
+      "gray",
+      "grey",
+      "silver",
+      "maroon",
+      "navy",
+      "teal",
+      "olive",
+      "lime",
+      "aqua",
+      "cyan",
+      "magenta",
+      "fuchsia",
+      "coral",
+      "crimson",
+      "gold",
+      "indigo",
+      "violet",
+      "salmon",
+      "tomato",
+    ];
+    const cssNamedColorRe = new RegExp(
+      `(?:color|background|background-color|border|border-color|border-top|border-bottom|border-left|border-right|outline|fill|stroke)\\s*:\\s*[^;]*\\b(?:${namedColors.join("|")})\\b`,
+      "gi",
+    );
+
+    const violations: string[] = [];
+
+    for (const filePath of files) {
+      const rel = path.relative(UI_DIR, filePath);
+      const raw = fs.readFileSync(filePath, "utf8");
+      // Strip block comments and single-line comments
+      const stripped = raw
+        .replace(/\/\*[\s\S]*?\*\//g, "")
+        .replace(/^\s*\/\/.*$/gm, "");
+
+      for (const match of stripped.matchAll(hexColorRe)) {
+        violations.push(`${rel}: hardcoded hex "${match[0]}"`);
+      }
+      for (const match of stripped.matchAll(funcColorRe)) {
+        violations.push(`${rel}: hardcoded color fn "${match[0]}"`);
+      }
+      for (const match of stripped.matchAll(cssNamedColorRe)) {
+        violations.push(`${rel}: hardcoded named color "${match[0]}"`);
+      }
+    }
+
+    expect(violations).toEqual([]);
+  });
+
+  it("rejects opacities that are not one of the 7 alpha tokens", () => {
+    const violations = collectUiFiles(UI_DIR)
+      .filter((file) => !/tokens\.(ts|css)$|\.test\.tsx?$/.test(file))
+      .flatMap((file) =>
+        [...fs.readFileSync(file, "utf8").matchAll(/(?:opacity\s*:|globalAlpha\s*=)\s*([^;,}\n]+)/g)]
+          .filter(([, value]) => !/^(var\(--alpha-|ALPHAS\.)/.test(value.trim()))
+          .map(([match]) => `${path.basename(file)}: ${match}`),
+      );
+    expect(violations).toEqual([]);
+  });
+
+  it("enforces minimum luminance floor >= 0.25 in mixRgb24 even for 0x000000", () => {
+    const mixed = mixRgb24(0x000000, COLORS.surface.inkBright, 0.25);
+    const match = mixed.match(/^rgb\((\d+), (\d+), (\d+)\)$/);
+    expect(match).not.toBeNull();
+    const lum = relativeLuminance(Number(match![1]), Number(match![2]), Number(match![3]));
+    expect(lum).toBeGreaterThanOrEqual(0.25);
+
+    const [r, g, b] = parseHexToRgb(COLORS.surface.inkBright);
+    expect(relativeLuminance(r, g, b)).toBeGreaterThan(0.8);
+  });
+
+  it("applies all tokens to root element via applyTokensToRoot()", () => {
+    const el = document.createElement("div");
+    applyTokensToRoot(el);
+    expect(el.style.getPropertyValue("--bg-0")).toBe("#111214");
+    expect(el.style.getPropertyValue("--sem-record")).toBe("#EF4444");
+    expect(el.style.getPropertyValue("--alpha-38")).toBe("0.38");
+  });
+});

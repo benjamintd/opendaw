@@ -1,0 +1,237 @@
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createTelemetryView, type TelemetryView } from "../contracts";
+import type { DawUiSnapshot } from "../state/dawStore";
+import { TEST_SESSION, bootHarness, createHarness } from "../state/testHarness";
+import { canvasCalls, type RecordedCall } from "../../vitest.setup";
+import { DawApp } from "./DawApp";
+import { LiveWaveform } from "./liveWaveform";
+import { countInBeat, drawTimeline, type TimelineScene } from "./timelineRenderer";
+import { EMPTY_DRAFT, createView, hitTest, layoutClips, sampleToX, type TimelineView } from "./timelineView";
+import { COLORS } from "./tokens";
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+const RULER_PX = 24;
+const LANE_PX = 72;
+
+async function draw(
+  edit: (h: Awaited<ReturnType<typeof bootHarness>>) => void | Promise<void> = () => undefined,
+  scene: { telemetry?: Partial<TelemetryView>; snap?: Partial<DawUiSnapshot>; live?: LiveWaveform } = {},
+): Promise<{ calls: RecordedCall[]; view: TimelineView; snap: DawUiSnapshot }> {
+  const h = await bootHarness();
+  await edit(h);
+  const snap = { ...h.controller.getSnapshot(), ...scene.snap };
+  const view = createView({ widthPx: 800, heightPx: 400 }, { x: 0, y: 0 }, snap, h.crdt);
+  const canvas = document.createElement("canvas");
+  const peaks = new Map(
+    await Promise.all(
+      Object.values(snap.song.audio_assets).map(
+        async (a) => [a.peaks_hash, (await h.audio.getAssetPeaks(a.peaks_hash))!] as const,
+      ),
+    ),
+  );
+  const full: TimelineScene = {
+    snap,
+    view,
+    draft: EMPTY_DRAFT,
+    telemetry: { ...createTelemetryView(), ...scene.telemetry },
+    peaksByHash: peaks,
+    live: scene.live ?? new LiveWaveform(),
+    peerPresence: h.controller.getPeerPresence(),
+    hoveredClipId: null,
+    nowMs: performance.now(),
+  };
+  drawTimeline(canvas.getContext("2d")!, full);
+  return { calls: canvasCalls(canvas), view, snap };
+}
+
+const texts = (calls: RecordedCall[]) => calls.filter((c) => c.op === "fillText").map((c) => c.args[0]);
+
+describe("timeline drawing (ADR 0008 §2.2, §2.4.2)", () => {
+  it("draws names, bar numbers, waveforms and the playhead", async () => {
+    const { calls } = await draw();
+    expect(texts(calls)).toEqual(expect.arrayContaining(["Kit Loop A", "P-Bass Take 1", "1", "2"]));
+    expect(calls.filter((c) => c.op === "fillRect" && c.args[2] === 1).length).toBeGreaterThan(500);
+    expect(calls.some((c) => c.op === "fill" && c.fillStyle === COLORS.sem.playhead)).toBe(true);
+  });
+
+  it("dims muted clips and clips of solo-muted tracks to 0.38", async () => {
+    const alphaOf = (calls: RecordedCall[], name: string) =>
+      calls.find((c) => c.op === "fillText" && c.args[0] === name)?.globalAlpha;
+    const { calls } = await draw(async (h) => {
+      await h.controller.toggleTrackSolo(h.track("Drums").id);
+    });
+    expect(alphaOf(calls, "Kit Loop A")).toBe(1);
+    expect(alphaOf(calls, "P-Bass Take 1")).toBe(0.38);
+  });
+
+  it("hatches clips whose audio is still downloading", async () => {
+    const lines = (calls: RecordedCall[]) => calls.filter((c) => c.op === "lineTo").length;
+    const plain = await draw();
+    const hatched = await draw((h) => h.audio.emitHydrationChange(new Set(["a".repeat(64)])));
+    expect(lines(hatched.calls)).toBeGreaterThan(lines(plain.calls) + 20);
+  });
+
+  it("draws the take being recorded as a red waveform", async () => {
+    const live = new LiveWaveform();
+    const bins = new Int16Array(400).map((_, i) => (i % 2 ? 20_000 : -20_000));
+    live.append({ sessionId: 1, startSample: 48_000, samplesPerBin: 256, channels: 1, bins });
+    const { calls } = await draw(
+      async (h) => {
+        await h.controller.toggleArmTrack(h.track("Guitar").id);
+        await h.controller.toggleRecord();
+      },
+      { live, telemetry: { captureState: 2, transportSample: 48_000 + 200 * 256 } },
+    );
+    const columns = calls.filter((c) => c.op === "fillRect" && c.fillStyle === COLORS.sem.record && c.args[2] === 1);
+    expect(columns.length).toBeGreaterThan(50);
+    expect(columns[0].args[3]).toBeGreaterThan(20);
+  });
+
+  it("shows remote playheads and a dashed box for a remote take, but not its own", async () => {
+    const presence = (playhead_sample: number, armed: string | null) => ({
+      playhead_sample,
+      is_playing: false,
+      is_recording: armed !== null,
+      armed_track_id: armed,
+      recording_range: armed ? ([0, playhead_sample] as [number, number]) : null,
+      cursor: null,
+    });
+    const { calls } = await draw((h) => {
+      const peer = { actor_kind: "agent" as const, display_name: "A", role: "editor" as const };
+      h.sync.emitPeers([
+        { ...peer, actor_id: h.sync.getAssignedActorId()!, presence: presence(100_000, h.track("Bass").id) },
+        { ...peer, actor_id: "x", presence: presence(48_000, h.track("Guitar").id) },
+      ]);
+    });
+    expect(calls.filter((c) => c.op === "setLineDash")).toHaveLength(1);
+  });
+
+  it("counts in relative to the punch-in point", async () => {
+    expect([3840, 2881, 2880, 1920, 1, 0].map((t) => countInBeat(t, 960, 4))).toEqual([1, 1, 2, 3, 4, 4]);
+    expect(countInBeat(7680, 960, 4)).toBe(1);
+    const { calls } = await draw(undefined, {
+      snap: { punchInSample: 96_000 },
+      telemetry: { captureState: 1, transportSample: 96_000 - 36_000 },
+    });
+    const active = calls.find((c) => c.op === "fillText" && c.fillStyle === COLORS.surface.inkOnAccent);
+    expect(active?.args[0]).toBe("3");
+  });
+
+  it("puts clips on the sample grid across a tempo change", async () => {
+    const h = createHarness();
+    await h.controller.boot(TEST_SESSION);
+    const snap = h.controller.getSnapshot();
+    const view = createView({ widthPx: 800, heightPx: 400 }, { x: 0, y: 0 }, snap, h.crdt);
+    const [box] = layoutClips(view, snap.song, EMPTY_DRAFT);
+    expect(box.x).toBe(0);
+    expect(box.w).toBeCloseTo(sampleToX(view, 384_000), 3);
+    expect(hitTest(view, snap.song, { startSample: 0, endSample: 384_000 }, box.w, 3)).toEqual({
+      kind: "loop",
+      part: "end",
+    });
+  });
+});
+
+describe("timeline interaction", () => {
+  async function mount(role: "editor" | "viewer" = "editor") {
+    const h = createHarness({ sync: { role } });
+    render(<DawApp controller={h.controller} session={TEST_SESSION} />);
+    await vi.waitFor(() => expect(h.controller.getSnapshot().booted).toBe(true));
+    const canvas = screen.getByTestId("timeline-canvas");
+    const beat = () => h.controller.getSnapshot().zoomPxPerBeat;
+    const drag = (from: [number, number], to: [number, number], init: object = {}) => {
+      fireEvent.pointerDown(canvas, { pointerId: 1, button: 0, clientX: from[0], clientY: from[1], ...init });
+      fireEvent.pointerMove(canvas, { pointerId: 1, clientX: (from[0] + to[0]) / 2, clientY: (from[1] + to[1]) / 2 });
+      fireEvent.pointerMove(canvas, { pointerId: 1, clientX: to[0], clientY: to[1] });
+      const before = h.sync.appliedBatches.length;
+      fireEvent.pointerUp(canvas, { pointerId: 1, clientX: to[0], clientY: to[1] });
+      return before;
+    };
+    const clip = (name: string) => Object.values(h.crdt.getSongState().clips).find((c) => c.name === name)!;
+    return { ...h, canvas, beat, drag, clip };
+  }
+  const laneY = (lane: number) => RULER_PX + lane * LANE_PX + 8;
+
+  it("asks for peaks only once the engine knows the assets", async () => {
+    const h = createHarness();
+    const order: string[] = [];
+    vi.spyOn(h.audio, "syncSongAssets").mockImplementation(() => void order.push("sync"));
+    vi.spyOn(h.audio, "getAssetPeaks").mockImplementation(async () => (order.push("peaks"), null));
+    render(<DawApp controller={h.controller} session={TEST_SESSION} />);
+    await vi.waitFor(() => expect(order).toContain("peaks"));
+    expect(order[0]).toBe("sync");
+  });
+
+  it("moves a clip by snapped beats and onto another audio track in one batch", async () => {
+    const m = await mount();
+    expect(m.drag([60, laneY(0)], [60 + m.beat() * 2 + 3, laneY(2)])).toBe(0);
+    await vi.waitFor(() => expect(m.sync.appliedBatches).toHaveLength(1));
+    expect(m.clip("Kit Loop A")).toMatchObject({
+      start: { type: "ticks", value: 1920 },
+      track_id: m.track("Guitar").id,
+    });
+  });
+
+  it("does not move a clip onto a bus, or on a mere click", async () => {
+    const m = await mount();
+    m.drag([60, laneY(0)], [61, laneY(0)]);
+    expect(m.controller.getSnapshot().selectedClipIds).toEqual(new Set([m.clip("Kit Loop A").id]));
+    m.drag([60, laneY(0)], [60, laneY(3)]);
+    expect(m.sync.appliedBatches).toHaveLength(0);
+  });
+
+  it("drags a fade handle", async () => {
+    const m = await mount();
+    m.drag([m.beat() * 0.2, RULER_PX + 21], [m.beat() * 2, RULER_PX + 21]);
+    await vi.waitFor(() => expect(m.sync.appliedBatches).toHaveLength(1));
+    expect(m.clip("Kit Loop A").fade_in_samples).toBe(48_000);
+  });
+
+  it("marquee-selects, and deletes with the keyboard", async () => {
+    const m = await mount();
+    m.drag([200, laneY(2)], [20, laneY(0)]);
+    expect(m.controller.getSnapshot().selectedClipIds.size).toBe(2);
+    fireEvent.keyDown(window, { key: "Delete" });
+    await vi.waitFor(() => expect(m.sync.appliedBatches).toHaveLength(1));
+    expect(m.clip("Kit Loop A").deleted).toBe(true);
+  });
+
+  it("draws a new loop range on the brace, and scrubs on the ruler", async () => {
+    const m = await mount();
+    m.drag([m.beat() * 20, 3], [m.beat() * 24, 3]);
+    expect(m.controller.getSnapshot()).toMatchObject({ loopStartSample: 480_000, loopEndSample: 576_000 });
+    m.drag([10, 16], [m.beat() * 4, 16]);
+    expect(m.audio.commands.at(-1)).toEqual({ kind: "seek", sample: 96_000 });
+  });
+
+  it("lets a viewer select but not move", async () => {
+    const m = await mount("viewer");
+    m.drag([60, laneY(0)], [300, laneY(0)]);
+    expect(m.sync.appliedBatches).toHaveLength(0);
+    expect(m.controller.getSnapshot().selectedClipIds.size).toBe(1);
+  });
+
+  it("abandons the drag when the pointer is cancelled", async () => {
+    const m = await mount();
+    fireEvent.pointerDown(m.canvas, { pointerId: 1, button: 0, clientX: 60, clientY: laneY(0) });
+    fireEvent.pointerMove(m.canvas, { pointerId: 1, clientX: 300, clientY: laneY(0) });
+    fireEvent.pointerCancel(m.canvas, { pointerId: 1 });
+    expect(m.sync.appliedBatches).toHaveLength(0);
+  });
+
+  it("imports a dropped file onto the track under it", async () => {
+    const m = await mount();
+    fireEvent.drop(screen.getByTestId("timeline-container"), {
+      clientX: m.beat() * 4,
+      clientY: laneY(2),
+      dataTransfer: { files: [new File(["x"], "riff.wav")] },
+    });
+    await vi.waitFor(() => expect(m.sync.appliedBatches).toHaveLength(1));
+    expect(m.clip("riff")).toMatchObject({ track_id: m.track("Guitar").id, start: { type: "samples", value: 96_000 } });
+  });
+});

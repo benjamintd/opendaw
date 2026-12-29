@@ -1,0 +1,124 @@
+/* Canonical CSS custom property mirror of web/src/ui/tokens.ts (ADR 0008 §2.3).
+ * Parity is enforced bit-for-bit by Vitest. */
+
+:root {
+  --bg-0: #111214;
+  --bg-1: #17181B;
+  --bg-2: #1E2024;
+  --bg-3: #26292E;
+  --bg-4: #30343B;
+  --ink-on-accent: #111214;
+  --ink-bright: #F4F4F6;
+
+  --sem-record: #EF4444;
+  --sem-solo: #F59E0B;
+  --sem-mute: #3B82F6;
+  --sem-monitor: #F97316;
+  --sem-healthy: #22C55E;
+  --sem-agent: #A855F7;
+  --sem-playhead: #F4F4F6;
+
+  --alpha-06: 0.06;
+  --alpha-10: 0.10;
+  --alpha-18: 0.18;
+  --alpha-22: 0.22;
+  --alpha-38: 0.38;
+  --alpha-64: 0.64;
+  --alpha-92: 0.92;
+  --alpha-hairline: 0.06;
+  --alpha-border: 0.10;
+  --alpha-border-strong: 0.18;
+  --alpha-tint: 0.22;
+  --alpha-muted: 0.38;
+  --alpha-secondary: 0.64;
+  --alpha-primary: 0.92;
+
+  --text-primary: rgba(244, 244, 246, 0.92);
+  --text-secondary: rgba(244, 244, 246, 0.64);
+  --text-muted: rgba(244, 244, 246, 0.38);
+  --border-hairline: rgba(244, 244, 246, 0.06);
+  --border-subtle: rgba(244, 244, 246, 0.10);
+  --border-strong: rgba(244, 244, 246, 0.18);
+  --tint-surface: rgba(244, 244, 246, 0.06);
+  --tint-record: rgba(239, 68, 68, 0.22);
+  --tint-solo: rgba(245, 158, 11, 0.22);
+  --tint-mute: rgba(59, 130, 246, 0.22);
+  --tint-monitor: rgba(249, 115, 22, 0.22);
+  --tint-healthy: rgba(34, 197, 94, 0.22);
+  --tint-agent: rgba(168, 85, 247, 0.22);
+
+  --sp-0-5: 2px;
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+
+  --rad-xs: 2px;
+  --rad-sm: 3px;
+  --rad-md: 5px;
+
+  --font-sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", "JetBrains Mono", Menlo, monospace;
+  --text-xs: 10px;
+  --lh-xs: 14px;
+  --text-sm: 11px;
+  --lh-sm: 16px;
+  --text-base: 12px;
+  --lh-base: 16px;
+  --text-lcd: 14px;
+  --lh-lcd: 18px;
+
+  --layout-transport-h: 40px;
+  --layout-ruler-h: 24px;
+  --layout-header-w: 240px;
+  --layout-header-min-w: 200px;
+  --layout-header-max-w: 320px;
+  --layout-lane-compact-h: 44px;
+  --layout-lane-default-h: 72px;
+  --layout-lane-expanded-h: 120px;
+  --layout-clip-header-h: 16px;
+  --layout-dock-h: 260px;
+  --layout-dock-tab-h: 28px;
+  --layout-mixer-strip-w: 84px;
+  --layout-device-card-w: 208px;
+  --layout-device-card-h: 216px;
+  --layout-right-drawer-w: 280px;
+  --layout-toggle-size: 20px;
+  --layout-mini-meter-ch-w: 4px;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  width: 100vw;
+  height: 100vh;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background: var(--bg-0);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  line-height: var(--lh-base);
+  user-select: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+:focus-visible {
+  outline: 2px solid var(--sem-mute);
+  outline-offset: -1px;
+}
+
+button,
+input,
+select {
+  font-family: inherit;
+  color: inherit;
+}

@@ -1,0 +1,237 @@
+import React, { useMemo } from "react";
+import type { InputChannelMode, PeerStateDto, TrackDto } from "../contracts";
+import type { DawController, DawUiSnapshot } from "../state/dawStore";
+import { orderedTracks, trackAudibility } from "../state/tracks";
+import { FaderControl } from "./FaderControl";
+import type { MeterRegistry } from "./meterRegistry";
+import { formatDb, formatPan } from "./meters";
+import { peerColor } from "./timelineRenderer";
+import { LANE_HEIGHT_PX } from "./timelineView";
+import { LAYOUT, rgb24ToHex } from "./tokens";
+import { OutputSelect, PAN_TAPER, SendsPopover, TRACK_FADER_TAPER, TrackToggles } from "./trackControls";
+
+export const INPUT_MODE_LABEL: Record<InputChannelMode, string> = {
+  mono_ch0: "Ch1",
+  mono_ch1: "Ch2",
+  stereo: "St",
+};
+
+const LANE_MODES = [
+  ["compact", "S"],
+  ["default", "M"],
+  ["expanded", "L"],
+] as const;
+
+export interface TrackHeadersProps {
+  controller: DawController;
+  snapshot: DawUiSnapshot;
+  meterRegistry: MeterRegistry;
+  scrollContainerRef: React.RefObject<HTMLDivElement | null>;
+}
+
+export const TrackHeaders: React.FC<TrackHeadersProps> = ({
+  controller,
+  snapshot,
+  meterRegistry,
+  scrollContainerRef,
+}) => {
+  const isEditor = snapshot.role === "editor";
+  return (
+    <aside className="daw-tracks-column" style={{ width: snapshot.headerWidthPx }} data-testid="track-headers">
+      <div className="daw-header-spacer">
+        <div className="daw-group">
+          <button
+            type="button"
+            className="daw-btn daw-btn--xs"
+            data-tip="Add Audio Track"
+            disabled={!isEditor}
+            onClick={() => void controller.addTrack("audio")}
+          >
+            + Track
+          </button>
+          <button
+            type="button"
+            className="daw-btn daw-btn--xs"
+            data-tip="Add Bus"
+            disabled={!isEditor}
+            onClick={() => void controller.addTrack("bus")}
+          >
+            + Bus
+          </button>
+        </div>
+        <div className="daw-group" role="group" aria-label="Lane height">
+          {LANE_MODES.map(([mode, label]) => (
+            <button
+              key={mode}
+              type="button"
+              className={`daw-btn daw-btn--xs ${snapshot.laneHeightMode === mode ? "daw-btn--tab-active" : ""}`}
+              data-tip={`Lane height ${LANE_HEIGHT_PX[mode]} px`}
+              aria-label={`Lane height ${label}`}
+              aria-pressed={snapshot.laneHeightMode === mode}
+              onClick={() => controller.setLaneHeightMode(mode)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div ref={scrollContainerRef} className="daw-track-headers-scroll">
+        {orderedTracks(snapshot.song).map((track) => (
+          <TrackHeaderRow
+            key={track.id}
+            controller={controller}
+            snapshot={snapshot}
+            track={track}
+            meterRegistry={meterRegistry}
+          />
+        ))}
+      </div>
+      <ColumnResizer controller={controller} widthPx={snapshot.headerWidthPx} />
+    </aside>
+  );
+};
+
+const ColumnResizer: React.FC<{ controller: DawController; widthPx: number }> = ({ controller, widthPx }) => (
+  <div
+    className="daw-column-resizer"
+    role="separator"
+    aria-orientation="vertical"
+    aria-label="Track header width"
+    aria-valuemin={LAYOUT.headerWidthMin}
+    aria-valuemax={LAYOUT.headerWidthMax}
+    aria-valuenow={widthPx}
+    tabIndex={0}
+    onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
+    onPointerMove={(e) => {
+      if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+      controller.setHeaderWidthPx(e.clientX - e.currentTarget.parentElement!.getBoundingClientRect().left);
+    }}
+    onDoubleClick={() => controller.setHeaderWidthPx(LAYOUT.headerWidthDefault)}
+    onKeyDown={(e) => {
+      if (e.key === "ArrowLeft") controller.setHeaderWidthPx(widthPx - 8);
+      if (e.key === "ArrowRight") controller.setHeaderWidthPx(widthPx + 8);
+    }}
+  />
+);
+
+const TrackHeaderRow: React.FC<{
+  controller: DawController;
+  snapshot: DawUiSnapshot;
+  track: TrackDto;
+  meterRegistry: MeterRegistry;
+}> = ({ controller, snapshot, track, meterRegistry }) => {
+  const isEditor = snapshot.role === "editor";
+  const laneHeightPx = LANE_HEIGHT_PX[snapshot.laneHeightMode];
+  const dimmed = trackAudibility(snapshot.song).soloDimmedByTrackId.get(track.id) ?? false;
+  const armedBy = snapshot.peers.filter(
+    (p) => p.actor_id !== snapshot.assignedActorId && p.presence?.armed_track_id === track.id,
+  );
+  const gainTarget = useMemo(() => ({ kind: "track_gain" as const, trackId: track.id }), [track.id]);
+  const panTarget = useMemo(() => ({ kind: "track_pan" as const, trackId: track.id }), [track.id]);
+  const controls = { controller, snapshot, track };
+
+  return (
+    <div
+      className={`daw-track-header ${snapshot.selectedTrackId === track.id ? "daw-track-header--selected" : ""} ${dimmed ? "daw-dimmed" : ""}`}
+      style={{ height: laneHeightPx }}
+      data-testid={`track-header-${track.id}`}
+      data-track-kind={track.kind}
+      onClick={() => controller.selectTrack(track.id)}
+    >
+      <div className="daw-track-header__color" style={{ backgroundColor: rgb24ToHex(track.color_rgb) }} />
+      <div className="daw-track-header__body">
+        <div className="daw-track-header__row">
+          <span className="daw-track-header__name daw-ellipsis daw-dimmable" data-tip={track.name}>
+            {track.name}
+          </span>
+          {armedBy.map((peer) => (
+            <PeerArmed key={peer.actor_id} peer={peer} />
+          ))}
+          <div className="daw-track-header__toggles">
+            <TrackToggles {...controls} />
+          </div>
+        </div>
+
+        {snapshot.laneHeightMode !== "compact" && (
+          <div className="daw-track-header__row daw-dimmable">
+            <FaderControl
+              controller={controller}
+              target={gainTarget}
+              taper={TRACK_FADER_TAPER}
+              value={track.gain_db}
+              defaultValue={0}
+              formatValue={formatDb}
+              ariaLabel={`${track.name} Gain`}
+              disabled={!isEditor}
+              testId={`header-gain-${track.id}`}
+            />
+            <div className="daw-header-pan">
+              <FaderControl
+                controller={controller}
+                target={panTarget}
+                taper={PAN_TAPER}
+                value={track.pan}
+                defaultValue={0}
+                formatValue={formatPan}
+                ariaLabel={`${track.name} Pan`}
+                disabled={!isEditor}
+              />
+            </div>
+            {snapshot.armedTrackId === track.id && (
+              <span className="daw-ch-badge" data-tip="Input channel">
+                {INPUT_MODE_LABEL[snapshot.inputChannelMode]}
+              </span>
+            )}
+          </div>
+        )}
+
+        {snapshot.laneHeightMode === "expanded" && track.kind !== "master" && (
+          <div className="daw-track-header__row daw-dimmable">
+            <OutputSelect {...controls} />
+            <SendsPopover {...controls} />
+            <button
+              type="button"
+              className="daw-btn daw-btn--xs"
+              data-tip="Delete Track"
+              aria-label={`Delete ${track.name}`}
+              disabled={!isEditor}
+              onClick={(e) => {
+                e.stopPropagation();
+                void controller.deleteTrack(track.id);
+              }}
+            >
+              ×
+            </button>
+          </div>
+        )}
+      </div>
+      <canvas
+        className="daw-mini-meter"
+        data-tip="Clear clip"
+        ref={(el) =>
+          meterRegistry.register(`mini:${track.id}`, el, {
+            kind: "mini",
+            trackId: track.id,
+            widthPx: LAYOUT.miniMeterChannelWidth * 2 + 1,
+            heightPx: laneHeightPx - 9,
+          })
+        }
+        onClick={(e) => {
+          e.stopPropagation();
+          meterRegistry.clearClip(track.id);
+        }}
+      />
+    </div>
+  );
+};
+
+const PeerArmed: React.FC<{ peer: PeerStateDto }> = ({ peer }) => (
+  <span
+    className="daw-peer-armed"
+    style={{ borderColor: peerColor(peer) }}
+    data-tip={`Armed: ${peer.display_name}`}
+    aria-label={`Armed by ${peer.display_name}`}
+  >
+    R
+  </span>
+);

@@ -118,14 +118,17 @@ struct CompileDiagnosticDto {
 }
 
 impl CompileDiagnosticDto {
-    /// Returns `None` for `FadeClamped`, which `CompileDiagnosticKind` does not define.
-    fn new(diagnostic: &CompileDiagnostic) -> Option<Self> {
+    fn new(diagnostic: &CompileDiagnostic) -> Self {
         use CompileDiagnostic as D;
         let edge_id = |edge: &EdgeId| match *edge {
             EdgeId::TrackOutput(id) | EdgeId::SendRoute(id) => id,
         };
         let (kind, entity_id, message) = match diagnostic {
-            D::FadeClamped(_) => return None,
+            D::FadeClamped(id) => (
+                "FadeClamped",
+                Some(*id),
+                "Fades are longer than the clip and were shortened".to_string(),
+            ),
             D::InvalidRouteTarget(edge) => (
                 "InvalidRouteTarget",
                 Some(edge_id(edge)),
@@ -166,18 +169,15 @@ impl CompileDiagnosticDto {
                 format!("Unknown plugin {plugin_uri}"),
             ),
         };
-        Some(Self {
+        Self {
             kind,
             entity_id,
             message,
-        })
+        }
     }
 }
 
 pub fn diagnostics_json(diagnostics: &[CompileDiagnostic]) -> String {
-    let dtos: Vec<_> = diagnostics
-        .iter()
-        .filter_map(CompileDiagnosticDto::new)
-        .collect();
+    let dtos: Vec<_> = diagnostics.iter().map(CompileDiagnosticDto::new).collect();
     to_json(&dtos)
 }

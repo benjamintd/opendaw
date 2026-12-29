@@ -1,0 +1,155 @@
+import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { DawController } from "../state/dawStore";
+import type { SessionConfig } from "../state/session";
+import { BottomDock } from "./BottomDock";
+import { TooltipLayer } from "./controls";
+import { MeterRegistry } from "./meterRegistry";
+import { RightDrawer } from "./RightDrawer";
+import { dispatchDawShortcut, type ShortcutHandlers } from "./shortcuts";
+import { TimelineCanvas } from "./TimelineCanvas";
+import { TrackHeaders } from "./TrackHeaders";
+import { TransportBar, rateMismatchText } from "./TransportBar";
+import "./tokens.css";
+import "./styles.css";
+
+export interface DawAppProps {
+  controller: DawController;
+  session: SessionConfig;
+}
+
+export const DawApp: React.FC<DawAppProps> = ({ controller, session }) => {
+  const snapshot = useSyncExternalStore(
+    (cb) => controller.subscribe(cb),
+    () => controller.getSnapshot(),
+  );
+  const [meterRegistry] = useState(() => new MeterRegistry());
+  const trackHeadersScrollRef = useRef<HTMLDivElement | null>(null);
+  const lcdTimeRef = useRef<HTMLSpanElement | null>(null);
+  const audioLoadRef = useRef<HTMLSpanElement | null>(null);
+
+  useEffect(() => {
+    void controller.boot(session);
+    return () => controller.dispose();
+  }, [controller, session]);
+
+  useEffect(() => {
+    const onSelectedTrack = (action: (trackId: string) => Promise<unknown>) => () => {
+      const { selectedTrackId } = controller.getSnapshot();
+      if (selectedTrackId) void action(selectedTrackId);
+    };
+    const handlers: ShortcutHandlers = {
+      togglePlayStop: () => controller.togglePlayStop(),
+      toggleRecord: () => void controller.toggleRecord(),
+      toggleRecordArm: onSelectedTrack((id) => controller.toggleArmTrack(id)),
+      returnToStart: () => controller.returnToStart(),
+      toggleLoop: () => controller.toggleLoop(),
+      toggleMetronome: () => controller.toggleMetronome(),
+      toggleMute: onSelectedTrack((id) => controller.toggleTrackMute(id)),
+      toggleSolo: onSelectedTrack((id) => controller.toggleTrackSolo(id)),
+      undo: () => void controller.undo(),
+      redo: () => void controller.redo(),
+      splitClip: () => void controller.splitSelectedClipAtPlayhead(),
+      deleteSelectedClips: () => void controller.deleteSelectedClips(),
+      zoomIn: () => controller.zoomIn(),
+      zoomOut: () => controller.zoomOut(),
+      toggleDockTab: (tab) => controller.toggleDockTab(tab),
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      const { role, sampleRateHz, selectedTrackId, song, selectedClipIds } = controller.getSnapshot();
+      dispatchDawShortcut(
+        e,
+        {
+          role,
+          sampleRateHz,
+          selectedTrackKind: (selectedTrackId && song.tracks[selectedTrackId]?.kind) || null,
+          hasSelectedClip: selectedClipIds.size > 0,
+        },
+        handlers,
+      );
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [controller]);
+
+  if (snapshot.isolationBlocked) {
+    return (
+      <div className="daw-blocking-overlay" role="alert" data-testid="isolation-blocking-banner">
+        Cross-origin isolation required — reload
+      </div>
+    );
+  }
+
+  const common = { controller, snapshot, meterRegistry };
+  return (
+    <div
+      className="daw-shell"
+      data-testid="daw-shell"
+      // A clicked button must not keep the focus, or Space would press it again instead of playing.
+      onMouseDown={(e) => {
+        if (!(e.target as Element).closest("button")) return;
+        e.preventDefault();
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      }}
+      onChange={(e) => {
+        if (e.target instanceof HTMLSelectElement && !e.target.matches(":focus-visible")) e.target.blur();
+      }}
+    >
+      <TransportBar controller={controller} snapshot={snapshot} lcdTimeRef={lcdTimeRef} audioLoadRef={audioLoadRef} />
+      <main className="daw-workspace">
+        <TrackHeaders {...common} scrollContainerRef={trackHeadersScrollRef} />
+        <div className="daw-timeline-area">
+          <TimelineCanvas
+            {...common}
+            trackHeadersScrollRef={trackHeadersScrollRef}
+            lcdTimeRef={lcdTimeRef}
+            audioLoadRef={audioLoadRef}
+          />
+          <Banners controller={controller} />
+        </div>
+        <RightDrawer {...common} />
+      </main>
+      <BottomDock {...common} />
+      <TooltipLayer />
+    </div>
+  );
+};
+
+/** Faults and safety warnings, floating so that they never move the layout. */
+const Banners: React.FC<{ controller: DawController }> = ({ controller }) => {
+  const { inputMonitorEnabled, lastTakeOverrun, notice, sampleRateHz } = controller.getSnapshot();
+  const mismatch = rateMismatchText(sampleRateHz);
+  return (
+    <div className="daw-banners" role="status">
+      {mismatch && (
+        <span className="daw-banner daw-banner--caution" data-testid="rate-mismatch-banner">
+          {mismatch}
+        </span>
+      )}
+      {inputMonitorEnabled && (
+        <span className="daw-banner daw-banner--warn" data-testid="monitor-feedback-warning">
+          Use headphones to avoid feedback
+        </span>
+      )}
+      {lastTakeOverrun && (
+        <button
+          type="button"
+          className="daw-banner daw-banner--error"
+          data-testid="overrun-warning-badge"
+          onClick={() => controller.dismissOverrun()}
+        >
+          Capture overrun — samples dropped
+        </button>
+      )}
+      {notice && (
+        <button
+          type="button"
+          className={`daw-banner ${notice.level === "error" ? "daw-banner--error" : ""}`}
+          data-testid="notice"
+          onClick={() => controller.dismissNotice()}
+        >
+          {notice.text}
+        </button>
+      )}
+    </div>
+  );
+};
