@@ -8,12 +8,14 @@ import {
   type AudioCommand,
   type EntityId,
   type LivePeaksPacket,
+  type OnsetAnalysis,
   type PackProgress,
   type RecordingFinalizedEvent,
   type TelemetryView,
 } from "../contracts/types.ts";
 import type { AudioEnginePort } from "../contracts/ports.ts";
 import { decodeTo48k } from "./decode.ts";
+import { startOnsetAnalysis, type AssetRange } from "./onsets/onsetJob.ts";
 import type { FromIo, IoCall, IoResults, ToIo } from "./io/messages.ts";
 import { CommandProducer, encodeCommand } from "./shared/commands.ts";
 import { GraphProducer } from "./shared/graphTransfer.ts";
@@ -87,6 +89,7 @@ function bootWorklet(node: AudioWorkletNode, init: WorkletInit): Promise<boolean
 export class BrowserAudioEngine implements AudioEnginePort {
   private runtime: Runtime | null = null;
   private getAuthToken: () => string = () => "";
+  private server = { apiBaseUrl: "", songId: "" };
   private input: OpenInput | null = null;
   /** Bumped by every open/close, so a slow permission prompt cannot reopen a closed input. */
   private inputGeneration = 0;
@@ -118,6 +121,10 @@ export class BrowserAudioEngine implements AudioEnginePort {
     }
     if (this.runtime) throw new Error("audio engine already initialised");
     this.getAuthToken = cfg.getAuthToken;
+    this.server = {
+      apiBaseUrl: new URL(cfg.apiBaseUrl || "/", globalThis.location.href).href.replace(/\/+$/, ""),
+      songId: cfg.songId,
+    };
 
     const ctx = createContext();
     const worker = new Worker(new URL("./io/worker.ts", import.meta.url), { type: "module" });
@@ -136,8 +143,7 @@ export class BrowserAudioEngine implements AudioEnginePort {
           type: "init",
           sabs,
           residentPort: port2,
-          apiBaseUrl: new URL(cfg.apiBaseUrl || "/", globalThis.location.href).href.replace(/\/+$/, ""),
-          songId: cfg.songId,
+          ...this.server,
         }),
       ]);
       const telemetry = new Int32Array(sabs.telemetry);
@@ -304,6 +310,10 @@ export class BrowserAudioEngine implements AudioEnginePort {
 
   getAssetPeaks(peaksHash: AssetHash): Promise<Int16Array | null> {
     return this.call({ method: "peaks", hash: peaksHash });
+  }
+
+  analyzeOnsets(range: AssetRange, onProgress: (percent: number) => void): OnsetAnalysis {
+    return startOnsetAnalysis({ ...range, ...this.server, token: this.getAuthToken() }, onProgress);
   }
 
   onPackProgress(cb: (progress: PackProgress) => void): () => void {

@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
-import { agentWorkspace, join, meterIsLit, readHealth, serverSong, trackHeader, uniqueSong, writeToneWav } from "./helpers.ts";
+import { agentWorkspace, join, meterIsLit, readHealth, serverSong, trackHeader, uniqueSong, writeSloppyHitsWav, writeToneWav } from "./helpers.ts";
 
 const CLIP_TABLE = 3;
 const ClipField = { Mute: 3, AssetHash: 5, AssetOffsetSamples: 6, LengthSamples: 7, Deleted: 11 };
@@ -610,5 +610,69 @@ test("adds the studio effects, picks a mode, and plays through them", async ({ b
   await chain.locator("article").last().scrollIntoViewIfNeeded();
   await page.screenshot({ path: info.outputPath("fx-2.png") });
   await page.keyboard.up("a");
+  expect((await readHealth(page)).nanFaults).toBe(0);
+});
+
+test("quantizes an audio clip like the CLI does, and undoes it at once", async ({ browser }, info) => {
+  const song = uniqueSong();
+  const page = await join(browser, song, "Alice");
+  await page.locator('[data-tip="Add Audio Track"]').click();
+  const name = (await page.locator("[data-testid^=track-header-] .daw-track-header__name").first().textContent())!;
+  await expect.poll(async () => (await serverSong(song)).cells.some((c) => c.value.value === name)).toBe(true);
+  const agent = await agentWorkspace(song, info);
+  const wav = info.outputPath("hits.wav");
+  writeSloppyHitsWav(wav, 16);
+  agent.daw("pull", song, "--server", new URL(page.url()).origin);
+  const clip = String(agent.daw("import", wav, "--track", name, "--at-bar", "1").clip_id);
+  agent.daw("push", "-m", "Add hits");
+
+  /** Fields of the clips that are left, by start. The new ids are random. */
+  const liveClips = async () => {
+    const clips = new Map<string, unknown[]>();
+    for (const { key, value } of (await serverSong(song)).cells) {
+      if (key.table !== CLIP_TABLE) continue;
+      const fields = clips.get(key.entity_id) ?? [];
+      fields[key.field_id] = value.value;
+      clips.set(key.entity_id, fields);
+    }
+    return [...clips.values()]
+      .filter((fields) => fields[11] !== true)
+      .sort((a, b) => (a[2] as { value: number }).value - (b[2] as { value: number }).value);
+  };
+  await expect.poll(async () => (await liveClips()).length).toBe(1);
+  const before = await liveClips();
+
+  const canvas = page.getByTestId("timeline-canvas");
+  const panel = page.getByTestId("audio-quantize");
+  const status = page.getByTestId("audio-quantize-status");
+  // The clip may still be on its way to this page.
+  await expect(async () => {
+    await canvas.click({ position: { x: 60, y: 34 } });
+    await page.keyboard.press("q");
+    await expect(panel).toBeVisible({ timeout: 500 });
+  }).toPass({ timeout: 15_000 });
+  await expect(status).toHaveText("16 slices", { timeout: 15_000 });
+  await page.screenshot({ path: info.outputPath("preview.png") });
+  await page.keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
+
+  await canvas.click({ button: "right", position: { x: 60, y: 34 } });
+  await page.getByTestId("context-menu").getByText("Quantize audio…").click();
+  await panel.getByLabel("Swing").fill("56");
+  await panel.getByLabel("Crossfade").fill("7");
+  await expect(status).toHaveText("16 slices");
+  await panel.getByRole("button", { name: "Apply" }).click();
+  await expect(panel).toHaveCount(0);
+  await expect.poll(async () => (await liveClips()).length).toBe(16);
+  const fromBrowser = await liveClips();
+  await page.screenshot({ path: info.outputPath("quantized.png") });
+
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(liveClips).toEqual(before);
+
+  agent.daw("pull");
+  const args = ["--mode", "slice", "--grid", "1/16", "--swing", "56", "--crossfade-ms", "7", "--push", "-m", "Quantize"];
+  agent.daw("quantize", "--clip", clip, ...args);
+  expect(await liveClips()).toEqual(fromBrowser);
   expect((await readHealth(page)).nanFaults).toBe(0);
 });

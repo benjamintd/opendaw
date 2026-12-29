@@ -146,7 +146,10 @@ export function clipMenuItems(
           { label: "Quantize", shortcut: "Q", disabled, onSelect: () => void controller.noteEditor.quantize() },
           SEPARATOR,
         ]
-      : []),
+      : [
+          { label: "Quantize audio…", shortcut: "Q", disabled, onSelect: () => controller.audioQuantizer.open(clip.id) },
+          SEPARATOR,
+        ]),
     ...(onRename ? [{ label: "Rename", disabled, onSelect: onRename }] : []),
     {
       label: "Split at playhead",

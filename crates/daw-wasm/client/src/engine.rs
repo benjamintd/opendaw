@@ -3,6 +3,7 @@
 use crate::dto;
 use crate::history::{Direction, History, Intent};
 use crate::local_log::LocalLog;
+use crate::quantize;
 use daw_crdt::{
     CellKey, CellValue, ChangeBatch, CrdtStore, Delta, Hlc, HlcClock, MAX_CLOCK_DRIFT_MS, TableId,
     materialize, song_meta_field, validate_batch, validate_entity_completeness,
@@ -318,6 +319,12 @@ impl Engine {
         } else {
             tempo.sample_to_tick(sample as u64) as f64
         }
+    }
+
+    pub fn plan_audio_quantize(&mut self, request_json: &str) -> Result<String, String> {
+        let request = parse_json("request", request_json)?;
+        let derived = self.derived();
+        quantize::plan_json(&derived.song, &derived.tempo, &request)
     }
 
     // ── Graph ────────────────────────────────────────────────────────────────

@@ -21,6 +21,7 @@ import {
   type LivePeaksPacket,
   type PackProgress,
   type LivePreviewDto,
+  type OnsetAnalysis,
   type PeerStateDto,
   type PresenceDto,
   type RecordingFinalizedEvent,
@@ -32,6 +33,9 @@ import {
 import { placePasses, type TakeLoop } from "../audio/shared/takeMath";
 import { generateUuidV7 } from "./id";
 import { MockCrdtEngine } from "./mockCrdtEngine";
+
+const MOCK_HIT_BINS = 94;
+const MOCK_HIT_SAMPLES = MOCK_HIT_BINS * 256;
 
 function fakeAsset(totalSamples: number, channels: number): AudioAssetDto {
   const hash = () => Array.from({ length: 2 }, () => generateUuidV7().replace(/-/g, "")).join("");
@@ -146,13 +150,13 @@ export class MockAudioEngine implements AudioEnginePort {
     let cached = this.peaksCache.get(peaksHash);
     if (!cached) {
       // A decaying hit on every beat, so that the demo looks like music.
-      const binCount = 1500;
+      const binCount = 1500; // of 256 samples
       const channels = this.channelsByPeaksHash.get(peaksHash) ?? 1;
       cached = new Int16Array(binCount * channels * 2);
       const seed = parseInt(peaksHash.slice(0, 4), 16) || 1;
       for (let i = 0; i < cached.length; i += 2) {
         const bin = Math.floor(i / (channels * 2));
-        const beatEnv = Math.exp(-((bin % 94) / 28));
+        const beatEnv = Math.exp(-((bin % MOCK_HIT_BINS) / 28));
         const wave = 0.05 + 0.85 * beatEnv * Math.abs(Math.sin(bin * 0.13 + seed));
         cached[i] = Math.round(wave * -28000);
         cached[i + 1] = Math.round(wave * 28000);
@@ -365,6 +369,37 @@ export class MockAudioEngine implements AudioEnginePort {
     this.tunerListeners.add(cb);
     return () => {
       this.tunerListeners.delete(cb);
+    };
+  }
+
+  /** Analyses that were not closed. */
+  openAnalyses = 0;
+  /** What the next analyses fail with. */
+  analysisError: string | null = null;
+
+  /** One onset at each hit of the peaks that `getAssetPeaks` makes up. */
+  analyzeOnsets(
+    { asset, startSample, lengthSamples }: { asset: AudioAssetDto; startSample: number; lengthSamples: number },
+    onProgress: (percent: number) => void,
+  ): OnsetAnalysis {
+    const error = this.analysisError;
+    this.openAnalyses += 1;
+    const end = Math.min(asset.total_samples, startSample + lengthSamples);
+    const offsets: number[] = [];
+    for (let at = Math.ceil(startSample / MOCK_HIT_SAMPLES) * MOCK_HIT_SAMPLES; at < end; at += MOCK_HIT_SAMPLES) {
+      offsets.push(at - startSample);
+    }
+    return {
+      onsets: async (threshold) => {
+        await Promise.resolve();
+        if (error) throw new Error(error);
+        onProgress(100);
+        // A higher threshold leaves out the weaker hits: here, every other one.
+        return { offsets: offsets.filter((_, i) => threshold < 0.5 || i % 2 === 0), firstAudibleSample: 0 };
+      },
+      close: () => {
+        this.openAnalyses -= 1;
+      },
     };
   }
 

@@ -42,6 +42,8 @@ export const MASTER_DEFAULT_COLOR_RGB = 0x7b8794;
 export const PROTOCOL_VERSION = 2;
 export const MAX_CLOCK_DRIFT_MS = 60_000;
 export const MAX_WRITES_PER_BATCH = 1_024;
+/** New clips that fit in one batch, next to the deletion of the old one. */
+export const MAX_QUANTIZE_SLICES = 85;
 export const MAX_NOTES_PER_CLIP = 4_096;
 export const MAX_ASSETS_PER_BATCH = 4;
 
@@ -543,6 +545,50 @@ export interface SongStateDto {
 export function pluginParamKey(pluginId: EntityId, paramId: number): string {
   return `${pluginId}:${paramId}`;
 }
+
+// ─── Audio Quantize (PRD 0014 §2.3) ──────────────────────────────────────────
+
+/** Transients of a clip, as sample offsets from where it starts to play. */
+export interface ClipOnsets {
+  offsets: number[];
+  /** First sample at -60 dBFS or more; `null` in silence. */
+  firstAudibleSample: number | null;
+}
+
+/** A clip's audio being read, or read already. */
+export interface OnsetAnalysis {
+  /** Waits until the clip has been read; after that it is quick. `threshold` is 0.01 to 0.99. */
+  onsets(threshold: number): Promise<ClipOnsets>;
+  /** Stops reading and frees the memory. */
+  close(): void;
+}
+
+/** The settings of `daw quantize --mode slice`, with percentages in basis points. */
+export interface AudioQuantizeRequest {
+  clip_id: EntityId;
+  onset_offsets_samples: number[];
+  first_audible_sample: number | null;
+  grid_ticks: number;
+  swing_bp: number;
+  strength_bp: number;
+  crossfade_ms: number;
+}
+
+export interface QuantizedSlice {
+  name: string;
+  /** Where the slice starts in the original clip. */
+  source_offset_samples: number;
+  start_tick: number;
+  asset_offset_samples: number;
+  length_samples: number;
+  fade_in_samples: number;
+  fade_out_samples: number;
+}
+
+export type AudioQuantizePlan =
+  | { status: "ready"; slices: QuantizedSlice[] }
+  | { status: "too_many_slices"; slice_count: number }
+  | { status: "no_onsets" };
 
 // ─── Graph Diagnostics ───────────────────────────────────────────────────────
 

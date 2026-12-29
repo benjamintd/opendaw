@@ -14,6 +14,8 @@ import {
   TableId,
   pluginParamKey,
   type AudioAssetDto,
+  type AudioQuantizePlan,
+  type AudioQuantizeRequest,
   type CellEntryDto,
   type CellKeyDto,
   type CellValueDto,
@@ -28,6 +30,7 @@ import {
   type SongStateDto,
 } from "../contracts";
 import { compareByRankAndId, generateUuidV7, truncateUtf8 } from "./id";
+import { planAudioQuantize } from "./mockAudioQuantize";
 import { TempoMap } from "./tempoMap";
 import { noteWrite } from "./writes";
 
@@ -397,6 +400,10 @@ export class MockCrdtEngine implements CrdtEnginePort {
 
   canRedo(): boolean {
     return this.stacks.redo.some((b) => this.revertWrites(b).writes.length > 0);
+  }
+
+  planAudioQuantize(request: AudioQuantizeRequest): AudioQuantizePlan {
+    return planAudioQuantize(this.getSongState(), this, request);
   }
 
   compileGraph(_opts: { lowLatencyArmedTrackId: EntityId | null }): {

@@ -1,6 +1,8 @@
 /** `CrdtEnginePort` on the `daw-client` WASM module (built by `crates/daw-wasm/build.sh`). */
 
 import type {
+  AudioQuantizePlan,
+  AudioQuantizeRequest,
   ChangeBatchDto,
   CompileDiagnosticDto,
   CrdtEnginePort,
@@ -79,6 +81,10 @@ export class WasmCrdtEngine implements CrdtEnginePort {
 
   canRedo(): boolean {
     return this.engine.canRedo();
+  }
+
+  planAudioQuantize(request: AudioQuantizeRequest): AudioQuantizePlan {
+    return JSON.parse(this.engine.planAudioQuantize(JSON.stringify(request))) as AudioQuantizePlan;
   }
 
   compileGraph({ lowLatencyArmedTrackId: armed }: { lowLatencyArmedTrackId: EntityId | null }): CompiledGraph {

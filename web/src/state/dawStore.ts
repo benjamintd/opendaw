@@ -83,6 +83,7 @@ import { audioTakeWrites, droppedNotice, heardTick, takeLoopAt, type TakeLoop } 
 import { NoteEditor } from "./noteEditor";
 import { ALL_MIDI_INPUTS, DEFAULT_KEYS_OCTAVE, NoteInput, type MidiInputInfo, type MidiStatus } from "./noteInput";
 import { DRUMS_URI, SAMPLER_URI, SYNTH_URI, instrumentUri, pitchRangeOf, trackNotes } from "./notes";
+import { AudioQuantizer, type AudioQuantizePreview } from "./audioQuantize";
 import { MIN_SWIPE_SAMPLES, crossfadeOf, fragmentWrites, planSwipe } from "./comp";
 import { alternativesOf, areAlternatives, isWholeTakes, takeGroups, type TakeGroup } from "./takes";
 import { curveTag } from "./curves";
@@ -191,6 +192,7 @@ export interface DawUiSnapshot {
   // Instruments
   selectedNoteIds: ReadonlySet<EntityId>;
   quantizeStrengthPct: number;
+  audioQuantize: AudioQuantizePreview | null;
   /** The computer keyboard plays notes, and its letters are no shortcuts. */
   keysEnabled: boolean;
   keysOctave: number;
@@ -303,6 +305,7 @@ export class DawController {
   readonly sync: ExtendedSync;
   readonly noteInput: NoteInput;
   readonly noteEditor: NoteEditor;
+  readonly audioQuantizer: AudioQuantizer;
 
   private readonly checkCrossOriginIsolated: () => boolean;
   private readonly historyDebounceMs: number;
@@ -376,6 +379,13 @@ export class DawController {
       commit: (label, writes) => this.commitChunked(label, writes),
       gridTicks: () => this.gridTicks(),
     });
+    this.audioQuantizer = new AudioQuantizer({
+      ...host,
+      audio: this.audio,
+      commit: (label, writes) => this.commit(label, writes),
+      gridTicks: () => this.gridTicks(),
+    });
+    this.subscribe(() => this.audioQuantizer.sync());
     const requestMidi =
       opts.requestMidi === undefined ? globalThis.navigator?.requestMIDIAccess?.bind(navigator) : opts.requestMidi;
     this.noteInput = new NoteInput({
@@ -441,6 +451,7 @@ export class DawController {
 
       selectedNoteIds: new Set<EntityId>(),
       quantizeStrengthPct: 100,
+      audioQuantize: null,
       keysEnabled: false,
       keysOctave: DEFAULT_KEYS_OCTAVE,
       keysVelocity: 100,
@@ -635,6 +646,7 @@ export class DawController {
 
   dispose(): void {
     this.bootEpoch += 1;
+    this.audioQuantizer.close();
     if (this.historyDebounceTimer !== null) clearTimeout(this.historyDebounceTimer);
     this.historyDebounceTimer = null;
     if (this.noticeTimer !== null) clearTimeout(this.noticeTimer);
@@ -1433,6 +1445,11 @@ export class DawController {
       selectedNoteIds: new Set(),
       selectedTrackId: this.state.song.clips[clipId]?.track_id ?? this.state.selectedTrackId,
     });
+  }
+
+  /** Notes if any are meant, else the selected audio clip. */
+  quantize(): void {
+    if (this.noteEditor.targets().length > 0 || !this.audioQuantizer.openSelected()) void this.noteEditor.quantize();
   }
 
   selectClips(clipIds: Iterable<EntityId>): void {

@@ -9,25 +9,22 @@ use crate::project;
 use crate::sync::{check_label, push_locked, too_many_writes};
 use crate::workspace::{Workspace, require_root};
 use daw_analysis::{
-    DetectedOnset, OnsetConfig, QuantizePlanError, SliceQuantizeParams, compute_onset_grid_timing,
-    detect_onsets, grid_token_to_ticks, mix_stereo_to_mono, plan_quantized_slices,
+    DetectedOnset, OnsetAnalyzer, OnsetConfig, QuantizePlanError, SliceQuantizeParams,
+    compute_onset_grid_timing, grid_token_to_ticks, plan_quantized_slices, slice_offsets,
 };
 use daw_crdt::{CellKey, CellValue, MAX_WRITES_PER_BATCH, TableId, clip_field};
 use daw_dsp::AssetReader;
-use daw_model::{AudioAsset, Clip, ClipKind, EntityId, TempoMap, TimelinePos, quantize_tick};
+use daw_model::{AudioAsset, Clip, ClipKind, EntityId, TempoMap, TimelinePos};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::str::FromStr;
-
-/// Quieter than this (-60 dBFS) before the first onset is treated as silence.
-const AUDIBLE: f32 = 0.001;
 
 struct ClipAudio {
     clip: Clip,
     asset: AudioAsset,
     tempo: TempoMap,
     start_sample: u64,
-    mono: Vec<f32>,
+    first_audible_sample: Option<u64>,
     onsets: Vec<DetectedOnset>,
 }
 
@@ -79,11 +76,13 @@ fn analyze_clip(plan: &Plan, id: EntityId, store: &ChunkStore) -> Result<ClipAud
     let (mut left, mut right) = (vec![0.0; frames], vec![0.0; frames]);
     reader.read_samples(asset.hash, *asset_offset_samples, &mut left, &mut right);
     reader.finish()?;
-    let mono = if asset.channels == 1 {
-        left
+    let mut analyzer = OnsetAnalyzer::default();
+    if asset.channels == 1 {
+        analyzer.push(&left);
     } else {
-        mix_stereo_to_mono(&left, &right)
-    };
+        analyzer.push_stereo(&left, &right);
+    }
+    let analysis = analyzer.finish();
 
     let tempo = TempoMap::from_events(&view.tempo_events);
     let start_sample = match clip.start {
@@ -92,14 +91,13 @@ fn analyze_clip(plan: &Plan, id: EntityId, store: &ChunkStore) -> Result<ClipAud
             .tick_to_sample(t)
             .map_err(|_| CliError::invalid("invalid_clip", "the clip starts past the song end"))?,
     };
-    let onsets = detect_onsets(&mono, OnsetConfig::default());
     Ok(ClipAudio {
         clip,
         asset,
         tempo,
         start_sample,
-        mono,
-        onsets,
+        first_audible_sample: analysis.first_audible_sample(),
+        onsets: analysis.detect(OnsetConfig::default()),
     })
 }
 
@@ -185,21 +183,14 @@ pub fn quantize(start: &Path, args: &QuantizeArgs<'_>) -> Result<Output> {
     let plan = ws.plan()?;
     let audio = analyze_clip(&plan, id, &ChunkStore::new(&ws.config, args.offline)?)?;
 
-    let mut offsets: Vec<u64> = audio.onsets.iter().map(|o| o.sample_offset).collect();
-    // Slices start at onsets, so audible material before the first one would be lost. Keep it
-    // as its own slice unless it lands on the same tick, where it would displace the onset.
-    let lead_in = offsets.first().copied().unwrap_or(0);
-    let snap = |offset: u64| {
-        let tick = audio.tempo.sample_to_tick(audio.start_sample + offset);
-        quantize_tick(tick, grid_ticks, params.swing_bp, params.strength_bp)
-    };
-    if audio.mono[..(lead_in as usize).min(audio.mono.len())]
-        .iter()
-        .any(|x| x.abs() >= AUDIBLE)
-        && snap(0) != snap(lead_in)
-    {
-        offsets.insert(0, 0);
-    }
+    let onsets: Vec<u64> = audio.onsets.iter().map(|o| o.sample_offset).collect();
+    let offsets = slice_offsets(
+        &onsets,
+        audio.first_audible_sample,
+        audio.start_sample,
+        &audio.tempo,
+        params,
+    );
 
     let slices = plan_quantized_slices(&audio.clip, &audio.asset, &audio.tempo, &offsets, params)
         .map_err(|e| match e {

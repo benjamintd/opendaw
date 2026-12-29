@@ -65,7 +65,7 @@ export const DawApp: React.FC<DawAppProps> = ({ controller, session }) => {
         else if (snap.selectedNoteIds.size > 0) void controller.noteEditor.delete();
         else void controller.deleteSelectedClips();
       },
-      quantize: () => void controller.noteEditor.quantize(),
+      quantize: () => controller.quantize(),
       transpose: (semitones) => void controller.noteEditor.transpose(semitones),
       nudge: (direction) => void controller.noteEditor.nudge(direction),
       selectAllNotes: () => controller.noteEditor.selectAll(),

@@ -11,6 +11,7 @@
 import initExportWasm, { WasmOfflineExporter } from "../../wasm/daw_export/daw_export.js";
 import { BlobClient } from "../io/blobClient";
 import { decodeFlac16 } from "../io/flac";
+import { readFromOpfsReadOnly } from "../io/opfsRead";
 import { RENDER_QUANTUM_SAMPLES } from "../../contracts";
 import { SAMPLE_PACKS } from "../shared/packs";
 import { ChunkWindow, computeExportZoneNeeds } from "./exportJob";
@@ -42,20 +43,6 @@ async function sweepStaleScratch(): Promise<void> {
     }
   } catch {
     // Directory doesn't exist yet or OPFS unavailable
-  }
-}
-
-/** Strictly read-only lookup from OPFS `/<dir>/<hash>`. Never acquires a write lock! */
-async function readFromOpfsReadOnly(dir: string, hash: string): Promise<Uint8Array | null> {
-  try {
-    const root = await navigator.storage?.getDirectory?.();
-    if (!root) return null;
-    const handle = await root.getDirectoryHandle(dir);
-    const fh = await handle.getFileHandle(hash);
-    const file = await fh.getFile();
-    return new Uint8Array(await file.arrayBuffer());
-  } catch {
-    return null;
   }
 }
 

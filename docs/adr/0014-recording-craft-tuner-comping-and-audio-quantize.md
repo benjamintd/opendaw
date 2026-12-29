@@ -1,6 +1,6 @@
 # PRD 0014: Recording Craft — Tuner, Loop-Punch Comping & In-Browser Audio Quantize
 
-- **Status:** Phases 1 (Tuner) and 2 (loop recording, take lanes and comping) implemented; phase 3 proposed (v2 — Audited)
+- **Status:** Implemented (all three phases)
 - **Date:** 2026-12-29
 - **Builds on:** ADR 0001 (quantization & overlaps), ADR 0003 (live overdubbing, `AudioWorklet`, Capture SAB), ADR 0005 (`daw-analysis` onset detection & slice-quantize), ADR 0009 (MIDI overdub/takes)
 
@@ -90,6 +90,14 @@ Live overdubbing already works for single linear passes with sample-accurate RTL
   - **Fail closed at `> 85` slices** (matching `onsets.rs` and `MAX_WRITES_PER_BATCH = 1_024` atomicity — never split into multiple batches so `Cmd+Z` always undoes in 1 step). Show compact `<= 8`-word notice: `Over 85 slices — raise threshold or split clip`.
 - Pressing **`Q`** on a selected audio clip (or right-click → **Quantize audio…**) previews transient markers on the clip and commits all crossfaded quantized slices in one atomic `ChangeBatch`.
 
+**As built, where it differs from the above:**
+- Analysis has its own worker, started by the first analysis and ended with the preview. The IO worker is not involved, so playback cannot wait for it. It uses the `daw_client` WASM that the page has already loaded (61 KB more, 24 KB gzipped) instead of a fourth WASM file.
+- `detect_onsets` normalizes by the loudest flux of the whole signal, so no onset is known before the end. `OnsetAnalyzer` keeps one number per 256 samples and the attack positions, not the audio. Another threshold needs no second read.
+- Onsets no longer use `rustfft`: its SIMD code and the system's sine tables can give other last bits in WASM than in the CLI. A small scalar FFT with `libm` gives the same bits everywhere. The CLI uses it too and finds what it found before.
+- The CLI's rule for sound before the first transient (a slice of its own) moved to `daw_analysis::slice_offsets`, so both follow it.
+- `daw quantize` has no `--threshold`; it uses 15%, the default in the browser. Snap at 1 bar has no CLI grid. With Snap off the grid is 1/16, as for notes.
+- One clip at a time: with several audio clips selected, `Q` shows `Select one audio clip`.
+
 ---
 
 ## 3. Edge Cases
@@ -136,6 +144,8 @@ Live overdubbing already works for single linear passes with sample-accurate RTL
 **Limits:** a fade over 8 ms that is itself cut by a swipe comes back shorter. Two people who swipe the same bars at once can leave two takes audible there until the next swipe. A new recording over a comp mutes it, as it does any clip; undo brings it back. If the parts that make two passes of one recording overlap are deleted, what is left counts as one take.
 
 **Checks:** 18 random runs of 120 audio swipes and 5 of 100 note swipes, over loop passes, separate assets and takes of different lengths, that check one audible take everywhere, no gaps, no join left undone, no self-crossfade, unchanged lanes and one batch each; a browser test that records, swipes and undoes. **Not checked:** by ear, Safari and Firefox, touch.
+
+**Phase 3 checks:** the streaming analysis against the old `detect_onsets` on made-up signals, with many settings and chunk sizes; WASM against native code for onsets at 7 thresholds and for plans (`fixtures/golden/audio_quantize_v1.json`); a browser test in Chrome that compares the clips on the server with those of `daw quantize`, and undoes once. **Not checked:** real recordings, a clip of many minutes, Safari and Firefox.
 
 **Deferred to dedicated future ADR (`0017`):** Elastic Audio / Warp Markers (time-stretching), because it introduces CRDT schema changes, CPU overhead, and RAM-budget trade-offs that warrant an independent spec.
 **Out of scope:** Auto-Tune / real-time vocal pitch correction (separate creative FX PRD), polyphonic Melodyne-style pitch editing.

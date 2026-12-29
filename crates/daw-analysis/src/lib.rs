@@ -2,8 +2,8 @@
 //! 4× polyphase FIR True Peak, Welch 7-band spectrum, spectral-flux onset detection, and
 //! non-destructive slice-quantization planning (ADR 0005 §2.3.C & Chunk 8b).
 
+mod fft1024;
 pub mod lufs;
-#[cfg(feature = "fft")]
 pub mod onsets;
 #[cfg(feature = "fft")]
 pub mod spectrum;
@@ -14,12 +14,12 @@ pub use lufs::{
     LufsReport, RELATIVE_GATE_OFFSET_LU, SHORT_TERM_WINDOW_SAMPLES, analyze_lufs, bar_lufs,
     integrated_lufs, short_term_lufs_max,
 };
-#[cfg(feature = "fft")]
 pub use onsets::{
-    CELLS_PER_NEW_CLIP, DetectedOnset, MAX_CROSSFADE_MS, MAX_WRITES_PER_BATCH, ONSET_FFT_SIZE,
-    ONSET_HOP_SIZE, OnsetConfig, OnsetGridTiming, PlannedSlice, QuantizePlanError, SAMPLES_PER_MS,
+    AUDIBLE_AMPLITUDE, CELLS_PER_NEW_CLIP, DetectedOnset, MAX_CROSSFADE_MS, MAX_ONSET_THRESHOLD,
+    MAX_WRITES_PER_BATCH, MIN_ONSET_THRESHOLD, ONSET_FFT_SIZE, ONSET_HOP_SIZE, OnsetAnalysis,
+    OnsetAnalyzer, OnsetConfig, OnsetGridTiming, PlannedSlice, QuantizePlanError, SAMPLES_PER_MS,
     SliceQuantizeParams, SliceQuantizePlan, compute_onset_grid_timing, detect_onsets,
-    grid_token_to_ticks, mix_stereo_to_mono, plan_quantized_slices,
+    grid_token_to_ticks, mix_stereo_to_mono, plan_quantized_slices, slice_offsets,
 };
 #[cfg(feature = "fft")]
 pub use spectrum::{
