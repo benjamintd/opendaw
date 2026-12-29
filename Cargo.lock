@@ -353,6 +353,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "daw-integration-tests"
+version = "0.1.0"
+dependencies = [
+ "daw-crdt",
+ "daw-dsp",
+ "daw-graph",
+ "daw-model",
+]
+
+[[package]]
 name = "daw-model"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,23 @@
+[package]
+name = "daw-integration-tests"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+daw-model.workspace = true
+daw-crdt.workspace = true
+daw-graph.workspace = true
+daw-dsp.workspace = true
+
+[features]
+# Opt-in, so building the whole workspace never puts the test plugin in shipped binaries.
+test-plugins = ["daw-graph/test-plugins", "daw-dsp/test-plugins"]
+
+[[example]]
+name = "perf"
+required-features = ["test-plugins"]
+
+[lints]
+workspace = true

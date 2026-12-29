@@ -1,0 +1,49 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { defineConfig } from "@playwright/test";
+import { REPO, SECRETS, WEB_PORT, WEB_URL, WORKER_PORT } from "./env.ts";
+
+const workerUrl = `http://127.0.0.1:${WORKER_PORT}`;
+const state = process.env.E2E_STATE_DIR ?? (process.env.E2E_STATE_DIR = mkdtempSync(path.join(tmpdir(), "daw-e2e-")));
+const vars = Object.entries(SECRETS).map(([key, value]) => `--var ${key}:${value}`).join(" ");
+
+export default defineConfig({
+  testDir: "tests",
+  timeout: 60_000,
+  expect: { timeout: 10_000 },
+  forbidOnly: !!process.env.CI,
+  reporter: "list",
+  use: {
+    baseURL: WEB_URL,
+    channel: process.env.CI ? undefined : "chrome",
+    permissions: ["microphone"],
+    viewport: { width: 1440, height: 900 },
+    trace: "retain-on-failure",
+    launchOptions: {
+      args: [
+        "--autoplay-policy=no-user-gesture-required",
+        "--use-fake-ui-for-media-stream",
+        "--use-fake-device-for-media-stream",
+      ],
+    },
+  },
+  webServer: [
+    {
+      command: `pnpm exec wrangler dev --local --ip 127.0.0.1 --port ${WORKER_PORT} --inspector-port 0 --persist-to "${state}" --show-interactive-dev-session=false ${vars}`,
+      cwd: path.join(REPO, "workers/sync-server"),
+      env: { WRANGLER_SEND_METRICS: "false" },
+      // Any HTTP answer below 404 counts as up, and this one is a 401.
+      url: `${workerUrl}/api/v1/songs/up/sync`,
+      reuseExistingServer: false,
+      gracefulShutdown: { signal: "SIGTERM", timeout: 5_000 },
+    },
+    {
+      command: `pnpm build && pnpm exec vite preview --host 127.0.0.1 --port ${WEB_PORT} --strictPort`,
+      cwd: path.join(REPO, "web"),
+      env: { DAW_API_TARGET: workerUrl },
+      url: WEB_URL,
+      reuseExistingServer: false,
+    },
+  ],
+});

@@ -1660,7 +1660,12 @@ impl SimWorld {
     }
 
     /// Runs the full 2-phase simulation and asserts all hard convergence invariants.
-    pub fn run(mut self) -> SimReport {
+    pub fn run(self) -> SimReport {
+        self.run_into_stores().0
+    }
+
+    /// Like [`Self::run`], but also returns every converged store: the hub first, then each peer.
+    pub fn run_into_stores(mut self) -> (SimReport, Vec<CrdtStore>) {
         let fault_ticks = self.rng.range_u64(50, 100) as u32;
         self.report.fault_ticks = fault_ticks;
 
@@ -1771,7 +1776,10 @@ impl SimWorld {
             );
         }
 
-        self.report
+        let stores = std::iter::once(self.hub.store)
+            .chain(self.peers.into_iter().map(|peer| peer.store))
+            .collect();
+        (self.report, stores)
     }
 }
 
