@@ -1,6 +1,6 @@
-/** TypeScript side of `crates/daw-wasm/worklet/ABI.md` (version 1). */
+/** TypeScript side of `crates/daw-wasm/worklet/ABI.md` (version 2). */
 
-export const ABI_VERSION = 1;
+export const ABI_VERSION = 2;
 
 export interface DawWorkletExports {
   memory: { readonly buffer: ArrayBuffer };
@@ -10,6 +10,8 @@ export interface DawWorkletExports {
   daw_seek(sample: number): void;
   daw_set_param(kind: number, paramId: number, value: number, graphSeq: number): void;
   daw_clear_param(kind: number, paramId: number): void;
+  daw_live_note(pitch: number, velocity: number): void;
+  daw_release_live_notes(): void;
   daw_resident_alloc(channels: number, frames: number): number;
   daw_resident_commit(): number;
   daw_resident_evict(): number;

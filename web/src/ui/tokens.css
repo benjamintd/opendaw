@@ -71,6 +71,7 @@
 
   --layout-transport-h: 40px;
   --layout-ruler-h: 24px;
+  --layout-tempo-lane-h: 32px;
   --layout-header-w: 240px;
   --layout-header-min-w: 200px;
   --layout-header-max-w: 320px;
@@ -79,6 +80,7 @@
   --layout-lane-expanded-h: 120px;
   --layout-clip-header-h: 16px;
   --layout-dock-h: 260px;
+  --layout-dock-notes-h: 340px;
   --layout-dock-tab-h: 28px;
   --layout-mixer-strip-w: 84px;
   --layout-device-card-w: 208px;

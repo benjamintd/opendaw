@@ -3,8 +3,9 @@
 import React, { useEffect, useRef, useState } from "react";
 import { MAX_BPM_MILLI, MIN_BPM_MILLI } from "../contracts";
 import { MAX_TIME_SIG_NUM, TIME_SIG_DENS, type DawController, type DawUiSnapshot } from "../state/dawStore";
-import { TempoMap } from "../state/tempoMap";
+import { tempoChangeAt } from "../state/tempoChanges";
 import { Popover } from "./controls";
+import { isTempoLaneOpen } from "./tempoLane";
 
 const TAP_RESET_MS = 2_000;
 const MAX_TAPS = 8;
@@ -24,10 +25,6 @@ export interface TempoControlsProps {
   snapshot: DawUiSnapshot;
 }
 
-function startBpmMilli(controller: DawController): number {
-  return TempoMap.fromEvents(Object.values(controller.getSnapshot().song.tempo_events)).getBpmMilliAtTick(0);
-}
-
 /** Mean tempo of a run of taps, or `null` until there are two. */
 export function tappedBpmMilli(tapsMs: readonly number[]): number | null {
   if (tapsMs.length < 2) return null;
@@ -37,21 +34,34 @@ export function tappedBpmMilli(tapsMs: readonly number[]): number | null {
 }
 
 export const TempoPicker: React.FC<TempoControlsProps> = ({ controller, snapshot }) => {
-  const bpmMilli = startBpmMilli(controller);
+  const { tick, bpmMilli } = tempoChangeAt(snapshot.song, snapshot.tempoTick);
   const text = (bpmMilli / 1000).toFixed(2);
   if (snapshot.role !== "editor") return <span className="daw-lcd__meta">{text}</span>;
+  const laneOpen = isTempoLaneOpen(snapshot);
   return (
     <Popover label={text} tip="Tempo" className="daw-lcd__btn" testId="tempo-picker">
-      <TempoEditor controller={controller} bpmMilli={bpmMilli} locked={snapshot.recordingPhase !== "idle"} />
+      <TempoEditor controller={controller} tick={tick} locked={snapshot.recordingPhase !== "idle"} />
+      <button
+        type="button"
+        className={`daw-btn ${laneOpen ? "daw-btn--tab-active" : ""}`}
+        aria-pressed={laneOpen}
+        onClick={() => controller.setTempoLane(!laneOpen)}
+      >
+        Tempo lane
+      </button>
     </Popover>
   );
 };
 
-const TempoEditor: React.FC<{ controller: DawController; bpmMilli: number; locked: boolean }> = ({
+/** Edits the change that set the tempo at the playhead, and stays on it while the song plays on. */
+const TempoEditor: React.FC<{ controller: DawController; tick: number; locked: boolean }> = ({
   controller,
-  bpmMilli,
+  tick: openedAtTick,
   locked,
 }) => {
+  const [tick] = useState(openedAtTick);
+  const currentBpmMilli = () => tempoChangeAt(controller.getSnapshot().song, tick).bpmMilli;
+  const bpmMilli = currentBpmMilli();
   const [draft, setDraft] = useState<string | null>(null);
   const draftRef = useRef<string | null>(null);
   const tapsRef = useRef<number[]>([]);
@@ -64,12 +74,12 @@ const TempoEditor: React.FC<{ controller: DawController; bpmMilli: number; locke
   const commit = () => {
     const value = draftRef.current;
     draftRef.current = null;
-    if (value?.trim()) void controller.setTempo(Number(value.replace(",", ".")) * 1000);
+    if (value?.trim()) void controller.setTempoAt(tick, Number(value.replace(",", ".")) * 1000);
   };
   const nudge = (delta: number) => {
     commit();
     setDraft(null);
-    void controller.setTempo(startBpmMilli(controller) + delta);
+    void controller.setTempoAt(tick, currentBpmMilli() + delta);
   };
 
   useEffect(() => {
@@ -87,7 +97,7 @@ const TempoEditor: React.FC<{ controller: DawController; bpmMilli: number; locke
     const tapped = tappedBpmMilli(tapsRef.current);
     if (tapped === null) return;
     edit(null);
-    void controller.setTempo(tapped);
+    void controller.setTempoAt(tick, tapped);
   };
 
   return (

@@ -7,6 +7,8 @@ import { PROCESSOR_NAME, type ResidentReply, type ResidentRequest, type WorkletI
 declare abstract class AudioWorkletProcessor {
   readonly port: MessagePort;
 }
+/** Position of the quantum being rendered, on the clock of `AudioContext.currentTime`. */
+declare const currentFrame: number;
 declare function registerProcessor(name: string, ctor: new () => AudioWorkletProcessor): void;
 
 class DawProcessor extends AudioWorkletProcessor {
@@ -49,7 +51,7 @@ class DawProcessor extends AudioWorkletProcessor {
   }
 
   process(inputs: Float32Array[][], outputs: Float32Array[][]): boolean {
-    if (this.core !== null) this.core.process(inputs[0], outputs[0]);
+    if (this.core !== null) this.core.process(inputs[0], outputs[0], currentFrame);
     return true;
   }
 }

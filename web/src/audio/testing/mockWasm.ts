@@ -22,6 +22,7 @@ export class MockWasm implements DawWorkletExports {
   readonly memory: { readonly buffer: ArrayBuffer };
   readonly seeks: number[] = [];
   readonly params = new Map<string, { value: number; seq: number }>();
+  readonly liveNotes: Array<[trackId: string, pitch: number, velocity: number] | "release"> = [];
   readonly residents = new Map<string, Resident>();
   clips: GraphClip[] = [];
   graphSeq = 0;
@@ -54,7 +55,7 @@ export class MockWasm implements DawWorkletExports {
   }
 
   // Arrow properties: real WASM exports have no `this` either.
-  daw_init = () => 1;
+  daw_init = () => 2;
   daw_region_ptr = (region: number) => this.at[region] ?? 0;
   daw_seek = (sample: number) => void this.seeks.push(sample);
   daw_decode_graph = (len: number, seq: number) => {
@@ -72,6 +73,9 @@ export class MockWasm implements DawWorkletExports {
     void this.params.set(`${kind}:${bytesToUuid(this.id(16))}:${paramId}`, { value, seq });
   daw_clear_param = (kind: number, paramId: number) =>
     void this.params.delete(`${kind}:${bytesToUuid(this.id(16))}:${paramId}`);
+  daw_live_note = (pitch: number, velocity: number) =>
+    void this.liveNotes.push([bytesToUuid(this.id(16)), pitch, velocity]);
+  daw_release_live_notes = () => void this.liveNotes.push("release");
   daw_resident_alloc = (channels: number, frames: number) => {
     const bytes = channels * frames * 4;
     if (bytes > this.residentCapacity) return 0;

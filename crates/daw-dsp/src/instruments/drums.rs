@@ -347,7 +347,7 @@ enum Model {
 impl Model {
     fn new(pitch: u8) -> Self {
         // Pads of the same model must not play the same noise.
-        let seed = u32::from(pitch) * 0x9E37_79B9;
+        let seed = u32::from(pitch).wrapping_mul(0x9E37_79B9);
         match pitch {
             drum_pad::RIM | drum_pad::SNARE | drum_pad::SNARE_2 => Self::Snare(Snare::new(seed)),
             drum_pad::CLAP => Self::Clap(Clap::new(seed)),

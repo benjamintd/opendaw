@@ -89,16 +89,18 @@ export function noteWrite(id: EntityId, note: NoteValueDto): CellWriteDto {
   return cellWrite(TableId.Note, id, NoteField.Note, { type: "note", value });
 }
 
+const KIND_TAGS = { audio: TrackKindTag.Audio, bus: TrackKindTag.Bus, midi: TrackKindTag.Midi } as const;
+
 export function newTrackWrites(
   id: EntityId,
-  track: { name: string; kind: "audio" | "bus"; rank: string; colorRgb: number; outputTrackId: EntityId | null },
+  track: { name: string; kind: keyof typeof KIND_TAGS; rank: string; colorRgb: number; outputTrackId: EntityId | null },
 ): CellWriteDto[] {
   const write = (field: number, value: CellValueDto) => cellWrite(TableId.Track, id, field, value);
   return [
     write(TrackField.Name, { type: "str", value: track.name }),
     write(TrackField.Kind, {
       type: "enum_tag",
-      value: track.kind === "bus" ? TrackKindTag.Bus : TrackKindTag.Audio,
+      value: KIND_TAGS[track.kind],
     }),
     write(TrackField.Rank, { type: "rank", value: track.rank }),
     write(TrackField.ColorRgb, { type: "u32", value: track.colorRgb }),

@@ -57,6 +57,9 @@ fn rt_functions_never_touch_the_heap() {
         assert_eq!(w.resident_commit(), 0);
         w.regions.id[..16].copy_from_slice(track_id.as_bytes());
         w.set_param(param_kind::TRACK_GAIN, 0, -3.0, i + 1);
+        w.live_note(60, 100);
+        w.live_note(60, 0);
+        w.release_live_notes();
         for q in 0..20 {
             w.regions.transport[transport_word::TRANSPORT_SAMPLE] = q * 128;
             w.process();

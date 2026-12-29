@@ -7,7 +7,7 @@ import {
   type PluginInstanceDto,
   type TrackDto,
 } from "../contracts";
-import type { DawController, DawUiSnapshot } from "../state/dawStore";
+import type { DawController, DawUiSnapshot, DockTab } from "../state/dawStore";
 import { compareByRankAndId } from "../state/id";
 import { orderedTracks, trackAudibility } from "../state/tracks";
 import { keepsNativeMenu, useContextMenu } from "./ContextMenu";
@@ -17,7 +17,9 @@ import { Renamable } from "./InlineRename";
 import { pluginMenuItems, trackMenuItems } from "./menus";
 import type { MeterRegistry } from "./meterRegistry";
 import { formatDb, formatPan, formatParamValue } from "./meters";
+import { PianoRoll } from "./PianoRoll";
 import { PluginEditor, graphFor } from "./plugins/PluginEditor";
+import type { TimelineLink } from "./timelineLink";
 import { createParamTaper } from "./tapers";
 import { rgb24ToHex } from "./tokens";
 import { OutputSelect, PAN_TAPER, SendsPopover, TRACK_FADER_TAPER, TrackToggles } from "./trackControls";
@@ -26,7 +28,14 @@ export interface BottomDockProps {
   controller: DawController;
   snapshot: DawUiSnapshot;
   meterRegistry: MeterRegistry;
+  timeline: TimelineLink;
 }
+
+const TABS: ReadonlyArray<[DockTab, string]> = [
+  ["mixer", "Mixer"],
+  ["fx", "FX"],
+  ["notes", "Notes"],
+];
 
 export const BottomDock: React.FC<BottomDockProps> = (props) => {
   const { controller, snapshot } = props;
@@ -34,30 +43,34 @@ export const BottomDock: React.FC<BottomDockProps> = (props) => {
   const selected = snapshot.selectedTrackId ? snapshot.song.tracks[snapshot.selectedTrackId] : undefined;
   const track = selected && !selected.deleted ? selected : null;
   return (
-    <section className="daw-dock" data-testid="bottom-dock">
+    <section
+      className={`daw-dock ${snapshot.dockTab === "notes" ? "daw-dock--notes" : ""}`}
+      data-testid="bottom-dock"
+    >
       <div className="daw-dock__tabs" role="tablist">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={snapshot.dockTab === "mixer"}
-          className={`daw-btn daw-btn--xs ${snapshot.dockTab === "mixer" ? "daw-btn--tab-active" : ""}`}
-          onClick={() => snapshot.dockTab !== "mixer" && controller.toggleDockTab("mixer")}
-        >
-          Mixer
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={snapshot.dockTab === "fx"}
-          className={`daw-btn daw-btn--xs ${snapshot.dockTab === "fx" ? "daw-btn--tab-active" : ""}`}
-          onClick={() => snapshot.dockTab !== "fx" && controller.toggleDockTab("fx")}
-        >
-          FX
-        </button>
-        {snapshot.dockTab === "fx" && track && <span className="daw-dock__context daw-ellipsis">{track.name}</span>}
+        {TABS.map(([tab, label]) => (
+          <button
+            key={tab}
+            type="button"
+            role="tab"
+            aria-selected={snapshot.dockTab === tab}
+            className={`daw-btn daw-btn--xs ${snapshot.dockTab === tab ? "daw-btn--tab-active" : ""}`}
+            onClick={() => controller.showDockTab(tab)}
+          >
+            {label}
+          </button>
+        ))}
+        {snapshot.dockTab !== "mixer" && track && <span className="daw-dock__context daw-ellipsis">{track.name}</span>}
       </div>
       <div className="daw-dock__content">
-        {snapshot.dockTab === "mixer" ? <Mixer {...props} /> : track && <DeviceChain {...props} track={track} />}
+        {snapshot.dockTab === "mixer" && <Mixer {...props} />}
+        {snapshot.dockTab === "fx" && track && <DeviceChain {...props} track={track} />}
+        {snapshot.dockTab === "notes" &&
+          (track?.kind === "midi" ? (
+            <PianoRoll {...props} track={track} />
+          ) : (
+            <span className="daw-notes__empty">Select an instrument track</span>
+          ))}
       </div>
     </section>
   );

@@ -2,7 +2,9 @@
 
 import type { ClipDto, PluginInstanceDto, TrackDto } from "../contracts";
 import type { DawController, DawUiSnapshot } from "../state/dawStore";
+import { tempoChangeAt } from "../state/tempoChanges";
 import type { MenuItem } from "./ContextMenu";
+import { isTempoLaneOpen } from "./tempoLane";
 import { TRACK_PALETTE } from "./tokens";
 
 const SEPARATOR: MenuItem = { kind: "separator" };
@@ -12,7 +14,35 @@ export function addTrackItems(controller: DawController, snapshot: DawUiSnapshot
   const disabled = snapshot.role !== "editor";
   return [
     { label: "Add audio track", disabled, onSelect: () => void controller.addTrack("audio") },
+    ...addInstrumentItems(controller, snapshot),
     { label: "Add bus", disabled, onSelect: () => void controller.addTrack("bus") },
+  ];
+}
+
+export function addInstrumentItems(controller: DawController, snapshot: DawUiSnapshot): MenuItem[] {
+  const disabled = snapshot.role !== "editor";
+  return [
+    { label: "Add synth", disabled, onSelect: () => void controller.addTrack("synth") },
+    { label: "Add drums", disabled, onSelect: () => void controller.addTrack("drums") },
+  ];
+}
+
+export function noteMenuItems(controller: DawController, snapshot: DawUiSnapshot): MenuItem[] {
+  const { noteEditor } = controller;
+  const isEditor = snapshot.role === "editor";
+  const disabled = !isEditor || noteEditor.targets().length === 0;
+  return [
+    { label: "Quantize", shortcut: "Q", disabled, onSelect: () => void noteEditor.quantize() },
+    { label: "Octave up", shortcut: "⇧↑", disabled, onSelect: () => void noteEditor.transpose(12) },
+    { label: "Octave down", shortcut: "⇧↓", disabled, onSelect: () => void noteEditor.transpose(-12) },
+    SEPARATOR,
+    { label: "Select all", shortcut: "⌘A", onSelect: () => noteEditor.selectAll() },
+    {
+      label: "Delete",
+      shortcut: "⌫",
+      disabled: !isEditor || snapshot.selectedNoteIds.size === 0,
+      onSelect: () => void noteEditor.delete(),
+    },
   ];
 }
 
@@ -39,22 +69,22 @@ export function trackMenuItems(
       onSelect: () => void controller.toggleTrackSolo(track.id),
     });
   }
+  if (track.kind === "audio" || track.kind === "midi") {
+    items.push({
+      label: "Record arm",
+      shortcut: "⇧R",
+      checked: isArmed,
+      disabled: armLocked,
+      onSelect: () => void controller.toggleArmTrack(track.id),
+    });
+  }
   if (track.kind === "audio") {
-    items.push(
-      {
-        label: "Record arm",
-        shortcut: "⇧R",
-        checked: isArmed,
-        disabled: armLocked,
-        onSelect: () => void controller.toggleArmTrack(track.id),
-      },
-      {
-        label: "Input monitor",
-        checked: isArmed && snapshot.inputMonitorEnabled,
-        disabled: armLocked,
-        onSelect: () => void controller.toggleInputMonitor(track.id),
-      },
-    );
+    items.push({
+      label: "Input monitor",
+      checked: isArmed && snapshot.inputMonitorEnabled,
+      disabled: armLocked,
+      onSelect: () => void controller.toggleInputMonitor(track.id),
+    });
   }
   if (!disabled) {
     items.push(SEPARATOR, {
@@ -100,6 +130,13 @@ export function clipMenuItems(
   return [
     ...takes,
     ...(takes.length > 0 ? [SEPARATOR] : []),
+    ...(clip.kind === "midi"
+      ? [
+          { label: "Edit notes", shortcut: "3", onSelect: () => controller.showDockTab("notes") },
+          { label: "Quantize", shortcut: "Q", disabled, onSelect: () => void controller.noteEditor.quantize() },
+          SEPARATOR,
+        ]
+      : []),
     { label: "Rename", disabled, onSelect: onRename },
     {
       label: "Split at playhead",
@@ -131,6 +168,35 @@ export function rulerMenuItems(controller: DawController, snapshot: DawUiSnapsho
     },
     SEPARATOR,
     { label: "Move playhead here", onSelect: () => controller.seekToSample(sample) },
+    SEPARATOR,
+    tempoLaneItem(controller, snapshot),
+  ];
+}
+
+const tempoLaneItem = (controller: DawController, snapshot: DawUiSnapshot): MenuItem => ({
+  label: "Tempo lane",
+  checked: isTempoLaneOpen(snapshot),
+  onSelect: () => controller.setTempoLane(!isTempoLaneOpen(snapshot)),
+});
+
+/** `tick` is that of the change under the pointer, or of the grid line next to it. */
+export function tempoMenuItems(controller: DawController, snapshot: DawUiSnapshot, tick: number): MenuItem[] {
+  const { tick: changeTick, bpmMilli } = tempoChangeAt(snapshot.song, tick);
+  const locked = snapshot.role !== "editor" || snapshot.recordingPhase !== "idle";
+  const exists = changeTick === tick;
+  return [
+    {
+      label: "Add tempo change",
+      disabled: locked || exists,
+      onSelect: () => void controller.setTempoAt(tick, bpmMilli),
+    },
+    {
+      label: "Delete tempo change",
+      disabled: locked || !exists || tick === 0,
+      onSelect: () => void controller.deleteTempoAt(tick),
+    },
+    SEPARATOR,
+    tempoLaneItem(controller, snapshot),
   ];
 }
 

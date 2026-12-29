@@ -18,6 +18,7 @@ import {
   CaptureEnd,
   CaptureKind,
   CaptureState,
+  CLOCK_STOPPED,
   Cmd,
   GRAPH_HEADER_WORDS,
   Graph,
@@ -117,6 +118,7 @@ export class WorkletCore {
   private pendingPunchOut = -1;
   private pendingRtl = 0;
   private chirpPos = -1;
+  private notesPunchIn = 0;
 
   // Graph
   private graphCopied = 0;
@@ -178,7 +180,7 @@ export class WorkletCore {
 
   // ─── Audio thread ─────────────────────────────────────────────────────────────────────────
 
-  process(input: Float32Array[] | undefined, output: Float32Array[] | undefined): void {
+  process(input: Float32Array[] | undefined, output: Float32Array[] | undefined, frame: number): void {
     const startedMs = this.perf === null ? 0 : this.perf.now();
     Atomics.store(this.tel, Tel.WorkletRunning, 1);
 
@@ -186,6 +188,8 @@ export class WorkletCore {
     this.drainCommands();
     this.pumpGraph();
     this.pumpStart();
+    const playing = this.play === Play.Playing;
+    Atomics.store(this.tel, Tel.ClockOffset, playing ? (this.transport - frame) | 0 : CLOCK_STOPPED);
 
     const channels = input === undefined ? 0 : input.length;
     this.readInput(input, channels);
@@ -241,7 +245,17 @@ export class WorkletCore {
         break;
       }
       case Op.StartRecord:
-        this.requestRecord(c[at + 1], c[at + 2], c[at + 3], c[at + 4], c[at + 7]);
+        this.requestRecord(CaptureKind.Take, c[at + 1], c[at + 2], c[at + 3], c[at + 4], c[at + 7]);
+        break;
+      case Op.StartNoteRecord:
+        this.requestRecord(CaptureKind.Notes, c[at + 1], c[at + 2], -1, 0, c[at + 7]);
+        break;
+      case Op.LiveNote:
+        this.copyId(at + 1);
+        this.wasm.daw_live_note(c[at + 5], c[at + 6]);
+        break;
+      case Op.ReleaseLiveNotes:
+        this.wasm.daw_release_live_notes();
         break;
       case Op.StopRecord:
         this.stopTransport();
@@ -336,7 +350,8 @@ export class WorkletCore {
       // Take N must be fully drained before take N+1 may reuse the ring.
       const ringFree =
         this.captureState === CaptureState.Idle &&
-        Atomics.load(this.cap, Cap.AckSessionId) === this.cap[Cap.SessionId];
+        (this.pendingKind === CaptureKind.Notes ||
+          Atomics.load(this.cap, Cap.AckSessionId) === this.cap[Cap.SessionId]);
       if (!ringFree) return;
       if (this.pendingAborted || this.pendingKind === CaptureKind.Loopback) this.beginCapture();
     }
@@ -365,11 +380,18 @@ export class WorkletCore {
 
   // ─── Capture FSM ──────────────────────────────────────────────────────────────────────────
 
-  private requestRecord(punchIn: number, countIn: number, punchOut: number, rtl: number, session: number): void {
+  private requestRecord(
+    kind: number,
+    punchIn: number,
+    countIn: number,
+    punchOut: number,
+    rtl: number,
+    session: number,
+  ): void {
     const busy = this.captureState === CaptureState.CountIn || this.captureState === CaptureState.Recording;
     if (busy || this.pendingSession !== 0) return;
     this.pendingSession = session;
-    this.pendingKind = CaptureKind.Take;
+    this.pendingKind = kind;
     this.pendingAborted = false;
     this.pendingPunchIn = punchIn;
     this.pendingPunchOut = punchOut > punchIn ? punchOut : -1;
@@ -382,9 +404,19 @@ export class WorkletCore {
   private beginCapture(): void {
     const c = this.cap;
     const take = this.pendingKind === CaptureKind.Take;
+    const loopback = this.pendingKind === CaptureKind.Loopback;
     let state: number = CaptureState.Recording;
     if (this.pendingAborted) state = CaptureState.Idle;
-    else if (take && this.transport < this.pendingPunchIn) state = CaptureState.CountIn;
+    else if (!loopback && this.transport < this.pendingPunchIn) state = CaptureState.CountIn;
+
+    if (this.pendingKind === CaptureKind.Notes) {
+      this.captureState = state;
+      this.captureKind = CaptureKind.Notes;
+      this.notesPunchIn = this.pendingPunchIn;
+      this.pendingSession = 0;
+      this.pendingAborted = false;
+      return;
+    }
 
     c[Cap.StartTransport] = take ? this.transport : 0;
     c[Cap.PunchIn] = take ? this.pendingPunchIn : 0;
@@ -412,7 +444,9 @@ export class WorkletCore {
 
   /** Stop pressed (or implied) at the current transport sample. */
   private endCapture(): void {
-    if (this.captureState === CaptureState.CountIn) {
+    if (this.captureKind === CaptureKind.Notes) {
+      this.captureState = CaptureState.Idle;
+    } else if (this.captureState === CaptureState.CountIn) {
       this.closeCapture(CaptureEnd.Aborted);
     } else if (this.captureState === CaptureState.Recording && this.captureKind === CaptureKind.Take) {
       this.stampEnd(this.transport);
@@ -438,6 +472,10 @@ export class WorkletCore {
 
   private capture(): void {
     if (this.captureState === CaptureState.Idle) return;
+    if (this.captureKind === CaptureKind.Notes) {
+      if (this.transport + QUANTUM > this.notesPunchIn) this.captureState = CaptureState.Recording;
+      return;
+    }
     if (this.captureKind === CaptureKind.Take && this.captureState !== CaptureState.TailDrain) {
       // Only reachable while playing: `beginCapture` starts takes together with the transport.
       const next = this.transport + QUANTUM;
@@ -613,7 +651,7 @@ export class WorkletCore {
     Atomics.store(
       tel,
       Tel.CaptureState,
-      this.captureKind === CaptureKind.Take ? this.captureState : CaptureState.Idle,
+      this.captureKind === CaptureKind.Loopback ? CaptureState.Idle : this.captureState,
     );
     Atomics.store(tel, Tel.NanGuardFaults, this.mem32[this.statusAt + Status.NanGuardFaults]);
     for (let i = 0; i < TRACK_PEAK_WORDS; i++) {

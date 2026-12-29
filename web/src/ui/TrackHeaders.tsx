@@ -5,13 +5,14 @@ import { orderedTracks, trackAudibility } from "../state/tracks";
 import { keepsNativeMenu, useContextMenu } from "./ContextMenu";
 import { FaderControl } from "./FaderControl";
 import { Renamable } from "./InlineRename";
-import { addTrackItems, trackMenuItems } from "./menus";
+import { addInstrumentItems, addTrackItems, trackMenuItems } from "./menus";
 import type { MeterRegistry } from "./meterRegistry";
 import { formatDb, formatPan } from "./meters";
 import { peerColor } from "./timelineRenderer";
 import { LANE_HEIGHT_PX } from "./timelineView";
+import { isTempoLaneOpen } from "./tempoLane";
 import { LAYOUT, rgb24ToHex } from "./tokens";
-import { OutputSelect, PAN_TAPER, SendsPopover, TRACK_FADER_TAPER, TrackToggles } from "./trackControls";
+import { NoteInputPopover, OutputSelect, PAN_TAPER, SendsPopover, TRACK_FADER_TAPER, TrackToggles } from "./trackControls";
 
 export const INPUT_MODE_LABEL: Record<InputChannelMode, string> = {
   mono_ch0: "Ch1",
@@ -61,6 +62,19 @@ export const TrackHeaders: React.FC<TrackHeadersProps> = ({
           <button
             type="button"
             className="daw-btn daw-btn--xs"
+            data-tip="Add Instrument"
+            aria-haspopup="menu"
+            disabled={!isEditor}
+            onClick={(e) => {
+              const { left, bottom } = e.currentTarget.getBoundingClientRect();
+              openMenu({ clientX: left, clientY: bottom }, addInstrumentItems(controller, snapshot));
+            }}
+          >
+            + Inst
+          </button>
+          <button
+            type="button"
+            className="daw-btn daw-btn--xs"
             data-tip="Add Bus"
             disabled={!isEditor}
             onClick={() => void controller.addTrack("bus")}
@@ -84,6 +98,20 @@ export const TrackHeaders: React.FC<TrackHeadersProps> = ({
           ))}
         </div>
       </div>
+      {isTempoLaneOpen(snapshot) && (
+        <div className="daw-tempo-header" data-testid="tempo-lane-header">
+          <span>Tempo</span>
+          <button
+            type="button"
+            className="daw-btn daw-btn--xs"
+            data-tip="Hide Tempo Lane"
+            aria-label="Hide tempo lane"
+            onClick={() => controller.setTempoLane(false)}
+          >
+            ×
+          </button>
+        </div>
+      )}
       <div ref={scrollContainerRef} className="daw-track-headers-scroll">
         {orderedTracks(snapshot.song).map((track) => (
           <TrackHeaderRow
@@ -200,7 +228,10 @@ const TrackHeaderRow: React.FC<{
                 disabled={!isEditor}
               />
             </div>
-            {snapshot.armedTrackId === track.id && (
+            {snapshot.armedTrackId === track.id && track.kind === "midi" && (
+              <NoteInputPopover controller={controller} snapshot={snapshot} />
+            )}
+            {snapshot.armedTrackId === track.id && track.kind === "audio" && (
               <span className="daw-ch-badge" data-tip="Input channel">
                 {INPUT_MODE_LABEL[snapshot.inputChannelMode]}
               </span>

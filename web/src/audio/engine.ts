@@ -16,7 +16,7 @@ import { decodeTo48k } from "./decode.ts";
 import type { FromIo, IoCall, IoResults, ToIo } from "./io/messages.ts";
 import { CommandProducer, encodeCommand } from "./shared/commands.ts";
 import { GraphProducer } from "./shared/graphTransfer.ts";
-import { Tel, createEngineSabs } from "./shared/layout.ts";
+import { CLOCK_STOPPED, Tel, createEngineSabs } from "./shared/layout.ts";
 import { baselineRtlSamples, type LoopbackResult } from "./shared/rtl.ts";
 import { readTelemetryInto } from "./shared/telemetry.ts";
 import { PROCESSOR_NAME, type WorkletInit, type WorkletReady } from "./worklet/messages.ts";
@@ -59,6 +59,18 @@ function createContext(): AudioContextWithSink {
     // The hardware refuses 48 kHz: play at its rate, but recording stays disabled.
     return new AudioContext({ latencyHint: "interactive" });
   }
+}
+
+/** The context time whose sound left the speakers at `timeMs`. */
+export function heardContextTime(
+  ctx: Pick<AudioContext, "currentTime" | "baseLatency" | "outputLatency"> & Partial<Pick<AudioContext, "getOutputTimestamp">>,
+  timeMs: number,
+  nowMs = performance.now(),
+): number {
+  const { contextTime, performanceTime } = ctx.getOutputTimestamp?.() ?? {};
+  // Both are 0 until the device has played something.
+  if (contextTime && performanceTime) return contextTime + (timeMs - performanceTime) / 1_000;
+  return ctx.currentTime - (ctx.outputLatency || ctx.baseLatency || 0) + (timeMs - nowMs) / 1_000;
 }
 
 function bootWorklet(node: AudioWorkletNode, init: WorkletInit): Promise<boolean> {
@@ -345,6 +357,9 @@ export class BrowserAudioEngine implements AudioEnginePort {
       case "start_record":
         this.startRecord(cmd);
         return;
+      case "start_note_record":
+        this.push(cmd, this.nextId++);
+        return;
       case "run_loopback_chirp":
         // Needs a session and a listener for its result.
         void this.runLoopbackCalibration();
@@ -404,6 +419,14 @@ export class BrowserAudioEngine implements AudioEnginePort {
 
   readTelemetry(out: TelemetryView): void {
     if (this.runtime) readTelemetryInto(this.runtime.telemetry, out);
+  }
+
+  heardSampleAt(timeMs: number): number {
+    if (!this.runtime) return 0;
+    const { ctx, telemetry } = this.runtime;
+    const offset = Atomics.load(telemetry, Tel.ClockOffset);
+    if (offset === CLOCK_STOPPED) return Atomics.load(telemetry, Tel.TransportSample);
+    return heardContextTime(ctx, timeMs) * ctx.sampleRate + offset;
   }
 
   // ─── Calibration & events ─────────────────────────────────────────────────

@@ -39,6 +39,7 @@ export const MASTER_DEFAULT_COLOR_RGB = 0x7b8794;
 export const PROTOCOL_VERSION = 2;
 export const MAX_CLOCK_DRIFT_MS = 60_000;
 export const MAX_WRITES_PER_BATCH = 1_024;
+export const MAX_NOTES_PER_CLIP = 4_096;
 export const MAX_ASSETS_PER_BATCH = 4;
 
 /** Frozen `#[repr(u8)]` CRDT table tags (ADR 0002 §2.1). */
@@ -579,7 +580,12 @@ export type AudioCommand =
       /** `-1` when this device pair is uncalibrated: the engine uses its own latency estimate. */
       rtlSamples: number;
     }
+  /** Like `start_record`, but nothing is captured: the notes are timed on the main thread. */
+  | { kind: "start_note_record"; punchInSample: number; countInSamples: number }
   | { kind: "stop_record" }
+  /** Plays a note on a track's instrument, also while stopped. Velocity 0 releases it. */
+  | { kind: "live_note"; trackId: EntityId; pitch: number; velocity: number }
+  | { kind: "release_live_notes" }
   | { kind: "run_loopback_chirp" }
   | { kind: "set_track_gain"; trackId: EntityId; gainDb: number }
   | { kind: "set_track_pan"; trackId: EntityId; pan: number }

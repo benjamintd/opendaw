@@ -92,6 +92,7 @@ export class MockAudioEngine implements AudioEnginePort {
   private recordStartSample = 0;
   private livePeaksEndSample = 0;
   private sessionId = 0;
+  private recordsNotes = false;
 
   constructor(opts: MockAudioEngineOptions = {}) {
     this.sampleRateHz = opts.sampleRateHz ?? CANONICAL_SAMPLE_RATE_HZ;
@@ -204,12 +205,29 @@ export class MockAudioEngine implements AudioEnginePort {
         this.recordStartSample = cmd.punchInSample;
         this.livePeaksEndSample = cmd.punchInSample;
         break;
+      case "start_note_record":
+        this.isPlaying = true;
+        this.recordsNotes = true;
+        this.captureState = cmd.countInSamples > 0 ? 1 : 2;
+        this.transportSample = cmd.punchInSample - cmd.countInSamples;
+        this.recordStartSample = cmd.punchInSample;
+        break;
       case "stop_record":
-        this.finishTake();
+        if (this.recordsNotes) {
+          this.recordsNotes = false;
+          this.isPlaying = false;
+          this.captureState = 0;
+        } else this.finishTake();
         break;
       default:
         break;
     }
+  }
+
+  /** No latency, and the clock stands still between telemetry reads. */
+  heardSampleAt(timeMs: number): number {
+    const sinceReadMs = this.isPlaying ? timeMs - (this.lastReadMs ?? timeMs) : 0;
+    return this.transportSample + sinceReadMs * (CANONICAL_SAMPLE_RATE_HZ / 1000);
   }
 
   readTelemetry(out: TelemetryView): void {
@@ -221,7 +239,7 @@ export class MockAudioEngine implements AudioEnginePort {
       this.transportSample += advance;
       this.playbackClock += advance;
       if (this.captureState === 1 && this.transportSample >= this.recordStartSample) this.captureState = 2;
-      if (this.captureState === 2) this.emitCapturedPeaks();
+      if (this.captureState === 2 && !this.recordsNotes) this.emitCapturedPeaks();
       if (
         this.loopEnabled &&
         this.captureState === 0 &&

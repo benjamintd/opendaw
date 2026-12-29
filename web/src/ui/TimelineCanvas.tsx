@@ -10,9 +10,12 @@ import { orderedTracks } from "../state/tracks";
 import { useContextMenu } from "./ContextMenu";
 import { RenameInput } from "./InlineRename";
 import { LiveWaveform } from "./liveWaveform";
-import { addTrackItems, clipMenuItems, rulerMenuItems, takeItems } from "./menus";
+import { addTrackItems, clipMenuItems, rulerMenuItems, takeItems, tempoMenuItems } from "./menus";
 import type { MeterRegistry } from "./meterRegistry";
 import { formatAudioLoad, formatLcdTime } from "./meters";
+import { tempoChangeAt } from "../state/tempoChanges";
+import { draggedBpmMilli } from "./tempoLane";
+import { wheelTimeline, type TimelineLink } from "./timelineLink";
 import { drawTimeline } from "./timelineRenderer";
 import {
   EMPTY_DRAFT,
@@ -31,8 +34,6 @@ import {
 } from "./timelineView";
 
 const DRAG_THRESHOLD_PX = 3;
-const WHEEL_ZOOM_PER_PX = 0.005;
-const WHEEL_LINE_PX = 16;
 
 export interface TimelineCanvasProps {
   controller: DawController;
@@ -41,6 +42,7 @@ export interface TimelineCanvasProps {
   trackHeadersScrollRef: React.RefObject<HTMLDivElement | null>;
   lcdTimeRef: React.RefObject<HTMLSpanElement | null>;
   audioLoadRef: React.RefObject<HTMLSpanElement | null>;
+  timeline: TimelineLink;
 }
 
 interface Drag {
@@ -61,6 +63,7 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
   trackHeadersScrollRef,
   lcdTimeRef,
   audioLoadRef,
+  timeline,
 }) => {
   const openMenu = useContextMenu();
   const [renaming, setRenaming] = useState<{ clipId: EntityId; style: React.CSSProperties } | null>(null);
@@ -70,19 +73,18 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
   const snapshotRef = useRef(snapshot);
   snapshotRef.current = snapshot;
 
-  const scrollXRef = useRef(0);
-  const zoomAnchorXRef = useRef<number | null>(null);
   const peaksRef = useRef(new Map<AssetHash, Int16Array>());
   const liveRef = useRef(new LiveWaveform());
   const dragRef = useRef<Drag | null>(null);
   const draftRef = useRef<TimelineDraft>(EMPTY_DRAFT);
   const hoveredClipIdRef = useRef<EntityId | null>(null);
+  const hoveredTempoTickRef = useRef<number | null>(null);
 
   const currentView = (): TimelineView => {
     const canvas = canvasRef.current;
     return createView(
       { widthPx: canvas?.clientWidth || 800, heightPx: canvas?.clientHeight || 400 },
-      { x: scrollXRef.current, y: trackHeadersScrollRef.current?.scrollTop ?? 0 },
+      { x: timeline.scrollX, y: trackHeadersScrollRef.current?.scrollTop ?? 0 },
       snapshotRef.current,
       controller.crdt,
     );
@@ -152,10 +154,10 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
         const oldView = { ...view, pxPerTick: view.pxPerTick / scale };
         const playheadX = sampleToX(oldView, telemetry.transportSample);
         const playheadVisible = playheadX >= 0 && playheadX <= view.widthPx;
-        const anchorX = zoomAnchorXRef.current ?? (playheadVisible ? playheadX : view.widthPx / 2);
-        scrollXRef.current = Math.max(0, (scrollXRef.current + anchorX) * scale - anchorX);
+        const anchorX = timeline.zoomAnchorX ?? (playheadVisible ? playheadX : view.widthPx / 2);
+        timeline.scrollX = Math.max(0, (timeline.scrollX + anchorX) * scale - anchorX);
         lastZoom = snap.zoomPxPerBeat;
-        zoomAnchorXRef.current = null;
+        timeline.zoomAnchorX = null;
         view = currentView();
       }
       // Turn the page when the playhead leaves the view, not when the user scrolls away from it.
@@ -163,7 +165,7 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
       const isX = sampleToX(view, Math.max(0, telemetry.transportSample));
       lastSample = Math.max(0, telemetry.transportSample);
       if (!dragRef.current && wasX >= 0 && wasX <= view.widthPx && (isX < 0 || isX > view.widthPx)) {
-        scrollXRef.current += isX;
+        timeline.scrollX += isX;
         view = currentView();
       }
 
@@ -182,37 +184,30 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
         telemetry,
         peaksByHash: peaksRef.current,
         live: liveRef.current,
+        liveNotes: controller.noteInput.liveNotes(),
         peerPresence: controller.getPeerPresence(),
         hoveredClipId: hoveredClipIdRef.current,
+        hoveredTempoTick: hoveredTempoTickRef.current,
         nowMs: performance.now(),
       });
+      for (const listener of timeline.frameListeners) listener(telemetry);
     };
     rafId = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(rafId);
-  }, [controller, meterRegistry, trackHeadersScrollRef, lcdTimeRef, audioLoadRef]);
+  }, [controller, meterRegistry, trackHeadersScrollRef, lcdTimeRef, audioLoadRef, timeline]);
 
   // React's wheel listeners are passive, and this one must stop the browser's own zoom.
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const onWheel = (e: WheelEvent) => {
-      e.preventDefault();
       setRenaming(null);
-      const unit = e.deltaMode === 1 ? WHEEL_LINE_PX : 1;
-      let dx = e.deltaX * unit;
-      let dy = e.deltaY * unit;
-      if (e.metaKey || e.ctrlKey) {
-        zoomAnchorXRef.current = e.clientX - canvas.getBoundingClientRect().left;
-        controller.setZoomPxPerBeat(controller.getSnapshot().zoomPxPerBeat * Math.exp(-dy * WHEEL_ZOOM_PER_PX));
-        return;
-      }
-      if (e.shiftKey && dx === 0) [dx, dy] = [dy, 0];
-      scrollXRef.current = Math.max(0, scrollXRef.current + dx);
+      const dy = wheelTimeline(e, timeline, controller, e.clientX - canvas.getBoundingClientRect().left);
       if (trackHeadersScrollRef.current) trackHeadersScrollRef.current.scrollTop += dy;
     };
     canvas.addEventListener("wheel", onWheel, { passive: false });
     return () => canvas.removeEventListener("wheel", onWheel);
-  }, [controller, trackHeadersScrollRef]);
+  }, [controller, trackHeadersScrollRef, timeline]);
 
   const hitAt = (view: TimelineView, x: number, y: number): TimelineHit => {
     const { song, loopStartSample, loopEndSample } = snapshotRef.current;
@@ -257,6 +252,24 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
     return { move, end };
   };
 
+  /** Drags the change under the pointer, or a new one where there is none. */
+  const beginTempoDrag = (hitTick: number | null, startX: number, startY: number) => {
+    const snap = snapshotRef.current;
+    if (snap.role !== "editor" || snap.recordingPhase !== "idle") return { move: () => {}, end: () => {} };
+    const tick = hitTick ?? controller.snapTick(xToTick(currentView(), startX));
+    const from = tempoChangeAt(snap.song, tick);
+    let { bpmMilli } = from;
+    setDraft({ tempo: { tick, bpmMilli } });
+    const move = (_x: number, y: number) => {
+      bpmMilli = draggedBpmMilli(from.bpmMilli, y - startY);
+      setDraft({ tempo: { tick, bpmMilli } });
+    };
+    const end = () => {
+      if (from.tick !== tick || bpmMilli !== from.bpmMilli) void controller.setTempoAt(tick, bpmMilli);
+    };
+    return { move, end };
+  };
+
   const beginFadeDrag = ({ clip, startSample }: ClipBox, edge: "in" | "out") => {
     let samples: number | null = null;
     if (clip.kind !== "audio") return { move: () => {}, end: () => {} };
@@ -269,6 +282,20 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
     };
     const end = () => {
       if (samples !== null) void controller.setClipFade(clip.id, edge, samples);
+    };
+    return { move, end };
+  };
+
+  const beginClipEndDrag = ({ clip, startSample }: ClipBox) => {
+    const startTick = controller.crdt.sampleToTick(startSample);
+    let lengthTicks: number | null = null;
+    const move = (x: number) => {
+      lengthTicks = Math.max(1, controller.snapTick(xToTick(currentView(), x)) - startTick);
+      setDraft({ clipEnd: { clipId: clip.id, endSample: controller.crdt.tickToSample(startTick + lengthTicks) } });
+    };
+    const end = () => {
+      if (lengthTicks !== null) void controller.resizeMidiClip(clip.id, lengthTicks);
+      else controller.selectClip(clip.id);
     };
     return { move, end };
   };
@@ -379,11 +406,25 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
       openMenu(e, rulerMenuItems(controller, snapshotRef.current, at));
       return;
     }
+    if (hit.kind === "tempo") {
+      const tick = hit.tick ?? controller.snapTick(xToTick(currentView(), x));
+      openMenu(e, tempoMenuItems(controller, snapshotRef.current, tick));
+      return;
+    }
     if (hit.kind === "lane") {
       const { track } = hit;
       if (track) controller.selectTrack(track.id);
       const snap = controller.getSnapshot();
       openMenu(e, [
+        ...(track?.kind === "midi"
+          ? [
+              {
+                label: "Add clip",
+                disabled: snap.role !== "editor",
+                onSelect: () => void controller.noteEditor.addClip(track.id, xToTick(currentView(), x)),
+              },
+            ]
+          : []),
         {
           label: "Import audio…",
           disabled: snap.role !== "editor",
@@ -399,6 +440,7 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
     }
     const { box } = hit;
     if (!snapshotRef.current.selectedClipIds.has(box.clip.id)) controller.selectClip(box.clip.id);
+    controller.selectTrack(box.clip.track_id);
     openMenu(e, clipMenuItems(controller, controller.getSnapshot(), box.clip, () => renameClip(box)));
   };
 
@@ -414,8 +456,13 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
       case "ruler":
         controller.seekToSample(snapSample(x));
         return { move: (px) => controller.seekToSample(snapSample(px)), end: () => undefined };
+      case "tempo":
+        return beginTempoDrag(hit.tick, x, y);
       case "fade":
         if (snapshotRef.current.role === "editor") return beginFadeDrag(hit.box, hit.edge);
+        return beginClipDrag(hit.box, x, shiftKey);
+      case "clip-end":
+        if (snapshotRef.current.role === "editor") return beginClipEndDrag(hit.box);
         return beginClipDrag(hit.box, x, shiftKey);
       case "takes":
         return beginTakesPress(hit.box, x, shiftKey);
@@ -457,6 +504,7 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
     if (!drag) {
       const hit = hitAt(currentView(), x, y);
       hoveredClipIdRef.current = "box" in hit ? hit.box.clip.id : null;
+      hoveredTempoTickRef.current = hit.kind === "tempo" ? hit.tick : null;
       e.currentTarget.style.cursor = cursorFor(hit, snapshotRef.current.role === "editor");
       return;
     }
@@ -501,6 +549,12 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
           const [x, y] = localPoint(e);
           const hit = hitAt(currentView(), x, y);
           if (hit.kind === "clip" && y < hit.box.bodyY) renameClip(hit.box);
+          else if (hit.kind === "clip" && hit.box.clip.kind === "midi") controller.showDockTab("notes");
+          else if (hit.kind === "tempo" && hit.tick !== null) void controller.deleteTempoAt(hit.tick);
+          else if (hit.kind === "lane" && hit.track?.kind === "midi" && snapshot.role === "editor") {
+            void controller.noteEditor.addClip(hit.track.id, xToTick(currentView(), x));
+            controller.showDockTab("notes");
+          }
         }}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
@@ -509,6 +563,7 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
         onLostPointerCapture={(e) => finishDrag(e, false)}
         onPointerLeave={() => {
           hoveredClipIdRef.current = null;
+          hoveredTempoTickRef.current = null;
         }}
       />
       {renamedClip && !renamedClip.deleted && (
@@ -542,7 +597,8 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
 function cursorFor(hit: TimelineHit, isEditor: boolean): string {
   if (hit.kind === "loop") return hit.part === "start" || hit.part === "end" ? "ew-resize" : "pointer";
   if (hit.kind === "takes") return "pointer";
-  if (hit.kind === "fade" && isEditor) return "ew-resize";
+  if (hit.kind === "tempo" && isEditor) return hit.tick === null ? "copy" : "ns-resize";
+  if ((hit.kind === "fade" || hit.kind === "clip-end") && isEditor) return "ew-resize";
   if (hit.kind === "clip" && isEditor) return "grab";
   return "default";
 }

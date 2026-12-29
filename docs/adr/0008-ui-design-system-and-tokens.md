@@ -204,7 +204,7 @@ Every control exports both `uToValue(u)` and exact inverse `valueToU(v)` in `web
 ### 2.5 Keyboard-First DAW Shortcuts (Logic / Ableton Muscle Memory)
 
 **Global guard rules:**
-- Ignore all shortcuts when focus is in `input | textarea | select | [contenteditable="true"]`.
+- Ignore all shortcuts when focus is in `input | textarea | select | [contenteditable="true"]`. Sliders and checkboxes take no text, so only their own keys (arrows, `Space`) are left to them.
 - Ignore `Space` and `Enter` when focus is on `button | a | [role="button"]` (prevents double-firing transport + focused button).
 - Bare-key shortcuts MUST require `!e.metaKey && !e.ctrlKey && !e.altKey` (never intercepting `Cmd+R`, `Cmd+S`, `Cmd+L`, `Cmd+1`).
 - All mutating shortcuts are suppressed when `role === "viewer"`; `R` is suppressed when `sampleRateHz !== 48_000`.
@@ -213,7 +213,7 @@ Every control exports both `uToValue(u)` and exact inverse `valueToU(v)` in `web
 | :--- | :--- |
 | `Space` | Play / Stop (stops recording cleanly if recording) |
 | `R` | Record / Stop Recording (`editor` + `48 kHz` only) |
-| `Shift+R` | Toggle Record Arm on selected `Audio` track (`editor` only) |
+| `Shift+R` | Toggle Record Arm on selected `Audio` or instrument track (`editor` only) |
 | `Enter` / `0` | Return Playhead to Bar 1 Beat 1 (or Loop Start) |
 | `L` | Toggle Loop |
 | `K` | Toggle Metronome |
@@ -221,9 +221,13 @@ Every control exports both `uToValue(u)` and exact inverse `valueToU(v)` in `web
 | `Cmd/Ctrl+Z` / `Cmd/Ctrl+Shift+Z` / `Ctrl+Y` | Local Selective Undo / Redo (`editor` only) |
 | `Cmd/Ctrl+E` | Split selected clip at playhead (`editor` only) |
 | `T` | Next take of the selected clip (`editor` only) |
-| `Delete` / `Backspace` | Tombstone selected clip(s) (`editor` only) |
+| `Delete` / `Backspace` | Tombstone the selected notes, else the selected clip(s) (`editor` only) |
+| `Shift+K` | Toggle the computer keyboard as an instrument; while on, `A W S E D F T G Y H U J K O L P` play, `Z X` change octave and `C V` velocity |
+| `Q` | Quantize the selected notes, else the selected clips (`editor` only) |
+| Arrows | Selected notes: up/down a semitone (`Shift`: an octave), left/right one grid step (`editor` only) |
+| `Cmd/Ctrl+A` | Select all notes, when the `Notes` tab is open |
 | `Cmd/Ctrl+Wheel` or `=` / `+` / `-` | Horizontal timeline zoom anchored at playhead/cursor |
-| `1` / `2` | Toggle Bottom Dock: `Mixer` / `FX Device Chain` |
+| `1` / `2` / `3` | Toggle Bottom Dock: `Mixer` / `FX Device Chain` / `Notes` (taller, `340 px`) |
 | `Shift+Drag` / `Double-Click` | `10×` incremental fine drag / Reset fader or knob to default |
 
 ### 2.6 Direct Editing (added after first user testing)

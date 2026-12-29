@@ -1,11 +1,13 @@
 /** Timeline geometry: sample/tick/pixel mapping, clip boxes and hit testing. No drawing. */
 
 import { PPQ, type ClipDto, type EntityId, type SongStateDto, type TrackDto } from "../contracts";
-import type { LaneHeightMode } from "../state/dawStore";
+import type { DawUiSnapshot, LaneHeightMode } from "../state/dawStore";
+import type { TempoChange } from "../state/tempoChanges";
 import { clipEndSample, clipStartSample } from "../state/clips";
 import { clampEffectiveFades } from "../state/sip";
 import { takeGroups } from "../state/takes";
 import { orderedTracks } from "../state/tracks";
+import { isTempoLaneOpen, tempoTickAt } from "./tempoLane";
 import { LAYOUT } from "./tokens";
 
 export const LANE_HEIGHT_PX: Record<LaneHeightMode, number> = {
@@ -21,6 +23,7 @@ export const TAKE_BADGE_W_PX = 34;
 const MIN_TAKE_BADGE_CLIP_PX = 56;
 const CLIP_INSET_PX = 2;
 const LOOP_EDGE_GRAB_PX = 5;
+const CLIP_END_GRAB_PX = 5;
 /** Narrower clips have no room for two handles and something to drag in between. */
 const MIN_FADE_HANDLE_CLIP_PX = 24;
 
@@ -35,6 +38,8 @@ export interface TimelineView {
   scrollX: number;
   scrollY: number;
   laneHeightPx: number;
+  /** Top of the track lanes, below the ruler and the tempo lane. */
+  lanesTopPx: number;
   pxPerTick: number;
   tempo: TempoLookup;
 }
@@ -44,15 +49,25 @@ export interface TimelineDraft {
   clips: ReadonlyMap<EntityId, { startSample: number; trackId: EntityId }>;
   fade: { clipId: EntityId; edge: "in" | "out"; samples: number } | null;
   loop: { startSample: number; endSample: number } | null;
+  /** End of a MIDI clip that is being resized. */
+  clipEnd: { clipId: EntityId; endSample: number } | null;
   marquee: { x1: number; y1: number; x2: number; y2: number } | null;
+  tempo: TempoChange | null;
 }
 
-export const EMPTY_DRAFT: TimelineDraft = { clips: new Map(), fade: null, loop: null, marquee: null };
+export const EMPTY_DRAFT: TimelineDraft = {
+  clips: new Map(),
+  fade: null,
+  loop: null,
+  clipEnd: null,
+  marquee: null,
+  tempo: null,
+};
 
 export function createView(
   size: { widthPx: number; heightPx: number },
   scroll: { x: number; y: number },
-  snap: { zoomPxPerBeat: number; laneHeightMode: LaneHeightMode },
+  snap: Pick<DawUiSnapshot, "zoomPxPerBeat" | "laneHeightMode" | "tempoLane" | "song">,
   tempo: TempoLookup,
 ): TimelineView {
   return {
@@ -60,6 +75,7 @@ export function createView(
     scrollX: scroll.x,
     scrollY: scroll.y,
     laneHeightPx: LANE_HEIGHT_PX[snap.laneHeightMode],
+    lanesTopPx: LAYOUT.rulerHeight + (isTempoLaneOpen(snap) ? LAYOUT.tempoLaneHeight : 0),
     pxPerTick: snap.zoomPxPerBeat / PPQ,
     tempo,
   };
@@ -78,12 +94,12 @@ export function xToSample(view: TimelineView, x: number): number {
 }
 
 export function laneTop(view: TimelineView, laneIndex: number): number {
-  return LAYOUT.rulerHeight + laneIndex * view.laneHeightPx - view.scrollY;
+  return view.lanesTopPx + laneIndex * view.laneHeightPx - view.scrollY;
 }
 
 export function trackAtY(view: TimelineView, song: SongStateDto, y: number): TrackDto | null {
-  if (y < LAYOUT.rulerHeight) return null;
-  return orderedTracks(song)[Math.floor((y - LAYOUT.rulerHeight + view.scrollY) / view.laneHeightPx)] ?? null;
+  if (y < view.lanesTopPx) return null;
+  return orderedTracks(song)[Math.floor((y - view.lanesTopPx + view.scrollY) / view.laneHeightPx)] ?? null;
 }
 
 export interface ClipBox {
@@ -117,11 +133,13 @@ export function layoutClips(view: TimelineView, song: SongStateDto, draft: Timel
     if (!lane) continue;
     const y = laneTop(view, lane.index) + CLIP_INSET_PX;
     const h = view.laneHeightPx - 2 * CLIP_INSET_PX;
-    if (y + h < LAYOUT.rulerHeight || y > view.heightPx) continue;
+    if (y + h < view.lanesTopPx || y > view.heightPx) continue;
     const startSample = moved?.startSample ?? clipStartSample(clip, view.tempo);
     // A MIDI clip keeps its length in ticks, so it may change in samples where it is dragged to.
     const endSample =
-      clip.kind === "audio"
+      draft.clipEnd?.clipId === clip.id
+        ? draft.clipEnd.endSample
+        : clip.kind === "audio"
         ? startSample + clip.length_samples
         : clipEndSample({ ...clip, start: { type: "samples", value: startSample } }, view.tempo);
     const x = sampleToX(view, startSample);
@@ -177,8 +195,11 @@ export function fadeHandleX(box: ClipBox): { in: number; out: number } {
 export type TimelineHit =
   | { kind: "loop"; part: "start" | "end" | "body" | "none" }
   | { kind: "ruler" }
+  /** `tick` is that of the change under the pointer, if any. */
+  | { kind: "tempo"; tick: number | null }
   | { kind: "fade"; box: ClipBox; edge: "in" | "out" }
   | { kind: "takes"; box: ClipBox }
+  | { kind: "clip-end"; box: ClipBox }
   | { kind: "clip"; box: ClipBox }
   | { kind: "lane"; track: TrackDto | null };
 
@@ -197,6 +218,7 @@ export function hitTest(
     return { kind: "loop", part: x > x1 && x < x2 ? "body" : "none" };
   }
   if (y < LAYOUT.rulerHeight) return { kind: "ruler" };
+  if (y < view.lanesTopPx) return { kind: "tempo", tick: tempoTickAt(view, song, x) };
 
   // Topmost first: later boxes are drawn over earlier ones.
   for (const box of layoutClips(view, song, EMPTY_DRAFT).reverse()) {
@@ -208,6 +230,8 @@ export function hitTest(
       if (grabs(handles.in)) return { kind: "fade", box, edge: "in" };
       if (grabs(handles.out)) return { kind: "fade", box, edge: "out" };
     }
+    const hasEnd = box.clip.kind === "midi" && box.w >= MIN_FADE_HANDLE_CLIP_PX;
+    if (hasEnd && x >= box.x + box.w - CLIP_END_GRAB_PX) return { kind: "clip-end", box };
     return { kind: "clip", box };
   }
   return { kind: "lane", track: trackAtY(view, song, y) };

@@ -6,9 +6,13 @@ import { DAW_BIN, WEB_URL, mintJwt } from "../env.ts";
 
 export const uniqueSong = () => `e2e-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
-/** A user in their own browser profile. Fails the test on any page error or console error. */
-export async function join(browser: Browser, songId: string, name: string): Promise<Page> {
+/**
+ * A user in their own browser profile. Fails the test on any page error or console error.
+ * `setup` runs in the page before the app does.
+ */
+export async function join(browser: Browser, songId: string, name: string, setup?: () => void): Promise<Page> {
   const context = await browser.newContext();
+  if (setup) await context.addInitScript(setup);
   const page = await context.newPage();
   page.on("pageerror", (err) => expect.soft(err.message, `${name}: page error`).toBe(""));
   page.on("console", (msg) => {

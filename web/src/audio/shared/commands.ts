@@ -26,6 +26,9 @@ export const Op = {
   RunLoopbackChirp: 9,
   SetParam: 10,
   ClearParam: 11,
+  LiveNote: 12,
+  ReleaseLiveNotes: 13,
+  StartNoteRecord: 14,
 } as const;
 
 /** `kind` argument of `daw_set_param` / `daw_clear_param`. */
@@ -108,8 +111,23 @@ export function encodeCommand(cmd: AudioCommand, ctx: EncodeContext): Int32Array
       w[4] = Math.round(cmd.rtlSamples);
       w[7] = ctx.sessionId;
       break;
+    case "start_note_record":
+      w[0] = Op.StartNoteRecord;
+      w[1] = Math.round(cmd.punchInSample);
+      w[2] = Math.round(cmd.countInSamples);
+      w[7] = ctx.sessionId;
+      break;
     case "stop_record":
       w[0] = Op.StopRecord;
+      break;
+    case "live_note":
+      w[0] = Op.LiveNote;
+      w.set(uuidToWords(cmd.trackId), 1);
+      w[5] = cmd.pitch;
+      w[6] = cmd.velocity;
+      break;
+    case "release_live_notes":
+      w[0] = Op.ReleaseLiveNotes;
       break;
     case "run_loopback_chirp":
       w[0] = Op.RunLoopbackChirp;

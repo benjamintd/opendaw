@@ -182,7 +182,7 @@ export class Rig {
   /** Renders one quantum and records the output. */
   quantum(): void {
     const input = this.input();
-    this.core.process(input ?? [], this.out);
+    this.core.process(input ?? [], this.out, this.outL.length);
     this.outL.push(...this.out[0]);
     this.outR.push(...this.out[1]);
   }
@@ -199,7 +199,7 @@ export class Rig {
   }
 
   send(cmd: AudioCommand): number {
-    const sessionId = cmd.kind === "start_record" || cmd.kind === "run_loopback_chirp" ? this.nextSession++ : 0;
+    const sessionId = cmd.kind === "start_record" || cmd.kind === "start_note_record" || cmd.kind === "run_loopback_chirp" ? this.nextSession++ : 0;
     this.commands.push(encodeCommand(cmd, { overrideSeq: this.graphSeq + 1, sessionId }));
     return sessionId;
   }

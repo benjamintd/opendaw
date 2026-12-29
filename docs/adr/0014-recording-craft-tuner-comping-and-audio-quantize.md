@@ -1,0 +1,103 @@
+# PRD 0014: Recording Craft — Tuner, Loop-Punch Comping & In-Browser Audio Quantize
+
+- **Status:** Proposed (v2 — Audited)
+- **Date:** 2026-12-29
+- **Builds on:** ADR 0001 (quantization & overlaps), ADR 0003 (live overdubbing, `AudioWorklet`, Capture SAB), ADR 0005 (`daw-analysis` onset detection & slice-quantize), ADR 0009 (MIDI overdub/takes)
+
+---
+
+## 1. Summary
+
+Live overdubbing already works for single linear passes with sample-accurate RTL compensation, take switching already exists (`takeGroups`, `2/3▾` badge, `T` cycle, `Cmd+E` split-all-takes in `web/src/state/takes.ts`), and `daw-analysis` already implements onset detection and slice-quantization for the CLI. Three things separate "you can record a track" from "musicians genuinely love tracking guitar, bass, and vocals here":
+
+1. **A built-in Chromatic Tuner** on armed audio tracks (down to low bass B0 `30.87 Hz`).
+2. **Loop-Cycle Take Recording & Quick-Swipe Comping** (record 4 passes over a chorus loop, swipe the best bars from each take without leaving the DAW).
+3. **In-Browser Audio Transient Quantize** (bringing `daw-analysis`'s onset detection & slice-quantize into the browser).
+
+*All three phases require **zero CRDT schema or wire-protocol changes** (`PROTOCOL_VERSION = 2` throughout). Elastic Audio / Warp Markers (time-stretching) is intentionally extracted to a separate future ADR (`0017`) so it can be designed with its own RAM, latency, and schema budget.*
+
+### Where we are today
+
+| Today | Why it has to change |
+| :--- | :--- |
+| No tuner in the DAW (`CaptureRing` is idle when not recording) | Every guitarist/bassist/vocalist has to leave the browser or use a hardware pedal just to check tuning |
+| Loop is bypassed during recording (`ADR 0003 §2.3.C`, `ADR 0009 §2.5`) | Musicians tracking a difficult 4-bar chorus or solo want continuous looped passes without stopping/rewinding after every take |
+| Takes already switch whole-clip (`2/3▾` badge, `T`, `Cmd+E`), but no stacked take lanes or quick-swipe comping | Real vocal/guitar comping mixes Bar 1–2 from Take 2 with Bar 3–4 from Take 4 visually |
+| Audio onset detection & slice-quantize exist only in `daw-cli` | Browser users can quantize MIDI notes (`Q`), but cannot tighten a slightly rushed live guitar/drum take |
+
+---
+
+## 2. Capabilities & Exact Specs
+
+### 2.1 Built-In Chromatic Tuner (Zero Schema Changes, Zero Worklet Allocations)
+
+- **Dedicated lock-free `TunerSAB` (`64 KB`):**
+  - Because `CaptureRing` only runs while recording and posting `MessagePort` frames at 20 Hz violates ADR 0003 §2.1, add a dedicated **`TunerSAB`**: `16_384` `f32` ring (`65_536 B`) + 2-word `Int32Array` header `[write_pos, enabled]`.
+  - When `enabled == 1` (tuner open on an armed audio track), `WorkletCore.readInput()` copies the raw pre-FX mono input (`inputs[0][0]`, 128 samples, `< 1 µs`, zero allocs, works even with `input_monitoring == false`) into `TunerSAB` and updates `Atomics.store(header, 0, write_pos)`. Calling the tuner ensures `audio.resume()` has started the audio context.
+- **YIN Pitch Estimator in IO Worker (`15 ms` poll):**
+  - Analysis window **`N = 4_096` samples** (`W = 2_048`, min detectable frequency **`23.4 Hz` at `48 kHz`** — cleanly covers 5-string bass **B0 = 30.87 Hz** and 4-string bass **E1 = 41.20 Hz**, which a 2,048-sample window misses!).
+  - Uses actual `AudioContext.sampleRate` (passed from Main Thread, never hardcoded `48_000`).
+  - **Validity gate:** Pitch is valid iff **RMS `>= -55 dBFS`** AND YIN cumulative mean normalized difference **`d'(tau) < 0.15`** (strictly less than `0.15`; otherwise display `--`).
+  - **Sub-sample accuracy (`±1 cent`):** Parabolic interpolation around the local minimum `tau` gives `tau_interp`, `f = sampleRate / tau_interp`, `m = 69 + 12 * log2(f / f_A4)` (`f_A4` default `440 Hz`, adjustable `432..448 Hz`), `note = round(m)`, `cents = (m - note) * 100`.
+- **UI (zero prose, ADR 0008 tokens):**
+  - Compact `20×20 px` tuning-fork toggle button in the Transport Bar (visible when an audio track is armed); full readout lives in the Right **`Audio ⚙`** drawer:
+  ```text
+  [  E2  ]  ───────│◄──  -4¢   ·   82.4 Hz   ·  A4 = 440
+  ```
+  - Needle & note badge color by `|cents|`: `<= 3¢` `--sem-healthy` (`#22C55E`), `<= 15¢` `--sem-solo` (`#EAB308`), `> 15¢` `--sem-record` (`#EF4444`).
+
+### 2.2 Loop-Cycle Recording (Audio & MIDI) & Quick-Swipe Take Lanes
+
+- **Audio Loop-Cycle Recording (Exact Monotonic Clock Math):**
+  - When Loop is ON (`loop_end > loop_start`) and Record starts, **freeze loop bounds** for the duration of the recording pass.
+  - Store `EndClock`, `LoopStart`, `LoopEnd`, and `LoopActive` in the `CaptureRing` header.
+  - Compute `captureTarget = end_clock + rtl_samples` strictly from the **monotonic unwrapped `this.clock`** (never wrapped `this.transport`!), auto-stopping cleanly if `this.clock + rtl_samples >= MAX_ASSET_SAMPLES`.
+  - If recording starts inside the loop at `S` (`loop_start < S < loop_end`), either record partial Pass 0 over `[S, loop_end)` (`offset = (S - C) + rtl_samples`, `len = loop_end - S`) followed by full passes `[loop_start, loop_end)` at `offset_k = (loop_end - C) + rtl_samples + (k - 1) * loop_len`, OR snap `punchIn = loop_start` when starting before `loop_start`.
+  - Wrap live waveform `emitPeaks()` positions through `clockToTimeline()` so live peaks overwrite visually across the loop region cleanly.
+  - Extend `RecordingFinalizedEvent` with `passes: TakePlacement[]` (sharing the single uploaded `AudioAsset`).
+  - **Single pinned trailing-pass discard rule:** Pass `k >= 1` is discarded iff `pass_k_samples < min(beat_samples, floor(loop_len_samples / 4))`. All retained prior passes commit `mute = true`; the latest retained pass commits `mute = false`.
+- **MIDI Loop-Cycle Recording:**
+  - Publish monotonic **`Tel.UnwrappedClockOffset = this.clock - frame`** in Telemetry SAB so `heardSampleAt()` never jumps backwards across a loop wrap!
+  - Clamp any held notes cleanly at `loop_end` of pass `k` (re-articulating on pass `k + 1` if still held or starting cleanly on next note-on).
+  - Respect both modes: `overdub === true` layers notes into **1 clip** over `[loop_start, loop_end)`; `overdub === false` commits separate take clips (prior takes `mute = true`, latest `mute = false`).
+- **Expandable Take Lanes & Quick-Swipe Comping (Zero Schema Changes!):**
+  - Clicking a clip's existing `2/3▾` take badge (`takes.ts`) expands stacked sub-lanes directly underneath the track showing each overlapping take's waveform/notes.
+  - **Minimum swipe width:** Clamp swipe selections to `>= max(2 * crossfade_samples + 1, 1_920)` (`40 ms`) so `8 ms` (`384`-sample) crossfades never cross `takeGroups`'s 50% overlap grouping threshold.
+  - **Exact split, crossfade & coalescing:**
+    - Mint split clip UUIDv7s in ascending lane order for deterministic tie-breaking.
+    - Match `daw-analysis`'s `onsets.rs` crossfade geometry (`8 ms` equal-power fade-in/fade-out on audio boundaries; `0` overlap on MIDI take boundaries).
+    - **Coalesce adjacent contiguous fragments of the same take** (`same asset_hash` and `prev.asset_offset + prev.length == next.asset_offset` and `prev.start + prev.length == next.start`) in the same atomic `ChangeBatch` so repeated swipes never accumulate `+3 dB` coherent self-crossfades or fragment clips.
+
+### 2.3 In-Browser Audio Transient Quantize (`Q` on Audio Clips)
+
+- **Streaming onset detection in IO Worker (no OOM):**
+  - Compile `daw_analysis::detect_onsets` for the IO Worker (or lazy analysis worker) and stream OPFS chunks sequentially — **never `readWhole()`** an entire long asset into JS/WASM RAM. Fail closed if any overlapping chunk is unhydrated in OPFS (hydrate first or abort with `Missing audio chunk — retry`).
+- **Slice planning in Main Thread `WasmCrdtEngine`:**
+  - Expose `plan_quantized_slices` on `WasmCrdtEngine` using the exact `daw-analysis` algorithm (`threshold`, `crossfade_ms` `0..=50`, `strength` `0..=100%`, `swing` `50..=75%`, current Snap grid).
+  - **Fail closed at `> 85` slices** (matching `onsets.rs` and `MAX_WRITES_PER_BATCH = 1_024` atomicity — never split into multiple batches so `Cmd+Z` always undoes in 1 step). Show compact `<= 8`-word notice: `Over 85 slices — raise threshold or split clip`.
+- Pressing **`Q`** on a selected audio clip (or right-click → **Quantize audio…**) previews transient markers on the clip and commits all crossfaded quantized slices in one atomic `ChangeBatch`.
+
+---
+
+## 3. Edge Cases
+
+| Situation | What happens |
+| :--- | :--- |
+| Tuner receives silence, DC offset, or noisy room rumble | RMS `< -55 dBFS` or YIN `d'(tau) >= 0.15` displays `--` instead of jumping randomly |
+| User stops 100 ms into Loop Pass 4 | Discards trailing pass `k >= 1` because `< min(beat_samples, floor(loop_len / 4))`; keeps Pass 3 active |
+| Loop recording runs for many passes | Single continuous `AudioAsset` uploads 2 s chunks progressively; auto-stops before `MAX_ASSET_SAMPLES`; commits all retained passes (capped by `MAX_CLIPS` / `MAX_WRITES_PER_BATCH`) |
+| User swipes back and forth over the same take region 10 times | Coalescing merges contiguous same-take fragments in the same `ChangeBatch` — zero clip explosion, zero `+3 dB` self-crossfades |
+| Audio quantize detects `> 85` transients on a long stem | Fails closed with `Over 85 slices — raise threshold or split clip`; never partially mutates the clip |
+
+---
+
+## 4. Phases
+
+| # | Phase | Result | Done when |
+| :-- | :--- | :--- | :--- |
+| 1 | `TunerSAB` (`64 KB` lock-free ring) + 4,096-sample YIN estimator in IO Worker + Transport toggle & `Audio ⚙` readout | Musicians tune guitars, 5-string bass (B0), and vocals right inside the DAW | Detects synthetic B0/E1/E2/A2/A4 sines within `±1 cent` at both `44.1` and `48 kHz` with `< 1 µs` and `0` allocs in `AudioWorklet` |
+| 2 | Loop-Cycle Take Recording (Audio & MIDI, monotonic unwrapped clock) + Expandable Take Lanes & Quick-Swipe Comping (with fragment coalescing) | Record 4 chorus passes seamlessly and swipe the best comp | 4 looped takes share 1 `AudioAsset` with 0 dropped samples across loop wraps; quick-swipe comp undoes in 1 `Cmd+Z` with zero self-crossfades |
+| 3 | In-Browser Audio Slice-Quantize (streaming IO Worker onset detection + `WasmCrdtEngine` `plan_quantized_slices`) | Press `Q` on an audio clip to tighten timing visually | Matches `daw quantize --mode slice` output bit-for-bit; fails closed cleanly at `> 85` slices |
+
+**Deferred to dedicated future ADR (`0017`):** Elastic Audio / Warp Markers (time-stretching), because it introduces CRDT schema changes, CPU overhead, and RAM-budget trade-offs that warrant an independent spec.
+**Out of scope:** Auto-Tune / real-time vocal pitch correction (separate creative FX PRD), polyphonic Melodyne-style pitch editing.

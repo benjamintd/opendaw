@@ -6,7 +6,8 @@ import { ContextMenuProvider, keepsNativeMenu } from "./ContextMenu";
 import { TooltipLayer } from "./controls";
 import { MeterRegistry } from "./meterRegistry";
 import { RightDrawer } from "./RightDrawer";
-import { dispatchDawShortcut, type ShortcutHandlers } from "./shortcuts";
+import { dispatchDawShortcut, isTextInputTarget, type ShortcutHandlers } from "./shortcuts";
+import { createTimelineLink } from "./timelineLink";
 import { TimelineCanvas } from "./TimelineCanvas";
 import { TrackHeaders } from "./TrackHeaders";
 import { TransportBar, rateMismatchText } from "./TransportBar";
@@ -24,6 +25,7 @@ export const DawApp: React.FC<DawAppProps> = ({ controller, session }) => {
     () => controller.getSnapshot(),
   );
   const [meterRegistry] = useState(() => new MeterRegistry());
+  const [timeline] = useState(createTimelineLink);
   const trackHeadersScrollRef = useRef<HTMLDivElement | null>(null);
   const lcdTimeRef = useRef<HTMLSpanElement | null>(null);
   const audioLoadRef = useRef<HTMLSpanElement | null>(null);
@@ -51,13 +53,26 @@ export const DawApp: React.FC<DawAppProps> = ({ controller, session }) => {
       redo: () => void controller.redo(),
       splitClip: () => void controller.splitSelectedClipAtPlayhead(),
       cycleTake: () => void controller.cycleTake(),
-      deleteSelectedClips: () => void controller.deleteSelectedClips(),
+      deleteSelection: () =>
+        void (controller.getSnapshot().selectedNoteIds.size > 0
+          ? controller.noteEditor.delete()
+          : controller.deleteSelectedClips()),
+      quantize: () => void controller.noteEditor.quantize(),
+      transpose: (semitones) => void controller.noteEditor.transpose(semitones),
+      nudge: (direction) => void controller.noteEditor.nudge(direction),
+      selectAllNotes: () => controller.noteEditor.selectAll(),
+      toggleKeys: () => controller.noteInput.toggleKeys(),
       zoomIn: () => controller.zoomIn(),
       zoomOut: () => controller.zoomOut(),
       toggleDockTab: (tab) => controller.toggleDockTab(tab),
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      const { role, sampleRateHz, selectedTrackId, song, selectedClipIds } = controller.getSnapshot();
+      if (!isTextInputTarget(e.target) && controller.noteInput.keyDown(e)) {
+        e.preventDefault();
+        return;
+      }
+      const { role, sampleRateHz, selectedTrackId, song, selectedClipIds, selectedNoteIds, dockOpen, dockTab } =
+        controller.getSnapshot();
       dispatchDawShortcut(
         e,
         {
@@ -65,12 +80,23 @@ export const DawApp: React.FC<DawAppProps> = ({ controller, session }) => {
           sampleRateHz,
           selectedTrackKind: (selectedTrackId && song.tracks[selectedTrackId]?.kind) || null,
           hasSelectedClip: selectedClipIds.size > 0,
+          hasSelectedNotes: selectedNoteIds.size > 0,
+          notesOpen: dockOpen && dockTab === "notes",
         },
         handlers,
       );
     };
+    const onKeyUp = (e: KeyboardEvent) => controller.noteInput.keyUp(e);
+    // Key releases go to whichever window has the focus.
+    const onBlur = () => controller.noteInput.releaseAll();
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onBlur);
+    };
   }, [controller]);
 
   if (snapshot.isolationBlocked) {
@@ -109,12 +135,13 @@ export const DawApp: React.FC<DawAppProps> = ({ controller, session }) => {
               trackHeadersScrollRef={trackHeadersScrollRef}
               lcdTimeRef={lcdTimeRef}
               audioLoadRef={audioLoadRef}
+              timeline={timeline}
             />
             <Banners controller={controller} />
           </div>
           <RightDrawer {...common} />
         </main>
-        <BottomDock {...common} />
+        <BottomDock {...common} timeline={timeline} />
       </ContextMenuProvider>
       <TooltipLayer />
     </div>

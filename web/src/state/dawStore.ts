@@ -7,11 +7,10 @@
 import {
   CANONICAL_SAMPLE_RATE_HZ,
   ClipField,
-  MAX_BPM_MILLI,
   MAX_RTL_SAMPLES,
   MAX_SONG_SAMPLES,
+  MAX_TEMPO_EVENTS,
   MAX_WRITES_PER_BATCH,
-  MIN_BPM_MILLI,
   NIL_ENTITY_ID,
   PPQ,
   PluginField,
@@ -52,7 +51,11 @@ import {
 import { LAYOUT, TRACK_PALETTE } from "../ui/tokens";
 import { clipEndSample, clipStartSample, clipStartTick, notesByClip } from "./clips";
 import { compareByRankAndId, generateUuidV7, rankAfter, truncateUtf8 } from "./id";
+import { NoteEditor } from "./noteEditor";
+import { ALL_MIDI_INPUTS, DEFAULT_KEYS_OCTAVE, NoteInput, type MidiInputInfo, type MidiStatus } from "./noteInput";
+import { DRUMS_URI, SYNTH_URI, instrumentUri } from "./notes";
 import { nextTakeName, takeGroups, type TakeGroup } from "./takes";
+import { clampBpmMilli, clampTempoTick, tempoChangeAt, tempoChanges } from "./tempoChanges";
 import { TempoMap } from "./tempoMap";
 import { orderedTracks } from "./tracks";
 import {
@@ -67,7 +70,9 @@ import {
 
 export type SnapGrid = "off" | "1bar" | "1/4" | "1/8" | "1/16";
 export type LaneHeightMode = "compact" | "default" | "expanded";
-export type DockTab = "mixer" | "fx";
+export type DockTab = "mixer" | "fx" | "notes";
+/** What the `+` buttons add. An instrument is a MIDI track with its plugin. */
+export type NewTrackKind = "audio" | "bus" | "synth" | "drums";
 export type RightDrawerTab = "activity" | "audio";
 export type ActivitySubTab = "history" | "tokens";
 
@@ -138,9 +143,28 @@ export interface DawUiSnapshot {
   xrunCount: number;
   nanGuardFaults: number;
 
+  // Instruments
+  selectedNoteIds: ReadonlySet<EntityId>;
+  quantizeStrengthPct: number;
+  /** The computer keyboard plays notes, and its letters are no shortcuts. */
+  keysEnabled: boolean;
+  keysOctave: number;
+  keysVelocity: number;
+  midiStatus: MidiStatus;
+  midiInputs: readonly MidiInputInfo[];
+  midiInputId: string;
+  /** 1 to 16, or 0 for all. */
+  midiChannel: number;
+  /** Recorded notes go into the clip that is already there. */
+  overdub: boolean;
+
   // Layout state
   zoomPxPerBeat: number;
   laneHeightMode: LaneHeightMode;
+  /** `null` shows the lane only if the tempo changes. */
+  tempoLane: boolean | null;
+  /** Tick of the change that sets the tempo at the playhead. */
+  tempoTick: number;
   headerWidthPx: number;
   dockOpen: boolean;
   dockTab: DockTab;
@@ -174,6 +198,8 @@ export interface DawControllerOptions {
   isCrossOriginIsolated?: () => boolean;
   historyDebounceMs?: number;
   storage?: Pick<Storage, "getItem" | "setItem"> | null;
+  /** Defaults to the browser's; `null` where there is none. */
+  requestMidi?: (() => Promise<MIDIAccess>) | null;
 }
 
 const RTL_STORAGE_PREFIX = "garageblood:rtl:";
@@ -204,6 +230,12 @@ function shortCopy(message: string, fallback: string): string {
   return message.trim() && words.length <= MAX_COPY_WORDS ? message.trim() : fallback;
 }
 
+function liveTempoEvents(song: SongStateDto, tick: number): EntityId[] {
+  return Object.values(song.tempo_events)
+    .filter((e) => !e.deleted && e.tick === tick)
+    .map((e) => e.id);
+}
+
 export function ticksPerBeat(song: SongStateDto): number {
   return (PPQ * 4) / Math.max(1, song.meta.time_sig_den);
 }
@@ -216,6 +248,8 @@ export class DawController {
   readonly audio: AudioEnginePort;
   readonly crdt: CrdtEnginePort;
   readonly sync: ExtendedSync;
+  readonly noteInput: NoteInput;
+  readonly noteEditor: NoteEditor;
 
   private readonly checkCrossOriginIsolated: () => boolean;
   private readonly historyDebounceMs: number;
@@ -259,6 +293,26 @@ export class DawController {
         : typeof globalThis.localStorage !== "undefined"
           ? globalThis.localStorage
           : null;
+    const host = {
+      crdt: this.crdt,
+      getSnapshot: () => this.state,
+      updateState: (partial: Partial<DawUiSnapshot>) => this.updateState(partial),
+      notify: (level: Notice["level"], text: string) => this.notify(level, text),
+    };
+    this.noteEditor = new NoteEditor({
+      ...host,
+      commit: (label, writes) => this.commitChunked(label, writes),
+      gridTicks: () => this.gridTicks(),
+    });
+    const requestMidi =
+      opts.requestMidi === undefined ? globalThis.navigator?.requestMIDIAccess?.bind(navigator) : opts.requestMidi;
+    this.noteInput = new NoteInput({
+      ...host,
+      sendCommand: (cmd) => this.audio.sendCommand(cmd),
+      resumeAudio: () => void this.audio.resume().catch(() => undefined),
+      heardTickAt: (timeMs) => Math.round(this.crdt.sampleToTick(Math.round(this.audio.heardSampleAt(timeMs)))),
+      requestMidi: requestMidi ? () => requestMidi({ sysex: false }) : undefined,
+    });
 
     const song = this.crdt.getSongState();
     this.state = {
@@ -306,8 +360,21 @@ export class DawController {
       xrunCount: 0,
       nanGuardFaults: 0,
 
+      selectedNoteIds: new Set<EntityId>(),
+      quantizeStrengthPct: 100,
+      keysEnabled: false,
+      keysOctave: DEFAULT_KEYS_OCTAVE,
+      keysVelocity: 100,
+      midiStatus: "off",
+      midiInputs: [],
+      midiInputId: ALL_MIDI_INPUTS,
+      midiChannel: 0,
+      overdub: false,
+
       zoomPxPerBeat: 48,
       laneHeightMode: "default",
+      tempoLane: null,
+      tempoTick: 0,
       headerWidthPx: LAYOUT.headerWidthDefault,
       dockOpen: true,
       dockTab: "mixer",
@@ -432,7 +499,18 @@ export class DawController {
     this.sync.connect(cfg.songId, cfg.token).catch(() => undefined);
     this.handleSyncStatus();
     this.broadcastPresence();
+    void this.reconnectMidi(epoch);
     return true;
+  }
+
+  /** Listens to MIDI devices again if the user allowed it before; never shows a prompt. */
+  private async reconnectMidi(epoch: number): Promise<void> {
+    try {
+      const { state } = await navigator.permissions.query({ name: "midi" as PermissionName });
+      if (state === "granted" && epoch === this.bootEpoch) await this.noteInput.connectMidi();
+    } catch {
+      // The browser does not know this permission: the user connects by hand.
+    }
   }
 
   dispose(): void {
@@ -444,6 +522,8 @@ export class DawController {
     for (const timer of this.remotePreviewTimers.values()) clearTimeout(timer);
     this.remotePreviewTimers.clear();
     if (this.unsubscribers.length === 0) return;
+    this.noteInput.releaseAll();
+    this.noteInput.disconnectMidi();
     for (const unsub of this.unsubscribers) unsub();
     this.unsubscribers = [];
     this.sync.disconnect();
@@ -481,6 +561,8 @@ export class DawController {
     if (xrunCount !== this.state.xrunCount || nanGuardFaults !== this.state.nanGuardFaults) {
       this.updateState({ xrunCount, nanGuardFaults });
     }
+    const { tick } = tempoChangeAt(this.state.song, this.crdt.sampleToTick(Math.max(0, telemetry.transportSample)));
+    if (tick !== this.state.tempoTick) this.updateState({ tempoTick: tick });
     const nowMs = performance.now();
     this.followCaptureState(telemetry.captureState, nowMs);
     // The engine may stop on its own, e.g. at the end of the song.
@@ -509,6 +591,8 @@ export class DawController {
       if (neverStarted) this.updateState({ liveTakeTrackId: null });
     } else if (captureState === 0) next = "idle";
     if (next === recordingPhase) return;
+    // The take of an instrument ends with the transport, here at the end of the song.
+    if (recordingPhase === "recording") this.finishNoteTake();
     this.updateState({ recordingPhase: next });
     this.broadcastPresence();
   }
@@ -671,10 +755,14 @@ export class DawController {
 
   /** Nearest grid line in ticks, or the tick itself when snap is off. */
   snapTick(tick: number): number {
+    const grid = this.gridTicks();
+    return grid === null ? Math.round(tick) : Math.round(tick / grid) * grid;
+  }
+
+  private gridTicks(): number | null {
     const { snapGrid, song } = this.state;
-    if (snapGrid === "off") return Math.round(tick);
-    const grid = snapGrid === "1bar" ? ticksPerBar(song) : SNAP_TICKS[snapGrid];
-    return Math.round(tick / grid) * grid;
+    if (snapGrid === "off") return null;
+    return snapGrid === "1bar" ? ticksPerBar(song) : SNAP_TICKS[snapGrid];
   }
 
   toggleLoop(): void {
@@ -744,8 +832,8 @@ export class DawController {
 
     if (!this.state.armedTrackId) {
       const { song, selectedTrackId } = this.state;
-      const audioTracks = orderedTracks(song).filter((t) => t.kind === "audio");
-      const track = audioTracks.find((t) => t.id === selectedTrackId) ?? audioTracks[0];
+      const tracks = orderedTracks(song).filter((t) => t.kind === "audio" || t.kind === "midi");
+      const track = tracks.find((t) => t.id === selectedTrackId) ?? tracks[0];
       if (track) await this.toggleArmTrack(track.id);
     }
     if (!this.state.armedTrackId) return;
@@ -760,13 +848,19 @@ export class DawController {
     // Count in at the tempo in effect at the punch-in point.
     const punchInTick = this.crdt.sampleToTick(punchInSample);
     const countInTicks = ticksPerBar(this.state.song) * this.state.countInBars;
-    this.sendTransport({
-      kind: "start_record",
-      punchInSample,
-      countInSamples: punchInSample - this.crdt.tickToSample(punchInTick - countInTicks),
-      autoPunchOutSample: -1,
-      rtlSamples: this.state.rtlSamples ?? UNCALIBRATED_RTL_SAMPLES,
-    });
+    const countInSamples = punchInSample - this.crdt.tickToSample(punchInTick - countInTicks);
+    if (this.state.song.tracks[this.state.armedTrackId]?.kind === "midi") {
+      this.sendTransport({ kind: "start_note_record", punchInSample, countInSamples });
+      this.noteInput.startTake(this.state.armedTrackId, punchInTick);
+    } else {
+      this.sendTransport({
+        kind: "start_record",
+        punchInSample,
+        countInSamples,
+        autoPunchOutSample: -1,
+        rtlSamples: this.state.rtlSamples ?? UNCALIBRATED_RTL_SAMPLES,
+      });
+    }
     this.captureConfirmed = false;
     this.updateState({
       recordingPhase: "recording",
@@ -780,19 +874,43 @@ export class DawController {
 
   stopRecording(): void {
     if (this.state.recordingPhase !== "recording") return;
+    // Before the transport stops, or its position would no longer tell what was heard.
+    const wasNotes = this.finishNoteTake();
     this.sendTransport({ kind: "stop_record" });
-    this.updateState({ recordingPhase: "finalizing", isPlaying: false });
+    this.updateState({ recordingPhase: wasNotes ? "idle" : "finalizing", isPlaying: false });
     this.broadcastPresence();
+  }
+
+  /** Commits the notes that were recorded, if this is such a take. Held notes end here. */
+  private finishNoteTake(): boolean {
+    const heardMs = performance.now();
+    const endTick = Math.round(this.crdt.sampleToTick(Math.round(this.audio.heardSampleAt(heardMs))));
+    const finished = this.noteInput.finishTake(endTick);
+    if (!finished) return false;
+    const { take, notes } = finished;
+    this.updateState({ liveTakeTrackId: null });
+    const track = this.crdt.getSongState().tracks[take.trackId];
+    if (endTick <= take.punchInTick) this.notify("info", "Take discarded");
+    else if (notes.length === 0) this.notify("info", "No notes recorded");
+    else if (!track || track.deleted) this.notify("error", "Track was deleted");
+    else void this.noteEditor.commitTake(take, notes, endTick);
+    return true;
   }
 
   async toggleArmTrack(trackId: EntityId): Promise<void> {
     const track = this.state.song.tracks[trackId];
     if (this.state.role !== "editor" || this.state.recordingPhase !== "idle") return;
-    if (!track || track.deleted || track.kind !== "audio") return;
+    if (!track || track.deleted || (track.kind !== "audio" && track.kind !== "midi")) return;
+    this.noteInput.releaseAll();
 
     if (this.state.armedTrackId === trackId) {
       this.audio.closeInputStream();
       this.setArming({ armedTrackId: null, inputMonitorEnabled: false });
+      return;
+    }
+    if (track.kind === "midi") {
+      this.audio.closeInputStream();
+      this.setArming({ armedTrackId: trackId, inputMonitorEnabled: false });
       return;
     }
     try {
@@ -806,7 +924,7 @@ export class DawController {
 
   /** Monitoring needs an open input, so it arms the track first. Turns Low-Latency on. */
   async toggleInputMonitor(trackId: EntityId): Promise<void> {
-    if (this.state.role !== "editor") return;
+    if (this.state.role !== "editor" || this.state.song.tracks[trackId]?.kind !== "audio") return;
     if (this.state.armedTrackId !== trackId) await this.toggleArmTrack(trackId);
     if (this.state.armedTrackId !== trackId) return;
     const inputMonitorEnabled = !this.state.inputMonitorEnabled;
@@ -841,6 +959,10 @@ export class DawController {
 
   setInputChannelMode(mode: InputChannelMode): void {
     this.setArming({ inputChannelMode: mode });
+  }
+
+  toggleOverdub(): void {
+    this.updateState({ overdub: !this.state.overdub });
   }
 
   setAutoMuteOverlappedClips(enabled: boolean): void {
@@ -955,7 +1077,8 @@ export class DawController {
   // ─── Durable edits ─────────────────────────────────────────────────────────
 
   selectTrack(trackId: EntityId): void {
-    this.updateState({ selectedTrackId: trackId });
+    if (trackId === this.state.selectedTrackId) return;
+    this.updateState({ selectedTrackId: trackId, selectedNoteIds: new Set() });
   }
 
   selectClip(clipId: EntityId | null, additive = false): void {
@@ -967,12 +1090,13 @@ export class DawController {
     if (!next.delete(clipId)) next.add(clipId);
     this.updateState({
       selectedClipIds: next,
+      selectedNoteIds: new Set(),
       selectedTrackId: this.state.song.clips[clipId]?.track_id ?? this.state.selectedTrackId,
     });
   }
 
   selectClips(clipIds: Iterable<EntityId>): void {
-    this.updateState({ selectedClipIds: new Set(clipIds) });
+    this.updateState({ selectedClipIds: new Set(clipIds), selectedNoteIds: new Set() });
   }
 
   renameSong(title: string): Promise<boolean> {
@@ -1009,23 +1133,43 @@ export class DawController {
     return this.editTrack(trackId, "Color", () => [TrackField.ColorRgb, { type: "u32", value: colorRgb }]);
   }
 
-  /** Sets the tempo at the start of the song. Audio clips keep their position in time. */
-  async setTempo(bpmMilli: number): Promise<void> {
-    if (!Number.isFinite(bpmMilli) || this.state.recordingPhase !== "idle") return;
-    const value = Math.round(Math.min(MAX_BPM_MILLI, Math.max(MIN_BPM_MILLI, bpmMilli)));
-    const events = Object.values(this.state.song.tempo_events);
-    if (TempoMap.fromEvents(events).getBpmMilliAtTick(0) === value) return;
-    // The same event that `TempoMap` picks when several sit at the start.
-    const first = events
-      .filter((e) => !e.deleted && e.tick === 0)
-      .reduce<EntityId | null>((best, e) => (best === null || e.id > best ? e.id : best), null);
-    const id = first ?? generateUuidV7();
+  /** Sets the tempo at the start of the song. */
+  setTempo(bpmMilli: number): Promise<void> {
+    return this.setTempoAt(0, bpmMilli);
+  }
+
+  /** Sets the tempo from `tick` to the next change. Audio clips keep their position in time. */
+  async setTempoAt(atTick: number, bpmMilli: number): Promise<void> {
+    if (!Number.isFinite(bpmMilli) || !Number.isFinite(atTick) || this.state.recordingPhase !== "idle") return;
+    const { song } = this.state;
+    const tick = clampTempoTick(atTick);
+    const value = clampBpmMilli(bpmMilli);
+    const current = tempoChangeAt(song, tick);
+    if (current.tick === tick && current.bpmMilli === value) return;
+    // The same event that `TempoMap` picks when several sit on one tick.
+    const existing = liveTempoEvents(song, tick).sort().at(-1);
+    if (!existing && tempoChanges(song).length >= MAX_TEMPO_EVENTS) {
+      this.notify("error", "Too many tempo changes");
+      return;
+    }
+    const id = existing ?? generateUuidV7();
     const write = (field: number, v: CellValueDto) => cellWrite(TableId.TempoEvent, id, field, v);
     await this.commit(`Tempo ${value / 1000}`, [
-      ...(first ? [] : [write(TempoEventField.Tick, { type: "u64", value: 0 })]),
+      ...(existing ? [] : [write(TempoEventField.Tick, { type: "u64", value: tick })]),
       write(TempoEventField.BpmMilli, { type: "u32", value }),
-      ...(first ? [] : [write(TempoEventField.Deleted, { type: "bool", value: false })]),
+      ...(existing ? [] : [write(TempoEventField.Deleted, { type: "bool", value: false })]),
     ]);
+  }
+
+  /** Removes the change at `tick`; the tempo before it goes on. The first one always stays. */
+  async deleteTempoAt(tick: number): Promise<void> {
+    if (tick <= 0 || this.state.recordingPhase !== "idle") return;
+    const ids = liveTempoEvents(this.state.song, tick);
+    if (ids.length === 0) return;
+    await this.commit(
+      "Delete tempo change",
+      ids.map((id) => cellWrite(TableId.TempoEvent, id, TempoEventField.Deleted, { type: "bool", value: true })),
+    );
   }
 
   async setTimeSignature(num: number, den: number): Promise<void> {
@@ -1041,27 +1185,30 @@ export class DawController {
     ]);
   }
 
-  async addTrack(kind: "audio" | "bus" = "audio"): Promise<void> {
+  async addTrack(kind: NewTrackKind = "audio"): Promise<void> {
     if (this.state.role !== "editor") return;
     const track = this.buildTrack(kind);
     const committed = this.commit(`Add ${track.name}`, track.writes);
-    if (this.state.song.tracks[track.id]) this.updateState({ selectedTrackId: track.id });
+    if (this.state.song.tracks[track.id]) this.selectTrack(track.id);
     await committed;
   }
 
-  private buildTrack(kind: "audio" | "bus"): { id: EntityId; name: string; writes: CellWriteDto[] } {
+  private buildTrack(kind: NewTrackKind): { id: EntityId; name: string; writes: CellWriteDto[] } {
     const { song } = this.state;
     const others = orderedTracks(song).filter((t) => t.kind !== "master");
     const id = generateUuidV7();
-    const name = `${kind === "bus" ? "Bus" : "Track"} ${others.filter((t) => t.kind === kind).length + 1}`;
+    const uri = kind === "synth" ? SYNTH_URI : kind === "drums" ? DRUMS_URI : null;
+    const alike = others.filter((t) => (uri ? instrumentUri(song, t.id) === uri : t.kind === kind));
+    const name = `${{ audio: "Track", bus: "Bus", synth: "Synth", drums: "Drums" }[kind]} ${alike.length + 1}`;
     const writes = newTrackWrites(id, {
       name,
-      kind,
+      kind: uri ? "midi" : (kind as "audio" | "bus"),
       rank: rankAfter(others[others.length - 1]?.rank ?? null),
       // The last palette entry, Slate, is Master's.
       colorRgb: TRACK_PALETTE[others.length % (TRACK_PALETTE.length - 1)].rgb24,
       outputTrackId: song.meta.master_track_id,
     });
+    if (uri) writes.push(...newPluginWrites(generateUuidV7(), { trackId: id, slotRank: rankAfter(null), uri }));
     return { id, name, writes };
   }
 
@@ -1147,6 +1294,14 @@ export class DawController {
       }
     }
     if (writes.length > 0) await this.commitChunked(moves.length === 1 ? "Move clip" : "Move clips", writes);
+  }
+
+  /** Moves the end of a MIDI clip. Notes past it are kept, silent. */
+  async resizeMidiClip(clipId: EntityId, lengthTicks: number): Promise<void> {
+    const clip = this.state.song.clips[clipId];
+    const value = Math.max(1, Math.round(lengthTicks));
+    if (clip?.kind !== "midi" || clip.deleted || clip.length_ticks === value) return;
+    await this.commit("Resize clip", [cellWrite(TableId.Clip, clipId, ClipField.LengthTicks, { type: "u64", value })]);
   }
 
   async setClipFade(clipId: EntityId, edge: "in" | "out", samples: number): Promise<void> {
@@ -1520,6 +1675,14 @@ export class DawController {
 
   setLaneHeightMode(mode: LaneHeightMode): void {
     this.updateState({ laneHeightMode: mode });
+  }
+
+  setTempoLane(open: boolean): void {
+    this.updateState({ tempoLane: open });
+  }
+
+  showDockTab(tab: DockTab): void {
+    this.updateState({ dockOpen: true, dockTab: tab });
   }
 
   toggleDockTab(tab: DockTab): void {

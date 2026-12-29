@@ -1,6 +1,6 @@
 # ADR 0009: MIDI Input, Note Clips & Instruments
 
-- **Status:** Phase 1 implemented; phases 2 to 5 proposed
+- **Status:** Phases 1 to 4 implemented; phase 5 proposed
 - **Date:** 2026-12-29
 - **Builds on:** ADR 0001 (`TrackKind::Midi = 3` and `ClipKind::Midi` are reserved there), ADR 0002 (cells, batches, undo), ADR 0003 (command ring, graph transfer), ADR 0004 (`PluginCategory::Instrument`)
 
@@ -100,8 +100,11 @@ keyboard → Web MIDI (main thread) → command ring → worklet → instrument
 ```
 
 - **Browsers:** Chrome and Edge support Web MIDI and ask for permission. Firefox supports it behind an add-on style prompt. Safari does not, as of late 2026 according to third-party reports, so it gets the computer keyboard only.
-- **Computer keyboard** as an input (`A W S E D F…`, off by default), because it works everywhere and needs no hardware. While it is on, it takes the letter shortcuts.
+- **Which track plays:** the one being recorded, else the selected instrument track, else the armed one. Pressing a key never changes the song.
+- **Computer keyboard** as an input (`A W S E D F…`, off by default), because it works everywhere and needs no hardware. While it is on, it takes the letter shortcuts, except `R`, `M` and others that are no piano key. Keys are matched by position (`event.code`), so the piano has the same shape on AZERTY. `Z X` change the octave, `C V` the velocity. On drum tracks the 16 keys are the 16 pads.
 - **Live latency** is the output latency plus about one quantum, plus main-thread delays. A busy main thread delays notes; AudioWorklets cannot read MIDI themselves. The rAF loop has to stay short.
+- **No stuck notes:** live notes are released when the window loses focus, a device is unplugged, or the input changes. Two inputs may hold one note; the last one ends it. The sustain pedal works per device and channel.
+- **The transport leaves live notes alone** when it stops or loops. A jump, including the one at Play and at record start, silences them.
 - **Low-Latency Record Mode** applies to the armed track as it does for audio.
 
 ### 2.5 Recording
@@ -117,12 +120,16 @@ using `AudioContext.getOutputTimestamp()` to map between the two clocks. Audio's
 - The take is one `ChangeBatch` when it ends (or several, above 1,024 writes), so undo removes the whole take.
 - Raw timing is kept. Quantize is a separate, undoable edit with a strength setting.
 - Notes held at Stop end there. Notes played up to 1/16 before the punch-in are moved to it.
-- Overlapping takes use the same picker as audio takes. MIDI adds a second choice, **overdub**, which adds notes to the existing clip.
+- Overlapping takes use the same picker as audio takes. MIDI adds a second choice, **overdub**, which adds notes to the clip at the punch-in and makes it longer if needed.
+- A take starts at the playhead and is not looped: loop recording is not supported, for notes as for audio.
+- A take without notes makes no clip.
 
 ### 2.6 UI
 
 - **`+ Inst`** next to `+ Track`, and an input selector (device, channel) in the track header when armed.
-- **Notes** tab in the bottom dock: a piano roll that shares the timeline's zoom, grid and snap, with a velocity lane. Draw, move, resize, marquee, copy, quantize, transpose.
+- **Notes** tab in the bottom dock: a piano roll that shares the timeline's zoom, grid and snap, with a velocity lane. Draw, move, resize, marquee, copy, quantize, transpose. It shows all audible clips of the selected track, and a note added outside of them brings its own one-bar clip.
+- Edits keep every note inside its clip, and drum notes on the pads. Selecting notes deselects clips, so `Delete` never means both.
+- Quantize uses the snap grid, or 1/16 when snap is off. It applies to the selected notes, else to the selected clips.
 - Drum tracks show pad names instead of piano keys.
 - MIDI clips on the timeline show their notes instead of a waveform.
 - Editors for the synth and the drum pads, in the style of the current plugin editors.
@@ -172,9 +179,10 @@ Phases 4 and 5 are independent of each other.
 
 **Phase 1 checks:** 10,000 DST seeds with notes; golden hash `instruments` (all four engines, all 16 pads) identical in native code and WASM; 5,000 seeds of the hanging-note fuzz; zero allocations; a browser test in which an agent pushes a beat and it plays. How it sounds has not been judged by ear.
 
+**Phase 2 to 4 checks:** a random-input test over keys, two devices, pedals and track changes that looks for stuck notes; a live-note fuzz in the engine; zero allocations; browser tests in Chrome that play, record, quantize and draw with the computer keys, and play a simulated MIDI device. **Not checked:** a real MIDI keyboard, the 5 ms target on a real interface, 10 minutes of continuous playing, Safari and Firefox.
+
 ---
 
 ## 4. Open Questions
 
-1. **Order:** drum pads (5) before the piano roll (4), if beats matter more to you than fixing keyboard parts?
-2. **Safari:** is "computer keyboard only" acceptable there?
+1. **Safari:** is "computer keyboard only" acceptable there?

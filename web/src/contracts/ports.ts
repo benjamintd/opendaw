@@ -46,6 +46,11 @@ export interface AudioEnginePort {
   applyCompiledGraph(binaryGraph: Uint8Array, writeSeq: number): void;
   sendCommand(cmd: AudioCommand): void;
   readTelemetry(out: TelemetryView): void; // Atomics.exchange(..., 0) on peak words
+  /**
+   * The song position that was *heard* at `timeMs`, on the clock of `Event.timeStamp`: the
+   * output latency is taken off (ADR 0009 §2.5). Not rounded to a quantum.
+   */
+  heardSampleAt(timeMs: number): number;
   runLoopbackCalibration(): Promise<
     | { ok: true; rtlSamples: number; snrRatio: number }
     | { ok: false; reason: string }

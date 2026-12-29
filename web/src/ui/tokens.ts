@@ -99,6 +99,7 @@ export const TYPOGRAPHY = {
 export const LAYOUT = {
   transportBarHeight: 40,
   rulerHeight: 24,
+  tempoLaneHeight: 32,
   headerWidthDefault: 240,
   headerWidthMin: 200,
   headerWidthMax: 320,
@@ -107,6 +108,7 @@ export const LAYOUT = {
   laneHeightExpanded: 120,
   clipHeaderHeight: 16,
   bottomDockHeight: 260,
+  bottomDockNotesHeight: 340,
   bottomDockTabHeight: 28,
   mixerStripWidth: 84,
   deviceCardWidth: 208,
@@ -294,6 +296,7 @@ export const CSS_TOKEN_MAP: Readonly<Record<string, string>> = {
   // Frozen layout dimensions
   "--layout-transport-h": `${LAYOUT.transportBarHeight}px`,
   "--layout-ruler-h": `${LAYOUT.rulerHeight}px`,
+  "--layout-tempo-lane-h": `${LAYOUT.tempoLaneHeight}px`,
   "--layout-header-w": `${LAYOUT.headerWidthDefault}px`,
   "--layout-header-min-w": `${LAYOUT.headerWidthMin}px`,
   "--layout-header-max-w": `${LAYOUT.headerWidthMax}px`,
@@ -302,6 +305,7 @@ export const CSS_TOKEN_MAP: Readonly<Record<string, string>> = {
   "--layout-lane-expanded-h": `${LAYOUT.laneHeightExpanded}px`,
   "--layout-clip-header-h": `${LAYOUT.clipHeaderHeight}px`,
   "--layout-dock-h": `${LAYOUT.bottomDockHeight}px`,
+  "--layout-dock-notes-h": `${LAYOUT.bottomDockNotesHeight}px`,
   "--layout-dock-tab-h": `${LAYOUT.bottomDockTabHeight}px`,
   "--layout-mixer-strip-w": `${LAYOUT.mixerStripWidth}px`,
   "--layout-device-card-w": `${LAYOUT.deviceCardWidth}px`,

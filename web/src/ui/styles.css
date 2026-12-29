@@ -625,6 +625,18 @@
   border-bottom: 1px solid var(--border-subtle);
 }
 
+.daw-tempo-header {
+  height: var(--layout-tempo-lane-h);
+  min-height: var(--layout-tempo-lane-h);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 var(--sp-2);
+  background: var(--bg-1);
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+}
+
 .daw-track-headers-scroll {
   flex: 1 1 0;
   overflow-y: auto;
@@ -926,6 +938,46 @@
   display: flex;
   overflow: hidden;
   background: var(--bg-1);
+}
+
+/* Notes: tools as wide as the track headers, so that the bars line up with the timeline. */
+
+.daw-dock--notes {
+  height: var(--layout-dock-notes-h);
+  min-height: var(--layout-dock-notes-h);
+}
+
+.daw-notes {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+}
+
+.daw-notes__tools {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  padding: var(--sp-2);
+  overflow: hidden;
+}
+
+.daw-notes__tools input[type="range"] {
+  width: 84px;
+}
+
+.daw-notes__canvas {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+  display: block;
+  touch-action: none;
+}
+
+.daw-notes__empty {
+  margin: auto;
+  color: var(--text-secondary);
 }
 
 /* Mixer Channel Strips (84 px, Master pinned right) */

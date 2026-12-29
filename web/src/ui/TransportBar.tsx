@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { CANONICAL_SAMPLE_RATE_HZ } from "../contracts";
 import type { DawController, DawUiSnapshot, SnapGrid } from "../state/dawStore";
+import { MAX_KEYS_OCTAVE } from "../state/noteInput";
 import { Icon, Popover } from "./controls";
 import { DIAGNOSTIC_LABEL, diagnosticSubject } from "./diagnostics";
 import { Renamable } from "./InlineRename";
@@ -175,6 +176,7 @@ export const TransportBar: React.FC<TransportBarProps> = ({ controller, snapshot
           >
             LL
           </button>
+          <KeysControl controller={controller} snapshot={snapshot} />
           <select
             className="daw-select daw-mono daw-snap-select"
             aria-label="Snap grid"
@@ -202,6 +204,52 @@ export const TransportBar: React.FC<TransportBarProps> = ({ controller, snapshot
         <PanelToggles controller={controller} snapshot={snapshot} />
       </div>
     </header>
+  );
+};
+
+/** The computer keyboard as an instrument. */
+const KeysControl: React.FC<{ controller: DawController; snapshot: DawUiSnapshot }> = ({ controller, snapshot }) => {
+  const { noteInput } = controller;
+  const { keysEnabled, keysOctave, keysVelocity } = snapshot;
+  return (
+    <>
+      <button
+        type="button"
+        className={`daw-btn daw-btn--sm ${keysEnabled ? "daw-btn--play-active" : ""}`}
+        data-tip="Play with computer keys (Shift+K)"
+        aria-label="Computer keys"
+        aria-pressed={keysEnabled}
+        onClick={() => noteInput.toggleKeys()}
+      >
+        Keys
+      </button>
+      <Popover label={<Icon name="chevron" />} tip="Keys Settings" className="daw-btn daw-btn--chevron">
+        <label className="daw-row">
+          <span>Octave (Z X)</span>
+          <input
+            type="range"
+            min={0}
+            max={MAX_KEYS_OCTAVE}
+            aria-label="Keys octave"
+            value={keysOctave}
+            onChange={(e) => noteInput.setKeysOctave(Number(e.target.value))}
+          />
+          <span className="daw-mono daw-readout-percent">C{keysOctave}</span>
+        </label>
+        <label className="daw-row">
+          <span>Velocity (C V)</span>
+          <input
+            type="range"
+            min={1}
+            max={127}
+            aria-label="Keys velocity"
+            value={keysVelocity}
+            onChange={(e) => noteInput.setKeysVelocity(Number(e.target.value))}
+          />
+          <span className="daw-mono daw-readout-percent">{keysVelocity}</span>
+        </label>
+      </Popover>
+    </>
   );
 };
 
@@ -293,6 +341,7 @@ const PanelToggles: React.FC<{ controller: DawController; snapshot: DawUiSnapsho
     <div className="daw-group">
       {button("Mix", "Mixer (1)", dockOpen && dockTab === "mixer", () => controller.toggleDockTab("mixer"))}
       {button("FX", "FX Device Chain (2)", dockOpen && dockTab === "fx", () => controller.toggleDockTab("fx"))}
+      {button("Notes", "Notes (3)", dockOpen && dockTab === "notes", () => controller.toggleDockTab("notes"))}
       {button("Act", "Activity", rightDrawerOpen && rightDrawerTab === "activity", () =>
         controller.toggleRightDrawerTab("activity"),
       )}

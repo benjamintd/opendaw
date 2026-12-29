@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AudioEnginePort, RecordingFinalizedEvent } from "../contracts/index.ts";
+import { heardContextTime } from "./engine.ts";
 import { createAudioEngine } from "./index.ts";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -102,5 +103,20 @@ describe("BrowserAudioEngine recording gates", () => {
     });
     engine.sendCommand(record);
     expect(posted.filter((m) => m.type === "take-track").length).toBe(1);
+  });
+});
+
+describe("heardContextTime", () => {
+  const ctx = { currentTime: 10, baseLatency: 0.01, outputLatency: 0.04 };
+
+  it("maps an event to what the speakers played then", () => {
+    const getOutputTimestamp = () => ({ contextTime: 9.95, performanceTime: 5_000 });
+    expect(heardContextTime({ ...ctx, getOutputTimestamp }, 5_020)).toBeCloseTo(9.97, 6);
+  });
+
+  it("falls back to the reported latency before anything has played", () => {
+    const getOutputTimestamp = () => ({ contextTime: 0, performanceTime: 0 });
+    expect(heardContextTime({ ...ctx, getOutputTimestamp }, 4_990, 5_000)).toBeCloseTo(9.95, 6);
+    expect(heardContextTime({ ...ctx, outputLatency: 0 }, 5_000, 5_000)).toBeCloseTo(9.99, 6);
   });
 });

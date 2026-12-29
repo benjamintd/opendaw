@@ -1,4 +1,4 @@
-# `daw-worklet` raw C-ABI (version 1)
+# `daw-worklet` raw C-ABI (version 2)
 
 Contract between `crates/daw-wasm/worklet` (Rust) and `web/src/audio/` (the AudioWorklet
 shell). Rust owns the DSP engine and the resident sample pool. JS owns the transport,
@@ -12,12 +12,14 @@ so JS may cache typed-array views. `process()` may only call the functions marke
 
 | Export | RT | Behaviour |
 | :--- | :-: | :--- |
-| `daw_init(debug_assert_finite: i32) -> i32` | | Allocates everything. Returns the ABI version (`1`). Call once. |
+| `daw_init(debug_assert_finite: i32) -> i32` | | Allocates everything. Returns the ABI version (`2`). Call once. |
 | `daw_region_ptr(region: i32) -> i32` | | Byte offset of a region below; `0` if unknown. |
 | `daw_decode_graph(byte_len: i32, write_seq: i32) -> i32` | yes | Decodes `GRAPH` into the inactive slot and swaps it in. `0` ok, negative on a codec error (the active graph is kept). Clears overrides with `graph_seq <= write_seq`. |
 | `daw_seek(sample: i32)` | yes | `reset_for_seek`. Call on Play, Seek and loop edits, and after the first graph. A negative count-in start is hydrated at `0`. |
 | `daw_set_param(kind: i32, param_id: i32, value: f32, graph_seq: i32)` | yes | Live override. The entity id is the first 16 bytes of `ID`. |
 | `daw_clear_param(kind: i32, param_id: i32)` | yes | Clears one override; same addressing. |
+| `daw_live_note(pitch: i32, velocity: i32)` | yes | Plays a note on the instrument of the track in `ID`, from the next quantum on, also while stopped. Velocity `0` releases it. Ignored without an instrument. |
+| `daw_release_live_notes()` | yes | Releases every note started by `daw_live_note`. |
 | `daw_resident_alloc(channels: i32, frames: i32) -> i32` | | Reserves pool space for the 32-byte asset hash in `ID`. Returns the byte offset for planar f32 samples (`ch0[frames]`, then `ch1[frames]`), or `0` when full. The asset is not playable yet. |
 | `daw_resident_commit() -> i32` | yes | Makes the asset in `ID` playable. `0` ok, `-1` unknown. |
 | `daw_resident_evict() -> i32` | yes | Frees the asset in `ID`. `0` ok, `-1` unknown. |

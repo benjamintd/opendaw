@@ -20,7 +20,12 @@ function makeHandlers(): ShortcutHandlers {
     redo: vi.fn(),
     splitClip: vi.fn(),
     cycleTake: vi.fn(),
-    deleteSelectedClips: vi.fn(),
+    deleteSelection: vi.fn(),
+    quantize: vi.fn(),
+    transpose: vi.fn(),
+    nudge: vi.fn(),
+    selectAllNotes: vi.fn(),
+    toggleKeys: vi.fn(),
     zoomIn: vi.fn(),
     zoomOut: vi.fn(),
     toggleDockTab: vi.fn(),
@@ -44,6 +49,8 @@ const EDITOR_CTX: ShortcutContext = {
   sampleRateHz: 48_000,
   selectedTrackKind: "audio",
   hasSelectedClip: true,
+  hasSelectedNotes: false,
+  notesOpen: false,
 };
 
 describe("Keyboard Shortcuts Dispatcher (ADR 0008 §2.5)", () => {
@@ -148,5 +155,36 @@ describe("Keyboard Shortcuts Dispatcher (ADR 0008 §2.5)", () => {
       dispatchDawShortcut(makeKey({ key: "z", metaKey: true, shiftKey: true }), EDITOR_CTX, handlers),
     ).toBe("redo");
     expect(handlers.redo).toHaveBeenCalledTimes(2);
+  });
+
+  it("moves, quantizes and selects notes, and only when there are some", () => {
+    const handlers = makeHandlers();
+    const press = (extra: Parameters<typeof makeKey>[0], ctx = {}) =>
+      dispatchDawShortcut(makeKey(extra), { ...EDITOR_CTX, hasSelectedNotes: true, notesOpen: true, ...ctx }, handlers);
+    expect(press({ key: "ArrowUp" })).toBe("transpose");
+    expect(press({ key: "ArrowDown", shiftKey: true })).toBe("transpose");
+    expect(press({ key: "ArrowLeft", repeat: true })).toBe("nudge");
+    expect(handlers.transpose).toHaveBeenNthCalledWith(1, 1);
+    expect(handlers.transpose).toHaveBeenNthCalledWith(2, -12);
+    expect(handlers.nudge).toHaveBeenCalledWith(-1);
+    expect(press({ key: "ArrowUp" }, { hasSelectedNotes: false })).toBeNull();
+    const fader = document.createElement("div");
+    fader.setAttribute("role", "slider");
+    expect(press({ key: "ArrowUp", target: fader })).toBeNull();
+    expect(press({ key: "q" })).toBe("quantize");
+    expect(press({ key: "q" }, { role: "viewer" })).toBeNull();
+    expect(press({ key: "a", metaKey: true })).toBe("select_all_notes");
+    expect(press({ key: "a", metaKey: true }, { notesOpen: false })).toBeNull();
+    expect(press({ key: "K", shiftKey: true })).toBe("toggle_keys");
+    expect(press({ key: "3" })).toBe("dock_notes");
+  });
+
+  it("still works after a slider was used, but leaves it its arrow keys", () => {
+    const handlers = makeHandlers();
+    const range = document.createElement("input");
+    range.type = "range";
+    const ctx = { ...EDITOR_CTX, hasSelectedNotes: true };
+    expect(dispatchDawShortcut(makeKey({ key: "q", target: range }), ctx, handlers)).toBe("quantize");
+    expect(dispatchDawShortcut(makeKey({ key: "ArrowLeft", target: range }), ctx, handlers)).toBeNull();
   });
 });

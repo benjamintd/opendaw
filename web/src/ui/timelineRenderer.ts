@@ -5,16 +5,17 @@ import {
   PPQ,
   type ActorId,
   type AssetHash,
-  type MidiClipDto,
-  type NoteDto,
   type PeerStateDto,
   type PresenceDto,
+  type SongStateDto,
   type TelemetryView,
 } from "../contracts";
 import { notesByClip } from "../state/clips";
 import { ticksPerBar, ticksPerBeat, type DawUiSnapshot } from "../state/dawStore";
+import type { TakenNote } from "../state/notes";
 import { orderedTracks, trackAudibility } from "../state/tracks";
 import type { LiveWaveform } from "./liveWaveform";
+import { drawTempoLane } from "./tempoLane";
 import {
   FADE_HANDLE_PX,
   LOOP_BRACE_HEIGHT_PX,
@@ -40,6 +41,7 @@ import {
   mixRgb24WithAlpha,
   rgb24ToHex,
   rgb24WithAlpha,
+  type LegalAlpha,
 } from "./tokens";
 
 const SAMPLES_PER_BIN = 256;
@@ -57,8 +59,11 @@ export interface TimelineScene {
   telemetry: TelemetryView;
   peaksByHash: ReadonlyMap<AssetHash, Int16Array>;
   live: LiveWaveform;
+  /** Notes of the running take, for instrument tracks. */
+  liveNotes: readonly TakenNote[];
   peerPresence: ReadonlyMap<ActorId, { presence: PresenceDto; receivedAtMs: number }>;
   hoveredClipId: string | null;
+  hoveredTempoTick: number | null;
   nowMs: number;
 }
 
@@ -78,10 +83,10 @@ export function drawTimeline(ctx: CanvasRenderingContext2D, scene: TimelineScene
 
   ctx.save();
   ctx.beginPath();
-  ctx.rect(0, LAYOUT.rulerHeight, w, h - LAYOUT.rulerHeight);
+  ctx.rect(0, view.lanesTopPx, w, h - view.lanesTopPx);
   ctx.clip();
   drawLanes(ctx, scene);
-  drawGrid(ctx, scene);
+  drawGrid(ctx, scene, view.lanesTopPx, h);
   const samplesAtPx = sampleColumns(view);
   for (const box of layoutClips(view, snap.song, scene.draft)) drawClip(ctx, scene, box, samplesAtPx);
   drawLiveTake(ctx, scene, samplesAtPx);
@@ -89,6 +94,14 @@ export function drawTimeline(ctx: CanvasRenderingContext2D, scene: TimelineScene
   drawMarquee(ctx, scene);
   ctx.restore();
 
+  if (view.lanesTopPx > LAYOUT.rulerHeight) {
+    ctx.fillStyle = COLORS.surface.bg1;
+    ctx.fillRect(0, LAYOUT.rulerHeight, w, LAYOUT.tempoLaneHeight);
+    drawGrid(ctx, scene, LAYOUT.rulerHeight, view.lanesTopPx);
+    drawTempoLane(ctx, view, snap.song, scene.draft.tempo, scene.hoveredTempoTick);
+    ctx.fillStyle = hexWithAlpha(COLORS.surface.inkBright, ALPHAS.border);
+    ctx.fillRect(0, view.lanesTopPx - 1, w, 1);
+  }
   drawRuler(ctx, scene);
   drawPlayhead(ctx, scene);
   if (scene.telemetry.captureState === 1) drawCountIn(ctx, scene);
@@ -112,7 +125,7 @@ function vline(ctx: CanvasRenderingContext2D, x: number, y1: number, y2: number)
 function drawLanes(ctx: CanvasRenderingContext2D, { view, snap }: TimelineScene): void {
   orderedTracks(snap.song).forEach((_track, index) => {
     const y = laneTop(view, index);
-    if (y + view.laneHeightPx < LAYOUT.rulerHeight || y > view.heightPx) return;
+    if (y + view.laneHeightPx < view.lanesTopPx || y > view.heightPx) return;
     ctx.fillStyle = COLORS.surface.bg1;
     ctx.fillRect(0, y, view.widthPx, view.laneHeightPx);
     if (index % 2 === 1) {
@@ -124,20 +137,30 @@ function drawLanes(ctx: CanvasRenderingContext2D, { view, snap }: TimelineScene)
   });
 }
 
-function drawGrid(ctx: CanvasRenderingContext2D, { view, snap }: TimelineScene): void {
-  const beat = ticksPerBeat(snap.song);
-  const bar = ticksPerBar(snap.song);
+/** The visible grid lines, stronger on beats and bars. */
+export function gridLines(
+  song: SongStateDto,
+  view: Pick<TimelineView, "scrollX" | "widthPx" | "pxPerTick">,
+): Array<{ tick: number; alpha: LegalAlpha }> {
+  const beat = ticksPerBeat(song);
+  const bar = ticksPerBar(song);
   const subBeat = PPQ / 4;
   // The finest of sub-beat, beat and bar that still leaves room between lines.
   const step = [subBeat, beat, bar].find((t) => t * view.pxPerTick >= MIN_GRID_SPACING_PX) ?? bar * 4;
   const firstTick = Math.floor(view.scrollX / view.pxPerTick / step) * step;
-  ctx.lineWidth = 1;
-  for (let tick = firstTick; ; tick += step) {
-    const x = tick * view.pxPerTick - view.scrollX;
-    if (x > view.widthPx) return;
+  const lines: Array<{ tick: number; alpha: LegalAlpha }> = [];
+  for (let tick = firstTick; tick * view.pxPerTick - view.scrollX <= view.widthPx; tick += step) {
     const alpha = tick % bar === 0 ? ALPHAS.borderStrong : tick % beat === 0 ? ALPHAS.border : ALPHAS.hairline;
+    lines.push({ tick, alpha });
+  }
+  return lines;
+}
+
+function drawGrid(ctx: CanvasRenderingContext2D, { view, snap }: TimelineScene, top: number, bottom: number): void {
+  ctx.lineWidth = 1;
+  for (const { tick, alpha } of gridLines(snap.song, view)) {
     ctx.strokeStyle = hexWithAlpha(COLORS.surface.inkBright, alpha);
-    vline(ctx, x, LAYOUT.rulerHeight, view.heightPx);
+    vline(ctx, tick * view.pxPerTick - view.scrollX, top, bottom);
   }
 }
 
@@ -174,7 +197,15 @@ function drawClip(
   const peaks = asset && scene.peaksByHash.get(asset.peaks_hash);
   if (clip.kind === "midi" && bodyH > 4) {
     ctx.fillStyle = mixRgb24WithAlpha(track.color_rgb, COLORS.surface.inkBright, 0.25, ALPHAS.primary);
-    drawNotes(ctx, scene.view, box, clip, notesByClip(snap.song).get(clip.id) ?? []);
+    const endTick = clip.offset_ticks + clip.length_ticks;
+    const notes = (notesByClip(snap.song).get(clip.id) ?? [])
+      .filter((n) => n.start_tick >= clip.offset_ticks && n.start_tick < endTick)
+      .map((n) => ({
+        pitch: n.pitch,
+        x: x + (n.start_tick - clip.offset_ticks) * scene.view.pxPerTick,
+        w: Math.min(n.length_ticks, endTick - n.start_tick) * scene.view.pxPerTick,
+      }));
+    drawNotes(ctx, box, notes);
   }
   if (clip.kind === "audio" && asset && peaks && bodyH > 4) {
     ctx.fillStyle = mixRgb24WithAlpha(track.color_rgb, COLORS.surface.inkBright, 0.25, ALPHAS.primary);
@@ -235,19 +266,15 @@ function drawClip(
   ctx.restore();
 }
 
-/** One bar per note, with the clip's pitch range spread over its height. */
+/** One bar per note, with the pitch range spread over the height. */
 function drawNotes(
   ctx: CanvasRenderingContext2D,
-  view: TimelineView,
-  box: ClipBox,
-  clip: MidiClipDto,
-  notes: readonly NoteDto[],
+  box: { bodyY: number; bodyH: number },
+  notes: ReadonlyArray<{ pitch: number; x: number; w: number }>,
 ): void {
-  const endTick = clip.offset_ticks + clip.length_ticks;
-  const visible = notes.filter((n) => n.start_tick >= clip.offset_ticks && n.start_tick < endTick);
   let low = 127;
   let high = 0;
-  for (const { pitch } of visible) {
+  for (const { pitch } of notes) {
     low = Math.min(low, pitch);
     high = Math.max(high, pitch);
   }
@@ -255,10 +282,8 @@ function drawNotes(
   const rows = Math.max(12, high - low + 1);
   const rowH = (box.bodyH - 4) / rows;
   const top = (low + high) / 2 + rows / 2 - 0.5;
-  for (const note of visible) {
-    const x = box.x + (note.start_tick - clip.offset_ticks) * view.pxPerTick;
-    const ticks = Math.min(note.length_ticks, endTick - note.start_tick);
-    ctx.fillRect(x, box.bodyY + 2 + (top - note.pitch) * rowH, Math.max(1.5, ticks * view.pxPerTick - 0.5), Math.max(1.5, rowH));
+  for (const { pitch, x, w } of notes) {
+    ctx.fillRect(x, box.bodyY + 2 + (top - pitch) * rowH, Math.max(1.5, w - 0.5), Math.max(1.5, rowH));
   }
 }
 
@@ -348,6 +373,12 @@ function drawLiveTake(ctx: CanvasRenderingContext2D, scene: TimelineScene, sampl
   ctx.fillStyle = hexWithAlpha(COLORS.sem.record, ALPHAS.tint);
   ctx.fillRect(box.x, box.y, box.w, box.h);
   ctx.fillStyle = COLORS.sem.record;
+  const { pxPerTick, scrollX } = scene.view;
+  drawNotes(
+    ctx,
+    { bodyY: box.y, bodyH: box.h },
+    scene.liveNotes.map((n) => ({ pitch: n.pitch, x: n.startTick * pxPerTick - scrollX, w: n.lengthTicks * pxPerTick })),
+  );
   drawPeaks(ctx, live.peaks, live.channels, samplesAtPx, { ...box, bodyY: box.y, bodyH: box.h }, -live.startSample);
   ctx.strokeStyle = COLORS.sem.record;
   ctx.lineWidth = 1;
@@ -367,7 +398,7 @@ function drawPeers(ctx: CanvasRenderingContext2D, scene: TimelineScene): void {
     if (x >= 0 && x <= view.widthPx) {
       ctx.strokeStyle = hexWithAlpha(peerColor(peer), ALPHAS.secondary);
       ctx.lineWidth = 1;
-      vline(ctx, x, LAYOUT.rulerHeight, view.heightPx);
+      vline(ctx, x, view.lanesTopPx, view.heightPx);
     }
     if (!presence.is_recording || !presence.armed_track_id || !presence.recording_range) continue;
     const [start, end] = presence.recording_range;

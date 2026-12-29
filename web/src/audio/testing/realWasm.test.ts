@@ -96,6 +96,7 @@ describe.skipIf(!present)("real daw-worklet module", () => {
     const scope = createContext({
       WebAssembly,
       SharedArrayBuffer,
+      currentFrame: 0,
       AudioWorkletProcessor: class {
         port = new FakePort();
       },

@@ -6,7 +6,7 @@ import { MAX_SONG_SAMPLES, type AudioCommand } from "../../contracts/types.ts";
 import { captureRead } from "../shared/captureRing.ts";
 import { CommandProducer, encodeCommand } from "../shared/commands.ts";
 import { GraphProducer } from "../shared/graphTransfer.ts";
-import { CAPTURE_CAPACITY, Cap, CaptureEnd, Graph, Tel, createEngineSabs } from "../shared/layout.ts";
+import { CAPTURE_CAPACITY, CLOCK_STOPPED, Cap, CaptureEnd, Graph, Tel, createEngineSabs } from "../shared/layout.ts";
 import { CHIRP_SAMPLES, LOOPBACK_CAPTURE_SAMPLES, generateChirp } from "../shared/rtl.ts";
 import { encodeGraph, uuid } from "../testing/graphEncoder.ts";
 import { MockWasm } from "../testing/mockWasm.ts";
@@ -26,18 +26,22 @@ function setup(opts: { perf?: { now(): number } } = {}) {
   const graphs = new GraphProducer(sabs.graph);
   const out = [new Float32Array(128), new Float32Array(128)];
   let session = 0;
+  let frame = 1_000_064;
   let overrideSeq = 1;
   let input: Float32Array[] = [];
   const cue = () => void (tel[Tel.CueReadySeq] = tel[Tel.MapSeq]);
   const step = (n = 1) => {
-    for (let i = 0; i < n; i++) core.process(input, out);
+    for (let i = 0; i < n; i++) {
+      core.process(input, out, frame);
+      frame += 128;
+    }
   };
   return {
     sabs, wasm, core, tel, cap, commands, graphs, out, cue, step,
     setInput: (planes: Float32Array[]) => void (input = planes),
     setOverrideSeq: (seq: number) => void (overrideSeq = seq),
     send(cmd: AudioCommand) {
-      if (cmd.kind === "start_record" || cmd.kind === "run_loopback_chirp") session++;
+      if (cmd.kind === "start_record" || cmd.kind === "start_note_record" || cmd.kind === "run_loopback_chirp") session++;
       commands.push(encodeCommand(cmd, { overrideSeq, sessionId: session }));
     },
     /** Sends, lets the core publish its new map, and cues it: the next quantum plays. */
@@ -65,6 +69,48 @@ const arm = (inputMode: "mono_ch0" | "mono_ch1" | "stereo", monitorEnabled = fal
   kind: "arm_track", trackId: TRACK, inputMode, monitorEnabled, lowLatencyMode: false,
 });
 const constant = (v: number) => new Float32Array(128).fill(v);
+
+describe("live notes", () => {
+  it("reach the instrument while stopped, with their track", () => {
+    const s = setup();
+    s.send({ kind: "live_note", trackId: TRACK, pitch: 60, velocity: 100 });
+    s.send({ kind: "live_note", trackId: TRACK, pitch: 60, velocity: 0 });
+    s.send({ kind: "release_live_notes" });
+    s.step();
+    expect(s.wasm.liveNotes).toEqual([[TRACK, 60, 100], [TRACK, 60, 0], "release"]);
+  });
+
+  it("are recorded with a count-in and past the loop, without the capture ring", () => {
+    const s = setup();
+    s.send({ kind: "set_loop", enabled: true, startSample: 0, endSample: 1_024 });
+    s.send({ kind: "start_note_record", punchInSample: 512, countInSamples: 256 });
+    s.step();
+    expect(s.tel[Tel.ClockOffset]).toBe(CLOCK_STOPPED);
+    s.cue();
+    s.step();
+    expect(s.tel[Tel.CaptureState]).toBe(1);
+    // The quantum at frame 1_000_192 plays song sample 256.
+    expect(s.tel[Tel.ClockOffset]).toBe(256 - 1_000_192);
+    s.step(2);
+    expect(s.tel[Tel.CaptureState]).toBe(2);
+    s.step(10);
+    expect(s.tel[Tel.TransportSample]).toBe(256 + 13 * 128);
+    expect([s.cap[Cap.SessionId], s.cap[Cap.WritePos]]).toEqual([0, 0]);
+    s.send({ kind: "stop_record" });
+    s.step();
+    expect([s.tel[Tel.CaptureState], s.tel[Tel.IsPlaying]]).toEqual([0, 0]);
+    expect(s.tel[Tel.ClockOffset]).toBe(CLOCK_STOPPED);
+
+    // Stopped before it started: nothing is left behind, and an audio take still works.
+    s.send({ kind: "start_note_record", punchInSample: 0, countInSamples: 0 });
+    s.send({ kind: "stop_record" });
+    s.step(2);
+    s.start(record());
+    s.step(3);
+    expect(s.tel[Tel.CaptureState]).toBe(2);
+    expect(s.cap[Cap.WritePos]).toBe(3 * 128);
+  });
+});
 
 describe("transport", () => {
   it("advances the clock monotonically across non-aligned loop wraps", () => {

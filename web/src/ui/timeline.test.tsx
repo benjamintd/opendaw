@@ -1,12 +1,14 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createTelemetryView, type SongStateDto, type TelemetryView } from "../contracts";
 import type { DawUiSnapshot } from "../state/dawStore";
 import { createDemoSongState } from "../state/demoSong";
+import { tempoChanges } from "../state/tempoChanges";
 import { TEST_SESSION, bootHarness, createHarness } from "../state/testHarness";
 import { canvasCalls, type RecordedCall } from "../../vitest.setup";
 import { DawApp } from "./DawApp";
 import { LiveWaveform } from "./liveWaveform";
+import { drawTempoLane, isTempoLaneOpen } from "./tempoLane";
 import { countInBeat, drawTimeline, type TimelineScene } from "./timelineRenderer";
 import { EMPTY_DRAFT, createView, hitTest, layoutClips, sampleToX, type TimelineView } from "./timelineView";
 import { COLORS } from "./tokens";
@@ -42,8 +44,10 @@ async function draw(
     telemetry: { ...createTelemetryView(), ...scene.telemetry },
     peaksByHash: peaks,
     live: scene.live ?? new LiveWaveform(),
+    liveNotes: h.controller.noteInput.liveNotes(),
     peerPresence: h.controller.getPeerPresence(),
     hoveredClipId: null,
+    hoveredTempoTick: null,
     nowMs: performance.now(),
   };
   drawTimeline(canvas.getContext("2d")!, full);
@@ -135,6 +139,99 @@ describe("timeline drawing (ADR 0008 §2.2, §2.4.2)", () => {
       kind: "loop",
       part: "end",
     });
+  });
+});
+
+describe("tempo lane", () => {
+  const withRubato = (changes: ReadonlyArray<[number, number]>) => {
+    const song = createDemoSongState();
+    for (const [tick, bpm] of changes) {
+      const id = `t${tick}`;
+      song.tempo_events[id] = { id, tick, bpm_milli: bpm * 1_000, deleted: false };
+    }
+    return song;
+  };
+  async function mount(song: SongStateDto, role: "editor" | "viewer" = "editor") {
+    const h = createHarness({ sync: { role }, song });
+    render(<DawApp controller={h.controller} session={TEST_SESSION} />);
+    await vi.waitFor(() => expect(h.controller.getSnapshot().booted).toBe(true));
+    const canvas = screen.getByTestId("timeline-canvas");
+    const press = (x: number, dy = 0) => {
+      fireEvent.pointerDown(canvas, { pointerId: 1, button: 0, clientX: x, clientY: LANE_Y });
+      if (dy) fireEvent.pointerMove(canvas, { pointerId: 1, clientX: x, clientY: LANE_Y + dy });
+      fireEvent.pointerUp(canvas, { pointerId: 1, clientX: x, clientY: LANE_Y + dy });
+    };
+    const beat = h.controller.getSnapshot().zoomPxPerBeat;
+    const changes = () => tempoChanges(h.crdt.getSongState()).map((c) => [c.tick, c.bpmMilli / 1_000]);
+    return { ...h, canvas, press, beat, changes };
+  }
+  const LANE_Y = RULER_PX + 16;
+
+  it("opens by itself only where the tempo changes, and can be hidden", async () => {
+    await mount(createDemoSongState());
+    expect(screen.queryByTestId("tempo-lane-header")).toBeNull();
+    cleanup();
+    const m = await mount(withRubato([[3_840, 90]]));
+    fireEvent.click(screen.getByLabelText("Hide tempo lane"));
+    expect(screen.queryByTestId("tempo-lane-header")).toBeNull();
+    expect(isTempoLaneOpen(m.controller.getSnapshot())).toBe(false);
+  });
+
+  it("moves the track lanes down and draws a number where there is room", async () => {
+    const h = createHarness({ song: withRubato([[960, 90], [1_020, 91], [1_080, 92], [3_840, 97.5]]) });
+    await h.controller.boot(TEST_SESSION);
+    const snap = h.controller.getSnapshot();
+    const view = createView({ widthPx: 800, heightPx: 400 }, { x: 0, y: 0 }, snap, h.crdt);
+    expect(layoutClips(view, snap.song, EMPTY_DRAFT)[0].y).toBe(RULER_PX + 32 + 2);
+    const canvas = document.createElement("canvas");
+    drawTempoLane(canvas.getContext("2d")!, view, snap.song, null, null);
+    expect(texts(canvasCalls(canvas))).toEqual(["120", "92", "97.5"]);
+    drawTempoLane(canvas.getContext("2d")!, view, snap.song, null, 1_020);
+    expect(texts(canvasCalls(canvas))).toContain("91");
+  });
+
+  it("adds on a click, drags in one step, and removes on a double click", async () => {
+    const m = await mount(withRubato([[3_840, 90]]));
+    m.press(m.beat * 8 + 2);
+    await vi.waitFor(() => expect(m.changes()).toEqual([[0, 120], [3_840, 90], [7_680, 90]]));
+    m.press(m.beat * 8, -20);
+    await vi.waitFor(() => expect(m.changes()[2]).toEqual([7_680, 100]));
+    expect(m.sync.appliedBatches).toHaveLength(2);
+    fireEvent.doubleClick(m.canvas, { clientX: m.beat * 4, clientY: LANE_Y });
+    await vi.waitFor(() => expect(m.changes()).toEqual([[0, 120], [7_680, 100]]));
+    await m.controller.undo();
+    expect(m.changes()).toHaveLength(3);
+  });
+
+  it("keeps the first change, and does nothing for a viewer or on a plain click", async () => {
+    const m = await mount(withRubato([[3_840, 90]]));
+    m.press(0);
+    fireEvent.doubleClick(m.canvas, { clientX: 0, clientY: LANE_Y });
+    m.press(m.beat * 4);
+    expect(m.sync.appliedBatches).toHaveLength(0);
+    cleanup();
+    const v = await mount(withRubato([[3_840, 90]]), "viewer");
+    v.press(v.beat * 4, -20);
+    v.press(v.beat * 8);
+    fireEvent.doubleClick(v.canvas, { clientX: v.beat * 4, clientY: LANE_Y });
+    expect(v.sync.appliedBatches).toHaveLength(0);
+  });
+
+  it("shows and edits the tempo at the playhead", async () => {
+    const m = await mount(withRubato([[3_840, 90]]));
+    act(() => m.controller.onTelemetrySample({ ...createTelemetryView(), transportSample: 96_000 }));
+    expect(m.controller.getSnapshot().tempoTick).toBe(3_840);
+    act(() => m.controller.onTelemetrySample({ ...createTelemetryView(), transportSample: 95_999 }));
+    expect(m.controller.getSnapshot().tempoTick).toBe(0);
+    await m.controller.setTempoAt(3_840, 80_000);
+    expect(m.changes()).toEqual([[0, 120], [3_840, 80]]);
+  });
+
+  it("stops at the most changes a song can have", async () => {
+    const m = await mount(withRubato(Array.from({ length: 255 }, (_, i) => [(i + 1) * 240, 60 + (i % 2)])));
+    await m.controller.setTempoAt(960_000, 90_000);
+    expect(m.sync.appliedBatches).toHaveLength(0);
+    expect(m.controller.getSnapshot().notice?.text).toBe("Too many tempo changes");
   });
 });
 

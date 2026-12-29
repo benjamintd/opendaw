@@ -19,8 +19,8 @@ const wasmIn = (dir) => path.join(dir, "wasm32-unknown-unknown/release/daw_workl
 
 const MAX_MEMORY_BYTES = 100 * 1024 * 1024;
 const EXPORTS = [
-  "daw_clear_param", "daw_decode_graph", "daw_init", "daw_process", "daw_region_ptr",
-  "daw_resident_alloc", "daw_resident_commit", "daw_resident_evict", "daw_seek", "daw_set_param",
+  "daw_clear_param", "daw_decode_graph", "daw_init", "daw_live_note", "daw_process", "daw_region_ptr",
+  "daw_release_live_notes", "daw_resident_alloc", "daw_resident_commit", "daw_resident_evict", "daw_seek", "daw_set_param",
 ];
 
 function compile(file) {
@@ -52,7 +52,7 @@ function workletRealm() {
   function boot(module, debugAssertFinite) {
     const { exports: wasm } = new WebAssembly.Instance(module, {});
     if (wasm.daw_region_ptr(TRANSPORT) !== 0) throw new Error("region before init must be 0");
-    if (wasm.daw_init(debugAssertFinite ? 1 : 0) !== 1) throw new Error("ABI version");
+    if (wasm.daw_init(debugAssertFinite ? 1 : 0) !== 2) throw new Error("ABI version");
     const buffer = wasm.memory.buffer;
     const view = (Type, region, length) => {
       const ptr = wasm.daw_region_ptr(region);
@@ -152,7 +152,7 @@ function workletRealm() {
   function soak(module, fixture, quanta) {
     const w = boot(module, true);
     const bytesAfterInit = w.buffer.byteLength;
-    if (w.wasm.daw_init(1) !== 1) throw new Error("second init");
+    if (w.wasm.daw_init(1) !== 2) throw new Error("second init");
     w.input.fill(0.1);
     w.transportF32[7] = 0.7;
     loadGraph(w, fixture.graph, 1);

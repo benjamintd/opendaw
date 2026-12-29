@@ -9,6 +9,8 @@ export interface ShortcutContext {
   sampleRateHz: number;
   selectedTrackKind: TrackKind | null;
   hasSelectedClip: boolean;
+  hasSelectedNotes: boolean;
+  notesOpen: boolean;
 }
 
 export interface ShortcutHandlers {
@@ -24,10 +26,16 @@ export interface ShortcutHandlers {
   redo(): void;
   splitClip(): void;
   cycleTake(): void;
-  deleteSelectedClips(): void;
+  /** Notes if any are selected, else clips. */
+  deleteSelection(): void;
+  quantize(): void;
+  transpose(semitones: number): void;
+  nudge(direction: -1 | 1): void;
+  selectAllNotes(): void;
+  toggleKeys(): void;
   zoomIn(): void;
   zoomOut(): void;
-  toggleDockTab(tab: "mixer" | "fx"): void;
+  toggleDockTab(tab: "mixer" | "fx" | "notes"): void;
 }
 
 export type ShortcutAction =
@@ -43,17 +51,25 @@ export type ShortcutAction =
   | "redo"
   | "split_clip"
   | "cycle_take"
-  | "delete_selected_clips"
+  | "delete_selection"
+  | "quantize"
+  | "transpose"
+  | "nudge"
+  | "select_all_notes"
+  | "toggle_keys"
   | "zoom_in"
   | "zoom_out"
   | "dock_mixer"
-  | "dock_fx";
+  | "dock_fx"
+  | "dock_notes";
 
-function isTextInputTarget(target: EventTarget | null): boolean {
+export function isTextInputTarget(target: EventTarget | null): boolean {
   if (!target || typeof target !== "object") return false;
   const el = target as HTMLElement;
   const tag = el.tagName?.toLowerCase();
-  if (tag === "input" || tag === "textarea" || tag === "select") return true;
+  // Sliders and checkboxes keep the focus after a click, but take no text.
+  if (tag === "input") return !["range", "checkbox"].includes((el as HTMLInputElement).type);
+  if (tag === "textarea" || tag === "select") return true;
   if (el.isContentEditable) return true;
   if (typeof el.getAttribute === "function") {
     const ce = el.getAttribute("contenteditable");
@@ -65,11 +81,16 @@ function isTextInputTarget(target: EventTarget | null): boolean {
   return false;
 }
 
+/** Faders, menus and splitters use the arrow keys themselves. */
+function usesArrowKeys(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest('input, [role="slider"], [role="separator"], [role="menu"]') !== null;
+}
+
 function isInteractiveButtonTarget(target: EventTarget | null): boolean {
   if (!target || typeof target !== "object") return false;
   const el = target as HTMLElement;
   const tag = el.tagName?.toLowerCase();
-  if (tag === "button" || tag === "a") return true;
+  if (tag === "button" || tag === "a" || tag === "input") return true;
   if (typeof el.getAttribute === "function" && el.getAttribute("role") === "button") {
     return true;
   }
@@ -125,6 +146,11 @@ export function dispatchDawShortcut(
       handlers.redo();
       return "redo";
     }
+    if (keyLower === "a" && !e.shiftKey && ctx.notesOpen) {
+      e.preventDefault();
+      handlers.selectAllNotes();
+      return "select_all_notes";
+    }
     if (keyLower === "e" && !e.shiftKey) {
       if (ctx.role !== "editor") return null;
       e.preventDefault();
@@ -136,8 +162,19 @@ export function dispatchDawShortcut(
 
   // Bare-key shortcuts MUST NOT fire with meta/ctrl/alt
   if (!isBare) return null;
-  // Holding a key must not flip a toggle over and over; only zoom repeats.
-  if (e.repeat && !["=", "+", "-"].includes(e.key)) return null;
+  // Holding a key must not flip a toggle over and over; only zoom and moving notes repeat.
+  if (e.repeat && !["=", "+", "-"].includes(e.key) && !e.key.startsWith("Arrow")) return null;
+
+  if (e.key.startsWith("Arrow")) {
+    if (ctx.role !== "editor" || !ctx.hasSelectedNotes || usesArrowKeys(e.target)) return null;
+    e.preventDefault();
+    if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      handlers.nudge(e.key === "ArrowLeft" ? -1 : 1);
+      return "nudge";
+    }
+    handlers.transpose((e.key === "ArrowUp" ? 1 : -1) * (e.shiftKey ? 12 : 1));
+    return "transpose";
+  }
 
   // Space / Enter suppressed on button | a | [role="button"]
   if (e.key === " " || e.code === "Space") {
@@ -163,7 +200,7 @@ export function dispatchDawShortcut(
   if (keyLower === "r") {
     if (ctx.role !== "editor") return null;
     if (e.shiftKey) {
-      if (ctx.selectedTrackKind !== "audio") return null;
+      if (ctx.selectedTrackKind !== "audio" && ctx.selectedTrackKind !== "midi") return null;
       e.preventDefault();
       handlers.toggleRecordArm();
       return "toggle_record_arm";
@@ -184,6 +221,19 @@ export function dispatchDawShortcut(
     e.preventDefault();
     handlers.toggleMetronome();
     return "toggle_metronome";
+  }
+
+  if (keyLower === "k") {
+    e.preventDefault();
+    handlers.toggleKeys();
+    return "toggle_keys";
+  }
+
+  if (keyLower === "q" && !e.shiftKey) {
+    if (ctx.role !== "editor") return null;
+    e.preventDefault();
+    handlers.quantize();
+    return "quantize";
   }
 
   if (keyLower === "m" && !e.shiftKey) {
@@ -208,10 +258,10 @@ export function dispatchDawShortcut(
   }
 
   if ((e.key === "Delete" || e.key === "Backspace") && !e.shiftKey) {
-    if (ctx.role !== "editor" || !ctx.hasSelectedClip) return null;
+    if (ctx.role !== "editor" || (!ctx.hasSelectedClip && !ctx.hasSelectedNotes)) return null;
     e.preventDefault();
-    handlers.deleteSelectedClips();
-    return "delete_selected_clips";
+    handlers.deleteSelection();
+    return "delete_selection";
   }
 
   if (e.key === "=" || e.key === "+") {
@@ -236,6 +286,12 @@ export function dispatchDawShortcut(
     e.preventDefault();
     handlers.toggleDockTab("fx");
     return "dock_fx";
+  }
+
+  if (e.key === "3" && !e.shiftKey) {
+    e.preventDefault();
+    handlers.toggleDockTab("notes");
+    return "dock_notes";
   }
 
   return null;

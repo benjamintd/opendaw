@@ -1,3 +1,5 @@
+import { readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import { expect, test } from "@playwright/test";
 import { agentWorkspace, join, meterIsLit, readHealth, serverSong, trackHeader, uniqueSong, writeToneWav } from "./helpers.ts";
 
@@ -184,4 +186,147 @@ test("a beat and a bass line written by an agent show up and play", async ({ bro
   await page.getByRole("button", { name: "Activity" }).click();
   await page.getByRole("button", { name: "Revert Add a groove" }).click();
   await expect(trackHeader(page, "Beat")).toHaveCount(0);
+});
+
+test("plays, records and edits instruments with the laptop's keys", async ({ browser }, info) => {
+  const song = uniqueSong();
+  const alice = await join(browser, song, "Alice");
+  const bob = await join(browser, song, "Bob");
+  const addInstrument = async (name: string) => {
+    await alice.getByRole("button", { name: "+ Inst" }).click();
+    await alice.getByTestId("context-menu").getByText(`Add ${name}`).click();
+  };
+  const notes = async () =>
+    (await serverSong(song)).cells
+      .filter((c) => c.value.type === "note")
+      .map((c) => c.value.value as { start_tick: number; length_ticks: number; pitch: number; velocity: number; deleted: boolean })
+      .filter((n) => !n.deleted);
+
+  // Live: heard while the transport is stopped, and only while the key is down.
+  await addInstrument("synth");
+  await expect(trackHeader(bob, "Synth 1")).toHaveCount(1);
+  await alice.getByRole("button", { name: "Computer keys" }).click();
+  await alice.keyboard.down("a");
+  await expect.poll(() => meterIsLit(alice, "Synth 1"), { intervals: [50] }).toBe(true);
+  await alice.keyboard.up("a");
+  await expect.poll(() => meterIsLit(alice, "Synth 1"), { timeout: 15_000 }).toBe(false);
+
+  // Record drums: a one-bar count-in of 2 s at 120 BPM, then a hit every half second.
+  await addInstrument("drums");
+  const header = trackHeader(alice, "Drums 1");
+  await header.getByRole("button", { name: /arm/i }).click();
+  await alice.getByTestId("transport-record-btn").click();
+  await alice.waitForTimeout(2_300);
+  for (const key of ["a", "d", "a", "d"]) {
+    await alice.keyboard.press(key, { delay: 60 });
+    await alice.waitForTimeout(440);
+  }
+  await alice.screenshot({ path: info.outputPath("recording.png") });
+  await alice.getByRole("button", { name: "Stop" }).click();
+  await expect.poll(async () => (await notes()).length).toBe(4);
+  const taken = (await notes()).sort((a, b) => a.start_tick - b.start_tick);
+  console.log("recorded", JSON.stringify(taken));
+  expect(taken.map((n) => n.pitch)).toEqual([36, 40, 36, 40]);
+  // Half a second is 960 ticks. The test machine's own timing is loose, the order of size is not.
+  expect(taken[3].start_tick - taken[0].start_tick).toBeGreaterThan(3 * 960 - 200);
+  expect(taken[3].start_tick - taken[0].start_tick).toBeLessThan(3 * 960 + 700);
+
+  // Quantize the take, then draw one more note.
+  await alice.keyboard.press("3");
+  await alice.keyboard.press("q");
+  await expect.poll(async () => (await notes()).every((n) => n.start_tick % 240 === 0)).toBe(true);
+  const roll = alice.getByTestId("piano-roll");
+  const size = (await roll.boundingBox())!;
+  await alice.screenshot({ path: info.outputPath("roll-drums.png") });
+  await roll.dblclick({ position: { x: 72 + 12, y: 6 } }); // The top row is pad 16, the ride.
+  await expect.poll(async () => (await notes()).map((n) => n.pitch).includes(51)).toBe(true);
+  expect(size.height).toBeGreaterThan(250);
+
+  // Bob hears it.
+  await alice.screenshot({ path: info.outputPath("roll-edited.png") });
+  await bob.getByRole("button", { name: "Play" }).click();
+  await expect.poll(() => meterIsLit(bob, "Drums 1"), { intervals: [50] }).toBe(true);
+
+  await trackHeader(alice, "Synth 1").click();
+  const synth = (await roll.boundingBox())!;
+  for (const [x, y] of [[90, 60], [150, 90], [210, 120], [270, 90]]) {
+    await roll.dblclick({ position: { x, y } });
+  }
+  await expect.poll(async () => (await notes()).length).toBe(9);
+  await alice.screenshot({ path: info.outputPath("roll-synth.png") });
+  expect(synth.width).toBeGreaterThan(600);
+  for (const p of [alice, bob]) expect((await readHealth(p)).nanFaults).toBe(0);
+});
+
+test("plays a MIDI keyboard that the browser knows about", async ({ browser }, info) => {
+  const page = await join(browser, uniqueSong(), "Alice", () => {
+    const input = { id: "k1", name: "Test Keys", state: "connected", onmidimessage: null as unknown };
+    const access = { inputs: new Map([["k1", input]]), onstatechange: null };
+    Object.assign(window, { testKeys: input });
+    navigator.requestMIDIAccess = async () => access as unknown as MIDIAccess;
+  });
+  await page.getByRole("button", { name: "+ Inst" }).click();
+  await page.getByTestId("context-menu").getByText("Add synth").click();
+  await trackHeader(page, "Synth 1").getByRole("button", { name: /arm/i }).click();
+  await page.getByTestId("note-input").click();
+  const connect = page.getByRole("button", { name: "Connect MIDI" });
+  if (await connect.isVisible()) await connect.click();
+  await expect(page.getByLabel("MIDI input")).toContainText("Test Keys");
+  await page.screenshot({ path: info.outputPath("midi-input.png") });
+  const send = (...data: number[]) =>
+    page.evaluate((bytes) => {
+      const { testKeys } = window as unknown as { testKeys: { onmidimessage: (e: unknown) => void } };
+      testKeys.onmidimessage({ data: Uint8Array.from(bytes), timeStamp: performance.now() });
+    }, data);
+  await send(0x90, 64, 110);
+  await expect.poll(() => meterIsLit(page, "Synth 1"), { intervals: [50] }).toBe(true);
+  await send(0x80, 64, 0);
+  await expect.poll(() => meterIsLit(page, "Synth 1"), { timeout: 15_000 }).toBe(false);
+});
+
+test("shows an agent's tempo changes in a lane, and edits them there", async ({ browser }, info) => {
+  const song = uniqueSong();
+  const alice = await join(browser, song, "Alice");
+  const bob = await join(browser, song, "Bob");
+  await expect(alice.getByTestId("tempo-lane-header")).toHaveCount(0);
+
+  const agent = await agentWorkspace(song, info);
+  agent.daw("pull", song, "--server", new URL(alice.url()).origin);
+  const file = path.join(agent.cwd, "song.toml");
+  const changes = Array.from({ length: 119 }, (_, i) => {
+    const bpm = 66 + 8 * Math.sin((i + 1) / 2.5) - 4 * Math.cos((i + 1) / 9);
+    return `\n[[tempo_events]]\ntick = ${(i + 1) * 1_440}\nbpm_milli = ${Math.round(bpm * 1_000)}\n`;
+  });
+  writeFileSync(file, readFileSync(file, "utf8").replace("bpm_milli = 120000", "bpm_milli = 60000") + changes.join(""));
+  agent.daw("push", "-m", "Rubato");
+  await expect(alice.getByTestId("tempo-lane-header")).toBeVisible();
+  await expect(alice.getByTestId("tempo-picker")).toHaveText("60.00");
+  await alice.screenshot({ path: info.outputPath("tempo-lane.png") });
+
+  // The first change, at the left edge: 20 px up is 10 BPM more.
+  const box = (await alice.getByTestId("timeline-canvas").boundingBox())!;
+  await alice.mouse.move(box.x + 2, box.y + 40);
+  await alice.mouse.down();
+  await alice.mouse.move(box.x + 2, box.y + 30);
+  await alice.mouse.move(box.x + 2, box.y + 20);
+  await alice.screenshot({ path: info.outputPath("tempo-drag.png") });
+  await alice.mouse.up();
+  await expect(bob.getByTestId("tempo-picker")).toHaveText("70.00");
+
+  // The picker follows the playhead.
+  await alice.getByRole("button", { name: "Play", exact: true }).click();
+  await expect(alice.getByTestId("tempo-picker")).not.toHaveText("70.00");
+  await alice.getByRole("button", { name: "Stop" }).click();
+  await alice.getByRole("button", { name: "Return to Start" }).click();
+  await expect(alice.getByTestId("tempo-picker")).toHaveText("70.00");
+
+  // The second change is 1.5 beats in, at 48 px a beat.
+  await alice.mouse.click(box.x + 72, box.y + 40, { button: "right" });
+  await alice.screenshot({ path: info.outputPath("tempo-menu.png") });
+  await alice.getByRole("menuitem", { name: "Delete tempo change" }).click();
+  const deleted = async () =>
+    (await serverSong(song)).cells.filter((c) => c.key.table === 1 && c.key.field_id === 2 && c.value.value === true).length;
+  await expect.poll(deleted).toBe(1);
+  for (let i = 0; i < 7; i += 1) await alice.keyboard.press("-");
+  await alice.screenshot({ path: info.outputPath("tempo-far.png") });
 });

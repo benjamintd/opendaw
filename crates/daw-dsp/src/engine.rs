@@ -187,6 +187,8 @@ struct PlaybackSegment {
     start_sample: i64,
 }
 
+const LIVE_RELEASE_OFFSET: u8 = RENDER_QUANTUM_SAMPLES as u8 - 1;
+
 /// A note between its note-on and its note-off.
 #[derive(Copy, Clone, Debug)]
 struct HeldNote {
@@ -195,6 +197,8 @@ struct HeldNote {
     plugin_id: EntityId,
     plugin_kind: BuiltinPluginKind,
     pitch: u8,
+    /// Played by hand: it ends with its key, not with the song.
+    live: bool,
     start_sample: u32,
     end_sample: u32,
 }
@@ -1217,7 +1221,7 @@ impl AudioEngine {
             self.play_notes(g_idx, &segments[..seg_count]);
         } else {
             self.metronome.reset();
-            self.release_held_notes(0, |_| true);
+            self.release_held_notes(0, |n| !n.live);
             self.next_song_sample = None;
         }
 
@@ -1437,7 +1441,7 @@ impl AudioEngine {
             let offset_of = |sample: i64| (seg.offset as i64 + sample - seg.start_sample) as u8;
             // A seek or a loop wrap.
             if self.next_song_sample.is_some_and(|s| s != seg.start_sample) {
-                self.release_held_notes(seg.offset as u8, |_| true);
+                self.release_held_notes(seg.offset as u8, |n| !n.live);
             }
             let end = seg.start_sample + seg.len as i64;
             self.next_song_sample = Some(end);
@@ -1453,7 +1457,7 @@ impl AudioEngine {
                 let note = self.graphs[g_idx].notes[i];
                 let start = i64::from(note.start_sample);
                 self.release_ended_notes(seg.start_sample, start, offset_of);
-                self.start_note(g_idx, note, offset_of(start));
+                self.start_note(g_idx, note, false, offset_of(start));
             }
             self.release_ended_notes(seg.start_sample, end - 1, offset_of);
         }
@@ -1468,6 +1472,7 @@ impl AudioEngine {
     ) {
         for i in 0..self.held_notes.len() {
             if let Some(note) = self.held_notes[i]
+                && !note.live
                 && i64::from(note.end_sample) <= until
             {
                 let end = i64::from(note.end_sample).max(segment_start);
@@ -1500,7 +1505,38 @@ impl AudioEngine {
         }
     }
 
-    fn start_note(&mut self, g_idx: usize, note: CompiledNote, offset: u8) {
+    /// Plays a note by hand on a track's instrument, or releases it when `velocity` is 0.
+    ///
+    /// It sounds from the next quantum on, whether or not the transport moves. Stop, loop
+    /// wraps and edits to other notes leave it alone; a seek silences it like everything else.
+    pub fn live_note(&mut self, track_id: EntityId, pitch: u8, velocity: u8) {
+        // One key cannot sound twice, so a repeated note-on starts the note again. Releasing at
+        // the end of the quantum keeps a tap audible whose on and off arrive together.
+        self.release_held_notes(LIVE_RELEASE_OFFSET, |n| {
+            n.live && n.track_id == track_id && n.pitch == pitch
+        });
+        let g_idx = self.active_graph_idx;
+        if velocity > 0
+            && pitch < 128
+            && let Some(track_idx) = self.graphs[g_idx].find_track_idx(track_id)
+        {
+            let note = CompiledNote {
+                start_sample: 0,
+                length_samples: 0,
+                track_idx: track_idx as u8,
+                pitch,
+                velocity: velocity.min(127),
+            };
+            self.start_note(g_idx, note, true, 0);
+        }
+    }
+
+    /// Releases every note that is played by hand.
+    pub fn release_live_notes(&mut self) {
+        self.release_held_notes(LIVE_RELEASE_OFFSET, |n| n.live);
+    }
+
+    fn start_note(&mut self, g_idx: usize, note: CompiledNote, live: bool, offset: u8) {
         let graph = &self.graphs[g_idx];
         let track = &graph.tracks[usize::from(note.track_idx)];
         let Some(p_idx) = graph.track_instrument(track) else {
@@ -1513,6 +1549,7 @@ impl AudioEngine {
             plugin_id: plugin.plugin_id,
             plugin_kind: plugin.builtin_kind,
             pitch: note.pitch,
+            live,
             start_sample: note.start_sample,
             end_sample: note.end_sample(),
         };
@@ -1585,7 +1622,8 @@ impl AudioEngine {
         }, ());
     }
 
-    /// After a graph swap: a held note goes on if it is still there, with its new end.
+    /// After a graph swap: a held note goes on if it is still there, with its new end. One
+    /// that is played by hand only needs its instrument.
     /// Otherwise it was deleted, moved, muted or lost its instrument, and is released.
     fn reconcile_held_notes(&mut self) {
         for i in 0..self.held_notes.len() {
@@ -1601,6 +1639,9 @@ impl AudioEngine {
                         .is_some_and(|p| graph.plugins[p].plugin_id == held.plugin_id)
                 })
                 .and_then(|t| {
+                    if held.live {
+                        return Some(held.end_sample);
+                    }
                     let notes = graph.notes();
                     let first = notes.partition_point(|n| n.start_sample < held.start_sample);
                     notes[first..]

@@ -3,6 +3,7 @@
 import React, { useMemo } from "react";
 import type { EntityId, RouteDto, TrackDto } from "../contracts";
 import type { DawController, DawUiSnapshot } from "../state/dawStore";
+import { ALL_MIDI_INPUTS } from "../state/noteInput";
 import { routeTargets } from "../state/tracks";
 import { Popover, Toggle } from "./controls";
 import { FaderControl } from "./FaderControl";
@@ -53,29 +54,86 @@ export const TrackToggles: React.FC<TrackControlProps> = ({ controller, snapshot
           onToggle={() => void controller.toggleTrackSolo(track.id)}
         />
       )}
+      {(track.kind === "audio" || track.kind === "midi") && (
+        <Toggle
+          label="R"
+          tip="Record Arm (Shift+R)"
+          ariaLabel={name("Record Arm")}
+          tone="record"
+          active={isArmed}
+          disabled={armLocked}
+          onToggle={() => void controller.toggleArmTrack(track.id)}
+        />
+      )}
       {track.kind === "audio" && (
-        <>
-          <Toggle
-            label="R"
-            tip="Record Arm (Shift+R)"
-            ariaLabel={name("Record Arm")}
-            tone="record"
-            active={isArmed}
-            disabled={armLocked}
-            onToggle={() => void controller.toggleArmTrack(track.id)}
-          />
-          <Toggle
-            label="I"
-            tip="Input Monitor"
-            ariaLabel={name("Input Monitor")}
-            tone="monitor"
-            active={isArmed && snapshot.inputMonitorEnabled}
-            disabled={!isEditor || (snapshot.recordingPhase !== "idle" && !isArmed)}
-            onToggle={() => void controller.toggleInputMonitor(track.id)}
-          />
-        </>
+        <Toggle
+          label="I"
+          tip="Input Monitor"
+          ariaLabel={name("Input Monitor")}
+          tone="monitor"
+          active={isArmed && snapshot.inputMonitorEnabled}
+          disabled={!isEditor || (snapshot.recordingPhase !== "idle" && !isArmed)}
+          onToggle={() => void controller.toggleInputMonitor(track.id)}
+        />
       )}
     </>
+  );
+};
+
+/** `In` popover of the armed instrument track: which MIDI device and channel, and overdub. */
+export const NoteInputPopover: React.FC<{ controller: DawController; snapshot: DawUiSnapshot }> = ({
+  controller,
+  snapshot,
+}) => {
+  const { noteInput } = controller;
+  const { midiStatus, midiInputs, midiInputId, midiChannel, overdub } = snapshot;
+  // The chosen device may be unplugged.
+  const chosen = midiInputs.some((i) => i.id === midiInputId) ? midiInputId : ALL_MIDI_INPUTS;
+  return (
+    <Popover label="In" tip="Note Input" testId="note-input">
+      {midiStatus === "ready" ? (
+        <>
+          <select
+            className="daw-select"
+            aria-label="MIDI input"
+            value={chosen}
+            onChange={(e) => noteInput.setMidiInput(e.target.value)}
+          >
+            <option value={ALL_MIDI_INPUTS}>{midiInputs.length > 0 ? "All inputs" : "No MIDI devices"}</option>
+            {midiInputs.map((input) => (
+              <option key={input.id} value={input.id}>
+                {input.name}
+              </option>
+            ))}
+          </select>
+          <select
+            className="daw-select"
+            aria-label="MIDI channel"
+            value={midiChannel}
+            onChange={(e) => noteInput.setMidiChannel(Number(e.target.value))}
+          >
+            {Array.from({ length: 17 }, (_, channel) => (
+              <option key={channel} value={channel}>
+                {channel === 0 ? "All channels" : `Channel ${channel}`}
+              </option>
+            ))}
+          </select>
+        </>
+      ) : (
+        <button
+          type="button"
+          className="daw-btn"
+          disabled={midiStatus === "unsupported"}
+          onClick={() => void noteInput.connectMidi()}
+        >
+          {midiStatus === "unsupported" ? "No MIDI in this browser" : "Connect MIDI"}
+        </button>
+      )}
+      <label className="daw-row">
+        <span>Overdub into clip</span>
+        <input type="checkbox" checked={overdub} onChange={() => controller.toggleOverdub()} />
+      </label>
+    </Popover>
   );
 };
 

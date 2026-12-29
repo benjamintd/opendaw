@@ -58,7 +58,8 @@ export const Cap = {
 
 export const CaptureState = { Idle: 0, CountIn: 1, Recording: 2, TailDrain: 3 } as const;
 export const CaptureEnd = { None: 0, Complete: 1, Aborted: 2 } as const;
-export const CaptureKind = { Take: 0, Loopback: 1 } as const;
+/** `Notes` counts in and records like a take, but never touches the capture ring. */
+export const CaptureKind = { Take: 0, Loopback: 1, Notes: 2 } as const;
 
 // ─── 3. Command ring (Main → AudioWorklet) ───────────────────────────────────
 
@@ -106,7 +107,10 @@ export const Tel = {
   GraphError: 150,
   /** Never written: a target for the IO worker's 1 ms `Atomics.wait` sleeps. */
   SleepWord: 151,
+  /** Song position minus `currentFrame`, constant while playing; `CLOCK_STOPPED` otherwise. */
+  ClockOffset: 152,
 } as const;
+export const CLOCK_STOPPED = -(2 ** 31);
 export const TRACK_PEAK_WORDS = 128;
 
 export interface EngineSabs {

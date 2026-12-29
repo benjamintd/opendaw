@@ -6,7 +6,7 @@ use daw_graph::{CompiledClip, GraphCodecError, MAX_ENCODED_GRAPH_BYTES};
 use daw_model::limits::{MAX_STREAMING_VOICES, MAX_TRACKS, RENDER_QUANTUM_SAMPLES};
 use daw_model::{AssetHash, EntityId};
 
-pub const ABI_VERSION: i32 = 1;
+pub const ABI_VERSION: i32 = 2;
 pub const GRAPH_REGION_BYTES: usize = 3_145_728;
 const _: () = assert!(MAX_ENCODED_GRAPH_BYTES <= GRAPH_REGION_BYTES);
 
@@ -209,10 +209,26 @@ impl Worklet {
         }
     }
 
-    fn param_target(&self, kind: i32, param_id: i32) -> Option<ParamOverrideTarget> {
+    /// Plays a note on the track in `ID`, or releases it when `velocity` is 0.
+    pub fn live_note(&mut self, pitch: i32, velocity: i32) {
+        if let Ok(pitch) = u8::try_from(pitch) {
+            let velocity = velocity.clamp(0, 127) as u8;
+            self.engine.live_note(self.entity_id(), pitch, velocity);
+        }
+    }
+
+    pub fn release_live_notes(&mut self) {
+        self.engine.release_live_notes();
+    }
+
+    fn entity_id(&self) -> EntityId {
         let mut bytes = [0u8; 16];
         bytes.copy_from_slice(&self.regions.id[..16]);
-        let id = EntityId::from_bytes(bytes);
+        EntityId::from_bytes(bytes)
+    }
+
+    fn param_target(&self, kind: i32, param_id: i32) -> Option<ParamOverrideTarget> {
+        let id = self.entity_id();
         match kind {
             param_kind::TRACK_GAIN => Some(ParamOverrideTarget::TrackGain(id)),
             param_kind::TRACK_PAN => Some(ParamOverrideTarget::TrackPan(id)),

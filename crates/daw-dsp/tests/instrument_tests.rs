@@ -402,7 +402,69 @@ fn bypassing_an_instrument_ends_its_voices() {
     assert_eq!(peak(&player.play(50).left), 0.0);
 }
 
-/// Random edits, seeks, loops, stops and restarts. Whatever happens, Stop must end every note.
+#[test]
+fn live_notes_play_while_stopped_and_follow_only_their_key() {
+    let mut s = song(&[URI_BUILTIN_SYNTH, URI_BUILTIN_DRUMS]);
+    set(&mut s, 0, synth_params::SUSTAIN_PCT, 100.0);
+    set(&mut s, 0, synth_params::RELEASE_MS, 20.0);
+    let mut player = Player::new(&s);
+    player.transport.is_playing = false;
+    player.play(4);
+    let level = |player: &mut Player, quanta: usize| {
+        player.left.clear();
+        peak(&player.play(quanta).left)
+    };
+    assert_eq!(level(&mut player, 4), 0.0);
+
+    player.engine.live_note(id(2, 0), 60, 100);
+    assert!(level(&mut player, 40) > 0.02);
+    // Play, a loop wrap, an edit and Stop: the key is still down.
+    player.transport.loop_enabled = true;
+    player.transport.loop_end = 3_000;
+    player.transport.is_playing = true;
+    player.play(60);
+    note(&mut s, 1, 0, 0, 100, 40);
+    player.swap(&s);
+    player.play(20);
+    player.transport.is_playing = false;
+    player.play(4);
+    assert_eq!(player.engine.held_note_count(), 1);
+    assert!(level(&mut player, 40) > 0.02);
+
+    // Another key and another track do not release it; the same key again restarts it.
+    player.engine.live_note(id(2, 0), 61, 0);
+    player.engine.live_note(id(2, 1), 60, 0);
+    player.engine.live_note(id(2, 0), 60, 100);
+    assert_eq!(player.engine.held_note_count(), 1);
+    player.engine.live_note(id(2, 0), 60, 0);
+    assert_eq!(player.engine.held_note_count(), 0);
+    player.play(200);
+    assert_eq!(level(&mut player, 10), 0.0);
+
+    // Tracks without an instrument, unknown tracks and impossible pitches do nothing.
+    for (track, pitch) in [(MASTER, 60), (id(9, 9), 60), (id(2, 0), 200)] {
+        player.engine.live_note(track, pitch, 100);
+    }
+    assert_eq!(level(&mut player, 10), 0.0);
+
+    // Without its instrument a note ends.
+    player.engine.live_note(id(2, 0), 60, 100);
+    player.play(2);
+    s.plugins.get_mut(&id(3, 0)).unwrap().deleted = true;
+    player.swap(&s);
+    assert_eq!(player.engine.held_note_count(), 0);
+}
+
+#[test]
+fn a_tap_shorter_than_a_quantum_is_heard() {
+    let mut player = Player::new(&song(&[URI_BUILTIN_SYNTH]));
+    player.transport.is_playing = false;
+    player.engine.live_note(id(2, 0), 60, 127);
+    player.engine.live_note(id(2, 0), 60, 0);
+    assert!(peak(&player.play(40).left) > 0.005);
+}
+
+/// Random edits, seeks, loops, stops, restarts and live notes. Whatever happens, Stop must end every note.
 #[test]
 fn no_note_ever_hangs() {
     let seeds = std::env::var("NOTE_FUZZ_SEEDS")
@@ -469,6 +531,12 @@ fn no_note_ever_hangs() {
                     player.swap(&s);
                 }
                 10 => player.engine.reset_for_seek(player.at.unsigned_abs()),
+                11..=14 => {
+                    let velocity = random(2) as u8 * 100;
+                    player
+                        .engine
+                        .live_note(id(2, random(5)), 30 + random(30) as u8, velocity);
+                }
                 _ => {}
             }
             player.play(1 + random(6) as usize);
@@ -476,6 +544,7 @@ fn no_note_ever_hangs() {
         }
         player.transport.is_playing = false;
         player.play(1);
+        player.engine.release_live_notes();
         assert_eq!(player.engine.held_note_count(), 0, "seed {seed}");
         player.play(375 * 12);
         assert_eq!(

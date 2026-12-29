@@ -59,6 +59,24 @@ try {
   await bob.locator("[data-testid^=track-header-]").nth(1).waitFor();
   ok("an edit reaches the other person");
 
+  await alice.getByRole("button", { name: "+ Inst" }).click();
+  await alice.getByText("Add synth").click();
+  const synth = alice.locator("[data-testid^=track-header-]").filter({ hasText: "Synth 1" });
+  await synth.waitFor();
+  await alice.getByRole("button", { name: "Computer keys" }).click();
+  await alice.keyboard.down("a");
+  await alice.waitForTimeout(500);
+  const isLit = await synth.locator("canvas").evaluateAll((canvases) =>
+    canvases.some((canvas) => {
+      const { data } = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);
+      return data.some((_, i) => i % 4 === 1 && data[i] > 120 && data[i] > data[i - 1] * 1.5);
+    }),
+  );
+  await alice.keyboard.up("a");
+  assert(isLit);
+  await alice.getByRole("button", { name: "Computer keys" }).click();
+  ok("the computer keys play a synth");
+
   const { token } = await alice.evaluate(
     async ([song]) => {
       const post = (url, body, token) =>

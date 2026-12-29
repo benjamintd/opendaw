@@ -79,6 +79,16 @@ pub extern "C" fn daw_clear_param(kind: i32, param_id: i32) {
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn daw_live_note(pitch: i32, velocity: i32) {
+    with_worklet((), |w| w.live_note(pitch, velocity));
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn daw_release_live_notes() {
+    with_worklet((), Worklet::release_live_notes);
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn daw_resident_alloc(channels: i32, frames: i32) -> i32 {
     with_worklet(0, |w| match w.resident_alloc(channels, frames) {
         Some(offset) => address(&raw const w.resident().samples()[offset]),
