@@ -13,8 +13,10 @@ import type { ResidentPort } from "../io/residents.ts";
 import { CommandProducer, encodeCommand } from "../shared/commands.ts";
 import { GraphProducer } from "../shared/graphTransfer.ts";
 import { Tel, createEngineSabs } from "../shared/layout.ts";
+import type { SamplePack } from "../shared/packs.ts";
 import type { DawWorkletExports } from "../worklet/abi.ts";
 import { WorkletCore } from "../worklet/core.ts";
+import { PackMemory } from "../worklet/packMemory.ts";
 import { MockWasm } from "./mockWasm.ts";
 
 export function seededRandom(seed: number): () => number {
@@ -64,7 +66,7 @@ export class FakeServer {
   fault: (method: string, path: string) => number | "network" | null = () => null;
 
   readonly fetch: typeof fetch = async (input, init) => {
-    const path = new URL(String(input)).pathname.replace("/api/v1/songs/song/", "");
+    const path = new URL(String(input)).pathname.replace(/^\/api\/v1\/(songs\/song\/)?/, "");
     const method = init?.method ?? "GET";
     this.log.push(`${method} ${path}`);
     init?.signal?.throwIfAborted();
@@ -135,6 +137,7 @@ export class Rig {
   readonly fs: MemoryFs;
   readonly server: FakeServer;
   readonly core: WorkletCore;
+  readonly packMemory: PackMemory;
   readonly io: IoCore;
   readonly commands = new CommandProducer(this.sabs.command);
   readonly graphs = new GraphProducer(this.sabs.graph);
@@ -149,13 +152,20 @@ export class Rig {
   private nextSession = 1;
   private readonly out = [new Float32Array(128), new Float32Array(128)];
 
-  constructor(opts: { wasm?: DawWorkletExports; fs?: MemoryFs; server?: FakeServer } = {}) {
+  constructor(
+    opts: { wasm?: DawWorkletExports; fs?: MemoryFs; server?: FakeServer; packs?: readonly SamplePack[]; packMemory?: PackMemory } = {},
+  ) {
+    this.packMemory = opts.packMemory ?? new PackMemory();
     this.fs = opts.fs ?? new MemoryFs();
     this.server = opts.server ?? new FakeServer();
     this.core = new WorkletCore(this.sabs, opts.wasm ?? new MockWasm(), null);
     const port: ResidentPort = {
       onmessage: null,
       postMessage: (req) => {
+        if (req.type === "pack") {
+          this.packMemory.add(req);
+          return;
+        }
         if (req.type === "evict") return this.core.evictResident(req.hashWords);
         const ok = this.core.loadResident(req.hashWords, req.channels, req.frames, new Float32Array(req.samples));
         queueMicrotask(() => port.onmessage?.({ data: { ok, samples: req.samples } } as MessageEvent));
@@ -166,6 +176,7 @@ export class Rig {
       { sabs: this.sabs, residentPort: port, apiBaseUrl: "http://api", songId: "song" },
       {
         fs: this.fs,
+        packs: opts.packs,
         now: () => now++,
         sleep1ms: () => this.quantum(),
         http: { fetch: this.server.fetch, sleep: async () => undefined },

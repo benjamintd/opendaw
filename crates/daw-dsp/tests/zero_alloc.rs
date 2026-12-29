@@ -12,7 +12,7 @@ use daw_graph::{CompileOptions, CompiledClip, CompiledGraph, compile_into, encod
 use daw_model::limits::{CANONICAL_SAMPLE_RATE_HZ, RENDER_QUANTUM_SAMPLES};
 use daw_model::plugins::{
     URI_BUILTIN_COMP, URI_BUILTIN_DELAY, URI_BUILTIN_DRUMS, URI_BUILTIN_EQ4, URI_BUILTIN_REVERB,
-    URI_BUILTIN_SYNTH, eq4_params,
+    URI_BUILTIN_SAMPLER, URI_BUILTIN_SYNTH, eq4_params,
 };
 use daw_model::{
     AssetHash, AudioAsset, AudioCodec, AutomationCurve, AutomationPoint, AutomationTarget, Clip,
@@ -83,6 +83,12 @@ fn id(n: u8) -> EntityId {
     EntityId::from_bytes(b)
 }
 
+fn note_id(track: u8, k: u8) -> EntityId {
+    let mut b = [0u8; 16];
+    (b[14], b[15]) = (track + 1, k);
+    EntityId::from_bytes(b)
+}
+
 fn asset_hash(n: u8) -> AssetHash {
     let mut b = [0u8; 32];
     b[31] = n;
@@ -105,6 +111,11 @@ impl VoiceSource for ZeroAllocTestVoices {
         let n = left.len().min(self.samples.len());
         left[..n].copy_from_slice(&self.samples[..n]);
         right[..n].copy_from_slice(&self.samples[..n]);
+        true
+    }
+
+    fn read_pack(&self, _pack: usize, _zone: usize, _start: usize, out: &mut [[i16; 2]]) -> bool {
+        out.fill([9_000, -9_000]);
         true
     }
 }
@@ -335,7 +346,11 @@ fn build_rich_song(alt_topology: bool) -> (SongState, EntityId, EntityId, Entity
 
     // Instruments: a synth per topology, so swaps also move held notes between instruments.
     let mut notes = BTreeMap::new();
-    for (n, uri) in [(0u8, URI_BUILTIN_SYNTH), (1, URI_BUILTIN_DRUMS)] {
+    for (n, uri) in [
+        (0u8, URI_BUILTIN_SYNTH),
+        (1, URI_BUILTIN_DRUMS),
+        (2, URI_BUILTIN_SAMPLER),
+    ] {
         let (track, clip) = (id(50 + n), id(60 + n));
         tracks.insert(
             track,
@@ -378,7 +393,7 @@ fn build_rich_song(alt_topology: bool) -> (SongState, EntityId, EntityId, Entity
         );
         for k in 0..64u8 {
             notes.insert(
-                id(100 + 64 * n + k),
+                note_id(n, k),
                 Note {
                     clip_id: clip,
                     start_tick: u32::from(k) * 29,

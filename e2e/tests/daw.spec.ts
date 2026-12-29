@@ -1,6 +1,8 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
+import { REPO } from "../env.ts";
 import { agentWorkspace, join, meterIsLit, readHealth, serverSong, trackHeader, uniqueSong, writeToneWav } from "./helpers.ts";
 
 const CLIP_TABLE = 3;
@@ -329,4 +331,66 @@ test("shows an agent's tempo changes in a lane, and edits them there", async ({ 
   await expect.poll(deleted).toBe(1);
   for (let i = 0; i < 7; i += 1) await alice.keyboard.press("-");
   await alice.screenshot({ path: info.outputPath("tempo-far.png") });
+});
+
+test("plays the sampled piano in the browser and renders it with daw", async ({ browser }, info) => {
+  const dir = process.env.DAW_PACK_DIR;
+  test.skip(!dir, "DAW_PACK_DIR: the built FLAC files of the grand piano (tools/packs)");
+  test.setTimeout(180_000); // The upload alone takes a third of a minute.
+  const upload = spawnSync(
+    process.execPath,
+    [path.join(REPO, "tools/packs/upload.mjs"), "grand_piano", dir!, "--local", process.env.E2E_STATE_DIR!],
+    { encoding: "utf8" },
+  );
+  expect(upload.status, upload.stdout + upload.stderr).toBe(0);
+
+  const song = uniqueSong();
+  const page = await join(browser, song, "Alice");
+  await page.getByRole("button", { name: "+ Inst" }).click();
+  await page.getByTestId("context-menu").getByText("Add piano").click();
+  await expect(trackHeader(page, "Piano 1")).toHaveCount(1);
+  await page.keyboard.press("2");
+  await expect(page.getByText("Grand Piano").first()).toBeVisible();
+  await page.screenshot({ path: info.outputPath("piano-loading.png") });
+  // Every recording is in memory once the card stops counting.
+  await expect(page.getByText(/^Loading \d+%$/)).toHaveCount(0, { timeout: 40_000 });
+
+  await page.getByRole("button", { name: "Computer keys" }).click();
+  await page.keyboard.down("a");
+  await expect.poll(() => meterIsLit(page, "Piano 1"), { intervals: [50] }).toBe(true);
+  await page.screenshot({ path: info.outputPath("piano.png") });
+  await page.keyboard.up("a");
+  await expect.poll(() => meterIsLit(page, "Piano 1"), { timeout: 15_000 }).toBe(false);
+
+  // A tempo ramp, from the lane's menu.
+  await page.getByTestId("tempo-picker").click();
+  await page.getByRole("button", { name: "Tempo lane" }).click();
+  await page.keyboard.press("Escape");
+  const canvas = page.getByTestId("timeline-canvas");
+  const box = (await canvas.boundingBox())!;
+  const lane = 40; // Middle of the tempo lane, under the ruler.
+  await page.mouse.move(box.x + 768, box.y + lane);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 768, box.y + lane + 80, { steps: 5 });
+  await page.mouse.up();
+  await canvas.click({ button: "right", position: { x: 200, y: lane } });
+  await page.screenshot({ path: info.outputPath("tempo-menu.png") });
+  await page.getByTestId("context-menu").getByText("Exponential").click();
+  await page.screenshot({ path: info.outputPath("tempo-ramp.png") });
+
+  const agent = await agentWorkspace(song, info);
+  agent.daw("pull", song, "--server", new URL(page.url()).origin);
+  expect(readFileSync(path.join(agent.cwd, "song.toml"), "utf8")).toContain('curve = "exponential"');
+  const file = readdirSync(path.join(agent.cwd, "tracks")).find((name) => name.startsWith("piano"))!;
+  const track = readFileSync(path.join(agent.cwd, "tracks", file), "utf8");
+  agent.write(
+    `tracks/${file}`,
+    `${track}\n[[clips]]\nname = "Chord"\nstart_ticks = 0\nlength_ticks = 3840\nnotes = [\n${[48, 55, 64, 72]
+      .map((pitch) => `  { start_tick = 0, length_ticks = 1900, pitch = ${pitch}, velocity = 90 },`)
+      .join("\n")}\n]\n`,
+  );
+  agent.daw("push", "-m", "Add a chord");
+  // Downloads the four recordings from the server.
+  agent.daw("render", "--out", info.outputPath("piano.wav"));
+  expect((await readHealth(page)).nanFaults).toBe(0);
 });

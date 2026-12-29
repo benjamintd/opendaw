@@ -23,7 +23,7 @@ describe.skipIf(!present)("real daw-worklet module", () => {
     id: uuid(100 + n), track: 0, asset: a.dto.hash, channels: 2, start, end: start + length, offset,
   });
   const boot = () => {
-    const wasm = new WebAssembly.Instance(compile(), {}).exports as unknown as DawWorkletExports;
+    const wasm = new WebAssembly.Instance(compile(), { env: { daw_read_pack: () => 0 } }).exports as unknown as DawWorkletExports;
     return { rig: new Rig({ wasm }), wasm };
   };
 

@@ -1,7 +1,9 @@
 import React, { useMemo, useState } from "react";
+import { SAMPLE_PACKS } from "../audio/shared/packs";
 import {
   pluginParamKey,
   type CompileDiagnosticDto,
+  type PackProgress,
   type ParamDescriptorDto,
   type PluginDescriptorDto,
   type PluginInstanceDto,
@@ -9,6 +11,7 @@ import {
 } from "../contracts";
 import type { DawController, DawUiSnapshot, DockTab } from "../state/dawStore";
 import { compareByRankAndId } from "../state/id";
+import { SAMPLER_URI } from "../state/notes";
 import { orderedTracks, trackAudibility } from "../state/tracks";
 import { keepsNativeMenu, useContextMenu } from "./ContextMenu";
 import { DIAGNOSTIC_LABEL } from "./diagnostics";
@@ -217,6 +220,7 @@ const DeviceChain: React.FC<BottomDockProps & { track: TrackDto }> = ({ controll
           diagnostic={snapshot.diagnostics.find((d) => d.entityId === plugin.id) ?? null}
           params={snapshot.song.plugin_params}
           colorRgb={track.color_rgb}
+          packProgress={snapshot.packProgress}
           isEditor={isEditor}
         />
       ))}
@@ -245,8 +249,9 @@ const DeviceCard: React.FC<{
   diagnostic: CompileDiagnosticDto | null;
   params: Record<string, number>;
   colorRgb: number;
+  packProgress: PackProgress | null;
   isEditor: boolean;
-}> = ({ controller, plugin, descriptor, diagnostic, params, colorRgb, isEditor }) => {
+}> = ({ controller, plugin, descriptor, diagnostic, params, colorRgb, packProgress, isEditor }) => {
   const openMenu = useContextMenu();
   const name = descriptor?.name ?? plugin.plugin_uri;
   const valueOf = (param: ParamDescriptorDto) =>
@@ -297,7 +302,17 @@ const DeviceCard: React.FC<{
           disabled={!isEditor}
           onClick={() => void controller.togglePluginBypass(plugin.id)}
         />
-        <span className="daw-device-card__title daw-ellipsis">{name}</span>
+        <span
+          className="daw-device-card__title daw-ellipsis"
+          data-tip={plugin.plugin_uri === SAMPLER_URI ? SAMPLE_PACKS[0].credit : undefined}
+        >
+          {name}
+        </span>
+        {plugin.plugin_uri === SAMPLER_URI && packProgress && packProgress.loaded < packProgress.total && (
+          <span className="daw-device-card__loading" role="status">
+            {`Loading ${Math.floor((packProgress.loaded / packProgress.total) * 100)}%`}
+          </span>
+        )}
         {diagnostic && (
           <span
             className="daw-diag-badge"

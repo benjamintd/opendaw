@@ -2,6 +2,7 @@
 import type { AudioAssetDto } from "../../contracts/types.ts";
 import { readGraph, type GraphClip } from "../shared/graphReader.ts";
 import { Tel } from "../shared/layout.ts";
+import { SAMPLE_PACKS, type SamplePack } from "../shared/packs.ts";
 import { SlotProducer } from "../shared/playbackSlots.ts";
 import { AssetWriter, uploadAsset } from "./assetWriter.ts";
 import { BlobClient, type BlobClientOptions } from "./blobClient.ts";
@@ -9,6 +10,7 @@ import type { BlobFs } from "./blobFs.ts";
 import { BlobStore } from "./blobStore.ts";
 import { Library } from "./library.ts";
 import type { FromIo, IoCall, IoInit, ToIo } from "./messages.ts";
+import { PackLoader } from "./packLoader.ts";
 import { ResidentManager, type ResidentPort } from "./residents.ts";
 import { StreamScheduler } from "./scheduler.ts";
 import { TakeRecorder, messageOf } from "./takes.ts";
@@ -25,6 +27,8 @@ export interface IoDeps {
   now(): number;
   http?: Pick<BlobClientOptions, "fetch" | "sleep">;
   sleep1ms?: () => void;
+  /** Replaces the built-in packs in tests. */
+  packs?: readonly SamplePack[];
 }
 
 export class IoCore {
@@ -37,6 +41,7 @@ export class IoCore {
   private readonly client: BlobClient;
   private readonly library: Library;
   private readonly residents: ResidentManager;
+  private readonly packs: PackLoader;
   private readonly tel: Int32Array;
   private readonly deps: IoDeps;
   private readonly tokens = new Map<number, (token: string) => void>();
@@ -58,6 +63,8 @@ export class IoCore {
     });
     this.library = new Library(this.store, this.client, deps.now);
     this.residents = new ResidentManager(init.residentPort, this.library);
+    this.packs = new PackLoader(deps.packs ?? SAMPLE_PACKS, 0, { postMessage: (m) => init.residentPort.postMessage(m, []) }, this.store, this.client);
+    this.packs.onProgress = (progress) => deps.post({ type: "pack-progress", progress });
     const producer = new SlotProducer(init.sabs.playback, init.sabs.telemetry, deps.sleep1ms);
     this.scheduler = new StreamScheduler(producer, this.library);
     this.scheduler.setResidency((hash) => this.residents.has(hash));
@@ -109,9 +116,7 @@ export class IoCore {
         this.kick();
         break;
       case "graph":
-        this.clips = readGraph(message.bytes).clips;
-        this.scheduler.setClips(this.clips);
-        this.residents.setClips(this.clips);
+        this.setGraph(message.bytes);
         this.kick();
         break;
       case "take-track":
@@ -125,6 +130,14 @@ export class IoCore {
         void this.answer(message.id, message.call);
         break;
     }
+  }
+
+  private setGraph(bytes: Uint8Array): void {
+    const graph = readGraph(bytes);
+    this.clips = graph.clips;
+    this.scheduler.setClips(this.clips);
+    this.residents.setClips(this.clips);
+    this.packs.setNotes(graph.samplerNotes);
   }
 
   private addAssets(assets: AudioAssetDto[]): void {

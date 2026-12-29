@@ -130,6 +130,21 @@
       "sha256": "782e7d2fa47af845a4a7efd6d4d2a967cf2ee883cb8a89154241c55f0c78b8e6",
       "song_state_file": "instruments.song.json",
       "start_sample": 0
+    },
+    {
+      "assets": [],
+      "compiled_graph_file": "sampler.dgrf",
+      "debug_assert_finite": true,
+      "description": "Sample pack playback over a synthetic pack (ADR 0016)",
+      "end_sample": 48000,
+      "expected_nan_guard_faults": 0,
+      "layout": "planar_stereo_f32_le",
+      "name": "sampler",
+      "pdc_master_latency": 0,
+      "requires_test_plugins": false,
+      "sha256": "c05a74babd9cfd63641e7b4943f64bccaf149b607e7a757640b252faadc12b0c",
+      "song_state_file": "sampler.song.json",
+      "start_sample": 0
     }
   ],
   "hash_algorithm": "sha256_planar_stereo_f32_le_canonical_zero",

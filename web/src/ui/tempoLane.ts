@@ -1,6 +1,7 @@
 /** The tempo lane under the ruler: geometry, hit testing and drawing. */
 
 import type { SongStateDto } from "../contracts";
+import { curveShape } from "../state/curves";
 import type { DawUiSnapshot } from "../state/dawStore";
 import { clampBpmMilli, tempoChanges, type TempoChange } from "../state/tempoChanges";
 import type { TimelineView } from "./timelineView";
@@ -10,6 +11,7 @@ export const TEMPO_PX_PER_BPM = 2;
 const GRAB_PX = 6;
 const PAD_PX = 5;
 const DOT_PX = 4;
+const RAMP_STEP_PX = 2;
 /** Room that a label needs until the next change. */
 const LABEL_PX = 34;
 /** Smaller ranges are not stretched to the full height, or 1 BPM would look like a cliff. */
@@ -80,7 +82,7 @@ export function drawTempoLane(
   ctx.textAlign = "left";
   let labelEndX = -Infinity;
   for (let i = 0; i < changes.length; i += 1) {
-    const { tick, bpmMilli } = changes[i];
+    const { tick, bpmMilli, curve } = changes[i];
     const x = tick * view.pxPerTick - view.scrollX;
     const next = changes[i + 1];
     const endX = next ? next.tick * view.pxPerTick - view.scrollX : view.widthPx;
@@ -91,10 +93,27 @@ export function drawTempoLane(
     const left = Math.max(x, 0);
     const color = isActive ? COLORS.surface.inkBright : hexWithAlpha(COLORS.surface.inkBright, ALPHAS.secondary);
     ctx.fillStyle = hexWithAlpha(COLORS.surface.inkBright, ALPHAS.hairline);
-    ctx.fillRect(left, y, Math.max(0, endX - left), bottom - y);
+    if (next && curve !== "step") {
+      const nextY = yOf(next.bpmMilli);
+      const right = Math.min(endX, view.widthPx);
+      ctx.beginPath();
+      for (let px = left; ; px = Math.min(px + RAMP_STEP_PX, right)) {
+        ctx.lineTo(px, y + 0.5 + (nextY - y) * curveShape(curve, (px - x) / (endX - x)));
+        if (px >= right) break;
+      }
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.lineTo(right, bottom);
+      ctx.lineTo(left, bottom);
+      ctx.fill();
+    } else {
+      ctx.fillRect(left, y, Math.max(0, endX - left), bottom - y);
+      ctx.fillStyle = color;
+      ctx.fillRect(left, y, Math.max(1, endX - left), 1);
+    }
     ctx.fillStyle = color;
-    ctx.fillRect(left, y, Math.max(1, endX - left), 1);
-    if (next) {
+    if (next && curve === "step") {
       const nextY = yOf(next.bpmMilli);
       ctx.fillRect(Math.floor(endX), Math.min(y, nextY), 1, Math.abs(nextY - y) + 1);
     }

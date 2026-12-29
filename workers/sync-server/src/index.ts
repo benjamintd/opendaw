@@ -13,7 +13,7 @@ import {
   type EdgeIdentity,
   type HumanIdentity,
 } from "./auth";
-import { blobsExist, getBlob, putBlob } from "./blobs";
+import { blobsExist, getBlob, getPackFile, putBlob } from "./blobs";
 import { parseUuid, truncateUtf8 } from "./bytes";
 import { checkGate } from "./gate";
 import { HttpError, errorResponse, readJsonObject, readText } from "./http";
@@ -143,6 +143,8 @@ async function route(request: Request, env: Env, name: string | null): Promise<R
   const url = new URL(request.url);
   if (!url.pathname.startsWith("/api/")) return serveApp(request, env);
   if (request.method === "POST" && url.pathname === "/api/v1/session") return createSession(request, env, name);
+  const packFile = /^\/api\/v1\/packs\/([^/]+)$/.exec(url.pathname);
+  if (packFile && request.method === "GET") return getPackFile(env, packFile[1]!);
   const match = ROUTE_RE.exec(url.pathname);
   if (!match) throw new HttpError(404, "not_found", "no such route");
   const songId = match[1]!;

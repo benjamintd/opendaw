@@ -1,4 +1,5 @@
-//! The `ABI.md` exports. Thin wrappers over [`Worklet`]; all `unsafe` lives in [`with`].
+//! The `ABI.md` exports. Thin wrappers over [`Worklet`]; all `unsafe` lives in [`with`]
+//! and [`read_pack`].
 
 use crate::core::{ABI_VERSION, Worklet};
 use std::cell::UnsafeCell;
@@ -9,11 +10,30 @@ struct Instance(UnsafeCell<Option<Box<Worklet>>>);
 // feature, so an instance and its memory are only ever used by one thread.
 unsafe impl Sync for Instance {}
 
+#[link(wasm_import_module = "env")]
+unsafe extern "C" {
+    fn daw_read_pack(pack: i32, zone: i32, start: i32, frames: i32, out: *mut i16) -> i32;
+}
+
+pub fn read_pack(pack: usize, zone: usize, start: usize, out: &mut [[i16; 2]]) -> bool {
+    // SAFETY: the host writes at most `frames` interleaved stereo frames to `out`, which is
+    // borrowed exclusively here, and does not call back into this module (`ABI.md`).
+    unsafe {
+        daw_read_pack(
+            pack as i32,
+            zone as i32,
+            start as i32,
+            out.len() as i32,
+            out.as_mut_ptr().cast(),
+        ) != 0
+    }
+}
+
 static INSTANCE: Instance = Instance(UnsafeCell::new(None));
 
 fn with<R>(f: impl FnOnce(&mut Option<Box<Worklet>>) -> R) -> R {
-    // SAFETY: single-threaded (see `Instance`), and no closure below calls another export or
-    // imported function, so this exclusive borrow is never re-entered. JS only touches the
+    // SAFETY: single-threaded (see `Instance`), and no closure below calls another export, and the
+    // one import (`read_pack`) does not either, so this exclusive borrow is never re-entered. JS only touches the
     // regions between calls, when no Rust reference is live.
     f(unsafe { &mut *INSTANCE.0.get() })
 }

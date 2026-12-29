@@ -1,4 +1,5 @@
-//! Built-in instruments (ADR 0009 §2.2): `daw://builtin/synth` and `daw://builtin/drums`.
+//! Built-in instruments (ADR 0009 §2.2): `daw://builtin/synth`,
+//! `daw://builtin/drums` and `daw://builtin/sampler`.
 //!
 //! The sound models are adapted from mi-plaits-dsp-rs `df29b66`; `THIRD_PARTY_NOTICES.md`
 //! has the notices. Ours differ in these points: per-voice noise instead of a global
@@ -10,6 +11,7 @@
 pub mod drums;
 mod filter;
 mod oscillators;
+pub mod sampler;
 pub mod synth;
 mod tables;
 

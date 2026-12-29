@@ -1,6 +1,6 @@
 /** Minimal file API the blob store needs, and its OPFS implementation. */
 
-export type BlobKind = "chunks" | "peaks" | "pending";
+export type BlobKind = "chunks" | "peaks" | "packs" | "pending";
 
 /** An open file with synchronous positional reads. */
 export interface BlobHandle {
@@ -67,6 +67,7 @@ export class OpfsBlobFs implements BlobFs {
     return new OpfsBlobFs(root, {
       chunks: await dir("chunks"),
       peaks: await dir("peaks"),
+      packs: await dir("packs"),
       pending: await dir("pending"),
     });
   }

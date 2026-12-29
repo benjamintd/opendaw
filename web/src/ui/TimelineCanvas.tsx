@@ -13,7 +13,7 @@ import { LiveWaveform } from "./liveWaveform";
 import { addTrackItems, clipMenuItems, rulerMenuItems, takeItems, tempoMenuItems } from "./menus";
 import type { MeterRegistry } from "./meterRegistry";
 import { formatAudioLoad, formatLcdTime } from "./meters";
-import { tempoChangeAt } from "../state/tempoChanges";
+import { tempoChangeAt, tempoMapOf } from "../state/tempoChanges";
 import { draggedBpmMilli } from "./tempoLane";
 import { wheelTimeline, type TimelineLink } from "./timelineLink";
 import { drawTimeline } from "./timelineRenderer";
@@ -258,11 +258,13 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
     if (snap.role !== "editor" || snap.recordingPhase !== "idle") return { move: () => {}, end: () => {} };
     const tick = hitTick ?? controller.snapTick(xToTick(currentView(), startX));
     const from = tempoChangeAt(snap.song, tick);
-    let { bpmMilli } = from;
-    setDraft({ tempo: { tick, bpmMilli } });
+    // In the middle of a ramp the drag starts from the tempo there.
+    const start = from.tick === tick ? from.bpmMilli : tempoMapOf(snap.song).getBpmMilliAtTick(tick);
+    let bpmMilli = start;
+    setDraft({ tempo: { tick, bpmMilli, curve: from.curve } });
     const move = (_x: number, y: number) => {
-      bpmMilli = draggedBpmMilli(from.bpmMilli, y - startY);
-      setDraft({ tempo: { tick, bpmMilli } });
+      bpmMilli = draggedBpmMilli(start, y - startY);
+      setDraft({ tempo: { tick, bpmMilli, curve: from.curve } });
     };
     const end = () => {
       if (from.tick !== tick || bpmMilli !== from.bpmMilli) void controller.setTempoAt(tick, bpmMilli);

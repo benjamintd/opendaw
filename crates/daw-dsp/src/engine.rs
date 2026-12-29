@@ -7,7 +7,7 @@
 use crate::comp::CompNode;
 use crate::delay::DelayNode;
 use crate::eq4::Eq4Node;
-use crate::instruments::{NoteEvent, drums::DrumsNode, synth::SynthNode};
+use crate::instruments::{NoteEvent, drums::DrumsNode, sampler::SamplerNode, synth::SynthNode};
 use crate::math::{
     canonical_f32, constant_power_pan, db_to_linear, equal_power_fade_in, equal_power_fade_out,
     stereo_balance_pan,
@@ -24,9 +24,9 @@ use daw_graph::{
 };
 use daw_model::limits::{
     MASTER_SAFETY_CEILING_LINEAR, MAX_DELAY_INSTANCES, MAX_DRUM_INSTANCES, MAX_INSTRUMENT_VOICES,
-    MAX_PAN, MAX_REVERB_INSTANCES, MAX_ROUTE_GAIN_DB, MAX_ROUTES, MAX_SIMULTANEOUS_VOICES,
-    MAX_SONG_SAMPLES, MAX_SYNTH_INSTANCES, MAX_TRACK_GAIN_DB, MAX_TRACKS, MIN_PAN,
-    MIN_ROUTE_GAIN_DB, MIN_TRACK_GAIN_DB, RENDER_QUANTUM_SAMPLES,
+    MAX_PAN, MAX_REVERB_INSTANCES, MAX_ROUTE_GAIN_DB, MAX_ROUTES, MAX_SAMPLER_INSTANCES,
+    MAX_SIMULTANEOUS_VOICES, MAX_SONG_SAMPLES, MAX_SYNTH_INSTANCES, MAX_TRACK_GAIN_DB, MAX_TRACKS,
+    MIN_PAN, MIN_ROUTE_GAIN_DB, MIN_TRACK_GAIN_DB, RENDER_QUANTUM_SAMPLES,
 };
 use daw_model::{AutomationCurve, EntityId, TrackKind};
 use std::mem::MaybeUninit;
@@ -41,7 +41,7 @@ pub const MAX_PARAM_OVERRIDES: usize = 256;
 pub const MAX_NOTE_ONS_PER_QUANTUM: usize = 64;
 
 /// One more than the highest `BuiltinPluginKind`.
-const PLUGIN_KINDS: usize = 8;
+const PLUGIN_KINDS: usize = 14;
 
 #[cfg(feature = "test-plugins")]
 const MAX_TEST_FIXED_LATENCY_INSTANCES: usize = 16;
@@ -117,6 +117,14 @@ pub trait VoiceSource {
         left: &mut [f32],
         right: &mut [f32],
     ) -> bool;
+
+    /// Reads interleaved stereo frames `[start, start + out.len())` of a sample pack's zone
+    /// (`daw_model::packs`). The range lies within the zone.
+    ///
+    /// Returns `false` if the zone is not loaded. An empty `out` only asks that.
+    fn read_pack(&self, _pack: usize, _zone: usize, _start: usize, _out: &mut [[i16; 2]]) -> bool {
+        false
+    }
 }
 
 /// Trivial silent [`VoiceSource`] for tests, stopped playback, or monitoring-only quanta.
@@ -229,6 +237,10 @@ macro_rules! with_pool {
             }
             BuiltinPluginKind::Drums => {
                 let $pool = &mut *$engine.drums_pool;
+                $body
+            }
+            BuiltinPluginKind::Sampler => {
+                let $pool = &mut *$engine.sampler_pool;
                 $body
             }
             #[cfg(feature = "test-plugins")]
@@ -365,6 +377,7 @@ pub struct AudioEngine {
     reverb_pool: Box<EntityPool<crate::reverb::ReverbNode, MAX_REVERB_INSTANCES>>,
     synth_pool: Box<EntityPool<SynthNode, MAX_SYNTH_INSTANCES>>,
     drums_pool: Box<EntityPool<DrumsNode, MAX_DRUM_INSTANCES>>,
+    sampler_pool: Box<EntityPool<SamplerNode, MAX_SAMPLER_INSTANCES>>,
     #[cfg(feature = "test-plugins")]
     fixed_lat64_pool: Box<EntityPool<FixedLatency64Node, MAX_TEST_FIXED_LATENCY_INSTANCES>>,
 
@@ -422,6 +435,7 @@ impl AudioEngine {
         let reverb_pool = EntityPool::new_boxed_with(crate::reverb::ReverbNode::init_in_place);
         let synth_pool = EntityPool::new_boxed_with(SynthNode::init_in_place);
         let drums_pool = EntityPool::new_boxed_with(DrumsNode::init_in_place);
+        let sampler_pool = EntityPool::new_boxed_with(SamplerNode::init_in_place);
         #[cfg(feature = "test-plugins")]
         let fixed_lat64_pool = EntityPool::new_boxed_with(init_fixed_lat64_in_place);
 
@@ -445,6 +459,7 @@ impl AudioEngine {
             ptr::addr_of_mut!((*dst).reverb_pool).write(reverb_pool);
             ptr::addr_of_mut!((*dst).synth_pool).write(synth_pool);
             ptr::addr_of_mut!((*dst).drums_pool).write(drums_pool);
+            ptr::addr_of_mut!((*dst).sampler_pool).write(sampler_pool);
             #[cfg(feature = "test-plugins")]
             ptr::addr_of_mut!((*dst).fixed_lat64_pool).write(fixed_lat64_pool);
             ptr::addr_of_mut!((*dst).plugin_pool_slot).write([None; MAX_TOTAL_PLUGINS]);
@@ -591,6 +606,7 @@ impl AudioEngine {
         self.reverb_pool.reset_all();
         self.synth_pool.reset_all();
         self.drums_pool.reset_all();
+        self.sampler_pool.reset_all();
         self.held_notes.fill(None);
         self.next_song_sample = None;
         #[cfg(feature = "test-plugins")]
@@ -611,6 +627,7 @@ impl AudioEngine {
         self.reverb_pool.reset_all();
         self.synth_pool.reset_all();
         self.drums_pool.reset_all();
+        self.sampler_pool.reset_all();
         self.held_notes.fill(None);
         self.next_song_sample = None;
         #[cfg(feature = "test-plugins")]
@@ -1225,6 +1242,10 @@ impl AudioEngine {
             self.next_song_sample = None;
         }
 
+        for sampler in self.sampler_pool.occupied() {
+            sampler.render(voices);
+        }
+
         // 4. Same-quantum live input monitoring on armed track.
         if transport.input_monitoring
             && let Some(armed_id) = transport.armed_track_id
@@ -1594,9 +1615,14 @@ impl AudioEngine {
             .drums_pool
             .occupied()
             .filter_map(|d| d.first_to_steal());
-        if let Some((_, note_id)) = synths.chain(drums).min() {
+        let samplers = self
+            .sampler_pool
+            .occupied()
+            .filter_map(|s| s.first_to_steal());
+        if let Some((_, note_id)) = synths.chain(drums).chain(samplers).min() {
             self.synth_pool.occupied().for_each(|s| s.kill(note_id));
             self.drums_pool.occupied().for_each(|d| d.kill(note_id));
+            self.sampler_pool.occupied().for_each(|s| s.kill(note_id));
         }
     }
 
@@ -1606,6 +1632,7 @@ impl AudioEngine {
             .occupied()
             .map(|s| s.active_voices())
             .chain(self.drums_pool.occupied().map(|d| d.active_voices()))
+            .chain(self.sampler_pool.occupied().map(|s| s.active_voices()))
             .sum()
     }
 
@@ -1955,17 +1982,15 @@ pub fn eval_automation_lane(
 
     let p0 = pts[idx];
     let p1 = pts[idx + 1];
-    match p0.curve {
-        AutomationCurve::Step => Some(p0.value),
-        AutomationCurve::Linear => {
-            let span = p1.sample_frame.saturating_sub(p0.sample_frame);
-            if span == 0 {
-                return Some(p1.value);
-            }
-            let frac = ((sample - p0.sample_frame) as f64 / (span as f64)) as f32;
-            Some(p0.value + (p1.value - p0.value) * frac)
-        }
+    if p0.curve == AutomationCurve::Step {
+        return Some(p0.value);
     }
+    let span = p1.sample_frame.saturating_sub(p0.sample_frame);
+    if span == 0 {
+        return Some(p1.value);
+    }
+    let t = (sample - p0.sample_frame) as f64 / (span as f64);
+    Some(p0.value + (p1.value - p0.value) * p0.curve.shape(t) as f32)
 }
 
 fn build_playback_segments(transport: &QuantumTransport) -> ([PlaybackSegment; 4], usize) {

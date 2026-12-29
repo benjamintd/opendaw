@@ -179,6 +179,7 @@ fn song_file(v: &SongState) -> String {
     for (id, e) in events {
         let _ = writeln!(o, "\n[[tempo_events]]\nid = \"{id}\"");
         let _ = writeln!(o, "tick = {}\nbpm_milli = {}", e.tick, e.bpm_milli);
+        let _ = writeln!(o, "curve = \"{}\"", curve_name(e.curve));
     }
     o
 }
@@ -339,10 +340,7 @@ fn automation_file(
             }
             AutomationTarget::RouteGain(route_id) => format!("{{ route = \"{route_id}\" }}"),
         };
-        let curve = match point.curve {
-            AutomationCurve::Linear => "linear",
-            AutomationCurve::Step => "step",
-        };
+        let curve = curve_name(point.curve);
         let _ = writeln!(o, "\n[[points]]\nid = \"{id}\"\ntarget = {target}");
         let _ = writeln!(o, "tick = {}", point.tick);
         let _ = writeln!(o, "value = {}", toml_f32(point.value));
@@ -375,4 +373,14 @@ pub fn project(state: &SongState) -> Files {
         files.insert(path, automation_file(track_id, &points, &v));
     }
     files
+}
+
+pub const fn curve_name(curve: AutomationCurve) -> &'static str {
+    match curve {
+        AutomationCurve::Linear => "linear",
+        AutomationCurve::Step => "step",
+        AutomationCurve::Exponential => "exponential",
+        AutomationCurve::Logarithmic => "logarithmic",
+        AutomationCurve::Smooth => "smooth",
+    }
 }

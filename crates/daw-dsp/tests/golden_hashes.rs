@@ -13,7 +13,8 @@ use daw_graph::{CompileOptions, CompiledGraph, compile_into, encode_graph_into};
 use daw_model::limits::CANONICAL_SAMPLE_RATE_HZ;
 use daw_model::plugins::{
     URI_BUILTIN_COMP, URI_BUILTIN_DELAY, URI_BUILTIN_DRUMS, URI_BUILTIN_EQ4, URI_BUILTIN_REVERB,
-    URI_BUILTIN_SYNTH, comp_params, delay_params, eq4_params, reverb_params, synth_params,
+    URI_BUILTIN_SAMPLER, URI_BUILTIN_SYNTH, comp_params, delay_params, eq4_params, reverb_params,
+    sampler_params, synth_params,
 };
 use daw_model::{
     AssetHash, AudioAsset, AudioCodec, AutomationCurve, AutomationPoint, AutomationTarget, Clip,
@@ -77,6 +78,21 @@ impl AssetReader for GoldenAssetStore {
         left[..n].copy_from_slice(&src_l[start..start + n]);
         right[..n].copy_from_slice(&src_r[start..start + n]);
         n
+    }
+
+    fn read_pack(&self, _pack: usize, zone: usize, start: usize, out: &mut [[i16; 2]]) -> bool {
+        synthetic_pack(zone, start, out);
+        true
+    }
+}
+
+/// Made-up recordings; `worklet_golden.mjs` has the same formula.
+fn synthetic_pack(zone: usize, start: usize, out: &mut [[i16; 2]]) {
+    for (i, frame) in out.iter_mut().enumerate() {
+        for (ch, sample) in frame.iter_mut().enumerate() {
+            let phase = (start + i) * (97 + zone) + ch * 13_000;
+            *sample = ((phase & 0x7FFF) as i32 - 0x4000) as i16;
+        }
     }
 }
 
@@ -908,6 +924,84 @@ fn build_instruments() -> GoldenCase {
     }
 }
 
+/// The sampler over its whole range: every layer, restrikes, releases and undamped notes.
+fn build_sampler() -> GoldenCase {
+    let (mut song, master_id) = base_song("sampler");
+    let (track, plugin, clip) = (id(2), id(20), id(30));
+    song.tracks.insert(
+        track,
+        Track {
+            name: "Piano".into(),
+            kind: TrackKind::Midi,
+            rank: Rank::first(),
+            color_rgb: 0x0044_88FF,
+            gain_db: FiniteF32::new(-9.0).unwrap(),
+            pan: FiniteF32::new(0.0).unwrap(),
+            mute: false,
+            solo: false,
+            output_track_id: Some(master_id),
+            deleted: false,
+        },
+    );
+    song.plugins.insert(
+        plugin,
+        PluginInstance {
+            track_id: track,
+            slot_rank: Rank::first(),
+            plugin_uri: URI_BUILTIN_SAMPLER.into(),
+            bypass: false,
+            deleted: false,
+        },
+    );
+    for (param, value) in [
+        (sampler_params::RELEASE_MS, 120.0),
+        (sampler_params::DYNAMICS_PCT, 130.0),
+        (sampler_params::TONE_HZ, 6_000.0),
+        (sampler_params::WIDTH_PCT, 70.0),
+    ] {
+        song.plugin_params
+            .insert((plugin, param), FiniteF32::new(value).unwrap());
+    }
+    song.clips.insert(
+        clip,
+        Clip {
+            track_id: track,
+            name: "Notes".into(),
+            start: TimelinePos::Ticks(0),
+            mute: false,
+            kind: ClipKind::Midi {
+                length_ticks: 1920,
+                offset_ticks: 0,
+            },
+            deleted: false,
+        },
+    );
+    for k in 0..40u8 {
+        song.notes.insert(
+            id(100 + k),
+            Note {
+                clip_id: clip,
+                start_tick: u32::from(k) * 31,
+                length_ticks: 150,
+                // Each pitch twice in a row, from below the pack's range to above it.
+                pitch: 12 + 6 * (k / 2),
+                velocity: 1 + (k % 8) * 18,
+                deleted: false,
+            },
+        );
+    }
+    GoldenCase {
+        name: "sampler",
+        description: "Sample pack playback over a synthetic pack (ADR 0016)",
+        requires_test_plugins: false,
+        debug_assert_finite: true,
+        start_sample: 0,
+        end_sample: 48_000,
+        song,
+        assets: GoldenAssetStore::new(),
+    }
+}
+
 fn fixtures_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -973,6 +1067,7 @@ fn golden_audio_hashes_match_manifest_v1() {
         build_full_channel_strip(),
         build_fault_injection(),
         build_instruments(),
+        build_sampler(),
     ];
 
     if update {

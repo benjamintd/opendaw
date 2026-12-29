@@ -25,6 +25,7 @@ import {
   type AgentTokenSummaryDto,
   type AssetHash,
   type AudioAssetDto,
+  type AutomationCurve,
   type AudioCommand,
   type AudioEnginePort,
   type CellValueDto,
@@ -35,6 +36,7 @@ import {
   type ConnectionStatus,
   type CrdtEnginePort,
   type EntityId,
+  type PackProgress,
   type HistoryEntryDto,
   type InputChannelMode,
   type LivePeaksPacket,
@@ -53,8 +55,9 @@ import { clipEndSample, clipStartSample, clipStartTick, notesByClip } from "./cl
 import { compareByRankAndId, generateUuidV7, rankAfter, truncateUtf8 } from "./id";
 import { NoteEditor } from "./noteEditor";
 import { ALL_MIDI_INPUTS, DEFAULT_KEYS_OCTAVE, NoteInput, type MidiInputInfo, type MidiStatus } from "./noteInput";
-import { DRUMS_URI, SYNTH_URI, instrumentUri } from "./notes";
+import { DRUMS_URI, SAMPLER_URI, SYNTH_URI, instrumentUri } from "./notes";
 import { nextTakeName, takeGroups, type TakeGroup } from "./takes";
+import { curveTag } from "./curves";
 import { clampBpmMilli, clampTempoTick, tempoChangeAt, tempoChanges } from "./tempoChanges";
 import { TempoMap } from "./tempoMap";
 import { orderedTracks } from "./tracks";
@@ -72,7 +75,7 @@ export type SnapGrid = "off" | "1bar" | "1/4" | "1/8" | "1/16";
 export type LaneHeightMode = "compact" | "default" | "expanded";
 export type DockTab = "mixer" | "fx" | "notes";
 /** What the `+` buttons add. An instrument is a MIDI track with its plugin. */
-export type NewTrackKind = "audio" | "bus" | "synth" | "drums";
+export type NewTrackKind = "audio" | "bus" | "synth" | "piano" | "drums";
 export type RightDrawerTab = "activity" | "audio";
 export type ActivitySubTab = "history" | "tokens";
 
@@ -108,6 +111,8 @@ export interface DawUiSnapshot {
   diagnostics: CompileDiagnosticDto[];
   peers: PeerStateDto[];
   unhydratedAssets: ReadonlySet<AssetHash>;
+  /** `null` until a track plays a sample pack. */
+  packProgress: PackProgress | null;
   overrunClipIds: ReadonlySet<EntityId>;
 
   // Transport & local session state
@@ -329,6 +334,7 @@ export class DawController {
       diagnostics: [],
       peers: [],
       unhydratedAssets: new Set<AssetHash>(),
+      packProgress: null,
       overrunClipIds: new Set<EntityId>(),
 
       isPlaying: false,
@@ -459,6 +465,7 @@ export class DawController {
     if (epoch !== this.bootEpoch) return false;
 
     this.unsubscribers.push(
+      this.audio.onPackProgress((packProgress) => this.updateState({ packProgress })),
       this.audio.onAssetHydrationChange((unhydrated) => {
         this.updateState({ unhydratedAssets: new Set(unhydrated) });
       }),
@@ -1154,10 +1161,25 @@ export class DawController {
     }
     const id = existing ?? generateUuidV7();
     const write = (field: number, v: CellValueDto) => cellWrite(TableId.TempoEvent, id, field, v);
+    // A change inside a ramp continues it.
+    const curve = write(TempoEventField.Curve, { type: "enum_tag", value: curveTag(current.curve) });
     await this.commit(`Tempo ${value / 1000}`, [
       ...(existing ? [] : [write(TempoEventField.Tick, { type: "u64", value: tick })]),
       write(TempoEventField.BpmMilli, { type: "u32", value }),
-      ...(existing ? [] : [write(TempoEventField.Deleted, { type: "bool", value: false })]),
+      ...(existing ? [] : [curve, write(TempoEventField.Deleted, { type: "bool", value: false })]),
+    ]);
+  }
+
+  /** Sets how the tempo moves from the change at or before `atTick` to the next one. */
+  async setTempoCurve(atTick: number, curve: AutomationCurve): Promise<void> {
+    if (this.state.recordingPhase !== "idle") return;
+    const { song } = this.state;
+    const change = tempoChangeAt(song, clampTempoTick(atTick));
+    if (change.curve === curve) return;
+    const id = liveTempoEvents(song, change.tick).sort().at(-1);
+    if (!id) return;
+    await this.commit(`Tempo ${curve}`, [
+      cellWrite(TableId.TempoEvent, id, TempoEventField.Curve, { type: "enum_tag", value: curveTag(curve) }),
     ]);
   }
 
@@ -1197,9 +1219,9 @@ export class DawController {
     const { song } = this.state;
     const others = orderedTracks(song).filter((t) => t.kind !== "master");
     const id = generateUuidV7();
-    const uri = kind === "synth" ? SYNTH_URI : kind === "drums" ? DRUMS_URI : null;
+    const uri = { audio: null, bus: null, synth: SYNTH_URI, piano: SAMPLER_URI, drums: DRUMS_URI }[kind];
     const alike = others.filter((t) => (uri ? instrumentUri(song, t.id) === uri : t.kind === kind));
-    const name = `${{ audio: "Track", bus: "Bus", synth: "Synth", drums: "Drums" }[kind]} ${alike.length + 1}`;
+    const name = `${{ audio: "Track", bus: "Bus", synth: "Synth", piano: "Piano", drums: "Drums" }[kind]} ${alike.length + 1}`;
     const writes = newTrackWrites(id, {
       name,
       kind: uri ? "midi" : (kind as "audio" | "bus"),

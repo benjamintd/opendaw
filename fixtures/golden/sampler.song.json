@@ -1,0 +1,396 @@
+{
+  "meta": {
+    "title": "sampler",
+    "sample_rate_hz": 48000,
+    "ppq": 960,
+    "time_sig_num": 4,
+    "time_sig_den": 4,
+    "master_track_id": "01000000-0000-0000-0000-000000000001"
+  },
+  "tempo_events": {},
+  "tracks": {
+    "01000000-0000-0000-0000-000000000001": {
+      "name": "Master",
+      "kind": "master",
+      "rank": "V",
+      "color_rgb": 8095636,
+      "gain_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "output_track_id": null,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000002": {
+      "name": "Piano",
+      "kind": "midi",
+      "rank": "V",
+      "color_rgb": 4491519,
+      "gain_db": -9.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "output_track_id": "01000000-0000-0000-0000-000000000001",
+      "deleted": false
+    }
+  },
+  "audio_assets": {},
+  "clips": {
+    "01000000-0000-0000-0000-00000000001e": {
+      "track_id": "01000000-0000-0000-0000-000000000002",
+      "name": "Notes",
+      "start": {
+        "type": "ticks",
+        "value": 0
+      },
+      "mute": false,
+      "kind": {
+        "type": "midi",
+        "value": {
+          "length_ticks": 1920,
+          "offset_ticks": 0
+        }
+      },
+      "deleted": false
+    }
+  },
+  "plugins": {
+    "01000000-0000-0000-0000-000000000014": {
+      "track_id": "01000000-0000-0000-0000-000000000002",
+      "slot_rank": "V",
+      "plugin_uri": "daw://builtin/sampler",
+      "bypass": false,
+      "deleted": false
+    }
+  },
+  "plugin_params": {
+    "01000000-0000-0000-0000-000000000014:1": 120.0,
+    "01000000-0000-0000-0000-000000000014:2": 130.0,
+    "01000000-0000-0000-0000-000000000014:3": 6000.0,
+    "01000000-0000-0000-0000-000000000014:4": 70.0
+  },
+  "automation_points": {},
+  "routes": {},
+  "notes": {
+    "01000000-0000-0000-0000-000000000064": {
+      "clip_id": "01000000-0000-0000-0000-00000000001e",
+      "start_tick": 0,
+      "length_ticks": 150,
+      "pitch": 12,
+      "velocity": 1,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000065": {
+      "clip_id": "01000000-0000-0000-0000-00000000001e",
+      "start_tick": 31,
+      "length_ticks": 150,
+      "pitch": 12,
+      "velocity": 19,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000066": {
+      "clip_id": "01000000-0000-0000-0000-00000000001e",
+      "start_tick": 62,
+      "length_ticks": 150,
+      "pitch": 18,
+      "velocity": 37,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000067": {
+      "clip_id": "01000000-0000-0000-0000-00000000001e",
+      "start_tick": 93,
+      "length_ticks": 150,
+      "pitch": 18,
+      "velocity": 55,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000068": {
+      "clip_id": "01000000-0000-0000-0000-00000000001e",
+      "start_tick": 124,
+      "length_ticks": 150,
+      "pitch": 24,
+      "velocity": 73,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000069": {
+      "clip_id": "01000000-0000-0000-0000-00000000001e",
+      "start_tick": 155,
+      "length_ticks": 150,
+      "pitch": 24,
+      "velocity": 91,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-00000000006a": {
+      "clip_id": "01000000-0000-0000-0000-00000000001e",
+      "start_tick": 186,
+      "length_ticks": 150,
+      "pitch": 30,
+      "velocity": 109,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-00000000006b": {
+      "clip_id": "01000000-0000-0000-0000-00000000001e",
+      "start_tick": 217,
+      "length_ticks": 150,
+      "pitch": 30,
+      "velocity": 127,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-00000000006c": {
+      "clip_id": "01000000-0000-0000-0000-00000000001e",
+      "start_tick": 248,
+      "length_ticks": 150,
+      "pitch": 36,
+      "velocity": 1,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-00000000006d": {
+      "clip_id": "01000000-0000-0000-0000-00000000001e",
+      "start_tick": 279,
+      "length_ticks": 150,
+      "pitch": 36,
+      "velocity": 19,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-00000000006e": {
+      "clip_id": "01000000-0000-0000-0000-00000000001e",
+      "start_tick": 310,
+      "length_ticks": 150,
+      "pitch": 42,
+      "velocity": 37,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-00000000006f": {
+      "clip_id": "01000000-0000-0000-0000-00000000001e",
+      "start_tick": 341,
+      "length_ticks": 150,
+      "pitch": 42,
+      "velocity": 55,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000070": {
+      "clip_id": "01000000-0000-0000-0000-00000000001e",
+      "start_tick": 372,
+      "length_ticks": 150,
+      "pitch": 48,
+      "velocity": 73,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000071": {
+      "clip_id": "01000000-0000-0000-0000-00000000001e",
+      "start_tick": 403,
+      "length_ticks": 150,
+      "pitch": 48,
+      "velocity": 91,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000072": {
+      "clip_id": "01000000-0000-0000-0000-00000000001e",
+      "start_tick": 434,
+      "length_ticks": 150,
+      "pitch": 54,
+      "velocity": 109,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000073": {
+      "clip_id": "01000000-0000-0000-0000-00000000001e",
+      "start_tick": 465,
+      "length_ticks": 150,
+      "pitch": 54,
+      "velocity": 127,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000074": {
+      "clip_id": "01000000-0000-0000-0000-00000000001e",
+      "start_tick": 496,
+      "length_ticks": 150,
+      "pitch": 60,
+      "velocity": 1,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000075": {
+      "clip_id": "01000000-0000-0000-0000-00000000001e",
+      "start_tick": 527,
+      "length_ticks": 150,
+      "pitch": 60,
+      "velocity": 19,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000076": {
+      "clip_id": "01000000-0000-0000-0000-00000000001e",
+      "start_tick": 558,
+      "length_ticks": 150,
+      "pitch": 66,
+      "velocity": 37,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000077": {
+      "clip_id": "01000000-0000-0000-0000-00000000001e",
+      "start_tick": 589,
+      "length_ticks": 150,
+      "pitch": 66,
+      "velocity": 55,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000078": {
+      "clip_id": "01000000-0000-0000-0000-00000000001e",
+      "start_tick": 620,
+      "length_ticks": 150,
+      "pitch": 72,
+      "velocity": 73,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000079": {
+      "clip_id": "01000000-0000-0000-0000-00000000001e",
+      "start_tick": 651,
+      "length_ticks": 150,
+      "pitch": 72,
+      "velocity": 91,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-00000000007a": {
+      "clip_id": "01000000-0000-0000-0000-00000000001e",
+      "start_tick": 682,
+      "length_ticks": 150,
+      "pitch": 78,
+      "velocity": 109,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-00000000007b": {
+      "clip_id": "01000000-0000-0000-0000-00000000001e",
+      "start_tick": 713,
+      "length_ticks": 150,
+      "pitch": 78,
+      "velocity": 127,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-00000000007c": {
+      "clip_id": "01000000-0000-0000-0000-00000000001e",
+      "start_tick": 744,
+      "length_ticks": 150,
+      "pitch": 84,
+      "velocity": 1,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-00000000007d": {
+      "clip_id": "01000000-0000-0000-0000-00000000001e",
+      "start_tick": 775,
+      "length_ticks": 150,
+      "pitch": 84,
+      "velocity": 19,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-00000000007e": {
+      "clip_id": "01000000-0000-0000-0000-00000000001e",
+      "start_tick": 806,
+      "length_ticks": 150,
+      "pitch": 90,
+      "velocity": 37,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-00000000007f": {
+      "clip_id": "01000000-0000-0000-0000-00000000001e",
+      "start_tick": 837,
+      "length_ticks": 150,
+      "pitch": 90,
+      "velocity": 55,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000080": {
+      "clip_id": "01000000-0000-0000-0000-00000000001e",
+      "start_tick": 868,
+      "length_ticks": 150,
+      "pitch": 96,
+      "velocity": 73,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000081": {
+      "clip_id": "01000000-0000-0000-0000-00000000001e",
+      "start_tick": 899,
+      "length_ticks": 150,
+      "pitch": 96,
+      "velocity": 91,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000082": {
+      "clip_id": "01000000-0000-0000-0000-00000000001e",
+      "start_tick": 930,
+      "length_ticks": 150,
+      "pitch": 102,
+      "velocity": 109,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000083": {
+      "clip_id": "01000000-0000-0000-0000-00000000001e",
+      "start_tick": 961,
+      "length_ticks": 150,
+      "pitch": 102,
+      "velocity": 127,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000084": {
+      "clip_id": "01000000-0000-0000-0000-00000000001e",
+      "start_tick": 992,
+      "length_ticks": 150,
+      "pitch": 108,
+      "velocity": 1,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000085": {
+      "clip_id": "01000000-0000-0000-0000-00000000001e",
+      "start_tick": 1023,
+      "length_ticks": 150,
+      "pitch": 108,
+      "velocity": 19,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000086": {
+      "clip_id": "01000000-0000-0000-0000-00000000001e",
+      "start_tick": 1054,
+      "length_ticks": 150,
+      "pitch": 114,
+      "velocity": 37,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000087": {
+      "clip_id": "01000000-0000-0000-0000-00000000001e",
+      "start_tick": 1085,
+      "length_ticks": 150,
+      "pitch": 114,
+      "velocity": 55,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000088": {
+      "clip_id": "01000000-0000-0000-0000-00000000001e",
+      "start_tick": 1116,
+      "length_ticks": 150,
+      "pitch": 120,
+      "velocity": 73,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000089": {
+      "clip_id": "01000000-0000-0000-0000-00000000001e",
+      "start_tick": 1147,
+      "length_ticks": 150,
+      "pitch": 120,
+      "velocity": 91,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-00000000008a": {
+      "clip_id": "01000000-0000-0000-0000-00000000001e",
+      "start_tick": 1178,
+      "length_ticks": 150,
+      "pitch": 126,
+      "velocity": 109,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-00000000008b": {
+      "clip_id": "01000000-0000-0000-0000-00000000001e",
+      "start_tick": 1209,
+      "length_ticks": 150,
+      "pitch": 126,
+      "velocity": 127,
+      "deleted": false
+    }
+  }
+}

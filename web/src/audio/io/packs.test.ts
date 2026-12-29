@@ -1,0 +1,149 @@
+// @vitest-environment node
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { SAMPLE_PACKS, packLayout, zoneForNote, type SamplePack } from "../shared/packs.ts";
+import { FakeServer, MemoryFs, Rig, settle } from "../testing/rig.ts";
+import { encodeGraph, uuid } from "../testing/graphEncoder.ts";
+import type { DawWorkletExports } from "../worklet/abi.ts";
+import { PackMemory } from "../worklet/packMemory.ts";
+import { blake3Hex } from "./assetHash.ts";
+import { decodeFlac16 } from "./flac.ts";
+
+const fixture = new Uint8Array(readFileSync(new URL("../testing/fixtures/stereo16.flac", import.meta.url)));
+const FRAMES = 9_001;
+const PCM_SHA256 = "d2a7028f6a340a7d5fb7dc0b9468793db0b45ae3fb2991e785e70e2af5bcf60e";
+const TRACKS = [{ id: uuid(1) }, { id: uuid(9) }];
+
+/** Every zone is the same small file, which makes a complete pack cheap. */
+const zone = (root: number) => ({ root, frames: FRAMES, flac_bytes: fixture.length, flac_hash: blake3Hex(fixture) });
+const pack: SamplePack = {
+  key: "test",
+  name: "Test",
+  credit: "",
+  layer_velocities: [40, 100],
+  zones: [48, 48, 60, 60, 72, 72].map(zone),
+};
+const serverWithPack = () => {
+  const server = new FakeServer();
+  server.blobs.set(`packs/${blake3Hex(fixture)}`, fixture);
+  return server;
+};
+
+describe("flac", () => {
+  it("decodes silence, constants, tones, noise and shifted samples exactly", () => {
+    const out = new Int16Array(FRAMES * 2);
+    expect(decodeFlac16(fixture, out)).toBe(FRAMES);
+    expect(createHash("sha256").update(new Uint8Array(out.buffer)).digest("hex")).toBe(PCM_SHA256);
+  });
+
+  it("refuses files that are cut short, longer than expected or something else", () => {
+    const out = new Int16Array(FRAMES * 2);
+    expect(() => decodeFlac16(fixture.subarray(0, 4_000), out)).toThrow(/flac/);
+    expect(() => decodeFlac16(fixture, out.subarray(2))).toThrow(/longer/);
+    expect(() => decodeFlac16(new Uint8Array(64), out)).toThrow(/signature/);
+  });
+});
+
+describe("sample packs", () => {
+  it("lays out zones back to back after the flags", () => {
+    expect(packLayout([{ frames: 3 }, { frames: 5 }])).toEqual({ offsets: Int32Array.from([4, 10]), bytes: 40 });
+    const piano = SAMPLE_PACKS[0];
+    expect(packLayout(piano.zones).bytes).toBeLessThan(96 * 1024 ** 2);
+    // The same cases as the Rust registry test.
+    expect([1, 49, 51, 77, 109, 127].map((v) => zoneForNote(piano, 21, v))).toEqual([0, 0, 1, 2, 3, 3]);
+    expect([60, 61, 62, 0].map((p) => piano.zones[zoneForNote(piano, p, 1)].root)).toEqual([60, 60, 63, 21]);
+  });
+
+  it("loads nothing until a track plays the sampler, then the notes' zones first", async () => {
+    const server = serverWithPack();
+    const rig = new Rig({ server, packs: [pack] });
+    rig.setGraph(encodeGraph(TRACKS, []));
+    await settle(5);
+    expect(server.log).toEqual([]);
+    expect(rig.packMemory.read(0, 0, 0, 0, 0)).toBe(0);
+
+    const loaded: number[] = [];
+    const { packs } = rig.io as unknown as { packs: { loaded: Set<number> } };
+    rig.setGraph(encodeGraph(TRACKS, [], { sampler: 0, notes: [{ track: 0, pitch: 73, velocity: 110 }] }));
+    for (let i = 0; i < 50 && packs.loaded.size < 6; i++) await settle();
+    loaded.push(...packs.loaded);
+    expect(loaded[0]).toBe(5);
+    expect([...loaded].sort()).toEqual([0, 1, 2, 3, 4, 5]);
+    const progress = rig.posted.filter((m) => m.type === "pack-progress").map((m) => m.progress.loaded);
+    expect(progress).toEqual([0, 1, 2, 3, 4, 5, 6]);
+    expect(rig.io.store.isDurable("packs", blake3Hex(fixture))).toBe(true);
+  });
+
+  it("copies decoded frames into WASM memory, and only once they are complete", async () => {
+    const memory = { buffer: new ArrayBuffer(64) };
+    const packMemory = new PackMemory();
+    packMemory.attach(memory);
+    const rig = new Rig({ server: serverWithPack(), packs: [pack], packMemory });
+    expect(packMemory.read(0, 3, 1_500, 4, 16)).toBe(0);
+    rig.setGraph(encodeGraph(TRACKS, [], { sampler: 0, notes: [] }));
+    expect(packMemory.read(0, 3, 1_500, 4, 16)).toBe(0);
+    for (let i = 0; i < 50 && packMemory.read(0, 3, 0, 0, 0) === 0; i++) await settle();
+    expect(packMemory.read(0, 3, 1_500, 4, 16)).toBe(1);
+    const words = [...new Int16Array(memory.buffer)];
+    expect(words.slice(8, 16)).toEqual([1234, -1234, 1234, -1234, 1234, -1234, 1234, -1234]);
+    expect([...words.slice(0, 8), ...words.slice(16)].every((w) => w === 0)).toBe(true);
+    expect(packMemory.read(1, 0, 0, 0, 0)).toBe(0);
+    expect(packMemory.read(9, 0, 0, 0, 0)).toBe(0);
+  });
+
+  it("downloads a pack once, and replaces a file that a crash cut short", async () => {
+    const fs = new MemoryFs();
+    const load = async (server: FakeServer) => {
+      const rig = new Rig({ fs, server, packs: [pack] });
+      await rig.io.start();
+      rig.setGraph(encodeGraph(TRACKS, [], { sampler: 0, notes: [] }));
+      const { packs } = rig.io as unknown as { packs: { loaded: Set<number> } };
+      for (let i = 0; i < 50 && packs.loaded.size < 6; i++) await settle();
+      expect(packs.loaded.size).toBe(6);
+    };
+    await load(serverWithPack());
+    const second = serverWithPack();
+    await load(second);
+    expect(second.log).toEqual([]);
+
+    const key = `packs/${blake3Hex(fixture)}`;
+    fs.files.set(key, fixture.slice(0, 100));
+    const third = serverWithPack();
+    await load(third);
+    expect(third.log.length).toBeGreaterThan(0);
+    expect(fs.files.get(key)).toEqual(fixture);
+  });
+});
+
+const wasmPath = new URL("../../../public/wasm/daw_worklet.wasm", import.meta.url).pathname;
+describe.skipIf(!existsSync(wasmPath))("real daw-worklet module", () => {
+  it("plays a live note from the pack, and keeps quiet without one", async () => {
+    // The real registry decides the zone, so the test pack has as many.
+    const full: SamplePack = { ...SAMPLE_PACKS[0], zones: SAMPLE_PACKS[0].zones.map((z) => ({ ...zone(z.root), frames: z.frames })) };
+    const packMemory = new PackMemory();
+    const wasm = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(wasmPath)), {
+      env: { daw_read_pack: packMemory.read },
+    }).exports as unknown as DawWorkletExports;
+    const rig = new Rig({ wasm, packMemory, packs: [full], server: new FakeServer() });
+    packMemory.attach(wasm.memory);
+    rig.setGraph(encodeGraph(TRACKS, [], { sampler: 0, notes: [] }));
+    await rig.run(8, 1);
+    const level = async () => {
+      rig.clearOutput();
+      rig.send({ kind: "live_note", trackId: uuid(1), pitch: 60, velocity: 100 });
+      await rig.run(40);
+      return Math.max(...rig.outL.map(Math.abs));
+    };
+    expect(await level()).toBe(0);
+
+    const layout = packLayout(full.zones);
+    const buffer = new SharedArrayBuffer(layout.bytes);
+    const samples = new Int16Array(buffer);
+    for (let i = layout.offsets[0]; i < samples.length; i += 2) samples[i] = 12_000 * Math.sin(i * 0.02);
+    new Int32Array(buffer, 0, full.zones.length).fill(1);
+    packMemory.add({ type: "pack", pack: 0, buffer, offsets: layout.offsets });
+    expect(await level()).toBeGreaterThan(0.01);
+    expect(rig.telemetry("NanGuardFaults")).toBe(0);
+  });
+});

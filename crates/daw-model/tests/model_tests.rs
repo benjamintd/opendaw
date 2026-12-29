@@ -50,6 +50,7 @@ fn minimal_valid_song() -> SongState {
         TempoEvent {
             tick: 0,
             bpm_milli: DEFAULT_BPM_MILLI,
+            curve: daw_model::AutomationCurve::Step,
             deleted: false,
         },
     );
@@ -119,7 +120,13 @@ fn repr_u8_discriminants_frozen() {
     assert_eq!(AutomationCurve::Step as u8, 1);
     assert_eq!(AutomationCurve::from_u8(0), Some(AutomationCurve::Linear));
     assert_eq!(AutomationCurve::from_u8(1), Some(AutomationCurve::Step));
-    assert_eq!(AutomationCurve::from_u8(2), None);
+    for (tag, curve) in (0..).zip(AutomationCurve::ALL) {
+        assert_eq!(
+            (curve as u8, AutomationCurve::from_u8(tag)),
+            (tag, Some(curve))
+        );
+    }
+    assert_eq!(AutomationCurve::from_u8(5), None);
 }
 
 #[test]
@@ -196,6 +203,7 @@ fn tempomap_coalesces_redundant_same_bpm_events() {
         TempoEvent {
             tick: 0,
             bpm_milli: 123_456,
+            curve: daw_model::AutomationCurve::Step,
             deleted: false,
         },
     );
@@ -207,6 +215,7 @@ fn tempomap_coalesces_redundant_same_bpm_events() {
         TempoEvent {
             tick: 123,
             bpm_milli: 123_456,
+            curve: daw_model::AutomationCurve::Step,
             deleted: false,
         },
     );
@@ -215,6 +224,7 @@ fn tempomap_coalesces_redundant_same_bpm_events() {
         TempoEvent {
             tick: 9_876,
             bpm_milli: 123_456,
+            curve: daw_model::AutomationCurve::Step,
             deleted: false,
         },
     );
@@ -438,7 +448,7 @@ fn validate_song_catches_invariants() {
 
 #[test]
 fn builtin_plugins_self_validate_and_match_vector_file() {
-    assert_eq!(BUILTIN_PLUGINS.len(), 6);
+    assert_eq!(BUILTIN_PLUGINS.len(), 7);
     assert!(find_builtin(URI_BUILTIN_EQ4).is_some());
     assert!(find_builtin(URI_BUILTIN_COMP).is_some());
     assert!(find_builtin(URI_BUILTIN_DELAY).is_some());
@@ -653,6 +663,7 @@ fn proptest_tempomap_monotonic_and_exact_inverse() {
                     TempoEvent {
                         tick,
                         bpm_milli: bpm,
+                        curve: AutomationCurve::ALL[idx % 5],
                         deleted: false,
                     },
                 );
@@ -727,4 +738,145 @@ fn proptest_quantize_tick_invariants() {
             Ok(())
         })
         .unwrap();
+}
+
+#[test]
+fn sample_packs_are_consistent_and_match_the_web_registry() {
+    use daw_model::limits::MAX_SAMPLE_PACK_BYTES;
+    use daw_model::packs::SAMPLE_PACKS;
+
+    for pack in SAMPLE_PACKS {
+        let layers = pack.layer_velocities.len();
+        assert!(layers > 0 && pack.zones.len().is_multiple_of(layers));
+        assert!(pack.layer_velocities.is_sorted_by(|a, b| a < b));
+        for root in pack.zones.chunks(layers) {
+            assert!(root.iter().all(|z| z.root == root[0].root));
+        }
+        assert!(pack.zones.is_sorted_by_key(|z| z.root));
+        assert!(pack.zones.iter().all(|z| z.frames > 0 && z.gain > 0.0));
+        let bytes: usize = pack.zones.iter().map(|z| z.frames as usize * 4).sum();
+        assert!(
+            bytes <= MAX_SAMPLE_PACK_BYTES,
+            "{}: {bytes} bytes",
+            pack.key
+        );
+    }
+
+    let piano = &SAMPLE_PACKS[0];
+    assert_eq!(piano.zones[piano.zone_index(60, 2)].root, 60);
+    assert_eq!(piano.zones[piano.zone_index(61, 0)].root, 60);
+    assert_eq!(piano.zones[piano.zone_index(62, 0)].root, 63);
+    assert_eq!(piano.zones[piano.zone_index(0, 0)].root, 21);
+    assert_eq!(piano.zone_index(127, 3), piano.zones.len() - 1);
+    assert_eq!(
+        [1, 49, 51, 77, 109, 127].map(|v| piano.layer(v)),
+        [0, 0, 1, 2, 3, 3]
+    );
+
+    let packs: Vec<_> = SAMPLE_PACKS
+        .iter()
+        .map(|p| {
+            serde_json::json!({
+                "key": p.key,
+                "name": p.name,
+                "credit": p.credit,
+                "layer_velocities": p.layer_velocities,
+                "zones": p.zones.iter().map(|z| serde_json::json!({
+                    "root": z.root,
+                    "frames": z.frames,
+                    "flac_bytes": z.flac_bytes,
+                    "flac_hash": z.flac_hash.to_string(),
+                })).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    let rendered = format!("{}\n", serde_json::to_string_pretty(&packs).unwrap());
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/vectors/sample_packs_v1.json");
+    if std::env::var("UPDATE_VECTORS").as_deref() == Ok("1") {
+        std::fs::write(&path, &rendered).unwrap();
+    } else {
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            rendered,
+            "sample_packs_v1.json drifted"
+        );
+    }
+}
+
+/// Events and their segments, which the web app's `TempoMap` must reproduce.
+#[test]
+fn tempo_ramps_match_their_vectors() {
+    let song = |markers: &[(u64, u32, AutomationCurve)]| {
+        let events: BTreeMap<EntityId, TempoEvent> = markers
+            .iter()
+            .enumerate()
+            .map(|(i, &(tick, bpm_milli, curve))| {
+                let mut id = [0; 16];
+                id[14..].copy_from_slice(&(i as u16).to_be_bytes());
+                let event = TempoEvent {
+                    tick,
+                    bpm_milli,
+                    curve,
+                    deleted: false,
+                };
+                (EntityId::from_bytes(id), event)
+            })
+            .collect();
+        events
+    };
+    let mut cases = Vec::new();
+    for curve in AutomationCurve::ALL {
+        cases.push(song(&[
+            (0, 60_000, curve),
+            (3_840, 120_000, curve),
+            (4_000, 93_333, curve),
+            (400_000, 120_000, curve),
+        ]));
+    }
+    // A flat stretch before a ramp stays flat, and the share of the limit shrinks.
+    use AutomationCurve::{Linear, Step};
+    cases.push(song(&[
+        (0, 100_000, Step),
+        (960, 100_000, Linear),
+        (1_920, 50_000, Linear),
+    ]));
+    let many: Vec<_> = (0..256u32)
+        .map(|i| (u64::from(i) * 9_600, 60_000 + i % 2 * 60_000, Linear))
+        .collect();
+    cases.push(song(&many));
+
+    let mut out = Vec::new();
+    for events in &cases {
+        let map = TempoMap::from_events(events);
+        assert!(!map.was_truncated());
+        assert!(map.segments().len() <= MAX_TEMPO_SEGMENTS);
+        let segments = map.segments().iter();
+        out.push(serde_json::json!({
+            "events": events.iter().map(|(id, e)| {
+                let mut e = serde_json::to_value(e).unwrap();
+                e["id"] = serde_json::json!(id);
+                e
+            }).collect::<Vec<_>>(),
+            "segments": segments
+                .map(|s| (s.start_tick, s.start_sample, s.bpm_milli))
+                .collect::<Vec<_>>(),
+        }));
+    }
+    // 60 to 120 BPM over 4 beats takes 4 * ln(2) seconds.
+    let end = TempoMap::from_events(&cases[0])
+        .tick_to_sample(3_840)
+        .unwrap();
+    let exact = 4.0 * std::f64::consts::LN_2 * 48_000.0;
+    assert!((end as f64 - exact).abs() < 48.0, "{end} vs {exact}");
+    let flat = TempoMap::from_events(&cases[5]);
+    assert_eq!(flat.segments()[0].bpm_milli, 100_000);
+    assert!(flat.segments()[1].start_tick >= 960);
+
+    let text = serde_json::to_string(&out).unwrap() + "\n";
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/vectors/tempo_ramps_v1.json");
+    if std::env::var_os("UPDATE_VECTORS").is_some() {
+        std::fs::write(&path, &text).unwrap();
+    }
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
 }

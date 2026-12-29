@@ -9,14 +9,14 @@ use crate::compiled::{
 };
 use crate::diagnostics::PdcTapPoint;
 use daw_model::limits::{
-    MAX_AUTOMATION_POINTS, MAX_CLIPS, MAX_MIDI_VALUE, MAX_NOTES, MAX_ROUTES, MAX_TEMPO_EVENTS,
+    MAX_AUTOMATION_POINTS, MAX_CLIPS, MAX_MIDI_VALUE, MAX_NOTES, MAX_ROUTES, MAX_TEMPO_SEGMENTS,
     MAX_TIME_SIG_NUM, MAX_TRACKS, MIN_TIME_SIG_NUM, VALID_TIME_SIG_DENS,
 };
 use daw_model::{AssetHash, AutomationCurve, EntityId, TempoSegment, TrackKind};
 use std::fmt;
 
 const MAGIC: [u8; 4] = *b"DGRF";
-const FORMAT_VERSION: u32 = 2;
+const FORMAT_VERSION: u32 = 3;
 
 const HEADER_BYTES: usize = 4 + 4 + 2 + 4 + 1 + 1 + (10 * 4); // 56 bytes
 const TRACK_BYTES: usize = 16 + 8 + 8 + 8 + 4 + 4 + 4 + 4 + 2 + 2 + 2 + 2 + 2 + 1 + 1; // 68 bytes
@@ -102,7 +102,7 @@ pub const MAX_ENCODED_GRAPH_BYTES: usize = HEADER_BYTES
     + MAX_ROUTES * ROUTE_BYTES
     + MAX_AUTOMATION_LANES * AUTO_LANE_BYTES
     + MAX_AUTOMATION_POINTS * AUTO_POINT_BYTES
-    + MAX_TEMPO_EVENTS * TEMPO_SEG_BYTES
+    + MAX_TEMPO_SEGMENTS * TEMPO_SEG_BYTES
     + MAX_NOTES * NOTE_BYTES;
 
 struct Writer<'a> {
@@ -478,7 +478,7 @@ fn decode_graph_inner(bytes: &[u8], out: &mut CompiledGraph) -> Result<(), Graph
         automation_point_len,
         MAX_AUTOMATION_POINTS,
     )?;
-    check_count("tempo_segments", tempo_segment_len, MAX_TEMPO_EVENTS)?;
+    check_count("tempo_segments", tempo_segment_len, MAX_TEMPO_SEGMENTS)?;
     check_count("notes", note_len, MAX_NOTES)?;
 
     if track_len > 0 && (master_track_idx as usize) >= track_len {

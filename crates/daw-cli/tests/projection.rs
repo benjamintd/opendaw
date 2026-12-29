@@ -114,6 +114,7 @@ fn random_state(seed: u64) -> SongState {
         let e = TempoEvent {
             tick: rng.range_u64(0, 20_000),
             bpm_milli: rng.range_u64(20_000, 300_000) as u32,
+            curve: daw_model::AutomationCurve::Step,
             deleted: chance(rng, 20),
         };
         s.tempo_events.insert(eid(100 + i), e);

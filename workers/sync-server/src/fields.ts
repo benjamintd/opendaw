@@ -16,7 +16,8 @@ export const SongMetaField = {
   TimeSigDen: 4,
   MasterTrackId: 5,
 } as const;
-export const TempoEventField = { Tick: 0, BpmMilli: 1, Deleted: 2 } as const;
+/** `Curve` is optional, `Step` if absent: songs from before it have no such cell. */
+export const TempoEventField = { Tick: 0, BpmMilli: 1, Deleted: 2, Curve: 3 } as const;
 export const TrackField = {
   Name: 0,
   Kind: 1,
@@ -104,6 +105,7 @@ export const TABLE_FIELDS: Record<TableId, readonly FieldSpec[] | null> = {
     field("u64", inRange(0, L.MAX_SONG_TICKS)),
     field("u32", inRange(L.MIN_BPM_MILLI, L.MAX_BPM_MILLI)),
     bool,
+    tag(AutomationCurve),
   ],
   [TableId.Track]: [
     text(0, L.MAX_NAME_BYTES),

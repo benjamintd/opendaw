@@ -536,5 +536,63 @@
         "step": null
       }
     ]
+  },
+  {
+    "uri": "daw://builtin/sampler",
+    "name": "Grand Piano",
+    "category": "instrument",
+    "latency_samples": 0,
+    "params": [
+      {
+        "param_id": 1,
+        "key": "release_ms",
+        "name": "Release",
+        "unit": "ms",
+        "min": 20.0,
+        "max": 8000.0,
+        "default": 500.0,
+        "step": null
+      },
+      {
+        "param_id": 2,
+        "key": "dynamics_pct",
+        "name": "Dynamics",
+        "unit": "percent",
+        "min": 0.0,
+        "max": 200.0,
+        "default": 100.0,
+        "step": null
+      },
+      {
+        "param_id": 3,
+        "key": "tone_hz",
+        "name": "Tone",
+        "unit": "hz",
+        "min": 200.0,
+        "max": 20000.0,
+        "default": 20000.0,
+        "step": null
+      },
+      {
+        "param_id": 4,
+        "key": "width_pct",
+        "name": "Width",
+        "unit": "percent",
+        "min": 0.0,
+        "max": 100.0,
+        "default": 100.0,
+        "step": null
+      },
+      {
+        "param_id": 5,
+        "key": "level_db",
+        "name": "Level",
+        "unit": "db",
+        "min": -48.0,
+        "max": 12.0,
+        "default": 0.0,
+        "step": null
+      }
+    ]
   }
 ]

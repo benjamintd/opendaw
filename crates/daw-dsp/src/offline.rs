@@ -20,6 +20,11 @@ pub trait AssetReader {
         left: &mut [f32],
         right: &mut [f32],
     ) -> usize;
+
+    /// Same as [`VoiceSource::read_pack`].
+    fn read_pack(&self, _pack: usize, _zone: usize, _start: usize, _out: &mut [[i16; 2]]) -> bool {
+        false
+    }
 }
 
 /// Per-track post-fader sample observer invoked in a single pass during offline rendering.
@@ -68,6 +73,10 @@ impl VoiceSource for AssetVoiceSource<'_> {
             right[read..].fill(0.0);
         }
         true
+    }
+
+    fn read_pack(&self, pack: usize, zone: usize, start: usize, out: &mut [[i16; 2]]) -> bool {
+        self.assets.read_pack(pack, zone, start, out)
     }
 }
 

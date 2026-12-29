@@ -124,7 +124,7 @@ describe("cell values", () => {
     ["track kind 4", TableId.Track, TrackField.Kind, { type: "enum_tag", value: 4 }, "invalid_batch"],
     ["clip kind 2", TableId.Clip, ClipField.KindTag, { type: "enum_tag", value: 2 }, "invalid_batch"],
     ["curve step", TableId.Automation, AutomationField.Curve, { type: "enum_tag", value: 1 }, "accepted"],
-    ["curve 2", TableId.Automation, AutomationField.Curve, { type: "enum_tag", value: 2 }, "invalid_batch"],
+    ["curve 5", TableId.Automation, AutomationField.Curve, { type: "enum_tag", value: 5 }, "invalid_batch"],
     ["color max", TableId.Track, TrackField.ColorRgb, { type: "u32", value: 0xffffff }, "accepted"],
     ["color over", TableId.Track, TrackField.ColorRgb, { type: "u32", value: 0x1000000 }, "invalid_batch"],
     ["gain over", TableId.Track, TrackField.GainDb, { type: "finite_f32", value: 12.5 }, "invalid_batch"],

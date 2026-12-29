@@ -172,6 +172,9 @@ pub fn materialize(store: &CrdtStore) -> (SongState, Vec<MaterializeDiagnostic>)
             Some(TempoEvent {
                 tick: get_u64(&fields, tempo_event_field::TICK)?,
                 bpm_milli: get_u32(&fields, tempo_event_field::BPM_MILLI)?,
+                curve: get_enum_tag(&fields, tempo_event_field::CURVE)
+                    .and_then(AutomationCurve::from_u8)
+                    .unwrap_or(AutomationCurve::Step),
                 deleted: get_bool(&fields, tempo_event_field::DELETED)?,
             })
         })();

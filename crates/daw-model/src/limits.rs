@@ -87,8 +87,23 @@ pub const MAX_SYNTH_INSTANCES: usize = 16;
 /// Maximum active non-bypassed `daw://builtin/drums` instances.
 pub const MAX_DRUM_INSTANCES: usize = 8;
 
+/// Maximum active non-bypassed `daw://builtin/sampler` instances (ADR 0016 §2.2.B).
+pub const MAX_SAMPLER_INSTANCES: usize = 8;
+
+/// Maximum decoded size of one sample pack. Clients keep every pack a song uses in memory.
+pub const MAX_SAMPLE_PACK_BYTES: usize = 96 * 1024 * 1024;
+
 /// Maximum canonical tempo events per song.
 pub const MAX_TEMPO_EVENTS: usize = 256;
+
+/// Maximum constant-tempo segments of a song, after ramps are divided into short ones.
+pub const MAX_TEMPO_SEGMENTS: usize = 4_096;
+
+/// Shortest segment of a tempo ramp, unless the ramp is shorter: a 1/32 note.
+pub const TEMPO_RAMP_STEP_TICKS: u64 = 120;
+
+/// Maximum segments of one tempo ramp.
+pub const MAX_TEMPO_RAMP_SEGMENTS: u64 = 256;
 
 /// Maximum cumulative path PDC latency in samples (~341 ms @ 48 kHz).
 pub const MAX_TOTAL_PDC_LATENCY_SAMPLES: u32 = 16_384;

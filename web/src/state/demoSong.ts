@@ -40,7 +40,7 @@ export function createDemoSongState(): SongStateDto {
       master_track_id: masterId,
     },
     tempo_events: {
-      [tempoId]: { id: tempoId, tick: 0, bpm_milli: 120_000, deleted: false },
+      [tempoId]: { id: tempoId, tick: 0, bpm_milli: 120_000, curve: "step", deleted: false },
     },
     tracks: {
       [drumsId]: {

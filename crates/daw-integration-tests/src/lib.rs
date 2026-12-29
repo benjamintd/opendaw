@@ -79,6 +79,7 @@ pub fn benchmark_song() -> SongState {
         TempoEvent {
             tick: 0,
             bpm_milli: 120_000,
+            curve: daw_model::AutomationCurve::Step,
             deleted: false,
         },
     );

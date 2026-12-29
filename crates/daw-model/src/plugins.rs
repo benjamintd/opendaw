@@ -66,6 +66,7 @@ pub const URI_BUILTIN_DELAY: &str = "daw://builtin/delay";
 pub const URI_BUILTIN_REVERB: &str = "daw://builtin/reverb";
 pub const URI_BUILTIN_SYNTH: &str = "daw://builtin/synth";
 pub const URI_BUILTIN_DRUMS: &str = "daw://builtin/drums";
+pub const URI_BUILTIN_SAMPLER: &str = "daw://builtin/sampler";
 
 pub mod eq4_params {
     pub const HPF_ENABLED: u32 = 1;
@@ -102,6 +103,14 @@ pub mod reverb_params {
     pub const DAMPING_HZ: u32 = 2;
     pub const PRE_DELAY_MS: u32 = 3;
     pub const MIX_PCT: u32 = 4;
+}
+
+pub mod sampler_params {
+    pub const RELEASE_MS: u32 = 1;
+    pub const DYNAMICS_PCT: u32 = 2;
+    pub const TONE_HZ: u32 = 3;
+    pub const WIDTH_PCT: u32 = 4;
+    pub const LEVEL_DB: u32 = 5;
 }
 
 pub mod synth_params {
@@ -696,6 +705,59 @@ const DRUM_PARAMS: &[ParamDescriptor] = &[
     ),
 ];
 
+const SAMPLER_PARAMS: &[ParamDescriptor] = &[
+    param(
+        sampler_params::RELEASE_MS,
+        "release_ms",
+        "Release",
+        ParamUnit::Ms,
+        20.0,
+        8_000.0,
+        500.0,
+        None,
+    ),
+    param(
+        sampler_params::DYNAMICS_PCT,
+        "dynamics_pct",
+        "Dynamics",
+        ParamUnit::Percent,
+        0.0,
+        200.0,
+        100.0,
+        None,
+    ),
+    param(
+        sampler_params::TONE_HZ,
+        "tone_hz",
+        "Tone",
+        ParamUnit::Hz,
+        200.0,
+        20_000.0,
+        20_000.0,
+        None,
+    ),
+    param(
+        sampler_params::WIDTH_PCT,
+        "width_pct",
+        "Width",
+        ParamUnit::Percent,
+        0.0,
+        100.0,
+        100.0,
+        None,
+    ),
+    param(
+        sampler_params::LEVEL_DB,
+        "level_db",
+        "Level",
+        ParamUnit::Db,
+        -48.0,
+        12.0,
+        0.0,
+        None,
+    ),
+];
+
 /// Canonical v0.1 built-in studio plugin registry (single source of truth across all crates).
 pub const BUILTIN_PLUGINS: &[PluginDescriptor] = &[
     PluginDescriptor {
@@ -739,6 +801,13 @@ pub const BUILTIN_PLUGINS: &[PluginDescriptor] = &[
         category: PluginCategory::Instrument,
         latency_samples: 0,
         params: Cow::Borrowed(DRUM_PARAMS),
+    },
+    PluginDescriptor {
+        uri: Cow::Borrowed(URI_BUILTIN_SAMPLER),
+        name: Cow::Borrowed("Grand Piano"),
+        category: PluginCategory::Instrument,
+        latency_samples: 0,
+        params: Cow::Borrowed(SAMPLER_PARAMS),
     },
 ];
 

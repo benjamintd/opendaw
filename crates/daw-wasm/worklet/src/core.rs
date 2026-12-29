@@ -6,7 +6,7 @@ use daw_graph::{CompiledClip, GraphCodecError, MAX_ENCODED_GRAPH_BYTES};
 use daw_model::limits::{MAX_STREAMING_VOICES, MAX_TRACKS, RENDER_QUANTUM_SAMPLES};
 use daw_model::{AssetHash, EntityId};
 
-pub const ABI_VERSION: i32 = 2;
+pub const ABI_VERSION: i32 = 3;
 pub const GRAPH_REGION_BYTES: usize = 3_145_728;
 const _: () = assert!(MAX_ENCODED_GRAPH_BYTES <= GRAPH_REGION_BYTES);
 
@@ -117,6 +117,22 @@ impl VoiceSource for AbiVoices<'_> {
             left,
             right,
         )
+    }
+
+    fn read_pack(&self, pack: usize, zone: usize, start: usize, out: &mut [[i16; 2]]) -> bool {
+        host::read_pack(pack, zone, start, out)
+    }
+}
+
+/// Sample packs are too large for this module's memory: JS keeps them and copies what is asked.
+#[cfg(target_arch = "wasm32")]
+use crate::ffi as host;
+
+#[cfg(not(target_arch = "wasm32"))]
+mod host {
+    /// Native builds of the worklet have no host, so no pack is ever loaded.
+    pub fn read_pack(_: usize, _: usize, _: usize, _: &mut [[i16; 2]]) -> bool {
+        false
     }
 }
 

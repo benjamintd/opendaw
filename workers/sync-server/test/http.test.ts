@@ -38,6 +38,21 @@ describe("human JWTs", () => {
     expect(ids.some((id) => id.equals(env.SONG_DO.idFromName(theirs)))).toBe(false);
   });
 
+  it("serves sample packs read-only, without a song", async () => {
+    const bytes = utf8("a recording");
+    await env.AUDIO_BUCKET.put(`packs/${hashOf(bytes)}`, bytes);
+    const request = (path: string, method = "GET") =>
+      worker.fetch(new Request(`${ORIGIN}/api/v1/packs/${path}`, { method, body: method === "PUT" ? "x" : null }), env);
+    const found = await request(hashOf(bytes));
+    expect(found.status).toBe(200);
+    expect(new Uint8Array(await found.arrayBuffer())).toEqual(bytes);
+    expect(found.headers.get("cache-control")).toBe("private, max-age=31536000, immutable");
+    expect((await request(HASH("ab"))).status).toBe(404);
+    expect((await request("nope")).status).toBe(400);
+    expect((await request(hashOf(bytes), "PUT")).status).toBe(404);
+    expect((await request(hashOf(bytes), "DELETE")).status).toBe(404);
+  });
+
   it("rejects expired, unsigned, mis-signed and malformed tokens", async () => {
     const songId = newSongId();
     const claims = { song_id: songId, user_id: "u", role: "editor", display_name: "U", exp: soon() };

@@ -607,13 +607,45 @@ impl AudioCodec {
 pub enum AutomationCurve {
     Linear = 0,
     Step = 1,
+    /// Slow start, fast end.
+    Exponential = 2,
+    /// Fast start, slow end.
+    Logarithmic = 3,
+    /// Slow start and end.
+    Smooth = 4,
 }
 
 impl AutomationCurve {
+    pub const ALL: [Self; 5] = [
+        Self::Linear,
+        Self::Step,
+        Self::Exponential,
+        Self::Logarithmic,
+        Self::Smooth,
+    ];
+
+    /// How far the value has moved to the next point, `0..=1`, at `t` in `0..1` of the way.
+    /// Cubic, with only `+ - *`, so that Rust, WASM and TypeScript agree to the bit.
+    pub fn shape(self, t: f64) -> f64 {
+        match self {
+            Self::Linear => t,
+            Self::Step => 0.0,
+            Self::Exponential => t * t * t,
+            Self::Logarithmic => {
+                let u = 1.0 - t;
+                1.0 - u * u * u
+            }
+            Self::Smooth => t * t * (3.0 - 2.0 * t),
+        }
+    }
+
     pub const fn from_u8(v: u8) -> Option<Self> {
         match v {
             0 => Some(Self::Linear),
             1 => Some(Self::Step),
+            2 => Some(Self::Exponential),
+            3 => Some(Self::Logarithmic),
+            4 => Some(Self::Smooth),
             _ => None,
         }
     }

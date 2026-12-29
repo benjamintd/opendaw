@@ -628,6 +628,54 @@ fn validate_entity_completeness_detects_partial_new_entity() {
     );
 }
 
+#[test]
+fn a_tempo_curve_is_optional_and_undoes_to_a_step() {
+    let actor = aid("01900000-0000-7000-8000-0000000000aa");
+    let master_id = eid("01900000-0000-7000-8000-000000000001");
+    let id = |n: u8| EntityId::from_bytes([n; 16]);
+    let key = |field| CellKey::new(TableId::TempoEvent, id(1), field);
+    let curve = |c: AutomationCurve| (key(tempo_event_field::CURVE), CellValue::EnumTag(c as u8));
+    let batch = |n: u8, writes| ChangeBatch {
+        batch_id: id(0x80 + n),
+        hlc: Hlc::new(u64::from(n), 0, actor),
+        label: "Tempo".to_string(),
+        assets: Vec::new(),
+        writes,
+    };
+    let fields = vec![
+        (key(tempo_event_field::TICK), CellValue::U64(960)),
+        (key(tempo_event_field::BPM_MILLI), CellValue::U32(90_000)),
+        (key(tempo_event_field::DELETED), CellValue::Bool(false)),
+    ];
+    let check = |writes| {
+        let batch = batch(1, writes);
+        validate_batch(&batch, master_id, actor, 1, 200)?;
+        validate_entity_completeness(&batch, |_, _| false)
+    };
+    check(fields.clone()).unwrap();
+    check([fields.clone(), vec![curve(AutomationCurve::Smooth)]].concat()).unwrap();
+    // It does not stand in for a field that is missing.
+    check(vec![
+        fields[0].clone(),
+        fields[2].clone(),
+        curve(AutomationCurve::Linear),
+    ])
+    .unwrap_err();
+    check(vec![(key(tempo_event_field::CURVE), CellValue::EnumTag(5))]).unwrap_err();
+
+    let mut store = CrdtStore::new();
+    let now = |store: &CrdtStore| materialize(store).0.tempo_events[&id(1)].curve;
+    store.apply_batch(&batch(1, fields)).unwrap();
+    assert_eq!(now(&store), AutomationCurve::Step);
+    let ramp = batch(2, vec![curve(AutomationCurve::Exponential)]);
+    let ramp = store.apply_batch(&ramp).unwrap();
+    assert_eq!(now(&store), AutomationCurve::Exponential);
+    let undo = store.build_selective_undo(&ramp.undo_record, id(9), Hlc::new(3, 0, actor), None);
+    assert_eq!(undo.skipped_conflicts, 0);
+    store.apply_batch(&undo.batch).unwrap();
+    assert_eq!(now(&store), AutomationCurve::Step);
+}
+
 // ============================================================================
 // 4. Golden Validation Vectors (ADR 0002 §2.7, ADR 0006 Pillar 4)
 // ============================================================================

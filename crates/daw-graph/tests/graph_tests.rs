@@ -843,6 +843,7 @@ fn deterministic_limit_truncations() {
             TempoEvent {
                 tick: u64::from(i) * 960,
                 bpm_milli: if i % 2 == 0 { 120_000 } else { 130_000 },
+                curve: daw_model::AutomationCurve::Step,
                 deleted: false,
             },
         );
@@ -1288,6 +1289,7 @@ fn binary_codec_round_trip_and_error_cases() {
         TempoEvent {
             tick: 3840,
             bpm_milli: 140_000,
+            curve: daw_model::AutomationCurve::Step,
             deleted: false,
         },
     );
@@ -1441,6 +1443,7 @@ fn notes_follow_the_clip_window_tempo_and_order() {
         TempoEvent {
             tick: 960,
             bpm_milli: 240_000,
+            curve: daw_model::AutomationCurve::Step,
             deleted: false,
         },
     );

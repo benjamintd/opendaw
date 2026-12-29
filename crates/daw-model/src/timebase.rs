@@ -4,9 +4,9 @@
 use crate::entities::TempoEvent;
 use crate::limits::{
     CANONICAL_SAMPLE_RATE_HZ, DEFAULT_BPM_MILLI, MAX_BPM_MILLI, MAX_SONG_TICKS, MAX_TEMPO_EVENTS,
-    MIN_BPM_MILLI, PPQ,
+    MAX_TEMPO_RAMP_SEGMENTS, MAX_TEMPO_SEGMENTS, MIN_BPM_MILLI, PPQ, TEMPO_RAMP_STEP_TICKS,
 };
-use crate::types::{EntityId, Tick};
+use crate::types::{AutomationCurve, EntityId, Tick};
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -38,7 +38,7 @@ pub struct TempoSegment {
 }
 
 /// Canonicalized tempo map guaranteed to contain an anchor at `tick == 0`,
-/// coalesced identical-BPM segments, and at most `MAX_TEMPO_EVENTS` segments.
+/// coalesced identical-BPM segments, and at most `MAX_TEMPO_SEGMENTS` segments.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TempoMap {
     segments: Vec<TempoSegment>,
@@ -49,44 +49,69 @@ impl TempoMap {
     /// Builds a canonical `TempoMap` from raw CRDT `TempoEvent` records (ADR 0001 §2.2).
     pub fn from_events(events: &BTreeMap<EntityId, TempoEvent>) -> Self {
         // 1 & 2. Ignore deleted/out-of-range-tick events; deduplicate same-tick by highest EntityId.
-        let mut by_tick: BTreeMap<Tick, (EntityId, u32)> = BTreeMap::new();
+        let mut by_tick: BTreeMap<Tick, (EntityId, u32, AutomationCurve)> = BTreeMap::new();
         for (&id, ev) in events {
             if ev.deleted || ev.tick > MAX_SONG_TICKS {
                 continue;
             }
             let bpm = ev.bpm_milli.clamp(MIN_BPM_MILLI, MAX_BPM_MILLI);
             match by_tick.get(&ev.tick) {
-                Some(&(existing_id, _)) if existing_id >= id => {}
+                Some(&(existing_id, ..)) if existing_id >= id => {}
                 _ => {
-                    by_tick.insert(ev.tick, (id, bpm));
+                    by_tick.insert(ev.tick, (id, bpm, ev.curve));
                 }
             }
         }
 
         // 3. Ensure tick == 0 anchor exists (fallback DEFAULT_BPM_MILLI).
-        let anchor_bpm = by_tick
-            .get(&0)
-            .map(|&(_, bpm)| bpm)
-            .unwrap_or(DEFAULT_BPM_MILLI);
+        by_tick
+            .entry(0)
+            .or_insert((EntityId::NIL, DEFAULT_BPM_MILLI, AutomationCurve::Step));
 
-        // 4. Coalesce consecutive identical-BPM segments.
-        let mut coalesced: Vec<(Tick, u32)> =
-            Vec::with_capacity(by_tick.len().min(MAX_TEMPO_EVENTS) + 1);
-        coalesced.push((0, anchor_bpm));
-        for (tick, (_, bpm)) in by_tick {
-            if tick == 0 {
+        // 4. Drop steps to the tempo that already holds.
+        let mut markers: Vec<(Tick, u32, AutomationCurve)> = Vec::with_capacity(by_tick.len());
+        for (tick, (_, bpm, curve)) in by_tick {
+            let step = AutomationCurve::Step;
+            if curve == step && markers.last().is_some_and(|m| (m.1, m.2) == (bpm, step)) {
                 continue;
             }
-            if coalesced.last().map(|&(_, prev_bpm)| prev_bpm) == Some(bpm) {
-                continue;
-            }
-            coalesced.push((tick, bpm));
+            markers.push((tick, bpm, curve));
         }
 
         // 5. Enforce MAX_TEMPO_EVENTS after deduplication & coalescing (preserving tick == 0, ascending tick).
-        let truncated = coalesced.len() > MAX_TEMPO_EVENTS;
-        if truncated {
-            coalesced.truncate(MAX_TEMPO_EVENTS);
+        let truncated = markers.len() > MAX_TEMPO_EVENTS;
+        markers.truncate(MAX_TEMPO_EVENTS);
+
+        // 6. Divide ramps into short constant segments, so that everything downstream only
+        // knows constant tempos. Every ramp gets an equal share of the limit.
+        let ramps = markers
+            .windows(2)
+            .filter(|w| w[0].2 != AutomationCurve::Step)
+            .count();
+        let share = (MAX_TEMPO_SEGMENTS - markers.len()) / ramps.max(1);
+        let max_pieces = MAX_TEMPO_RAMP_SEGMENTS.min(share as u64);
+        let mut coalesced: Vec<(Tick, u32)> = Vec::with_capacity(markers.len());
+        let mut push = |tick, bpm| {
+            if coalesced.last().is_none_or(|&(_, prev)| prev != bpm) {
+                coalesced.push((tick, bpm));
+            }
+        };
+        for (i, &(tick, bpm, curve)) in markers.iter().enumerate() {
+            let next = markers.get(i + 1);
+            let Some(&(next_tick, next_bpm, _)) = next.filter(|_| curve != AutomationCurve::Step)
+            else {
+                push(tick, bpm);
+                continue;
+            };
+            let span = next_tick - tick;
+            let pieces = span.div_ceil(TEMPO_RAMP_STEP_TICKS).min(max_pieces);
+            let (from, change) = (f64::from(bpm), f64::from(next_bpm) - f64::from(bpm));
+            for k in 0..pieces {
+                // The tempo in the middle of the piece.
+                let t = (k as f64 + 0.5) / pieces as f64;
+                let value = (from + change * curve.shape(t) + 0.5) as u32;
+                push(tick + span * k / pieces, value);
+            }
         }
 
         // Build cumulative start_sample per segment using exact u128 arithmetic.
@@ -137,7 +162,7 @@ impl TempoMap {
         &self.segments
     }
 
-    /// True if canonicalization truncated segments to `MAX_TEMPO_EVENTS`.
+    /// True if canonicalization truncated markers to `MAX_TEMPO_EVENTS`.
     pub fn was_truncated(&self) -> bool {
         self.truncated
     }

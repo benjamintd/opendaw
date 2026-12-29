@@ -567,7 +567,7 @@ fn batch_limits_are_checked_before_anything_is_sent() {
     let (mock, sandbox) = (Mock::start(), Sandbox::new());
     let lead = with_track(&mock, &sandbox);
     let mut song = sandbox.read("song.toml");
-    // Every tempo event is 3 cells, a track 10 and a clip 12.
+    // Every tempo event is 4 cells, a track 10 and a clip 12.
     for i in 1..=250 {
         song.push_str(&format!(
             "\n[[tempo_events]]\ntick = {i}\nbpm_milli = 120000\n"
@@ -581,7 +581,7 @@ fn batch_limits_are_checked_before_anything_is_sent() {
     let e = sandbox.fails(2, &["push", "-m", "Huge"]);
     assert_eq!(
         (&e["code"], &e["details"]["writes"]),
-        (&json!("limit_exceeded"), &json!(1_050))
+        (&json!("limit_exceeded"), &json!(1_300))
     );
     assert_eq!(mock.song().requests.len(), requests);
     assert!(
@@ -686,7 +686,7 @@ fn onsets_and_slice_quantize() {
 fn inspect_topics() {
     let (mock, sandbox) = (Mock::start(), Sandbox::new());
     let plugins = sandbox.ok(&["inspect", "plugins"]);
-    assert_eq!(plugins["available"].as_array().unwrap().len(), 6);
+    assert_eq!(plugins["available"].as_array().unwrap().len(), 7);
     let lead = with_track(&mock, &sandbox);
     let plugin = "\n[[plugins]]\nplugin_uri = \"daw://builtin/eq4\"\n[plugins.params]\n";
     let key = plugins["available"][0]["params"][0]["key"]

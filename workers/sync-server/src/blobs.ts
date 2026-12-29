@@ -35,7 +35,19 @@ export async function putBlob(
 }
 
 export async function getBlob(env: Env, songId: string, kind: BlobKind, rawHash: string): Promise<Response> {
-  const object = await env.AUDIO_BUCKET.get(blobKey(songId, kind, requireHash(rawHash)));
+  return serveObject(env, blobKey(songId, kind, requireHash(rawHash)));
+}
+
+/**
+ * A recording of a sample pack (ADR 0016 §2.2.B). Shared by all songs, and only written by
+ * `tools/packs/upload.mjs`. The hashes are public: they are part of the app.
+ */
+export async function getPackFile(env: Env, rawHash: string): Promise<Response> {
+  return serveObject(env, `packs/${requireHash(rawHash)}`);
+}
+
+async function serveObject(env: Env, key: string): Promise<Response> {
+  const object = await env.AUDIO_BUCKET.get(key);
   if (!object) throw new HttpError(404, "not_found", "blob not found");
   return new Response(object.body, {
     headers: {

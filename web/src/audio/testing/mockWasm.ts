@@ -55,7 +55,7 @@ export class MockWasm implements DawWorkletExports {
   }
 
   // Arrow properties: real WASM exports have no `this` either.
-  daw_init = () => 2;
+  daw_init = () => 3;
   daw_region_ptr = (region: number) => this.at[region] ?? 0;
   daw_seek = (sample: number) => void this.seeks.push(sample);
   daw_decode_graph = (len: number, seq: number) => {

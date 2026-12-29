@@ -8,6 +8,7 @@ import {
   type AudioCommand,
   type EntityId,
   type LivePeaksPacket,
+  type PackProgress,
   type RecordingFinalizedEvent,
   type TelemetryView,
 } from "../contracts/types.ts";
@@ -100,6 +101,8 @@ export class BrowserAudioEngine implements AudioEnginePort {
   private readonly calls = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
   private unhydrated: ReadonlySet<AssetHash> = new Set();
   private readonly hydrationListeners = new Set<(hashes: ReadonlySet<AssetHash>) => void>();
+  private packProgress: PackProgress | null = null;
+  private readonly packListeners = new Set<(progress: PackProgress) => void>();
   private readonly peaksListeners = new Set<(packet: LivePeaksPacket) => void>();
   private readonly finalizedListeners = new Set<(event: RecordingFinalizedEvent) => void>();
 
@@ -188,6 +191,10 @@ export class BrowserAudioEngine implements AudioEnginePort {
       case "hydration":
         this.unhydrated = new Set(message.unhydrated);
         for (const cb of this.hydrationListeners) cb(this.unhydrated);
+        break;
+      case "pack-progress":
+        this.packProgress = message.progress;
+        for (const cb of this.packListeners) cb(message.progress);
         break;
       case "live-peaks":
         for (const cb of this.peaksListeners) cb(message.packet);
@@ -293,6 +300,12 @@ export class BrowserAudioEngine implements AudioEnginePort {
 
   getAssetPeaks(peaksHash: AssetHash): Promise<Int16Array | null> {
     return this.call({ method: "peaks", hash: peaksHash });
+  }
+
+  onPackProgress(cb: (progress: PackProgress) => void): () => void {
+    this.packListeners.add(cb);
+    if (this.packProgress) cb(this.packProgress);
+    return () => this.packListeners.delete(cb);
   }
 
   onAssetHydrationChange(cb: (unhydratedHashes: ReadonlySet<AssetHash>) => void): () => void {

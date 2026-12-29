@@ -30,6 +30,9 @@ export const MAX_CLIPS = 4_096;
 export const MAX_PLUGINS_PER_TRACK = 8;
 export const MAX_ROUTES = 256;
 export const MAX_TEMPO_EVENTS = 256;
+export const MAX_TEMPO_SEGMENTS = 4_096;
+export const TEMPO_RAMP_STEP_TICKS = 120;
+export const MAX_TEMPO_RAMP_SEGMENTS = 256;
 export const MAX_RTL_SAMPLES = 24_000;
 export const MIN_GAIN_DB = -96;
 export const MAX_TRACK_GAIN_DB = 12;
@@ -64,9 +67,9 @@ export type TrackKind = "audio" | "bus" | "master" | "midi";
 export const ClipKindTag = { Audio: 0, Midi: 1 } as const;
 export type ClipKindTag = (typeof ClipKindTag)[keyof typeof ClipKindTag];
 
-export const AutomationCurveTag = { Linear: 0, Step: 1 } as const;
+export const AutomationCurveTag = { Linear: 0, Step: 1, Exponential: 2, Logarithmic: 3, Smooth: 4 } as const;
 export type AutomationCurveTag = (typeof AutomationCurveTag)[keyof typeof AutomationCurveTag];
-export type AutomationCurve = "linear" | "step";
+export type AutomationCurve = "linear" | "step" | "exponential" | "logarithmic" | "smooth";
 
 export type AudioCodec = "flac" | "pcm_f32_le";
 
@@ -84,6 +87,7 @@ export const TempoEventField = {
   Tick: 0,
   BpmMilli: 1,
   Deleted: 2,
+  Curve: 3,
 } as const;
 
 export const TrackField = {
@@ -433,6 +437,8 @@ export interface TempoEventDto {
   id: EntityId;
   tick: number;
   bpm_milli: number;
+  /** How the tempo moves to the next event. */
+  curve: AutomationCurve;
   deleted: boolean;
 }
 
@@ -621,6 +627,12 @@ export function createTelemetryView(): TelemetryView {
     inputPeaksFixed: new Int32Array(2),
     trackPeaksFixed: new Int32Array(128),
   };
+}
+
+/** Recordings of the sample pack in use that are ready to play. */
+export interface PackProgress {
+  loaded: number;
+  total: number;
 }
 
 export interface LivePeaksPacket {

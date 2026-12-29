@@ -4,7 +4,7 @@
 use crate::diagnostics::PdcTapPoint;
 use daw_model::limits::{
     MAX_AUTOMATION_POINTS, MAX_CLIPS, MAX_NOTES, MAX_PLUGINS_PER_TRACK, MAX_ROUTES,
-    MAX_TEMPO_EVENTS, MAX_TRACKS,
+    MAX_TEMPO_SEGMENTS, MAX_TRACKS,
 };
 use daw_model::{AssetHash, AutomationCurve, EntityId, TempoSegment, TrackKind};
 use std::mem::MaybeUninit;
@@ -75,6 +75,8 @@ pub enum BuiltinPluginKind {
     Synth = 6,
     /// `daw://builtin/drums` (consumes 1 slot from `MAX_DRUM_INSTANCES`)
     Drums = 7,
+    /// `daw://builtin/sampler` (consumes 1 slot from `MAX_SAMPLER_INSTANCES`)
+    Sampler = 13,
 }
 
 impl BuiltinPluginKind {
@@ -89,13 +91,14 @@ impl BuiltinPluginKind {
             5 => Some(Self::TestFixedLatency64),
             6 => Some(Self::Synth),
             7 => Some(Self::Drums),
+            13 => Some(Self::Sampler),
             _ => None,
         }
     }
 
     /// Whether this plugin plays notes instead of processing its input.
     pub const fn is_instrument(self) -> bool {
-        matches!(self, Self::Synth | Self::Drums)
+        matches!(self, Self::Synth | Self::Drums | Self::Sampler)
     }
 }
 
@@ -369,7 +372,7 @@ pub struct CompiledGraph {
     pub automation_points: [CompiledAutomationPoint; MAX_AUTOMATION_POINTS],
     pub automation_point_len: u32,
 
-    pub tempo_segments: [TempoSegment; MAX_TEMPO_EVENTS],
+    pub tempo_segments: [TempoSegment; MAX_TEMPO_SEGMENTS],
     pub tempo_segment_len: u16,
 
     pub notes: [CompiledNote; MAX_NOTES],
@@ -440,7 +443,7 @@ unsafe fn init_compiled_graph_in_place(ptr: *mut CompiledGraph) {
             start_sample: 0,
             bpm_milli: daw_model::limits::DEFAULT_BPM_MILLI,
         };
-        for i in 0..MAX_TEMPO_EVENTS {
+        for i in 0..MAX_TEMPO_SEGMENTS {
             tempo_ptr.add(i).write(default_seg);
         }
         ptr::addr_of_mut!((*ptr).tempo_segment_len).write(0);
@@ -518,7 +521,7 @@ impl CompiledGraph {
         self.automation_points[..ap_len].fill(CompiledAutomationPoint::default());
         self.automation_point_len = 0;
 
-        let ts_len = (self.tempo_segment_len as usize).min(MAX_TEMPO_EVENTS);
+        let ts_len = (self.tempo_segment_len as usize).min(MAX_TEMPO_SEGMENTS);
         self.tempo_segments[..ts_len].fill(TempoSegment {
             start_tick: 0,
             start_sample: 0,

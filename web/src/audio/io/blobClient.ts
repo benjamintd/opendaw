@@ -1,4 +1,4 @@
-/** HTTP client for the R2 chunk and peaks routes (ADR 0002 §2.5.C). */
+/** HTTP client for the R2 routes: a song's chunks and peaks (ADR 0002 §2.5.C), and sample packs. */
 import type { AssetHash } from "../../contracts/types.ts";
 import { blake3Hex } from "./assetHash.ts";
 import type { CacheKind } from "./blobStore.ts";
@@ -34,17 +34,19 @@ function isRetryable(error: unknown): boolean {
 }
 
 function route(kind: CacheKind): string {
-  return kind === "chunks" ? "assets" : "peaks";
+  return kind === "chunks" ? "assets" : kind;
 }
 
 export class BlobClient {
+  private readonly api: string;
   private readonly base: string;
   private readonly getToken: () => Promise<string>;
   private readonly fetchImpl: typeof fetch;
   private readonly sleep: (ms: number) => Promise<void>;
 
   constructor(opts: BlobClientOptions) {
-    this.base = `${opts.apiBaseUrl}/api/v1/songs/${encodeURIComponent(opts.songId)}`;
+    this.api = `${opts.apiBaseUrl}/api/v1`;
+    this.base = `${this.api}/songs/${encodeURIComponent(opts.songId)}`;
     this.getToken = opts.getToken;
     this.fetchImpl = opts.fetch ?? ((input, init) => globalThis.fetch(input, init));
     this.sleep = opts.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
@@ -117,7 +119,7 @@ export class BlobClient {
     const headers: Record<string, string> = { Authorization: `Bearer ${await this.getToken()}` };
     if (contentType) headers["Content-Type"] = contentType;
     const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
-    const response = await this.fetchImpl(`${this.base}/${path}`, {
+    const response = await this.fetchImpl(`${path.startsWith("packs/") ? this.api : this.base}/${path}`, {
       method,
       headers,
       body: body as BodyInit | undefined,

@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createTelemetryView, type SongStateDto, type TelemetryView } from "../contracts";
 import type { DawUiSnapshot } from "../state/dawStore";
@@ -147,7 +147,7 @@ describe("tempo lane", () => {
     const song = createDemoSongState();
     for (const [tick, bpm] of changes) {
       const id = `t${tick}`;
-      song.tempo_events[id] = { id, tick, bpm_milli: bpm * 1_000, deleted: false };
+      song.tempo_events[id] = { id, tick, bpm_milli: bpm * 1_000, curve: "step", deleted: false };
     }
     return song;
   };
@@ -201,6 +201,26 @@ describe("tempo lane", () => {
     await vi.waitFor(() => expect(m.changes()).toEqual([[0, 120], [7_680, 100]]));
     await m.controller.undo();
     expect(m.changes()).toHaveLength(3);
+  });
+
+  it("draws a ramp as a curve, and offers the shapes on a right click", async () => {
+    const m = await mount(withRubato([[3_840, 90]]));
+    const shapes = () => tempoChanges(m.crdt.getSongState()).map((c) => c.curve);
+    fireEvent.contextMenu(m.canvas, { clientX: m.beat * 2, clientY: LANE_Y });
+    const item = (name: string) => within(screen.getByTestId("context-menu")).getByText(name);
+    expect(["Step", "Linear", "Exponential", "Logarithmic", "Smooth"].map((n) => item(n).textContent)).toHaveLength(5);
+    fireEvent.click(item("Exponential"));
+    await vi.waitFor(() => expect(shapes()).toEqual(["exponential", "step"]));
+    // Dragging the end keeps the shape; a click inside adds a change on the curve.
+    m.press(m.beat * 4, 20);
+    await vi.waitFor(() => expect(m.changes()[1]).toEqual([3_840, 80]));
+    m.press(m.beat * 2);
+    await vi.waitFor(() => expect(m.changes()).toHaveLength(3));
+    expect(m.changes()[1][1]).toBeCloseTo(115, 0);
+    expect(shapes()).toEqual(["exponential", "exponential", "step"]);
+    // Nothing comes after the last change.
+    fireEvent.contextMenu(m.canvas, { clientX: m.beat * 6, clientY: LANE_Y });
+    expect(item("Linear").closest("button")!.disabled).toBe(true);
   });
 
   it("keeps the first change, and does nothing for a viewer or on a plain click", async () => {

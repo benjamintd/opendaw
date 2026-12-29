@@ -159,6 +159,8 @@ pub mod tempo_event_field {
     pub const TICK: u32 = 0;
     pub const BPM_MILLI: u32 = 1;
     pub const DELETED: u32 = 2;
+    /// Optional, `Step` if absent: songs from before it have no such cell. Not in `COUNT`.
+    pub const CURVE: u32 = 3;
     pub const COUNT: usize = 3;
 }
 

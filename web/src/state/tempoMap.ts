@@ -10,9 +10,14 @@ import {
   DEFAULT_BPM_MILLI,
   MAX_SONG_TICKS,
   MAX_TEMPO_EVENTS,
+  MAX_TEMPO_RAMP_SEGMENTS,
+  MAX_TEMPO_SEGMENTS,
   PPQ,
+  TEMPO_RAMP_STEP_TICKS,
+  type AutomationCurve,
   type TempoEventDto,
 } from "../contracts";
+import { curveShape } from "./curves";
 
 const NUM = BigInt(CANONICAL_SAMPLE_RATE_HZ) * 60_000n; // 2_880_000_000n
 const PPQ_BIG = BigInt(PPQ);
@@ -22,6 +27,47 @@ export interface TempoSegment {
   readonly startTick: bigint;
   readonly startSample: bigint;
   readonly bpmMilli: bigint;
+}
+
+interface Marker {
+  tick: number;
+  bpm: number;
+  curve: AutomationCurve;
+}
+
+/** Divides ramps into short pieces of constant tempo. Every ramp gets an equal share of the limit. */
+function divideRamps(markers: readonly Marker[]): { tick: number; bpm: number }[] {
+  const ramps = markers.slice(0, -1).filter((m) => m.curve !== "step").length;
+  const share = Math.floor((MAX_TEMPO_SEGMENTS - markers.length) / Math.max(1, ramps));
+  const maxPieces = Math.min(MAX_TEMPO_RAMP_SEGMENTS, share);
+  const pieces: { tick: number; bpm: number }[] = [];
+  const push = (tick: number, bpm: number) => {
+    if (pieces.at(-1)?.bpm !== bpm) pieces.push({ tick, bpm });
+  };
+  markers.forEach(({ tick, bpm, curve }, i) => {
+    const next = markers[i + 1];
+    if (!next || curve === "step") return push(tick, bpm);
+    const span = next.tick - tick;
+    const count = Math.min(Math.ceil(span / TEMPO_RAMP_STEP_TICKS), maxPieces);
+    for (let k = 0; k < count; k += 1) {
+      // The tempo in the middle of the piece.
+      const value = bpm + (next.bpm - bpm) * curveShape(curve, (k + 0.5) / count) + 0.5;
+      push(tick + Math.floor((span * k) / count), Math.floor(value));
+    }
+  });
+  return pieces;
+}
+
+/** Index of the last segment that starts at or before `at`. */
+function segmentAt(segments: readonly TempoSegment[], start: "startTick" | "startSample", at: bigint): number {
+  let low = 0;
+  let high = segments.length - 1;
+  while (low < high) {
+    const mid = (low + high + 1) >> 1;
+    if (segments[mid][start] <= at) low = mid;
+    else high = mid - 1;
+  }
+  return low;
 }
 
 export class TempoMap {
@@ -48,6 +94,7 @@ export class TempoMap {
         id: "00000000-0000-0000-0000-000000000000",
         tick: 0,
         bpm_milli: DEFAULT_BPM_MILLI,
+        curve: "step",
         deleted: false,
       });
     }
@@ -55,17 +102,14 @@ export class TempoMap {
     // 3. Sort ascending by tick
     const sorted = Array.from(byTick.values()).sort((a, b) => a.tick - b.tick);
 
-    // 4. Coalesce consecutive segments with identical bpm_milli
-    const coalesced: TempoEventDto[] = [];
-    for (const ev of sorted) {
-      const prev = coalesced[coalesced.length - 1];
-      if (!prev || prev.bpm_milli !== ev.bpm_milli) {
-        coalesced.push(ev);
-      }
+    // 4. Drop steps to the tempo that already holds, then truncate, preserving the tick == 0 anchor
+    const markers: Marker[] = [];
+    for (const { tick, bpm_milli: bpm, curve } of sorted) {
+      const prev = markers.at(-1);
+      if (curve === "step" && prev?.bpm === bpm && prev.curve === "step") continue;
+      markers.push({ tick, bpm, curve });
     }
-
-    // 5. Truncate to MAX_TEMPO_EVENTS preserving tick == 0 anchor
-    const limited = coalesced.slice(0, MAX_TEMPO_EVENTS);
+    const limited = divideRamps(markers.slice(0, MAX_TEMPO_EVENTS));
 
     // Build cumulative sample positions
     const segments: TempoSegment[] = [];
@@ -82,7 +126,7 @@ export class TempoMap {
       segments.push({
         startTick: tickBig,
         startSample: currentSample,
-        bpmMilli: BigInt(ev.bpm_milli),
+        bpmMilli: BigInt(ev.bpm),
       });
     }
 
@@ -100,15 +144,7 @@ export class TempoMap {
     }
 
     const t = BigInt(Math.min(Math.floor(tick), MAX_SONG_TICKS));
-    let segIdx = 0;
-    for (let i = 1; i < this.segments.length; i += 1) {
-      if (this.segments[i].startTick <= t) {
-        segIdx = i;
-      } else {
-        break;
-      }
-    }
-    const seg = this.segments[segIdx];
+    const seg = this.segments[segmentAt(this.segments, "startTick", t)];
     const deltaTicks = t - seg.startTick;
     const den = seg.bpmMilli * PPQ_BIG;
     return Number(seg.startSample + (deltaTicks * NUM) / den);
@@ -125,15 +161,7 @@ export class TempoMap {
     }
 
     const s = BigInt(Math.floor(sample));
-    let segIdx = 0;
-    for (let i = 1; i < this.segments.length; i += 1) {
-      if (this.segments[i].startSample <= s) {
-        segIdx = i;
-      } else {
-        break;
-      }
-    }
-    const seg = this.segments[segIdx];
+    const seg = this.segments[segmentAt(this.segments, "startSample", s)];
     const deltaSamples = s - seg.startSample;
     const den = seg.bpmMilli * PPQ_BIG;
     const deltaTicks = ((deltaSamples + 1n) * den - 1n) / NUM;
@@ -143,14 +171,6 @@ export class TempoMap {
 
   getBpmMilliAtTick(tick: number): number {
     const t = BigInt(Math.max(0, Math.floor(tick)));
-    let seg = this.segments[0];
-    for (let i = 1; i < this.segments.length; i += 1) {
-      if (this.segments[i].startTick <= t) {
-        seg = this.segments[i];
-      } else {
-        break;
-      }
-    }
-    return Number(seg.bpmMilli);
+    return Number(this.segments[segmentAt(this.segments, "startTick", t)].bpmMilli);
   }
 }

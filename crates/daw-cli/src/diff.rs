@@ -51,6 +51,7 @@ fn tempo_fields(e: &TempoEvent) -> Vec<CellValue> {
         CellValue::U64(e.tick),
         CellValue::U32(e.bpm_milli),
         CellValue::Bool(e.deleted),
+        CellValue::EnumTag(e.curve as u8),
     ]
 }
 
@@ -761,7 +762,7 @@ pub fn field_name(key: &CellKey, state: &SongState) -> String {
         (TableId::Plugin, pf::BYPASS) => "bypass",
         (TableId::Automation, af::TARGET) => "target",
         (TableId::Automation, af::VALUE) => "value",
-        (TableId::Automation, af::CURVE) => "curve",
+        (TableId::TempoEvent, ef::CURVE) | (TableId::Automation, af::CURVE) => "curve",
         (TableId::Route, rf::SRC_TRACK_ID) => "src_track_id",
         (TableId::Route, rf::DST_TRACK_ID) => "dst_track_id",
         (TableId::Route, rf::PRE_FADER) => "pre_fader",
@@ -778,7 +779,7 @@ pub fn plain_value(key: &CellKey, value: Option<&CellValue>) -> Value {
         Some(CellValue::U32(c)) if key.table == TableId::Track => json!(format!("#{c:06x}")),
         Some(CellValue::EnumTag(tag)) => match key.table {
             TableId::Track => TrackKind::from_u8(*tag).map_or(json!(tag), |k| json!(k)),
-            TableId::Automation => {
+            TableId::Automation | TableId::TempoEvent => {
                 daw_model::AutomationCurve::from_u8(*tag).map_or(json!(tag), |c| json!(c))
             }
             _ => json!(if *tag == CLIP_KIND_MIDI_TAG {

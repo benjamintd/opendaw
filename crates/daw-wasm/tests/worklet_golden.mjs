@@ -25,7 +25,8 @@ const EXPORTS = [
 
 function compile(file) {
   const module = new WebAssembly.Module(readFileSync(file));
-  assert.deepEqual(WebAssembly.Module.imports(module), [], `${file}: must have no imports`);
+  assert.deepEqual(WebAssembly.Module.imports(module), [{ module: "env", name: "daw_read_pack", kind: "function" }],
+    `${file}: imports`);
   const functions = WebAssembly.Module.exports(module).filter((e) => e.kind === "function");
   assert.deepEqual(functions.map((e) => e.name).sort(), EXPORTS, `${file}: exports`);
   return module;
@@ -50,10 +51,22 @@ function workletRealm() {
   const TRANSPORT = 0, GRAPH = 1, INPUT = 2, OUTPUT = 3, VOICES = 4, VOICE_META = 5, ID = 6, PEAKS = 7, STATUS = 8;
 
   function boot(module, debugAssertFinite) {
-    const { exports: wasm } = new WebAssembly.Instance(module, {});
+    // The same made-up recordings as `synthetic_pack` in golden_hashes.rs.
+    let memory = null;
+    const daw_read_pack = (pack, zone, start, frames, out) => {
+      if (pack !== 0) return 0;
+      for (let i = 0; i < frames; i += 1) {
+        for (let ch = 0; ch < 2; ch += 1) {
+          memory[(out >> 1) + 2 * i + ch] = (((start + i) * (97 + zone) + ch * 13000) & 0x7fff) - 0x4000;
+        }
+      }
+      return 1;
+    };
+    const { exports: wasm } = new WebAssembly.Instance(module, { env: { daw_read_pack } });
     if (wasm.daw_region_ptr(TRANSPORT) !== 0) throw new Error("region before init must be 0");
-    if (wasm.daw_init(debugAssertFinite ? 1 : 0) !== 2) throw new Error("ABI version");
+    if (wasm.daw_init(debugAssertFinite ? 1 : 0) !== 3) throw new Error("ABI version");
     const buffer = wasm.memory.buffer;
+    memory = new Int16Array(buffer);
     const view = (Type, region, length) => {
       const ptr = wasm.daw_region_ptr(region);
       if (ptr <= 0) throw new Error("missing region " + region);
@@ -152,7 +165,7 @@ function workletRealm() {
   function soak(module, fixture, quanta) {
     const w = boot(module, true);
     const bytesAfterInit = w.buffer.byteLength;
-    if (w.wasm.daw_init(1) !== 2) throw new Error("second init");
+    if (w.wasm.daw_init(1) !== 3) throw new Error("second init");
     w.input.fill(0.1);
     w.transportF32[7] = 0.7;
     loadGraph(w, fixture.graph, 1);
@@ -267,7 +280,7 @@ const testPlugins = compile(buildTestPluginsWasm());
 const realm = createRealm();
 const manifest = JSON.parse(readFileSync(path.join(fixtureDir, "manifest_v1.json"), "utf8"));
 assert.equal(manifest.version, 1);
-assert.equal(manifest.fixtures.length, 6);
+assert.equal(manifest.fixtures.length, 7);
 
 for (const entry of manifest.fixtures) {
   const fixture = loadFixture(entry);

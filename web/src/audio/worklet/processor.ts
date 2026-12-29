@@ -1,6 +1,7 @@
 /** AudioWorkletProcessor shell around {@link WorkletCore}. */
 import { WorkletCore } from "./core.ts";
 import type { DawWorkletExports } from "./abi.ts";
+import { PackMemory } from "./packMemory.ts";
 import { PROCESSOR_NAME, type ResidentReply, type ResidentRequest, type WorkletInit, type WorkletReady } from "./messages.ts";
 
 // `lib.dom` does not describe AudioWorkletGlobalScope.
@@ -28,7 +29,8 @@ class DawProcessor extends AudioWorkletProcessor {
   }
 
   private boot({ module, sabs, residentPort }: WorkletInit): boolean {
-    const instance = new WebAssembly.Instance(module, {});
+    const packs = new PackMemory();
+    const instance = new WebAssembly.Instance(module, { env: { daw_read_pack: packs.read } });
     const perf = globalThis.performance;
     const hasPerfTimer = typeof perf?.now === "function";
     const core = new WorkletCore(
@@ -36,10 +38,15 @@ class DawProcessor extends AudioWorkletProcessor {
       instance.exports as unknown as DawWorkletExports,
       hasPerfTimer ? perf : null,
     );
+    packs.attach((instance.exports as unknown as DawWorkletExports).memory);
     residentPort.onmessage = (event: MessageEvent<ResidentRequest>) => {
       const req = event.data;
       if (req.type === "evict") {
         core.evictResident(req.hashWords);
+        return;
+      }
+      if (req.type === "pack") {
+        packs.add(req);
         return;
       }
       const ok = core.loadResident(req.hashWords, req.channels, req.frames, new Float32Array(req.samples));

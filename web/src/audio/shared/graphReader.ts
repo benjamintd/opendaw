@@ -1,12 +1,12 @@
 /**
  * Reads the clip table out of a binary `CompiledGraph` (`crates/daw-graph/src/codec.rs`,
- * format 2). The IO worker needs only what stream scheduling needs; the WASM decoder remains
+ * format 3). The IO worker needs only what stream scheduling needs; the WASM decoder remains
  * the authority on validity.
  */
 import { bytesToHex, bytesToUuid } from "./ids.ts";
 
 export const GRAPH_MAGIC = "DGRF";
-export const GRAPH_FORMAT_VERSION = 2;
+export const GRAPH_FORMAT_VERSION = 3;
 export const GRAPH_HEADER_BYTES = 56;
 export const TRACK_BYTES = 68;
 export const PDC_SLOT_BYTES = 21;
@@ -15,6 +15,10 @@ export const CLIP_BYTES = 91;
 export const TABLE_RECORD_BYTES = [TRACK_BYTES, PDC_SLOT_BYTES, CLIP_BYTES, 32, 8, 32, 31, 13, 20, 11] as const;
 
 const TRACK_AUDIBLE_OFFSET = 67;
+const TRACK_PLUGIN_RANGE_OFFSET = 24;
+const PLUGIN_KIND_OFFSET = 29;
+/** `BuiltinPluginKind::Sampler`. */
+const SAMPLER_KIND = 13;
 
 export interface GraphTrack {
   trackId: string;
@@ -35,10 +39,17 @@ export interface GraphClip {
   channels: 1 | 2;
 }
 
+export interface GraphNote {
+  pitch: number;
+  velocity: number;
+}
+
 export interface GraphView {
   tracks: GraphTrack[];
   /** Sorted by `voicePriorityRank`. */
   clips: GraphClip[];
+  /** Notes of the tracks that play `daw://builtin/sampler`; `null` when there is no such track. */
+  samplerNotes: GraphNote[] | null;
 }
 
 export function readGraph(bytes: Uint8Array): GraphView {
@@ -84,5 +95,22 @@ export function readGraph(bytes: Uint8Array): GraphView {
     });
   }
   clips.sort((a, b) => a.voicePriorityRank - b.voicePriorityRank);
-  return { tracks, clips };
+
+  const start = (table: number) =>
+    TABLE_RECORD_BYTES.slice(0, table).reduce((sum, size, i) => sum + counts[i] * size, GRAPH_HEADER_BYTES);
+  const [plugins, notes] = [start(3), start(9)];
+  const samplerTracks = new Set<number>();
+  for (let t = 0; t < counts[0]; t++) {
+    const range = GRAPH_HEADER_BYTES + t * TRACK_BYTES + TRACK_PLUGIN_RANGE_OFFSET;
+    const first = view.getUint32(range, true);
+    for (let p = first; p < first + view.getUint32(range + 4, true); p++) {
+      if (bytes[plugins + p * TABLE_RECORD_BYTES[3] + PLUGIN_KIND_OFFSET] === SAMPLER_KIND) samplerTracks.add(t);
+    }
+  }
+  const samplerNotes: GraphNote[] = [];
+  for (let i = 0; i < counts[9]; i++) {
+    const note = notes + i * TABLE_RECORD_BYTES[9];
+    if (samplerTracks.has(bytes[note + 8])) samplerNotes.push({ pitch: bytes[note + 9], velocity: bytes[note + 10] });
+  }
+  return { tracks, clips, samplerNotes: samplerTracks.size > 0 ? samplerNotes : null };
 }

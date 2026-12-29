@@ -66,7 +66,7 @@ export class BlobStore {
     } catch {
       // A torn or locked index costs only recency.
     }
-    for (const kind of ["chunks", "peaks"] as const) {
+    for (const kind of ["chunks", "peaks", "packs"] as const) {
       for (const { name, size } of await this.fs.list(kind)) {
         const key = keyOf(kind, name);
         const lastUsed = Number.isSafeInteger(used[key]) ? used[key] : 0;

@@ -5,6 +5,7 @@
 
 pub mod entities;
 pub mod limits;
+pub mod packs;
 pub mod plugins;
 pub mod quantize;
 pub mod timebase;

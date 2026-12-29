@@ -1345,11 +1345,7 @@ impl SimWorld {
                 };
                 let tick = self.rng.range_u64(0, 15_360);
                 let val = FiniteF32::new((self.rng.range_u64(0, 24) as f32) - 18.0).unwrap();
-                let curve = if self.rng.chance(1, 2) {
-                    AutomationCurve::Linear
-                } else {
-                    AutomationCurve::Step
-                };
+                let curve = AutomationCurve::ALL[self.rng.range_usize(0, 5)];
                 writes.push((
                     CellKey::new(TableId::Automation, aid, automation_field::TARGET),
                     CellValue::AutomationTarget(target),
@@ -1389,6 +1385,14 @@ impl SimWorld {
                     CellKey::new(TableId::TempoEvent, eid, tempo_event_field::DELETED),
                     CellValue::Bool(false),
                 ));
+                // Older clients leave the curve out.
+                if self.rng.chance(1, 2) {
+                    let curve = AutomationCurve::ALL[self.rng.range_usize(0, 5)];
+                    writes.push((
+                        CellKey::new(TableId::TempoEvent, eid, tempo_event_field::CURVE),
+                        CellValue::EnumTag(curve as u8),
+                    ));
+                }
                 label = "Add tempo marker".to_string();
             }
             // 9: Create a MIDI track with an instrument, a clip and its notes

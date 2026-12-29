@@ -10,7 +10,9 @@ use crate::types::{
 use daw_model::limits::{
     CANONICAL_SAMPLE_RATE_HZ, DEFAULT_BPM_MILLI, MASTER_DEFAULT_COLOR_RGB, MAX_STRING_BYTES, PPQ,
 };
-use daw_model::{ActorId, AssetHash, AudioAsset, EntityId, FiniteF32, Note, Rank, TrackKind};
+use daw_model::{
+    ActorId, AssetHash, AudioAsset, AutomationCurve, EntityId, FiniteF32, Note, Rank, TrackKind,
+};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -416,6 +418,7 @@ impl CrdtStore {
     ///    emit **only** `(entity, Deleted) = Bool(true)` if its current HLC still equals `target.hlc`.
     /// 2. Newly written `PluginParam` (`prev_value == None`): emit `CellValue::Unset`.
     /// 3. Modified existing field (`prev_value == Some(v)`): restore `v`.
+    ///    Newly written tempo `Curve` (`prev_value == None`): emit `Step`, its default.
     ///    Newly written `Note` (`prev_value == None`): emit the same note with `deleted = true`.
     /// 4. Overwritten by another collaborator (`current_hlc != target.hlc`) or unexpected
     ///    `prev_value == None` on any other non-create cell: skip and increment
@@ -459,6 +462,14 @@ impl CrdtStore {
                 }
                 (None, _) if snap.key.table == TableId::PluginParam => {
                     writes.push((snap.key, CellValue::Unset));
+                }
+                (None, _)
+                    if snap.key.table == TableId::TempoEvent
+                        && snap.key.field_id == tempo_event_field::CURVE =>
+                {
+                    // Absent means `Step`.
+                    let step = CellValue::EnumTag(AutomationCurve::Step as u8);
+                    writes.push((snap.key, step));
                 }
                 (None, CellValue::Note(note)) => {
                     let deleted = Note {

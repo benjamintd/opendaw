@@ -108,7 +108,8 @@ Per-track local session mode (NOT CRDT-replicated):
 ## 5. How It Fits the System
 
 - **Phases 1–2:** Zero Rust schema, wire, DO, or WASM changes (`web/src/state/writes.ts` adds `newAutomationPointWrites()`, and `daw-cli`'s `automation/<track>.toml` already round-trips all 4 targets + `linear | step`).
-- **Phase 3 (Curved Segment Tension):** Because `AutomationField.Curve` is a `CellValue::EnumTag(u8)`, adding curved tension requires a new `AutomationField.Tension` (`FiniteF32` in `[-1.0, 1.0]`, deterministic polynomial without `powf` NaN hazards), coordinated with a `PROTOCOL_VERSION` + `daw-graph` `FORMAT_VERSION` bump and `daw-cli` TOML field.
+- **Curve shapes (built, engine and data):** `AutomationCurve` has `Exponential`, `Logarithmic` and `Smooth` next to `Linear` and `Step`. They are fixed cubic shapes, `AutomationCurve::shape`, with only `+ - *`, so Rust, WASM and TypeScript agree to the bit, and no new field is needed. Tempo events have the same `curve` (field 3, optional, `Step` if absent); `TempoMap` divides a ramp into constant segments of at least 120 ticks, at most 256 per ramp and `MAX_TEMPO_SEGMENTS = 4_096` per song. The tempo lane offers the shapes on a right click; the automation lanes should use the same list (`web/src/state/curves.ts`).
+- **Phase 3 (Curved Segment Tension), if fixed shapes are not enough:** Because `AutomationField.Curve` is a `CellValue::EnumTag(u8)`, adding curved tension requires a new `AutomationField.Tension` (`FiniteF32` in `[-1.0, 1.0]`, deterministic polynomial without `powf` NaN hazards), coordinated with a `PROTOCOL_VERSION` + `daw-graph` `FORMAT_VERSION` bump and `daw-cli` TOML field.
 
 ---
 

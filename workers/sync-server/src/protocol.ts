@@ -31,7 +31,7 @@ export type TableId = (typeof TableId)[keyof typeof TableId];
 /** Frozen `#[repr(u8)]` discriminants (ADR 0001 §2.3). */
 export const TrackKind = { Audio: 0, Bus: 1, Master: 2, Midi: 3 } as const;
 export const ClipKindTag = { Audio: 0, Midi: 1 } as const;
-export const AutomationCurve = { Linear: 0, Step: 1 } as const;
+export const AutomationCurve = { Linear: 0, Step: 1, Exponential: 2, Logarithmic: 3, Smooth: 4 } as const;
 /** `AudioCodec` serializes by name in `AudioAsset`; the tag feeds the hash preimage. */
 export const AUDIO_CODEC_TAGS = { flac: 0, pcm_f32_le: 1 } as const;
 export type AudioCodec = keyof typeof AUDIO_CODEC_TAGS;

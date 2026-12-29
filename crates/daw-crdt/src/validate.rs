@@ -331,6 +331,19 @@ pub fn validate_cell_write(
                     });
                 }
             },
+            tempo_event_field::CURVE => match value {
+                CellValue::EnumTag(tag) => {
+                    if AutomationCurve::from_u8(*tag).is_none() {
+                        return Err(BatchValidationError::InvalidEnumTag { key, tag: *tag });
+                    }
+                }
+                _ => {
+                    return Err(BatchValidationError::TypeMismatch {
+                        key,
+                        expected: "enum_tag",
+                    });
+                }
+            },
             tempo_event_field::DELETED => match value {
                 CellValue::Bool(_) => {}
                 _ => {
@@ -850,11 +863,14 @@ pub fn validate_entity_completeness(
     }
     for (key, _) in &batch.writes {
         let count = counts.entry((key.table, key.entity_id)).or_insert(0);
-        // Fields of the other clip kind are allowed but do not count.
-        let counted = key.table != TableId::Clip
-            || clip_kinds
+        // Optional fields, and those of the other clip kind, are allowed but do not count.
+        let counted = match key.table {
+            TableId::Clip => clip_kinds
                 .get(&key.entity_id)
-                .is_none_or(|kind| kind.required_fields().contains(&key.field_id));
+                .is_none_or(|kind| kind.required_fields().contains(&key.field_id)),
+            TableId::TempoEvent => key.field_id != tempo_event_field::CURVE,
+            _ => true,
+        };
         *count += usize::from(counted);
     }
     for ((table, entity_id), written) in counts {

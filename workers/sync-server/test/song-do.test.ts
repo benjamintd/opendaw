@@ -338,6 +338,28 @@ describe("RevertBatch", () => {
     expect(entries[0]).toMatchObject({ requested_by_actor_id: actor.id, label: "Revert: Revert: edit" });
   });
 
+  it("takes a tempo change with or without a curve, and reverts a new curve to a step", async () => {
+    const songId = newSongId();
+    const { token, actor } = await httpActor(songId);
+    const id = newId();
+    const write = (field_id: number, value: CellEntry["value"]): [CellEntry["key"], CellEntry["value"]] => [
+      { table: TableId.TempoEvent, entity_id: id, field_id },
+      value,
+    ];
+    const curve = (value: number) => write(TempoEventField.Curve, { type: "enum_tag", value });
+    const tick = write(TempoEventField.Tick, { type: "u64", value: 960 });
+    const bpm = write(TempoEventField.BpmMilli, { type: "u32", value: 90_000 });
+    const alive = write(TempoEventField.Deleted, { type: "bool", value: false });
+    const bad = await api(songId, token, "POST", "batches", JSON.stringify(actor.batch([tick, alive, curve(0)])));
+    expect(bad.status).toBe(422);
+    await pushBatch(songId, token, actor.batch([tick, bpm, alive]));
+    const ramp = actor.batch([curve(2)]);
+    await pushBatch(songId, token, ramp);
+    expect(await revert(songId, token, ramp.batch_id)).toMatchObject({ applied_count: 1, skipped_conflicts: 0 });
+    const { delta } = await sync(songId, token);
+    expect(cellValue(delta.cells, id, TempoEventField.Curve)).toEqual({ type: "enum_tag", value: 1 });
+  });
+
   it("restores prior values, unsets new params and skips overwritten cells", async () => {
     const songId = newSongId();
     const alice = await httpActor(songId, "alice");

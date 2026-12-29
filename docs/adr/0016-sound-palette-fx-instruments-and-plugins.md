@@ -1,6 +1,6 @@
 # PRD 0016: Sound Palette — Essential Studio FX, Sampled Instruments & Third-Party Plugins (WebCLAP / VST3 Bridge)
 
-- **Status:** Proposed (v2 — Audited)
+- **Status:** In progress. Built: the sampler and the grand piano (2b, without the `Sound` tab, electric piano and bass). Not built: 1 (in progress), 2a, 3, 4.
 - **Date:** 2026-12-29
 - **Builds on:** ADR 0003 (`<= 100 MiB` WASM linear memory gate, `< 100 MB` audio RAM), ADR 0004 (Plugin ABI, WebCLAP, Local VST3 Bridge + `TrackFreeze`), ADR 0008 (UI tokens & `280 px` Right Drawer), ADR 0009 (Phase 5 Acoustic Drum Kit & Instruments), PRD 0015 (FLAC decode)
 
@@ -49,14 +49,16 @@ Musicians tracking guitars, vocals, and beats—and mixing a full song to releas
 
 ### 2.2 Sampled Instruments & Sound Browser (Split into Phase 2a & Phase 2b)
 
-- **Strict `SamplerPool` RAM Budget (`<= 100 MiB` `daw-worklet` gate):**
-  - Store multisample and drum-kit PCM in **`i16`** (halving RAM vs `f32`) inside a bounded `SamplerPool` (`MAX_SAMPLER_RAM_BYTES = 16 MiB`, or `8 MiB` `i16` attack heads + OPFS Direct-from-Disk sustain streaming).
-  - Cap `MAX_SAMPLER_INSTANCES = 8` sharing the existing `MAX_INSTRUMENT_VOICES = 64` budget; if needed, trim `ResidentPool` from `32 → 24 MiB` so total audio memory stays `< 100 MB` and `worklet_golden.mjs`'s `wasm.memory.buffer.byteLength <= 100 MiB` gate never fails!
+- **As built (2b, grand piano): recordings stay outside WASM memory.** The first draft put them in a 16 MiB `SamplerPool` or streamed them from disk. A good piano needs about 87 MiB, and streaming can run dry. Instead:
+  - Each pack is one `SharedArrayBuffer` of `i16` stereo, filled once by the IO worker and read by the `AudioWorklet`. The module has one import, `daw_read_pack` (worklet ABI 3), which copies the few frames a voice needs per quantum. WASM memory is unchanged by the pack; the browser holds up to `MAX_SAMPLE_PACK_BYTES = 96 MiB` next to it, and only while a song uses the pack.
+  - `MAX_SAMPLER_INSTANCES = 8`, within the shared `MAX_INSTRUMENT_VOICES = 64` budget.
+  - A zone that is not loaded yet falls back to the nearest loaded recording of the same key, then to silence. The CLI fails instead, so a render is never quietly wrong.
+- **Hosting:** each recording is one FLAC file in R2 under `packs/<BLAKE3>`, shared by all songs and never changed. `tools/packs/upload.mjs` writes them; `GET /api/v1/packs/:hash` serves them. The browser fetches the recordings that the song's notes need first, then the rest in the background, and keeps them on disk (OPFS), so each is downloaded once.
 - **Phase 2a — ADR 0009 Phase 5 (Acoustic Drum Kit & 16-Pad UI):**
   - Complete ADR 0009 §2.2's 16-pad editor (drag-and-drop custom one-shot WAVs onto pads, per-pad gain/pan/tune/choke groups, velocity layers) + ship the CC0 Virtuosity/VCSL acoustic kit (`<= 12 MiB` `i16` in RAM, `<= 6–8 MB` FLAC download; explicitly depends on FLAC decode from PRD 0015 Phase 4).
 - **Phase 2b — `daw://builtin/sampler` & Sound Browser:**
   - Multisampler supporting velocity layers and keyzones (CC0/MIT starter packs: **Acoustic Piano**, **Electric Piano**, **Fingered Bass**).
-  - **CRDT persistence & `daw-cli` parity:** Because `PluginParam` is `FiniteF32`-only, store custom pad/pack `AssetHash` bindings via an explicit additive CRDT table/field (e.g., `PluginAssetSlot`) or copy referenced pack chunks into `audio_assets` + expose a shared read-only `GET /api/v1/packs/:hash` endpoint so `daw-cli` headless renders resolve the exact same samples as the browser!
+  - **`daw-cli` parity:** the zone table (root, tuning, gain, length, hash) is compiled into `daw_model::packs`, so browser and CLI resolve the same files without any CRDT change. Custom user packs would need a CRDT table such as `PluginAssetSlot`; they are not built.
   - **Sound Browser UI:** Lives as a **`Sound` tab inside the existing `280 px` Right Drawer** (no Left Drawer exists in ADR 0008!). Searchable catalog of built-in kits, JSON parameter presets (`Record<param_key, number>`), and project samples with click-to-audition.
 
 ### 2.3 WebCLAP (`.wclap`) Third-Party Plugin Host (Phase 3 — Dedicated ADR Required Before Implementation)
@@ -83,7 +85,7 @@ Musicians tracking guitars, vocals, and beats—and mixing a full song to releas
 | :--- | :--- |
 | `limiter` (`64` samples latency) inserted on Master during live overdub | Low-Latency Record Mode (`LL`) strips `latency_samples > 0` plugins on the armed path and renders a dimmed `--sem-monitor` `LL` badge |
 | Bypass toggled on `limiter` during playback | Skips wet/dry crossfade (avoids 64-sample comb filter); master topology crossfade de-clicks cleanly |
-| Sampled piano pack loaded on a song with 20 audio tracks | `i16` `SamplerPool` stays strictly within `MAX_SAMPLER_RAM_BYTES` (`<= 16 MiB`) and total WASM memory `<= 100 MiB`; background OPFS fetch shows subtle loading pill without blocking other tracks |
+| Sampled piano pack loaded on a song with 20 audio tracks | The recordings live outside WASM memory, which stays `<= 100 MiB`; the plugin card shows `Loading 40%` and other tracks keep playing |
 | `.wclap` plugin fails to download or hits infinite loop on Safari | Download failure falls back to `UnavailablePlugin` 0-latency bypass with retry; infinite loop trips WASM fuel trap and auto-bypasses cleanly |
 | Preset saved for `synth`, `eq4`, or `drive` | Plain `Record<param_key, number>` map — readable and applicable by agents via `daw-cli` |
 

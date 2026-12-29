@@ -19,6 +19,7 @@ import {
   type EntityId,
   type HistoryEntryDto,
   type LivePeaksPacket,
+  type PackProgress,
   type LivePreviewDto,
   type PeerStateDto,
   type PresenceDto,
@@ -165,6 +166,18 @@ export class MockAudioEngine implements AudioEnginePort {
 
   emitHydrationChange(unhydrated: ReadonlySet<AssetHash>): void {
     for (const cb of this.hydrationListeners) cb(unhydrated);
+  }
+
+  private packListeners = new Set<(progress: PackProgress) => void>();
+  onPackProgress(cb: (progress: PackProgress) => void): () => void {
+    this.packListeners.add(cb);
+    return () => {
+      this.packListeners.delete(cb);
+    };
+  }
+
+  emitPackProgress(progress: PackProgress): void {
+    for (const cb of this.packListeners) cb(progress);
   }
 
   async importAudioFile(_file: File): Promise<AudioAssetDto> {

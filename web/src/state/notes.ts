@@ -12,7 +12,8 @@ import { compareByRankAndId } from "./id";
 
 export const SYNTH_URI = "daw://builtin/synth";
 export const DRUMS_URI = "daw://builtin/drums";
-const INSTRUMENT_URIS: ReadonlySet<string> = new Set([SYNTH_URI, DRUMS_URI]);
+export const SAMPLER_URI = "daw://builtin/sampler";
+const INSTRUMENT_URIS: ReadonlySet<string> = new Set([SYNTH_URI, DRUMS_URI, SAMPLER_URI]);
 
 /** Names of `daw_model::plugins::drum_pad`, from pitch 36 up. */
 export const FIRST_PAD_PITCH = 36;

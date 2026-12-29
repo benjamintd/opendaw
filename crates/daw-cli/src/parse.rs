@@ -5,7 +5,7 @@
 //! field, so a deleted line is an error instead of a silent reset.
 
 use crate::error::{CliError, Result};
-use crate::project::{Files, SONG_FILE, kind_name};
+use crate::project::{Files, SONG_FILE, curve_name, kind_name};
 use daw_model::limits::MAX_COLOR_RGB;
 use daw_model::{
     AssetHash, AudioAsset, AutomationCurve, AutomationPoint, AutomationTarget, Clip, ClipKind,
@@ -218,6 +218,20 @@ struct Parser<'a> {
     minted: usize,
 }
 
+fn curve(t: &Tbl<'_>) -> Result<Option<AutomationCurve>> {
+    let Some(name) = t.string("curve")? else {
+        return Ok(None);
+    };
+    let known = AutomationCurve::ALL.into_iter();
+    match known.clone().find(|c| curve_name(*c) == name) {
+        Some(curve) => Ok(Some(curve)),
+        None => {
+            let names: Vec<_> = known.map(|c| format!("{:?}", curve_name(c))).collect();
+            Err(t.err("curve", format!("must be one of {}", names.join(", "))))
+        }
+    }
+}
+
 fn duplicate(t: &Tbl<'_>, what: &str, id: EntityId) -> CliError {
     let mut e = t.err(
         "id",
@@ -254,6 +268,11 @@ impl<'a> Parser<'a> {
             let event = TempoEvent {
                 tick: e.or("tick", e.uint("tick")?, None)?,
                 bpm_milli: e.or("bpm_milli", e.uint("bpm_milli")?, None)?,
+                // Left out, it is what it was, or a step.
+                curve: curve(&e)?.unwrap_or_else(|| {
+                    let old = self.base.tempo_events.get(&id);
+                    old.map_or(AutomationCurve::Step, |old| old.curve)
+                }),
                 deleted: false,
             };
             e.finish()?;
@@ -505,12 +524,7 @@ impl<'a> Parser<'a> {
             let (id, _) = self.id(&p)?;
             let new = !self.base.automation_points.contains_key(&id);
             let target = self.target(&p, track_id)?;
-            let curve = match p.string("curve")? {
-                Some("linear") => Some(AutomationCurve::Linear),
-                Some("step") => Some(AutomationCurve::Step),
-                Some(_) => return Err(p.err("curve", "must be \"linear\" or \"step\"")),
-                None => None,
-            };
+            let curve = curve(&p)?;
             let point = AutomationPoint {
                 target,
                 tick: p.or("tick", p.uint("tick")?, None)?,

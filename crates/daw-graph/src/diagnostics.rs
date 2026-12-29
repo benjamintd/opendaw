@@ -52,7 +52,7 @@ pub enum CompileDiagnostic {
     FadeClamped(EntityId),
     /// A static `MAX_*` table or latency bound was exceeded and deterministically truncated/clamped.
     LimitExceeded(&'static str),
-    /// A non-bypassed Delay, Reverb, Synth or Drums exceeded its `MAX_*_INSTANCES`
+    /// A non-bypassed Delay, Reverb, Synth, Drums or Sampler exceeded its `MAX_*_INSTANCES`
     /// and was deterministically bypassed.
     DspPoolExhausted(EntityId),
     /// The 64-slot multi-tap PDC pool was exhausted; the tap was left uncompensated (`0` delay).

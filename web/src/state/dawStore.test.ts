@@ -416,8 +416,8 @@ describe("DawController & Three-Tier Client State (ADR 0007 §2.1–2.4)", () =>
 
   it("maintains exact TempoMap Galois inverse and SIP audibility rules", () => {
     const tm = TempoMap.fromEvents([
-      { id: "01", tick: 0, bpm_milli: 120_000, deleted: false },
-      { id: "02", tick: 3840, bpm_milli: 137_500, deleted: false },
+      { id: "01", tick: 0, bpm_milli: 120_000, curve: "step", deleted: false },
+      { id: "02", tick: 3840, bpm_milli: 137_500, curve: "step", deleted: false },
     ]);
     for (const tick of [0, 1, 240, 960, 3840, 5000, 100_000]) {
       expect(tm.sampleToTick(tm.tickToSample(tick))).toBe(tick);

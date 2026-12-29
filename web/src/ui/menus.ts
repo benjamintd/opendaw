@@ -2,7 +2,8 @@
 
 import type { ClipDto, PluginInstanceDto, TrackDto } from "../contracts";
 import type { DawController, DawUiSnapshot } from "../state/dawStore";
-import { tempoChangeAt } from "../state/tempoChanges";
+import { CURVES } from "../state/curves";
+import { tempoChangeAt, tempoChanges, tempoMapOf } from "../state/tempoChanges";
 import type { MenuItem } from "./ContextMenu";
 import { isTempoLaneOpen } from "./tempoLane";
 import { TRACK_PALETTE } from "./tokens";
@@ -23,6 +24,7 @@ export function addInstrumentItems(controller: DawController, snapshot: DawUiSna
   const disabled = snapshot.role !== "editor";
   return [
     { label: "Add synth", disabled, onSelect: () => void controller.addTrack("synth") },
+    { label: "Add piano", disabled, onSelect: () => void controller.addTrack("piano") },
     { label: "Add drums", disabled, onSelect: () => void controller.addTrack("drums") },
   ];
 }
@@ -181,20 +183,29 @@ const tempoLaneItem = (controller: DawController, snapshot: DawUiSnapshot): Menu
 
 /** `tick` is that of the change under the pointer, or of the grid line next to it. */
 export function tempoMenuItems(controller: DawController, snapshot: DawUiSnapshot, tick: number): MenuItem[] {
-  const { tick: changeTick, bpmMilli } = tempoChangeAt(snapshot.song, tick);
+  const { tick: changeTick, curve } = tempoChangeAt(snapshot.song, tick);
   const locked = snapshot.role !== "editor" || snapshot.recordingPhase !== "idle";
   const exists = changeTick === tick;
+  const isLast = tempoChanges(snapshot.song).at(-1)!.tick === changeTick;
   return [
     {
       label: "Add tempo change",
       disabled: locked || exists,
-      onSelect: () => void controller.setTempoAt(tick, bpmMilli),
+      onSelect: () => void controller.setTempoAt(tick, tempoMapOf(snapshot.song).getBpmMilliAtTick(tick)),
     },
     {
       label: "Delete tempo change",
       disabled: locked || !exists || tick === 0,
       onSelect: () => void controller.deleteTempoAt(tick),
     },
+    SEPARATOR,
+    // The shape of the stretch under the pointer; after the last change there is nothing to go to.
+    ...CURVES.map((c): MenuItem => ({
+      label: c.label,
+      checked: !isLast && c.curve === curve,
+      disabled: locked || isLast,
+      onSelect: () => void controller.setTempoCurve(changeTick, c.curve),
+    })),
     SEPARATOR,
     tempoLaneItem(controller, snapshot),
   ];

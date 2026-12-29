@@ -20,6 +20,7 @@ import type {
   HistoryEntryDto,
   LivePeaksPacket,
   LivePreviewDto,
+  PackProgress,
   PeerStateDto,
   PluginDescriptorDto,
   PresenceDto,
@@ -42,6 +43,8 @@ export interface AudioEnginePort {
   syncSongAssets(assets: AudioAssetDto[]): void;
   getAssetPeaks(peaksHash: AssetHash): Promise<Int16Array | null>;
   onAssetHydrationChange(cb: (unhydratedHashes: ReadonlySet<AssetHash>) => void): () => void;
+  /** Loading of the sample pack in use. Silent while no track plays one. */
+  onPackProgress(cb: (progress: PackProgress) => void): () => void;
   importAudioFile(file: File): Promise<AudioAssetDto>;
   applyCompiledGraph(binaryGraph: Uint8Array, writeSeq: number): void;
   sendCommand(cmd: AudioCommand): void;

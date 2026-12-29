@@ -4,6 +4,7 @@ import type {
   AudioAssetDto,
   EntityId,
   LivePeaksPacket,
+  PackProgress,
   RecordingFinalizedEvent,
 } from "../../contracts/types.ts";
 import type { EngineSabs } from "../shared/layout.ts";
@@ -49,6 +50,7 @@ export type FromIo =
   | { type: "failed"; message: string }
   | { type: "token-request"; id: number }
   | { type: "hydration"; unhydrated: AssetHash[] }
+  | { type: "pack-progress"; progress: PackProgress }
   | { type: "live-peaks"; packet: LivePeaksPacket }
   | { type: "take"; sessionId: number; event: RecordingFinalizedEvent }
   | { type: "loopback"; result: LoopbackResult }

@@ -10,6 +10,7 @@ import {
   MAX_PLUGINS_PER_TRACK,
   NIL_ENTITY_ID,
   PPQ,
+  AutomationCurveTag,
   TableId,
   pluginParamKey,
   type AudioAssetDto,
@@ -33,6 +34,8 @@ import { noteWrite } from "./writes";
 type CellType = CellValueDto["type"];
 
 interface FieldSpec {
+  /** What an absent cell means, in a table where it may be absent. */
+  readonly fallback?: string;
   readonly name: string;
   readonly type: CellType;
   /** Names of `enum_tag` values, indexed by tag. */
@@ -45,12 +48,14 @@ const f = (name: string, type: CellType, tags?: readonly string[]): FieldSpec =>
   ...(tags ? { tags } : {}),
 });
 
+const CURVE_TAGS = ["linear", "step", "exponential", "logarithmic", "smooth"] as const;
+
 /** DTO fields of each entity table, indexed by wire `field_id`. */
 const ENTITY_TABLES = [
   {
     table: TableId.TempoEvent,
     collection: "tempo_events",
-    fields: [f("tick", "u64"), f("bpm_milli", "u32"), f("deleted", "bool")],
+    fields: [f("tick", "u64"), f("bpm_milli", "u32"), f("deleted", "bool"), { ...f("curve", "enum_tag", CURVE_TAGS), fallback: "step" }],
   },
   {
     table: TableId.Track,
@@ -106,7 +111,7 @@ const ENTITY_TABLES = [
       f("target", "automation_target"),
       f("tick", "u64"),
       f("value", "finite_f32"),
-      f("curve", "enum_tag", ["linear", "step"]),
+      f("curve", "enum_tag", CURVE_TAGS),
       f("deleted", "bool"),
     ],
   },
@@ -479,6 +484,7 @@ export class MockCrdtEngine implements CrdtEnginePort {
         if (isDeletedField(key)) writes.push([key, { type: "bool", value: true }]);
       } else if (prev !== null) writes.push([key, prev.value]);
       else if (key.table === TableId.PluginParam) writes.push([key, { type: "unset" }]);
+      else if (key.table === TableId.TempoEvent) writes.push([key, { type: "enum_tag", value: AutomationCurveTag.Step }]);
       else if (current.value.type === "note") writes.push(noteWrite(key.entity_id, { ...current.value.value, deleted: true }));
       else skippedConflicts += 1;
     }
@@ -601,6 +607,9 @@ export class MockCrdtEngine implements CrdtEnginePort {
       dto[spec.name] = fromWire(spec, value);
     }
     for (const { table, collection, fields } of ENTITY_TABLES) {
+      for (const dto of partial.get(table)?.values() ?? []) {
+        for (const { name, fallback } of fields) if (fallback !== undefined) dto[name] ??= fallback;
+      }
       const complete = [...(partial.get(table) ?? [])].filter(([, dto]) =>
         fields.every((spec) => dto[spec.name] !== undefined || !appliesTo(spec, table, dto)),
       );

@@ -1,6 +1,6 @@
-/** TypeScript side of `crates/daw-wasm/worklet/ABI.md` (version 2). */
+/** TypeScript side of `crates/daw-wasm/worklet/ABI.md` (version 3). */
 
-export const ABI_VERSION = 2;
+export const ABI_VERSION = 3;
 
 export interface DawWorkletExports {
   memory: { readonly buffer: ArrayBuffer };

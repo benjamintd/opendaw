@@ -23,6 +23,8 @@ const MAX_EXISTS_HASHES: usize = 128;
 pub enum BlobKind {
     Chunk,
     Peaks,
+    /// A zone of a sample pack. The same for every song, and read-only.
+    Pack,
 }
 
 impl BlobKind {
@@ -30,6 +32,7 @@ impl BlobKind {
         match self {
             Self::Chunk => "assets",
             Self::Peaks => "peaks",
+            Self::Pack => "/packs",
         }
     }
 }
@@ -109,6 +112,8 @@ enum Body<'a> {
 
 pub struct Client {
     agent: ureq::Agent,
+    /// `<server>/api/v1`
+    api: String,
     /// `<server>/api/v1/songs/<song_id>`
     base: String,
     token: String,
@@ -193,6 +198,7 @@ impl Client {
             .build();
         Ok(Self {
             agent,
+            api: format!("{server}/api/v1"),
             base: format!("{server}/api/v1/songs/{}", config.song_id),
             token: token.to_string(),
             site_password,
@@ -210,7 +216,12 @@ impl Client {
         body: &Body<'_>,
         max_bytes: usize,
     ) -> HttpResult<Vec<u8>> {
-        let url = format!("{}/{path}", self.base);
+        // A path from the root of the API, or one within the song.
+        let url = if path.starts_with('/') {
+            format!("{}{path}", self.api)
+        } else {
+            format!("{}/{path}", self.base)
+        };
         let mut last = Fail::Transport("no attempt was made".to_string());
         for attempt in 0..MAX_ATTEMPTS {
             if attempt > 0 {
@@ -377,7 +388,7 @@ impl Client {
     pub fn get_blob(&self, kind: BlobKind, hash: AssetHash) -> HttpResult<Vec<u8>> {
         let path = format!("{}/{hash}", kind.route());
         let max = match kind {
-            BlobKind::Chunk => MAX_CHUNK_BYTES,
+            BlobKind::Chunk | BlobKind::Pack => MAX_CHUNK_BYTES,
             BlobKind::Peaks => MAX_PEAKS_BYTES,
         };
         self.with_asset_token(|token| self.request("GET", &path, token, &Body::None, max))

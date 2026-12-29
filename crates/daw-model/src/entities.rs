@@ -17,12 +17,19 @@ pub struct SongMeta {
     pub master_track_id: EntityId,
 }
 
-/// Piecewise-constant tempo marker anchored at a musical tick.
+/// Tempo marker anchored at a musical tick.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TempoEvent {
     pub tick: Tick,
     pub bpm_milli: u32,
+    /// How the tempo moves to the next marker. `Step` where a song does not say.
+    #[serde(default = "step")]
+    pub curve: AutomationCurve,
     pub deleted: bool,
+}
+
+fn step() -> AutomationCurve {
+    AutomationCurve::Step
 }
 
 /// Audio, Bus, or singleton Master track.

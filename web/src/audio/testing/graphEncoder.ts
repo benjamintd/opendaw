@@ -1,4 +1,4 @@
-/** Test helper: encodes a small `CompiledGraph` (`crates/daw-graph/src/codec.rs`, format 2). */
+/** Test helper: encodes a small `CompiledGraph` (`crates/daw-graph/src/codec.rs`, format 3). */
 import { hexToBytes, uuidToBytes } from "../shared/ids.ts";
 import {
   CLIP_BYTES,
@@ -26,10 +26,20 @@ export interface TestClip {
 
 const NONE = 0xffff;
 
+/** A sampler on one track, and the song's notes. */
+export interface TestInstrument {
+  sampler: number;
+  notes: { track: number; pitch: number; velocity: number }[];
+}
+
 /** The last track is Master and every other track feeds it. Clip order is priority order. */
-export function encodeGraph(tracks: TestTrack[], clips: TestClip[]): Uint8Array<ArrayBuffer> {
+export function encodeGraph(
+  tracks: TestTrack[],
+  clips: TestClip[],
+  instrument: TestInstrument | null = null,
+): Uint8Array<ArrayBuffer> {
   const sorted = clips.map((c, rank) => ({ ...c, rank })).sort((a, b) => a.track - b.track);
-  const counts = [tracks.length, 0, clips.length, 0, 0, 0, 0, 0, 1, 0];
+  const counts = [tracks.length, 0, clips.length, instrument ? 1 : 0, 0, 0, 0, 0, 1, instrument?.notes.length ?? 0];
   const size = counts.reduce((n, c, i) => n + c * TABLE_RECORD_BYTES[i], GRAPH_HEADER_BYTES);
   const out = new Uint8Array(size);
   const v = new DataView(out.buffer);
@@ -47,6 +57,7 @@ export function encodeGraph(tracks: TestTrack[], clips: TestClip[]): Uint8Array<
     const n = sorted.filter((c) => c.track === i).length;
     v.setUint32(at + 16, n ? sorted.findIndex((c) => c.track === i) : 0, true);
     v.setUint32(at + 20, n, true);
+    v.setUint32(at + 28, instrument?.sampler === i ? 1 : 0, true);
     v.setUint16(at + 56, master ? NONE : tracks.length - 1, true);
     for (const slot of [58, 60, 62]) v.setUint16(at + slot, NONE, true);
     v.setUint16(at + 64, i, true);
@@ -65,7 +76,19 @@ export function encodeGraph(tracks: TestTrack[], clips: TestClip[]): Uint8Array<
     out[at + 90] = c.channels;
     at += CLIP_BYTES;
   }
+  if (instrument) {
+    out.set(uuidToBytes(uuid(77)), at);
+    out[at + 28] = 0; // pool slot
+    out[at + 29] = 13; // `BuiltinPluginKind::Sampler`
+    at += TABLE_RECORD_BYTES[3];
+  }
   v.setUint32(at + 16, 120_000, true); // one tempo segment at tick 0
+  at += TABLE_RECORD_BYTES[8];
+  for (const n of instrument?.notes ?? []) {
+    v.setUint32(at + 4, 1_000, true);
+    out.set([n.track, n.pitch, n.velocity], at + 8);
+    at += TABLE_RECORD_BYTES[9];
+  }
   return out;
 }
 

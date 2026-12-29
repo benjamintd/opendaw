@@ -24,7 +24,7 @@ pub use engine::{
     QuantumTransport, SilenceVoiceSource, VoiceSource, eval_automation_lane,
 };
 pub use eq4::Eq4Node;
-pub use instruments::{NoteEvent, drums::DrumsNode, synth::SynthNode};
+pub use instruments::{NoteEvent, drums::DrumsNode, sampler::SamplerNode, synth::SynthNode};
 pub use math::{
     Sha256, canonical_f32, constant_power_pan, db_to_linear, db_to_linear_unfloored,
     equal_power_fade_in, equal_power_fade_out, flush_denormal, hash_planar_stereo_f32,
