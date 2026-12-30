@@ -62,7 +62,9 @@ describe("visual plugin editors", () => {
     expect(slider(EQ, "Mid Gain")).toHaveAttribute("aria-valuetext", "+8.4 dB");
     release(mid);
     await waitFor(() => expect(sync.appliedBatches).toHaveLength(1));
-    expect(sync.appliedBatches[0]).toMatchObject({ label: "Mid Freq, Mid Gain" });
+    expect(sync.appliedBatches[0]).toMatchObject({
+      label: "Drums · Mid Freq 1.00 → 2.48 kHz, Mid Gain 0.0 → +8.4 dB",
+    });
     expect(sync.appliedBatches[0].writes).toHaveLength(2);
     expect(param(EQ, 5)).toBeCloseTo(1000 * 10 ** ((40 / 304) * 3), 0);
     expect(param(EQ, 6)).toBeCloseTo((30 / 86) * 24, 3);

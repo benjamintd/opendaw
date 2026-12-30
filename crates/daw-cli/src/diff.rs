@@ -173,6 +173,20 @@ pub fn new_plugin_writes(id: EntityId, plugin: &PluginInstance) -> Vec<Write> {
         .collect()
 }
 
+/// The cell of a note, new or not.
+pub fn new_note_write(id: EntityId, note: Note) -> Write {
+    let key = CellKey::new(TableId::Note, id, note_field::NOTE);
+    (key, CellValue::Note(note))
+}
+
+/// All cells of a brand-new automation point.
+pub fn new_point_writes(id: EntityId, point: &AutomationPoint) -> Vec<Write> {
+    (0..)
+        .zip(automation_fields(point))
+        .map(|(field, value)| (CellKey::new(TableId::Automation, id, field), value))
+        .collect()
+}
+
 fn diff_table<T>(
     writes: &mut Vec<Write>,
     table: TableId,
@@ -231,13 +245,9 @@ pub fn diff(base: &SongState, base_view: &SongState, wanted: &SongState) -> Vec<
         &wanted.clips,
         clip_fields,
     );
-    let note_write = |id, note| {
-        let key = CellKey::new(TableId::Note, id, note_field::NOTE);
-        (key, CellValue::Note(note))
-    };
     for (&id, note) in &wanted.notes {
         if base.notes.get(&id) != Some(note) {
-            w.push(note_write(id, *note));
+            w.push(new_note_write(id, *note));
         }
     }
     for (&id, note) in &base_view.notes {
@@ -247,7 +257,7 @@ pub fn diff(base: &SongState, base_view: &SongState, wanted: &SongState) -> Vec<
             .get(&note.clip_id)
             .is_some_and(|c| matches!(c.kind, ClipKind::Midi { .. }));
         if clip_stays && !wanted.notes.contains_key(&id) {
-            w.push(note_write(
+            w.push(new_note_write(
                 id,
                 Note {
                     deleted: true,
@@ -725,6 +735,7 @@ pub fn plan(base_store: &CrdtStore, staged: &[AudioAsset], files: &Files) -> Res
         .filter(|p| !known.contains(p))
         .collect();
     new.extend(cap_problems(&base_view, &wanted));
+    new.extend(crate::warn::duplicate_tempo_ticks(&base_view, &wanted));
     if !new.is_empty() {
         let lines: Vec<String> = new
             .iter()

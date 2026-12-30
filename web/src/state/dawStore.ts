@@ -104,6 +104,7 @@ import {
   siblingId,
   truncateUtf8,
 } from "./id";
+import { historyLabel } from "./historyLabel";
 import { audioTakeWrites, droppedNotice, heardTick, takeLoopAt, type TakeLoop } from "./loopTakes";
 import { NoteEditor } from "./noteEditor";
 import { ALL_MIDI_INPUTS, DEFAULT_KEYS_OCTAVE, NoteInput, type MidiInputInfo, type MidiStatus } from "./noteInput";
@@ -483,7 +484,7 @@ export class DawController {
       drags: () => this.activeDrags.values(),
       onHoldTick: () => this.refreshHeldPreviews(performance.now()),
       commit: (targets, writes) =>
-        this.commitChunked(`Automate ${targets.map((t) => this.describeTarget(t)).join(", ")}`, writes),
+        this.commitChunked(`Automate ${targets.map((t) => this.describeLane(t)).join(", ")}`, writes),
       settle: (target) => this.settleParam(target),
     });
     const requestMidi =
@@ -1396,7 +1397,7 @@ export class DawController {
       else fixed.push({ target, value });
     }
     if (fixed.length === 0) return;
-    const label = fixed.map(({ target }) => this.describeTarget(target)).join(", ");
+    const label = this.describeEdits(fixed);
     const writes = fixed.map(({ target, value }) => this.paramWrite(target, value));
     if (this.state.role === "editor" && (await this.commit(label, writes))) return;
     for (const { target } of fixed) this.settleParam(target);
@@ -1444,19 +1445,23 @@ export class DawController {
       ?.params.find((p) => p.param_id === target.paramId);
   }
 
-  /** History label for a parameter edit. */
-  private describeTarget(target: PreviewTarget): string {
-    const { tracks, routes } = this.state.song;
-    switch (target.kind) {
-      case "track_gain":
-        return `${tracks[target.trackId]?.name ?? ""} Gain`;
-      case "track_pan":
-        return `${tracks[target.trackId]?.name ?? ""} Pan`;
-      case "route_gain":
-        return `${tracks[routes[target.routeId]?.src_track_id ?? ""]?.name ?? ""} Send`;
-      case "plugin_param":
-        return this.describeParam(target)?.name ?? "Param";
-    }
+  /** `Bass · Gain`, as in the labels of `historyLabel`. */
+  private describeLane(target: PreviewTarget): string {
+    const lane = this.automationLaneOf(target);
+    return lane ? `${this.state.song.tracks[lane.trackId].name} · ${lane.label}` : "a parameter";
+  }
+
+  /** History label for edits that are not committed yet. */
+  private describeEdits(edits: ReadonlyArray<{ target: PreviewTarget; value: number }>): string {
+    return historyLabel(
+      this.crdt.getSongState(),
+      edits.map(({ target, value }) => ({
+        target,
+        from: this.durableValue(target),
+        to: value,
+        param: target.kind === "plugin_param" ? this.describeParam(target) : undefined,
+      })),
+    );
   }
 
   // ─── Transport & recording ─────────────────────────────────────────────────
@@ -3491,7 +3496,7 @@ export class DawController {
       if (this.state.role === "editor") this.notify("info", "Automated — edit its curve");
       return;
     }
-    await this.commit(this.describeTarget(target), [this.paramWrite(target, value)]);
+    await this.commit(this.describeEdits([{ target, value }]), [this.paramWrite(target, value)]);
   }
 
   /** Sets every parameter in one batch: those that the preset leaves out go to their defaults. */

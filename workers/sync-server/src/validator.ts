@@ -409,6 +409,7 @@ export class TsBatchValidator implements BatchValidator {
     }
     return {
       batch_id: asId(batch.batch_id, "batch_id"),
+      ...(batch.group_id != null && { group_id: asId(batch.group_id, "group_id") }),
       hlc: parseHlc(batch.hlc, "hlc"),
       label: asText(batch.label, L.MAX_STRING_BYTES, "label"),
       writes: parseWrites(batch.writes, ctx),

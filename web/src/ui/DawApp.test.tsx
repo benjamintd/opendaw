@@ -123,7 +123,7 @@ describe("DawApp (ADR 0007 & ADR 0008)", () => {
     ]);
     await mount({ crdt });
     fireEvent.keyDown(window, { key: "2" });
-    expect(screen.getByTestId(`plugin-diag-${EQ_ID}`)).toHaveAttribute("data-tip", "Too many delays/reverbs");
+    expect(screen.getByTestId(`plugin-diag-${EQ_ID}`)).toHaveAttribute("data-tip", "Too many 4-Band EQ plugins");
     expect(screen.getByTestId("diagnostics-count")).toHaveTextContent("!2");
     fireEvent.click(screen.getByTestId("diagnostics-pill"));
     const details = screen.getByTestId("health-details");
@@ -172,6 +172,25 @@ describe("DawApp (ADR 0007 & ADR 0008)", () => {
     fireEvent.click(await screen.findByTestId(`revert-btn-${redone.batch_id}`));
     await waitFor(() => expect(track("Bass").mute).toBe(false));
     expect(await screen.findByTestId("notice")).toHaveTextContent("Reverted");
+  });
+
+  it("shows a push that took several batches as one row with one Revert", async () => {
+    const { sync } = await mount();
+    const id = "01940000-0000-7000-8000-00000000a001";
+    vi.spyOn(sync, "fetchHistory").mockResolvedValue([
+      {
+        server_seq: 9, batch_id: id, group_id: id, batch_count: 8, actor_id: id, requested_by_actor_id: id,
+        actor_kind: "agent", label: "Whole song", applied_count: 7_774, created_at_ms: 0,
+      },
+    ]);
+    const revert = vi.spyOn(sync, "revertBatch");
+    fireEvent.click(screen.getByLabelText("Mute Bass"));
+    fireEvent.click(screen.getByLabelText("Activity"));
+    await waitFor(() => expect(screen.getByTestId("history-list")).toHaveTextContent("Whole song"));
+    const button = within(screen.getByTestId("history-list")).getByRole("button");
+    fireEvent.click(button);
+    await waitFor(() => expect(revert).toHaveBeenCalledTimes(1));
+    expect(revert.mock.calls[0]![0]).toBe(id);
   });
 
   it("mints an agent token once and revokes it", async () => {

@@ -99,6 +99,23 @@ pub const MAX_DRUM_INSTANCES: usize = 8;
 /// Maximum active non-bypassed `daw://builtin/sampler` instances (ADR 0016 §2.2.B).
 pub const MAX_SAMPLER_INSTANCES: usize = 8;
 
+/// How many active instances of a built-in plugin one song can have, if that is limited.
+/// The compiler bypasses the others.
+pub fn max_plugin_instances(uri: &str) -> Option<usize> {
+    use crate::plugins as p;
+    Some(match uri {
+        p::URI_BUILTIN_DELAY => MAX_DELAY_INSTANCES,
+        p::URI_BUILTIN_REVERB => MAX_REVERB_INSTANCES,
+        p::URI_BUILTIN_LIMITER => MAX_LIMITER_INSTANCES,
+        p::URI_BUILTIN_MOD => MAX_MOD_INSTANCES,
+        p::URI_BUILTIN_TAPE => MAX_TAPE_INSTANCES,
+        p::URI_BUILTIN_SYNTH => MAX_SYNTH_INSTANCES,
+        p::URI_BUILTIN_DRUMS => MAX_DRUM_INSTANCES,
+        p::URI_BUILTIN_SAMPLER => MAX_SAMPLER_INSTANCES,
+        _ => return None,
+    })
+}
+
 /// Maximum decoded size of one sample pack. Clients keep every pack a song uses in memory.
 pub const MAX_SAMPLE_PACK_BYTES: usize = 96 * 1024 * 1024;
 

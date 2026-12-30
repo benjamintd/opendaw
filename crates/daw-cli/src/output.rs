@@ -39,6 +39,11 @@ pub fn safe(s: &str) -> String {
     out
 }
 
+/// `1 clip`, `2 clips`.
+pub fn counted(n: usize, noun: &str) -> String {
+    format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
+}
+
 fn scalar(value: &Value) -> String {
     match value {
         Value::String(s) => safe(s),

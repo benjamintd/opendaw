@@ -280,6 +280,40 @@ test("comps two takes with a swipe, and undoes it in one step", async ({ browser
   expect((await readHealth(alice)).nanFaults).toBe(0);
 });
 
+test("a song of 7,774 writes goes in with one daw push and out with one Revert", async ({ browser }, info) => {
+  const song = uniqueSong();
+  const page = await join(browser, song, "Alice");
+  const agent = await agentWorkspace(song, info);
+  agent.daw("pull", song, "--server", new URL(page.url()).origin);
+
+  // A track is 10 writes, its synth 5, a clip 8 and a note 1.
+  const [clipCount, noteCount] = [8, 7_774 - 10 - 5 - 8 * 8];
+  const clips = Array.from({ length: clipCount }, (_, c) => {
+    const inClip = Math.floor((noteCount + c) / clipCount);
+    const notes = Array.from({ length: inClip }, (_, n) =>
+      `  { start_tick = ${n * 60}, length_ticks = 60, pitch = ${36 + ((n * 7) % 48)}, velocity = 100 },`,
+    );
+    return `[[clips]]\nname = "Part ${c}"\nstart_ticks = ${c * 61_440}\nlength_ticks = 61440\nnotes = [\n${notes.join("\n")}\n]\n`;
+  });
+  agent.write(
+    "tracks/whole.toml",
+    `name = "Whole"\nkind = "midi"\n\n[[plugins]]\nplugin_uri = "daw://builtin/synth"\n\n${clips.join("\n")}`,
+  );
+  const pushed = agent.daw("push", "-m", "Whole song") as { write_count: number; batch_count: number };
+  expect([pushed.write_count, pushed.batch_count]).toEqual([7_774, 8]);
+  await expect(trackHeader(page, "Whole")).toHaveCount(1);
+
+  await page.getByRole("button", { name: "Activity" }).click();
+  const revert = page.getByRole("button", { name: "Revert Whole song" });
+  await expect(revert).toHaveCount(1);
+  await revert.click();
+  await expect(trackHeader(page, "Whole")).toHaveCount(0);
+  // The revert is a newer write of each cell, so the server has one value per note: deleted.
+  const notes = (await serverSong(song)).cells.filter((c) => (c.value as { type: string }).type === "note");
+  expect(notes).toHaveLength(noteCount);
+  expect(notes.filter((c) => !(c.value.value as { deleted: boolean }).deleted)).toEqual([]);
+});
+
 test("a beat and a bass line written by an agent show up and play", async ({ browser }, info) => {
   const song = uniqueSong();
   const page = await join(browser, song, "Alice");

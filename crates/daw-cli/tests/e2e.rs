@@ -495,6 +495,17 @@ fn every_usage_error_has_an_envelope_and_exits_2() {
             "quantize", "--clip", "x", "--mode", "slice", "--grid", "1/16", "--swing", "80",
         ],
         &["history", "--limit", "0"],
+        &["duplicate", "--bars", "2..2", "--to", "5"],
+        &["duplicate", "--bars", "1..2", "--to", "0"],
+        &[
+            "duplicate",
+            "--bars",
+            "1..2",
+            "--to",
+            "5",
+            "--track",
+            "Nope",
+        ],
         &["revert", "not-a-uuid"],
         &["revert", "11111111-1111-1111-1111-111111111111"],
         &["pull", "other-song"],
@@ -565,27 +576,26 @@ fn corrupt_local_state_is_reported_and_repaired_by_force() {
 #[test]
 fn batch_limits_are_checked_before_anything_is_sent() {
     let (mock, sandbox) = (Mock::start(), Sandbox::new());
-    let lead = with_track(&mock, &sandbox);
-    let mut song = sandbox.read("song.toml");
-    // Every tempo event is 4 cells, a track 10 and a clip 12.
-    for i in 1..=250 {
-        song.push_str(&format!(
-            "\n[[tempo_events]]\ntick = {i}\nbpm_milli = 120000\n"
+    with_track(&mock, &sandbox);
+    // Every automation point is 5 cells, and a push can have 32 batches of 1,024.
+    let id = lead_key(&mock, 0).entity_id;
+    let mut points = format!("track_id = \"{id}\"\n");
+    for tick in 0..6_600 {
+        points.push_str(&format!(
+            "[[points]]\ntarget = \"track_gain\"\ntick = {tick}\nvalue = 0.0\n"
         ));
     }
-    sandbox.write("song.toml", &song);
-    for i in 0..30 {
-        sandbox.write(&format!("tracks/t{i}.toml"), &format!("name = \"T{i}\"\n"));
-    }
+    std::fs::create_dir_all(sandbox.ws().join("automation")).unwrap();
+    sandbox.write("automation/lead.toml", &points);
     let requests = mock.song().requests.len();
     let e = sandbox.fails(2, &["push", "-m", "Huge"]);
     assert_eq!(
         (&e["code"], &e["details"]["writes"]),
-        (&json!("limit_exceeded"), &json!(1_300))
+        (&json!("limit_exceeded"), &json!(33_000))
     );
     assert_eq!(mock.song().requests.len(), requests);
     assert!(
-        sandbox.read("song.toml") == song,
+        sandbox.read("automation/lead.toml") == points,
         "the rejected edit is untouched"
     );
 
@@ -598,15 +608,12 @@ fn batch_limits_are_checked_before_anything_is_sent() {
         );
         sandbox.ok(&["import", &wav, "--track", "Lead", "--at-bar", "1"]);
     }
+    // A batch carries 4 new assets, so the fifth needs a second one.
+    let pushed = sandbox.ok(&["push", "-m", "Assets"]);
     assert_eq!(
-        sandbox.fails(2, &["push", "-m", "Assets"])["code"],
-        "limit_exceeded"
+        (&pushed["batch_count"], &pushed["applied_count"]),
+        (&json!(2), &json!(5 * 12 + 5))
     );
-    let mut text = sandbox.read(&lead);
-    let last = text.rfind("\n[[clips]]").unwrap();
-    text.truncate(last);
-    sandbox.write(&lead, &text);
-    assert_eq!(sandbox.ok(&["push", "-m", "Four"])["pushed"], true);
     clean(&sandbox);
 }
 
@@ -892,6 +899,284 @@ fn the_examples_on_the_site_work() {
     for (id, track) in state.tracks.iter().filter(|(id, _)| **id != master) {
         assert_eq!(track.output_track_id, Some(master), "{} {id}", track.name);
     }
+    let mut pitches: Vec<u8> = state.notes.values().map(|n| n.pitch).collect();
+    pitches.sort_unstable();
+    assert_eq!(pitches, [36, 36, 38, 38, 60, 65]);
+
+    // The copy lands where the originals end.
+    let copy = sandbox.ok(&["duplicate", "--bars", "1..3", "--to", "3", "--push"]);
+    assert_eq!((&copy["clips"], &copy["notes"]), (&json!(2), &json!(6)));
+    clean(&sandbox);
+}
+
+/// A section with everything in it: a drum track, a synth with a clip across the edge, and a ramp.
+fn with_section(mock: &Mock, sandbox: &Sandbox) {
+    sandbox.pull(mock);
+    sandbox.write(
+        "tracks/beat.toml",
+        r#"name = "Beat"
+kind = "midi"
+[[plugins]]
+plugin_uri = "daw://builtin/drums"
+[[clips]]
+name = "Beat"
+start_bar = 1
+length_bars = 2
+notes = [
+  { start_beat = 0, length_beats = 1, pitch = "kick", velocity = 110 },
+  { start_beat = 4, length_beats = 1, pitch = "snare", velocity = 110 },
+]
+"#,
+    );
+    sandbox.write(
+        "tracks/keys.toml",
+        r#"id = "3f2a9c01-7d1e-4b52-9a63-0c5d8e7f1a2b"
+name = "Keys"
+kind = "midi"
+output_track = "Master"
+[[plugins]]
+plugin_uri = "daw://builtin/synth"
+[[clips]]
+name = "Riff"
+start_bar = 1
+length_bars = 4
+notes = [
+  { start_beat = 0, length_beats = 1, pitch = "C4", velocity = 90 },
+  { start_beat = 5, length_beats = 1, pitch = "D4", velocity = 90 },
+  { start_beat = 9, length_beats = 1, pitch = "E4", velocity = 90 },
+]
+"#,
+    );
+    std::fs::create_dir_all(sandbox.ws().join("automation")).unwrap();
+    sandbox.write(
+        "automation/keys.toml",
+        r#"track_id = "3f2a9c01-7d1e-4b52-9a63-0c5d8e7f1a2b"
+[[points]]
+target = "track_gain"
+bar = 1
+value = -12.0
+[[points]]
+target = "track_gain"
+bar = 5
+value = 0.0
+"#,
+    );
+    sandbox.ok(&["push", "-m", "Section"]);
+    clean(sandbox);
+}
+
+/// `daw duplicate`: cuts at the edges, transposes all but drums, and changes nothing else.
+#[test]
+fn duplicate_copies_a_section() {
+    let (mock, sandbox) = (Mock::start(), Sandbox::new());
+    with_section(&mock, &sandbox);
+    let args = |extra: &[&'static str]| -> Vec<&'static str> {
+        let mut args = vec!["duplicate", "--bars", "2..3", "--to", "9"];
+        args.extend(extra);
+        args
+    };
+    let copy = sandbox.ok(&args(&["--transpose", "2"]));
+    assert_eq!((&copy["clips"], &copy["notes"]), (&json!(2), &json!(2)));
+    assert_eq!(copy["to_bars"], json!([9, 10]));
+    // The ramp has no point inside bar 2, but moves through it: a start, an end, and a guard on
+    // each side.
+    assert_eq!(copy["automation_points"], 4);
+    let diff = sandbox.ok(&["diff"]);
+    let tracks = diff["summary"]["tracks"].as_array().unwrap();
+    assert_eq!(tracks.len(), 2, "{diff}");
+    assert!(
+        tracks
+            .iter()
+            .all(|t| t["clips"]["added"] == 1 && t["clips"]["changed"] == 0)
+    );
+    sandbox.ok(&["push", "-m", "Copy"]);
+    clean(&sandbox);
+
+    let (state, _) = materialize(&mock.song().store);
+    let copies: Vec<_> = state
+        .clips
+        .iter()
+        .filter(|(_, c)| c.start == daw_model::TimelinePos::Ticks(8 * 3_840))
+        .collect();
+    assert_eq!(copies.len(), 2);
+    for (id, clip) in copies {
+        assert!(matches!(
+            clip.kind,
+            daw_model::ClipKind::Midi {
+                length_ticks: 3_840,
+                offset_ticks: 0
+            }
+        ));
+        let notes: Vec<_> = state.notes.values().filter(|n| n.clip_id == *id).collect();
+        let expected = match clip.name.as_str() {
+            "Beat" => (0, 38),
+            _ => (960, 64),
+        };
+        assert_eq!(notes.len(), 1);
+        assert_eq!((notes[0].start_tick, notes[0].pitch), expected);
+    }
+
+    // The same place is taken now. The files stay as they are.
+    let refused = sandbox.fails(2, &args(&[]));
+    assert_eq!(refused["code"], "destination_occupied");
+    assert!(refused["message"].as_str().unwrap().contains("Riff"));
+    clean(&sandbox);
+    let high = [
+        "duplicate",
+        "--bars",
+        "1..2",
+        "--to",
+        "20",
+        "--transpose",
+        "100",
+    ];
+    assert_eq!(sandbox.fails(2, &high)["code"], "pitch_out_of_range");
+    let empty = ["duplicate", "--bars", "50..51", "--to", "60"];
+    assert_eq!(sandbox.fails(2, &empty)["code"], "nothing_to_copy");
+    let one = [
+        "duplicate",
+        "--bars",
+        "1..3",
+        "--to",
+        "20",
+        "--track",
+        "Beat",
+    ];
+    assert_eq!(sandbox.ok(&one)["tracks"].as_array().unwrap().len(), 1);
+}
+
+/// A recording that starts before the range is cut at its start, in the copy only.
+#[test]
+fn duplicate_cuts_audio_at_the_edge() {
+    let (mock, sandbox) = (Mock::start(), Sandbox::new());
+    with_track(&mock, &sandbox);
+    // A bar at 120 BPM is 96,000 samples.
+    let wav = sandbox.wav("Take.wav", 48_000, &[sine(220.0, -12.0, 48_000, 120_000)]);
+    sandbox.ok(&[
+        "import",
+        &wav,
+        "--track",
+        "Lead",
+        "--at-samples",
+        "96000",
+        "--push",
+    ]);
+    let copy = sandbox.ok(&["duplicate", "--bars", "3..4", "--to", "6", "--push"]);
+    assert_eq!(copy["tracks"][0]["cut_clips"], 1);
+    clean(&sandbox);
+    let (state, _) = materialize(&mock.song().store);
+    let mut clips: Vec<_> = state
+        .clips
+        .values()
+        .map(|c| match c.kind {
+            daw_model::ClipKind::Audio {
+                asset_offset_samples,
+                length_samples,
+                ..
+            } => (c.start, asset_offset_samples, length_samples),
+            daw_model::ClipKind::Midi { .. } => panic!("{c:?}"),
+        })
+        .collect();
+    clips.sort_by_key(|c| c.1);
+    let at = daw_model::TimelinePos::Samples;
+    assert_eq!(
+        clips,
+        [(at(96_000), 0, 120_000), (at(480_000), 96_000, 24_000)]
+    );
+}
+
+/// The copied automation has the values of the source, and those around it stay.
+#[test]
+fn duplicate_copies_automation_without_changing_the_rest() {
+    let (mock, sandbox) = (Mock::start(), Sandbox::new());
+    with_section(&mock, &sandbox);
+    let gain_at = |tick: u64| -> f64 {
+        let (state, _) = materialize(&mock.song().store);
+        let mut points: Vec<_> = state.automation_points.values().collect();
+        points.sort_by_key(|p| p.tick);
+        let value = |p: &daw_model::AutomationPoint| f64::from(p.value.get());
+        let Some(next) = points.iter().position(|p| p.tick > tick) else {
+            return value(points[points.len() - 1]);
+        };
+        let Some(from) = next.checked_sub(1).map(|i| points[i]) else {
+            return value(points[next]);
+        };
+        let to = points[next];
+        let t = (tick - from.tick) as f64 / (to.tick - from.tick) as f64;
+        value(from) + (value(to) - value(from)) * from.curve.shape(t)
+    };
+    let bar = 3_840;
+    let before: Vec<f64> = (0..20).map(|i| gain_at(i * bar + 100)).collect();
+    // Twice in a row: the second copy starts where the first one ends.
+    for to in ["9", "11"] {
+        sandbox.ok(&["duplicate", "--bars", "1..3", "--to", to, "--push"]);
+        clean(&sandbox);
+    }
+    // Bar 3 has no point of its own.
+    sandbox.ok(&["duplicate", "--bars", "3..4", "--to", "15", "--push"]);
+    clean(&sandbox);
+    for i in 0..20u64 {
+        let source = match i {
+            8..12 => (i - 8) % 2,
+            14 => 2,
+            _ => i,
+        };
+        let (is, was) = (gain_at(i * bar + 100), before[source as usize]);
+        assert!((is - was).abs() < 0.01, "bar {}: {is}, not {was}", i + 1);
+    }
+}
+
+/// `daw diff` says per track what changed; the text of a big edit leaves the writes out.
+#[test]
+fn diff_leads_with_a_summary() {
+    let (mock, sandbox) = (Mock::start(), Sandbox::new());
+    with_section(&mock, &sandbox);
+    let keys = sandbox.track_file("keys-");
+    sandbox.edit(&keys, "gain_db = 0.0", "gain_db = -3.0");
+    sandbox.edit(&keys, "pitch = 60", "pitch = \"C5\"");
+    let diff = sandbox.ok(&["diff"]);
+    let tracks = diff["summary"]["tracks"].as_array().unwrap();
+    assert_eq!(tracks.len(), 1);
+    assert_eq!(tracks[0]["name"], "Keys");
+    assert_eq!(tracks[0]["settings"], json!(["gain_db"]));
+    assert_eq!(
+        tracks[0]["notes"],
+        json!({ "added": 0, "changed": 1, "removed": 0 })
+    );
+    assert_eq!(diff["writes"].as_array().unwrap().len(), 2);
+
+    sandbox.ok(&["duplicate", "--bars", "1..5", "--to", "5"]);
+    let text = |args: &[&str]| sandbox.run(args).stdout;
+    let short = text(&["diff"]);
+    assert!(
+        short.contains("Keys: gain_db changed; 1 clip added; 3 notes added, 1 changed"),
+        "{short}"
+    );
+    assert!(short.lines().count() < 8, "{short}");
+    assert!(text(&["diff", "--cells"]).lines().count() > 20);
+}
+
+/// `daw inspect plugins` explains itself: engines, drums, limits and what a parameter does.
+#[test]
+fn the_catalog_explains_itself() {
+    let sandbox = Sandbox::new();
+    let catalog = sandbox.ok(&["inspect", "plugins"]);
+    let plugin = |uri: &str| {
+        let all = catalog["available"].as_array().unwrap();
+        all.iter().find(|p| p["plugin_uri"] == uri).unwrap().clone()
+    };
+    let synth = plugin("daw://builtin/synth");
+    assert_eq!(synth["max_instances"], 16);
+    let engines = synth["engines"].as_array().unwrap();
+    let names: Vec<&str> = engines.iter().filter_map(|e| e["name"].as_str()).collect();
+    let engine = synth["params"].as_array().unwrap();
+    let engine = engine.iter().find(|p| p["key"] == "engine").unwrap();
+    assert_eq!(engine["enum_labels"], json!(names));
+    assert!(names.contains(&"Supersaw"));
+    let drums = plugin("daw://builtin/drums");
+    assert_eq!(drums["max_instances"], 8);
+    assert_eq!(drums["pads"].as_array().unwrap().len(), 16);
+    assert_eq!(drums["pads"][0], json!({ "name": "kick", "pitch": 36 }));
 }
 
 /// A sample on a drum pad: imported, pushed, pulled by someone else, rendered and taken off.

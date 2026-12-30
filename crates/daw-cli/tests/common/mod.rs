@@ -5,8 +5,8 @@
 use daw_cli::chunks::CACHE_ENV;
 use daw_crdt::{
     ActorKind, BatchAck, BatchApplyResult, CellEntry, CellKey, CellValue, ChangeBatch, CrdtStore,
-    Delta, Hlc, HlcClock, MAX_CHUNK_BYTES, MAX_CLOCK_DRIFT_MS, UndoRecord, validate_batch_json,
-    validate_entity_completeness,
+    Delta, Hlc, HlcClock, MAX_BATCHES_PER_GROUP, MAX_CHUNK_BYTES, MAX_CLOCK_DRIFT_MS, UndoRecord,
+    batch_warnings, validate_batch_json, validate_entity_completeness,
 };
 use daw_model::{ActorId, EntityId};
 use serde_json::{Value, json};
@@ -21,6 +21,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const SONG: &str = "song-1";
 pub const EDITOR: &str = "daw_agent_editor-secret";
+/// Another editor, as after a token was replaced.
+pub const NEW_EDITOR: &str = "daw_agent_new-editor-secret";
 pub const VIEWER: &str = "daw_agent_viewer-secret";
 pub const ASSET_TOKEN: &str = "daw_asset_short-lived-secret";
 
@@ -60,6 +62,14 @@ pub struct Song {
     pub page_cells: usize,
     /// Commit the next N batches but close the connection instead of answering.
     pub drop_acks: usize,
+    /// Take this many more batches, then close the connection without committing.
+    pub offline_after: Option<usize>,
+    /// Commit the Nth batch from now, but close the connection instead of answering.
+    pub drop_ack_of: Option<usize>,
+    /// Warnings sent so far.
+    pub warned: usize,
+    /// Answer like a server from before PRD 0017 §3.6.
+    pub without_warnings: bool,
     /// Answer the next N requests with this raw body and status.
     pub garbage: Vec<(u16, String)>,
     pub requests: Vec<String>,
@@ -103,6 +113,10 @@ impl Song {
             clock_offset_ms: 0,
             page_cells: 2_048,
             drop_acks: 0,
+            offline_after: None,
+            drop_ack_of: None,
+            warned: 0,
+            without_warnings: false,
             garbage: Vec::new(),
             requests: Vec::new(),
             catalog_hash: None,
@@ -119,6 +133,7 @@ impl Song {
     pub fn collaborator_edit(&mut self, writes: Vec<(CellKey, CellValue)>, ahead_ms: u64) {
         let who = actor(0xC0);
         let batch = ChangeBatch {
+            group_id: None,
             batch_id: eid(0x9000 + self.head as u32),
             hlc: Hlc::new(self.now_ms() + ahead_ms, 0, who),
             label: "Collaborator edit".into(),
@@ -162,6 +177,7 @@ impl Song {
             });
         }
         BatchAck {
+            warnings: vec![],
             batch_id,
             server_seq: self.head,
             applied_count,
@@ -173,6 +189,7 @@ impl Song {
     fn cached_ack(&self, id: EntityId) -> Option<BatchAck> {
         let e = self.history.iter().find(|e| e.batch.batch_id == id)?;
         Some(BatchAck {
+            warnings: vec![],
             batch_id: id,
             server_seq: e.seq,
             applied_count: e.applied_count,
@@ -255,12 +272,28 @@ impl Song {
         {
             return error(422, "invalid_batch", &e.to_string());
         }
+        if let Some(id) = batch.group_id {
+            let members = self.history.iter().filter(|e| e.batch.group_id == Some(id));
+            if members.clone().any(|e| e.requested_by != who) {
+                return error(422, "invalid_batch", "group_id is in use by someone else");
+            }
+            if members.count() >= MAX_BATCHES_PER_GROUP {
+                return error(422, "limit_exceeded", "too many batches in a group");
+            }
+        }
         let stamp = (batch.hlc.wall_ms, batch.hlc.counter);
-        let ack = self.commit(batch, who, ActorKind::Agent, 0);
+        let keys: Vec<CellKey> = batch.writes.iter().map(|(key, _)| *key).collect();
+        let mut ack = self.commit(batch, who, ActorKind::Agent, 0);
+        ack.warnings = batch_warnings(&self.store, &keys);
+        self.warned += ack.warnings.len();
         if ack.applied_count > 0 {
             self.last_hlc.insert(who, stamp);
         }
-        ok(json!(ack))
+        let mut reply = json!(ack);
+        if self.without_warnings {
+            reply.as_object_mut().unwrap().remove("warnings");
+        }
+        ok(reply)
     }
 
     fn revert(&mut self, who: ActorId, target: &str, body: &Value) -> Reply {
@@ -273,20 +306,48 @@ impl Song {
         if let Some(ack) = self.cached_ack(new_id) {
             return ok(json!(ack));
         }
-        let Some(entry) = EntityId::from_str(target)
-            .ok()
-            .and_then(|id| self.history.iter().find(|e| e.batch.batch_id == id))
-        else {
+        // Any batch of a group, or its id, stands for the whole group. Newest first.
+        let id = EntityId::from_str(target).ok();
+        let batch = self.history.iter().find(|e| Some(e.batch.batch_id) == id);
+        let group = batch.map_or(id, |e| e.batch.group_id);
+        let targets: Vec<UndoRecord> = self
+            .history
+            .iter()
+            .rev()
+            .filter(|e| {
+                Some(e.batch.batch_id) == id || group.is_some_and(|g| e.batch.group_id == Some(g))
+            })
+            .map(|e| e.undo.clone())
+            .collect();
+        if targets.is_empty() {
             return error(404, "batch_not_found", "target batch is unknown");
-        };
+        }
         let label = body["label"].as_str().map(str::to_string);
         let now = self.now_ms();
-        let built = self
-            .store
-            .build_revert_batch(&entry.undo, new_id, &mut self.server_clock, now, label)
-            .unwrap();
-        let ack = self.commit(built.batch, who, ActorKind::Agent, built.skipped_conflicts);
-        ok(json!(ack))
+        let mut total: Option<BatchAck> = None;
+        for (i, undo) in targets.iter().enumerate() {
+            let batch_id = if i == 0 {
+                new_id
+            } else {
+                eid(0xB000_0000 + self.head as u32)
+            };
+            let mut built = self
+                .store
+                .build_revert_batch(undo, batch_id, &mut self.server_clock, now, label.clone())
+                .unwrap();
+            built.batch.group_id = (targets.len() > 1).then_some(new_id);
+            let ack = self.commit(built.batch, who, ActorKind::Agent, built.skipped_conflicts);
+            total = Some(match total {
+                None => ack,
+                Some(sum) => BatchAck {
+                    server_seq: ack.server_seq,
+                    applied_count: sum.applied_count + ack.applied_count,
+                    skipped_conflicts: sum.skipped_conflicts + ack.skipped_conflicts,
+                    ..sum
+                },
+            });
+        }
+        ok(json!(total))
     }
 
     fn route(&mut self, method: &str, target: &str, token: &str, body: &[u8]) -> Reply {
@@ -352,6 +413,7 @@ impl Song {
 
         let (who, editor) = match token {
             EDITOR => (actor(0xA1), true),
+            NEW_EDITOR => (actor(0xA3), true),
             VIEWER => (actor(0xA2), false),
             _ => return error(401, "unauthenticated", "invalid or expired token"),
         };
@@ -374,18 +436,35 @@ impl Song {
                 if !(1..=100).contains(&limit) {
                     return error(422, "limit_exceeded", "limit must be in 1..=100");
                 }
-                let newest = self.history.iter().rev().filter(|e| e.seq < before);
-                let entries: Vec<Value> = newest
-                    .take(limit as usize)
-                    .map(|e| {
-                        json!({
-                            "server_seq": e.seq, "batch_id": e.batch.batch_id,
-                            "actor_id": e.batch.hlc.actor_id, "requested_by_actor_id": e.requested_by,
-                            "actor_kind": e.kind, "label": e.batch.label,
-                            "applied_count": e.applied_count, "created_at_ms": 0,
+                // A group is one entry, where its newest batch is.
+                let mut entries: Vec<Value> = Vec::new();
+                let mut seen: BTreeSet<EntityId> = BTreeSet::new();
+                for e in self.history.iter().rev() {
+                    let group = e.batch.group_id;
+                    if group.is_some_and(|g| !seen.insert(g)) || e.seq >= before {
+                        continue;
+                    }
+                    let members: Vec<&Entry> = self
+                        .history
+                        .iter()
+                        .filter(|m| {
+                            m.seq == e.seq || (group.is_some() && m.batch.group_id == group)
                         })
-                    })
-                    .collect();
+                        .collect();
+                    let first = members[0];
+                    let mut entry = json!({
+                        "server_seq": e.seq, "batch_id": first.batch.batch_id,
+                        "actor_id": first.batch.hlc.actor_id, "requested_by_actor_id": first.requested_by,
+                        "actor_kind": first.kind, "label": first.batch.label,
+                        "applied_count": members.iter().map(|m| m.applied_count).sum::<u32>(), "created_at_ms": 0,
+                    });
+                    if group.is_some() {
+                        entry["group_id"] = json!(group);
+                        entry["batch_count"] = json!(members.len());
+                    }
+                    entries.push(entry);
+                }
+                entries.truncate(limit as usize);
                 ok(json!({ "entries": entries }))
             }
             ("POST", _) if !editor => error(403, "forbidden", "editor role required"),
@@ -452,10 +531,23 @@ fn serve(mut stream: TcpStream, song: &Mutex<Song>) -> std::io::Result<()> {
     reader.read_exact(&mut body)?;
     let (status, reply) = {
         let mut song = song.lock().unwrap();
+        if method == "POST" && target.ends_with("/batches") {
+            match &mut song.offline_after {
+                Some(0) => return Ok(()),
+                Some(left) => *left -= 1,
+                None => {}
+            }
+        }
         let reply = song.route(&method, &target, &token, &body);
-        if method == "POST" && target.ends_with("/batches") && song.drop_acks > 0 {
-            song.drop_acks -= 1;
-            return Ok(());
+        if method == "POST" && target.ends_with("/batches") {
+            if song.drop_acks > 0 {
+                song.drop_acks -= 1;
+                return Ok(());
+            }
+            song.drop_ack_of = song.drop_ack_of.map(|n| n.saturating_sub(1));
+            if song.drop_ack_of == Some(0) {
+                return Ok(());
+            }
         }
         reply
     };

@@ -5,16 +5,18 @@ use crate::chunks::{ChunkNeed, ChunkStore, chunk_needs};
 use crate::diff::{self, Plan};
 use crate::error::{CliError, Result};
 use crate::fsio;
+use crate::group::{self, Part};
 use crate::http::{ApiError, Client, Fail, SyncResponse, normalize_server, validate_song_id};
 use crate::output::{Output, safe};
 use crate::project;
+use crate::summary;
+use crate::warn::{self, warning};
 use crate::workspace::{
     Config, DEFAULT_TOKEN_ENV, StoreFile, Workspace, daw_dir, discover, read_files, require_root,
 };
 use daw_crdt::{
-    BatchAck, CellEntry, CellKey, ChangeBatch, CrdtStore, MAX_ASSETS_PER_BATCH,
-    MAX_BATCH_JSON_BYTES, MAX_WRITES_PER_BATCH, materialize, validate_batch,
-    validate_entity_completeness,
+    BatchAck, BatchWarning, CellEntry, CellKey, ChangeBatch, CrdtStore, Hlc, MAX_WRITES_PER_GROUP,
+    batch_warnings, materialize, validate_batch, validate_entity_completeness,
 };
 use daw_model::limits::MAX_STRING_BYTES;
 use daw_model::{EntityId, SongState, find_builtin, validate_song_meta};
@@ -26,14 +28,14 @@ use std::str::FromStr;
 const HISTORY_PAGE: u32 = 100;
 const MAX_HISTORY: u32 = 1_000;
 
-pub fn too_many_writes(count: usize) -> CliError {
+pub fn too_many_writes(count: usize, max: usize) -> CliError {
     CliError::invalid(
         "limit_exceeded",
         format!(
-            "the edit needs {count} cell writes but one push may carry {MAX_WRITES_PER_BATCH}; push it in smaller steps"
+            "the edit needs {count} cell writes but at most {max} are allowed at once; push it in smaller steps"
         ),
     )
-    .with_details(json!({ "writes": count, "max_writes": MAX_WRITES_PER_BATCH }))
+    .with_details(json!({ "writes": count, "max_writes": max }))
 }
 
 pub fn check_label(label: &str) -> Result<()> {
@@ -205,7 +207,7 @@ pub fn pull(start: &Path, args: &PullArgs<'_>) -> Result<Output> {
         ws = Workspace::empty(&root, config);
     }
     if args.force {
-        ws.store.pending_push = None;
+        ws.store.clear_pending();
         ws.staged.clear();
     } else {
         require_clean(&ws)?;
@@ -325,7 +327,8 @@ fn all_chunks(state: &SongState) -> Result<BTreeSet<ChunkNeed>> {
     Ok(needs)
 }
 
-pub fn show_diff(start: &Path) -> Result<Output> {
+/// `all_cells` lists every cell write in the text, however many there are.
+pub fn show_diff(start: &Path, all_cells: bool) -> Result<Output> {
     let root = require_root(start)?;
     let _lock = Workspace::lock(&root, false)?;
     let ws = Workspace::load(&root)?;
@@ -336,37 +339,52 @@ pub fn show_diff(start: &Path) -> Result<Output> {
         .iter()
         .map(|w| diff::describe_write(&plan, base, w))
         .collect();
-    let mut lines: Vec<String> = writes
-        .iter()
-        .map(|w| {
-            let text = |k: &str| w[k].as_str().map(safe).unwrap_or_default();
-            format!(
-                "{} {} \"{}\" {}: {} -> {}",
-                text("table"),
-                text("entity_id"),
-                text("entity_name"),
-                text("field"),
-                safe(&w["before"].to_string()),
-                safe(&w["after"].to_string()),
-            )
-        })
-        .collect();
+    let summary = summary::summary(&plan);
+    let mut lines = summary::lines(&summary);
+    let listed = match all_cells || writes.len() <= summary::MAX_LISTED_WRITES {
+        true => writes.len(),
+        false => 0,
+    };
+    lines.extend(writes[..listed].iter().map(|w| {
+        let text = |k: &str| w[k].as_str().map(safe).unwrap_or_default();
+        format!(
+            "{} {} \"{}\" {}: {} -> {}",
+            text("table"),
+            text("entity_id"),
+            text("entity_name"),
+            text("field"),
+            safe(&w["before"].to_string()),
+            safe(&w["after"].to_string()),
+        )
+    }));
     lines.push(match writes.len() {
         0 => "No local changes".to_string(),
+        n if listed == 0 => format!(
+            "{n} cell writes (`daw diff --cells` lists them), {} new assets",
+            plan.assets.len()
+        ),
         n => format!("{n} cell writes, {} new assets", plan.assets.len()),
     });
     if ws.store.pending_push.is_some() {
         lines.push("An earlier push is unacknowledged; `daw push` resends it first".to_string());
     }
+    let warnings = plan_warnings(&plan);
+    lines.extend(warn::lines(&warnings));
     lines.extend(new_diagnostics(&plan));
     let data = json!({
+        "summary": summary,
         "write_count": writes.len(),
         "writes": writes,
         "assets": plan.assets.iter().map(|a| a.hash).collect::<Vec<_>>(),
         "pending_push": ws.store.pending_push.as_ref().map(|b| b.batch_id),
         "compile_diagnostics": plan.diagnostics,
+        "warnings": warnings,
     });
     Ok(Output::new(data, lines.join("\n")))
+}
+
+fn plan_warnings(plan: &Plan) -> Vec<BatchWarning> {
+    batch_warnings(&plan.desired_store, plan.writes.iter().map(|(key, _)| key))
 }
 
 fn new_diagnostics(plan: &Plan) -> Vec<String> {
@@ -395,41 +413,44 @@ struct Sent {
 pub fn push_locked(ws: &mut Workspace, label: &str) -> Result<Output> {
     check_label(label)?;
     let old_files: BTreeSet<String> = ws.files.keys().cloned().collect();
-    let mut warnings: Vec<String> = Vec::new();
+    let mut warnings: Vec<BatchWarning> = Vec::new();
     // Validate before any network traffic, also when an older batch is still pending.
     let mut plan = ws.plan()?;
-    preflight(&plan)?;
+    split(&plan, label)?;
     if plan.is_empty() && ws.store.pending_push.is_none() {
-        let data = json!({ "pushed": false, "write_count": 0, "superseded_cells": [] });
+        let data =
+            json!({ "pushed": false, "write_count": 0, "superseded_cells": [], "warnings": [] });
         return Ok(Output::new(data, "Nothing to push"));
     }
     let client = Client::new(&ws.config)?;
 
-    let mut resent = None;
-    if let Some(batch) = ws.store.pending_push.clone() {
-        match send(ws, &client, batch) {
-            Ok(sent) => resent = Some(sent),
+    let mut resent = Vec::new();
+    if ws.store.pending_push.is_some() {
+        match send_pending(ws, &client, &mut resent) {
+            Ok(()) => {}
             // Rejected for good: its edits are still in TOML and go out in a fresh batch.
-            Err(e) if ws.store.pending_push.is_none() => {
-                warnings.push(format!(
+            Err(e) if ws.store.pending_push.is_none() => warnings.push(warning(
+                "earlier_push_rejected",
+                format!(
                     "the unacknowledged earlier push was rejected: {}",
                     e.message
-                ));
-            }
+                ),
+            )),
             Err(e) => return Err(e),
         }
         plan = ws.plan()?;
     }
 
-    let mut current = None;
+    let mut current = Vec::new();
     if !plan.is_empty() {
+        // Before `apply_local_edit` rewrites the files.
+        split(&plan, label)?;
         // Fixes minted ids on disk before anything reaches the server.
-        plan = ws.apply_local_edit(&plan, &[], None, MAX_WRITES_PER_BATCH)?;
-        preflight(&plan)?;
-        let batch = build_batch(ws, &plan, label)?;
-        ws.store.pending_push = Some(batch.clone());
+        plan = ws.apply_local_edit(&plan, &[], None, MAX_WRITES_PER_GROUP)?;
+        let batches = build_batches(ws, &plan, label)?;
+        ws.store.set_pending(batches)?;
         ws.save_store()?;
-        current = Some(send(ws, &client, batch)?);
+        send_pending(ws, &client, &mut current)?;
     }
     let new_warnings = new_diagnostics(&plan);
     let mut output = finish_push(ws, &client, resent, current, warnings, new_warnings)?;
@@ -454,52 +475,70 @@ pub fn push_locked(ws: &mut Workspace, label: &str) -> Result<Output> {
     Ok(output)
 }
 
-fn preflight(plan: &Plan) -> Result<()> {
-    if plan.writes.len() > MAX_WRITES_PER_BATCH {
-        return Err(too_many_writes(plan.writes.len()));
-    }
-    if plan.assets.len() > MAX_ASSETS_PER_BATCH {
-        return Err(CliError::invalid(
-            "limit_exceeded",
-            format!(
-                "the edit adds {} audio assets but one push may carry {MAX_ASSETS_PER_BATCH}; push after every few imports",
-                plan.assets.len()
-            ),
-        ));
-    }
-    Ok(())
+fn split(plan: &Plan, label: &str) -> Result<Vec<Part>> {
+    group::split(&plan.assets, &plan.writes, label)
 }
 
-fn build_batch(ws: &mut Workspace, plan: &Plan, label: &str) -> Result<ChangeBatch> {
-    let batch = ChangeBatch {
-        batch_id: fsio::new_id()?,
-        hlc: ws.store.tick()?,
-        label: label.to_string(),
-        assets: plan.assets.clone(),
-        writes: plan.writes.clone(),
-    };
-    let size = serde_json::to_vec(&batch)
-        .map_err(|e| CliError::runtime("serialize", e.to_string()))?
-        .len();
-    if size > MAX_BATCH_JSON_BYTES {
-        return Err(CliError::invalid(
-            "limit_exceeded",
-            format!(
-                "the edit is {size} bytes of JSON but one push may carry {MAX_BATCH_JSON_BYTES}; push it in smaller steps"
-            ),
-        ));
-    }
+/// One batch, or several with a `group_id`, which is the id of the first.
+fn build_batches(ws: &Workspace, plan: &Plan, label: &str) -> Result<Vec<ChangeBatch>> {
+    let parts = split(plan, label)?;
+    let is_group = parts.len() > 1;
+    let mut group_id = None;
     let store = &ws.store.crdt_store;
-    validate_batch(
-        &batch,
-        plan.base.meta.master_track_id,
-        batch.hlc.actor_id,
-        batch.hlc.wall_ms,
-        size,
-    )
-    .and_then(|()| validate_entity_completeness(&batch, |t, id| store.entity_exists(t, id)))
-    .map_err(|e| CliError::invalid(&e.sync_error_code().to_string(), e.to_string()))?;
-    Ok(batch)
+    // Each gets its real stamp when it is sent. This one is as long as any.
+    let hlc = Hlc::new(ws.store.now_ms(), u16::MAX, ws.store.assigned_actor_id);
+    parts
+        .into_iter()
+        .map(|(assets, writes)| {
+            let batch_id = fsio::new_id()?;
+            let batch = ChangeBatch {
+                batch_id,
+                group_id: is_group.then(|| *group_id.get_or_insert(batch_id)),
+                hlc,
+                label: label.to_string(),
+                assets,
+                writes,
+            };
+            let size = serde_json::to_vec(&batch)
+                .map_err(|e| CliError::runtime("serialize", e.to_string()))?
+                .len();
+            validate_batch(
+                &batch,
+                plan.base.meta.master_track_id,
+                hlc.actor_id,
+                hlc.wall_ms,
+                size,
+            )
+            .and_then(|()| validate_entity_completeness(&batch, |t, id| store.entity_exists(t, id)))
+            .map_err(|e| CliError::invalid(&e.sync_error_code().to_string(), e.to_string()))?;
+            Ok(batch)
+        })
+        .collect()
+}
+
+/// Sends the pending batch and the rest of its group. On an error, `sent` holds those that are in
+/// the song, and the error says how far it got.
+fn send_pending(ws: &mut Workspace, client: &Client, sent: &mut Vec<Sent>) -> Result<()> {
+    while let Some(batch) = ws.store.pending_push.clone() {
+        let group = ws.store.pending_group.clone();
+        match send(ws, client, batch) {
+            Ok(one) => sent.push(one),
+            Err(mut e) => {
+                if let Some(group) = group {
+                    e.message.push_str(&format!(
+                        "; {} of the {} parts of this push are in the song, with {} of {} writes",
+                        group.batches_done, group.batches, group.writes_done, group.writes
+                    ));
+                    if ws.store.pending_push.is_none() {
+                        e.message.push_str(", and the rest is still in your files");
+                    }
+                    e.details["progress"] = group.progress();
+                }
+                return Err(e);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Gives a batch that the server has not committed a new HLC and persists it.
@@ -509,8 +548,9 @@ fn restamp(ws: &mut Workspace, batch: &mut ChangeBatch) -> Result<()> {
     ws.save_store()
 }
 
-/// Sends the pending batch and merges only its own cells into the base. `pending_push` is
-/// cleared on success or definitive rejection and kept when the outcome is unknown.
+/// Sends the pending batch and merges only its own cells into the base. Then the next batch of
+/// its group is pending. All are dropped on a definitive rejection, and kept when the outcome is
+/// unknown.
 fn send(ws: &mut Workspace, client: &Client, mut batch: ChangeBatch) -> Result<Sent> {
     let (mut fixed_clock, mut fixed_identity) = (false, false);
     let ack = loop {
@@ -527,18 +567,19 @@ fn send(ws: &mut Workspace, client: &Client, mut batch: ChangeBatch) -> Result<S
                 let identity = client.sync(ws.store.last_seen_seq)?;
                 if identity.assigned_actor_id == batch.hlc.actor_id {
                     // A viewer token: refused for good, nothing was committed.
-                    ws.store.pending_push = None;
+                    ws.store.clear_pending();
                     ws.save_store()?;
                     return Err(Fail::Api(e).into());
                 }
                 ws.store.assigned_actor_id = identity.assigned_actor_id;
                 ws.store.set_server_now(identity.server_now_ms);
+                ws.store.regroup_pending(&mut batch)?;
                 restamp(ws, &mut batch)?;
             }
             Err(fail) => {
                 let rejected = matches!(&fail, Fail::Api(e) if matches!(e.status, 400 | 403 | 409 | 413 | 422));
                 if rejected {
-                    ws.store.pending_push = None;
+                    ws.store.clear_pending();
                     ws.save_store()?;
                     return Err(fail.into());
                 }
@@ -567,7 +608,7 @@ fn send(ws: &mut Workspace, client: &Client, mut batch: ChangeBatch) -> Result<S
         merge_cell(&mut ws.store.crdt_store, cell)?;
     }
     ws.store.advance_from_ack(&ack);
-    ws.store.pending_push = None;
+    ws.store.advance_pending()?;
     ws.save_store()?;
     let known = &ws.store.crdt_store.assets;
     let before = ws.staged.len();
@@ -596,9 +637,9 @@ fn adopt_server_clock(ws: &mut Workspace, e: &ApiError) {
 fn finish_push(
     ws: &mut Workspace,
     client: &Client,
-    resent: Option<Sent>,
-    current: Option<Sent>,
-    mut warnings: Vec<String>,
+    resent: Vec<Sent>,
+    current: Vec<Sent>,
+    mut warnings: Vec<BatchWarning>,
     diagnostics: Vec<String>,
 ) -> Result<Output> {
     let sent: Vec<&Sent> = resent.iter().chain(&current).collect();
@@ -617,10 +658,11 @@ fn finish_push(
     let edited_meanwhile = read_files(&ws.root)? != ws.files;
     if edited_meanwhile {
         // Merging remote cells now would make the next diff undo them.
-        warnings.push(
+        warnings.push(warning(
+            "files_changed",
             "files changed during the push, so remote changes were not merged; push again or pull"
                 .to_string(),
-        );
+        ));
     } else {
         let mut next = ws.store.clone();
         for cell in &lost {
@@ -639,9 +681,9 @@ fn finish_push(
                 ws.save_store()?;
             }
             // The push itself is done; the cursor stays put and the next pull catches up.
-            Err(e) => warnings.push(format!(
-                "pushed, but fetching remote changes failed: {}",
-                e.message
+            Err(e) => warnings.push(warning(
+                "fetch_failed",
+                format!("pushed, but fetching remote changes failed: {}", e.message),
             )),
         }
     }
@@ -650,12 +692,19 @@ fn finish_push(
     for s in &sent {
         let own: BTreeSet<CellKey> = s.batch.writes.iter().map(|(k, _)| *k).collect();
         for cell in own.iter().filter_map(|k| final_cells.get(k)) {
-            let later_own = current.as_ref().is_some_and(|c| c.batch.hlc == cell.hlc);
+            let later_own = current.iter().any(|c| c.batch.hlc == cell.hlc);
             if cell.hlc > s.batch.hlc && !later_own && !lost.iter().any(|c| c.key == cell.key) {
                 lost.push(cell.clone());
             }
         }
     }
+
+    // About the song as it is now, so a parent in a later batch, or by someone else, counts.
+    let keys = sent
+        .iter()
+        .flat_map(|s| &s.batch.writes)
+        .map(|(key, _)| key);
+    warnings.extend(batch_warnings(&ws.store.crdt_store, keys));
 
     let (state, _) = materialize(&ws.store.crdt_store);
     let superseded: Vec<Value> = lost
@@ -680,15 +729,11 @@ fn finish_push(
         .collect();
 
     let mut lines = Vec::new();
-    for s in &sent {
-        lines.push(format!(
-            "Pushed {} as seq {} ({} of {} changes applied)",
-            s.batch.batch_id,
-            s.ack.server_seq,
-            s.ack.applied_count,
-            s.batch.writes.len() + s.batch.assets.len()
-        ));
-    }
+    lines.extend(
+        [&resent, &current]
+            .into_iter()
+            .flat_map(|part| pushed_lines(part)),
+    );
     if !superseded.is_empty() {
         lines.push(format!(
             "!! {} OF YOUR CHANGES WERE SUPERSEDED BY A COLLABORATOR'S NEWER EDIT:",
@@ -706,24 +751,58 @@ fn finish_push(
             ));
         }
     }
-    lines.extend(warnings.iter().map(|w| format!("warning: {}", safe(w))));
+    lines.extend(warn::lines(&warnings));
     lines.extend(diagnostics.iter().cloned());
 
-    // The newest batch is the one the caller asked for and may want to revert.
-    let main = current.as_ref().or(resent.as_ref());
+    // The newest push is the one the caller asked for and may want to revert.
+    let main = if current.is_empty() {
+        &resent
+    } else {
+        &current
+    };
+    let last = main.last();
+    let group_id = last.and_then(|s| s.batch.group_id);
     let data = json!({
         "pushed": true,
-        "batch_id": main.map(|s| s.batch.batch_id),
-        "server_seq": main.map(|s| s.ack.server_seq),
-        "applied_count": main.map(|s| s.ack.applied_count),
-        "write_count": main.map(|s| s.batch.writes.len()),
-        "resent_batch_id": resent.as_ref().map(|s| s.batch.batch_id),
+        "batch_id": group_id.or(last.map(|s| s.batch.batch_id)),
+        "batch_count": main.len(),
+        "server_seq": last.map(|s| s.ack.server_seq),
+        "applied_count": main.iter().map(|s| u64::from(s.ack.applied_count)).sum::<u64>(),
+        "write_count": main.iter().map(|s| s.batch.writes.len()).sum::<usize>(),
+        "resent_batch_id": resent.first().map(|s| s.batch.batch_id),
         "superseded_cells": superseded,
         "last_seen_seq": ws.store.last_seen_seq,
         "warnings": warnings,
         "compile_warnings": diagnostics,
     });
     Ok(Output::new(data, lines.join("\n")))
+}
+
+/// One line per batch, or per group.
+fn pushed_lines(sent: &[Sent]) -> Vec<String> {
+    sent.chunk_by(|a, b| a.batch.group_id.is_some() && a.batch.group_id == b.batch.group_id)
+        .map(|part| {
+            let (first, last) = (&part[0], &part[part.len() - 1]);
+            let id = first.batch.group_id.unwrap_or(first.batch.batch_id);
+            let changes = |s: &Sent| s.batch.writes.len() + s.batch.assets.len();
+            format!(
+                "Pushed {id} as seq {}{} ({} of {} changes applied)",
+                last.ack.server_seq,
+                if part.len() > 1 {
+                    format!(
+                        ", in {} parts, and `daw revert {id}` undoes them all",
+                        part.len()
+                    )
+                } else {
+                    String::new()
+                },
+                part.iter()
+                    .map(|s| u64::from(s.ack.applied_count))
+                    .sum::<u64>(),
+                part.iter().map(changes).sum::<usize>()
+            )
+        })
+        .collect()
 }
 
 pub fn history(start: &Path, limit: u32) -> Result<Output> {
@@ -758,7 +837,11 @@ pub fn history(start: &Path, limit: u32) -> Result<Output> {
                 safe(e["batch_id"].as_str().unwrap_or("?")),
                 safe(e["actor_kind"].as_str().unwrap_or("?")),
                 e["applied_count"],
-                safe(e["label"].as_str().unwrap_or("")),
+                match e["batch_count"].as_u64() {
+                    Some(n) if n > 1 =>
+                        format!("{} (in {n} parts)", safe(e["label"].as_str().unwrap_or(""))),
+                    _ => safe(e["label"].as_str().unwrap_or("")),
+                },
             )
         })
         .collect();
@@ -789,7 +872,7 @@ pub fn revert(start: &Path, batch_id: &str, label: Option<&str>, force: bool) ->
     let client = Client::new(&ws.config)?;
     let ack = client.revert(target, fsio::new_id()?, label)?;
 
-    ws.store.pending_push = None;
+    ws.store.clear_pending();
     if force {
         ws.staged.clear();
     }

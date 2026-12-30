@@ -390,6 +390,7 @@ impl SimHub {
 
         if apply_res.applied_count == 0 {
             let ack = BatchAck {
+                warnings: vec![],
                 batch_id: batch.batch_id,
                 server_seq: self.head_seq,
                 applied_count: 0,
@@ -411,6 +412,7 @@ impl SimHub {
         }
 
         let ack = BatchAck {
+            warnings: vec![],
             batch_id: batch.batch_id,
             server_seq: new_seq,
             applied_count: apply_res.applied_count,
@@ -491,6 +493,7 @@ impl SimHub {
 
         if apply_res.applied_count == 0 {
             let ack = BatchAck {
+                warnings: vec![],
                 batch_id: new_batch_id,
                 server_seq: self.head_seq,
                 applied_count: 0,
@@ -511,6 +514,7 @@ impl SimHub {
         }
 
         let ack = BatchAck {
+            warnings: vec![],
             batch_id: new_batch_id,
             server_seq: new_seq,
             applied_count: apply_res.applied_count,
@@ -1532,6 +1536,7 @@ impl SimWorld {
         }
 
         ChangeBatch {
+            group_id: None,
             batch_id,
             hlc,
             label,

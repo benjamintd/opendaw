@@ -75,6 +75,7 @@ describe("live automation in the controller (PRD 0012 §3.5)", () => {
     await s.controller.endParamDrag(s.gain);
     expect(s.sync.appliedBatches).toHaveLength(1);
     expect(s.controller.getSnapshot().automationWritingKeys.size).toBe(0);
+    expect(s.sync.appliedBatches[0].label).toBe("Automate Drums · Gain");
     expect(s.lane(s.gain).length).toBeLessThanOrEqual(80);
     for (const [tick, u] of moves) {
       expect(Math.abs(taper.valueToU(s.valueAt(s.gain, tick)!) - u)).toBeLessThan(0.015);

@@ -519,6 +519,7 @@ impl CrdtStore {
             });
         BuiltUndoBatch {
             batch: ChangeBatch {
+                group_id: None,
                 batch_id: new_batch_id,
                 hlc: new_hlc,
                 label,
@@ -550,6 +551,7 @@ impl CrdtStore {
             });
         Ok(BuiltUndoBatch {
             batch: ChangeBatch {
+                group_id: None,
                 batch_id: new_batch_id,
                 hlc: new_hlc,
                 label,

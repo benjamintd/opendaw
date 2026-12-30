@@ -3,6 +3,10 @@ import { SongMetaField, TempoEventField, TrackField } from "./fields";
 import * as L from "./limits";
 import { NIL_ENTITY_ID, TableId, TrackKind, type CellWrite, type EntityId } from "./protocol";
 
+/**
+ * Runs every time a song is opened, on songs from every earlier version, so it only ever adds
+ * tables. `CREATE TABLE IF NOT EXISTS` does not add a column to a table that exists.
+ */
 export const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS song_state (
     id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -45,6 +49,13 @@ CREATE TABLE IF NOT EXISTS batch_history (
     created_at_ms INTEGER NOT NULL,
     undo_payload_json TEXT NOT NULL
 );
+-- Batches that belong to a group (PRD 0017 §3.4). Not a column of batch_history: it would come after
+-- the undo payloads, and listing the history would have to read through all of them.
+CREATE TABLE IF NOT EXISTS batch_groups (
+    server_seq INTEGER PRIMARY KEY,
+    group_id BLOB NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_batch_groups_group ON batch_groups (group_id);
 CREATE TABLE IF NOT EXISTS agent_tokens (
     token_id BLOB PRIMARY KEY,
     token_hash BLOB NOT NULL UNIQUE,

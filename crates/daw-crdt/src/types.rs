@@ -17,6 +17,15 @@ pub mod limits {
     /// Maximum cell writes per atomic `ChangeBatch` (strictly `< MAX_DELTA_CELLS`).
     pub const MAX_WRITES_PER_BATCH: usize = 1_024;
 
+    /// Maximum batches that share a `group_id` (PRD 0017 §3.4).
+    pub const MAX_BATCHES_PER_GROUP: usize = 32;
+
+    /// Maximum cell writes of one push, over all of its batches.
+    pub const MAX_WRITES_PER_GROUP: usize = MAX_BATCHES_PER_GROUP * MAX_WRITES_PER_BATCH;
+
+    /// Maximum `warnings` in one `BatchAck`.
+    pub const MAX_BATCH_WARNINGS: usize = 32;
+
     /// Maximum `AudioAsset` descriptors per `ChangeBatch`.
     pub const MAX_ASSETS_PER_BATCH: usize = 4;
 
@@ -61,10 +70,11 @@ pub mod limits {
 }
 
 pub use limits::{
-    MAX_AGENT_TOKENS_PER_SONG, MAX_ASSETS_PER_BATCH, MAX_BATCH_JSON_BYTES, MAX_CHUNK_BYTES,
-    MAX_CLOCK_DRIFT_MS, MAX_CONNECTED_PEERS, MAX_DELTA_CELLS, MAX_DELTA_FRAME_BYTES,
-    MAX_EPHEMERAL_FRAME_BYTES, MAX_HISTORY_BATCHES, MAX_PEAKS_BYTES, MAX_SAFE_JS_INT,
-    MAX_TOTAL_ASSETS, MAX_TOTAL_CELLS, MAX_WRITES_PER_BATCH, MAX_WS_FRAME_BYTES,
+    MAX_AGENT_TOKENS_PER_SONG, MAX_ASSETS_PER_BATCH, MAX_BATCH_JSON_BYTES, MAX_BATCH_WARNINGS,
+    MAX_BATCHES_PER_GROUP, MAX_CHUNK_BYTES, MAX_CLOCK_DRIFT_MS, MAX_CONNECTED_PEERS,
+    MAX_DELTA_CELLS, MAX_DELTA_FRAME_BYTES, MAX_EPHEMERAL_FRAME_BYTES, MAX_HISTORY_BATCHES,
+    MAX_PEAKS_BYTES, MAX_SAFE_JS_INT, MAX_TOTAL_ASSETS, MAX_TOTAL_CELLS, MAX_WRITES_PER_BATCH,
+    MAX_WRITES_PER_GROUP, MAX_WS_FRAME_BYTES,
 };
 
 /// Frozen `#[repr(u8)]` CRDT table discriminants (ADR 0002 §2.1).
@@ -348,6 +358,10 @@ pub fn merge_cell(current: &mut CellEntry, incoming: CellEntry) -> bool {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChangeBatch {
     pub batch_id: EntityId,
+    /// Batches of one edit that is too big for one batch share it: one row in the history, and
+    /// one revert for all of them (PRD 0017 §3.4). Older peers ignore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_id: Option<EntityId>,
     pub hlc: Hlc,
     pub label: String,
     pub assets: Vec<AudioAsset>,
@@ -372,6 +386,19 @@ pub struct BatchAck {
     pub applied_count: u32,
     pub superseded_cells: Vec<CellEntry>,
     pub skipped_conflicts: u32,
+    /// Missing on servers from before PRD 0017 §3.6.
+    #[serde(default)]
+    pub warnings: Vec<BatchWarning>,
+}
+
+/// Something in an applied batch that will not sound as written (PRD 0017 §3.6).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BatchWarning {
+    /// A string and not an enum, so that a client accepts the codes of a newer server.
+    pub code: String,
+    /// What it is about, such as `plugins/<id>/params/cutoff_hz`.
+    pub path: String,
+    pub message: String,
 }
 
 /// Protocol error codes shared across Rust & TypeScript (ADR 0002 §2.5.B).

@@ -6,10 +6,13 @@ import { operationsMarkdown } from "./operations";
 /** `cargo test -p daw-cli` checks that each `daw …` in this file is a real command, and that none is missing. */
 const COMMANDS = `- \`daw pull\`: fetch the song and rewrite the files. Run it again to get other people's edits
 - \`daw inspect song\`, \`inspect track <name>\`, \`inspect diagnostics\`: what is in the song, and what is wrong with it
-- \`daw inspect plugins\`: every instrument and effect, with each parameter's range, unit and default, and its presets
+- \`daw inspect plugins\`: every instrument and effect, with each parameter's range, unit, default and what it does
+  to the sound, the synth's engines, the names of the drums, how many can play at once, and the presets
 - \`daw preset list [--plugin synth]\` and \`daw preset apply "FM E-Piano" --track <name>\`: ready-made sounds and
   effect settings, matched in loudness. The best place to start. Adds the plugin if the track has none
-- \`daw diff\`: what you changed since the last pull or push
+- \`daw duplicate --bars 1..9 --to 9 [--transpose 2] [--track <name>]\`: copy a section, with its notes and
+  automation, in your files. It changes nothing if something is in the way there
+- \`daw diff\`: what you changed since the last pull or push, per track. \`--cells\` lists every single write
 - \`daw analyze [--bars 1..9] [--per-track]\`: loudness, peaks, stereo width and spectrum of the song with your edits
 - \`daw compare\`: the same numbers before and after your edits
 - \`daw render --out mix.wav\`: the audio itself
@@ -81,13 +84,13 @@ plugin_uri = "daw://builtin/drums"
 
 [[clips]]
 name = "Beat"
-start_ticks = 0
-length_ticks = 3840
-notes = [
-  { start_tick = 0, length_ticks = 240, pitch = 36, velocity = 110 },
-  { start_tick = 960, length_ticks = 240, pitch = 38, velocity = 100 },
-  { start_tick = 1920, length_ticks = 240, pitch = 36, velocity = 110 },
-  { start_tick = 2880, length_ticks = 240, pitch = 38, velocity = 100 },
+start_bar = 1            # bars count from 1
+length_bars = 1
+notes = [                # beats are quarter notes, and count from 0 at the start of the clip
+  { start_beat = 0, length_beats = 0.25, pitch = "kick", velocity = 110 },
+  { start_beat = 1, length_beats = 0.25, pitch = "snare", velocity = 100 },
+  { start_beat = 2, length_beats = 0.25, pitch = "kick", velocity = 110 },
+  { start_beat = 3, length_beats = 0.25, pitch = "snare", velocity = 100 },
 ]
 \`\`\`
 
@@ -160,11 +163,11 @@ gain_db = -12.0
 
 [[clips]]
 name = "Keys"
-start_ticks = 0
-length_ticks = 7680
+start_bar = 1
+length_bars = 2
 notes = [
-  { start_tick = 0, length_ticks = 3840, pitch = 60, velocity = 90 },
-  { start_tick = 3840, length_ticks = 3840, pitch = 65, velocity = 90 },
+  { start_beat = 0, length_beats = 4, pitch = "C4", velocity = 90 },
+  { start_beat = 4, length_beats = 4, pitch = "F4", velocity = 90 },
 ]
 \`\`\`
 
@@ -177,18 +180,18 @@ track_id = "<new-uuid-1>"
 
 [[points]]
 target = { plugin = "<new-uuid-2>", param = "cutoff_hz" }
-tick = 0                 # from the start of the song
+bar = 1
 value = 400.0
 curve = "exponential"    # to the next point: linear, step, exponential, logarithmic or smooth
 
 [[points]]
 target = { plugin = "<new-uuid-2>", param = "cutoff_hz" }
-tick = 7680
+bar = 3
 value = 6000.0
 
 [[points]]
 target = "track_gain"    # or "track_pan", or { route = "<id>" }
-tick = 0
+bar = 1
 value = -4.0
 \`\`\`
 
@@ -200,15 +203,23 @@ ${COMMANDS}
 
 ## Good to know
 
-- Time is in ticks, ${L.PPQ} per quarter note, so a 4/4 bar is ${L.PPQ * 4}. A note's \`start_tick\` counts from
-  the start of its clip. Bars on the command line start at 1, and \`1..9\` means the first eight.
-- Pitches are MIDI numbers, and 60 is C4. On drums, 36 is the kick, 38 the snare, 42 the closed hi-hat.
+- You can write \`start_bar\` and \`length_bars\` for clips, \`start_beat\` and \`length_beats\` for notes, \`bar\` for
+  automation and tempo, \`bpm\`, and names for pitches. Fractions work: \`start_bar = 2.5\`. The files come
+  back from \`push\` and \`pull\` in the exact form: \`start_ticks\`, \`length_ticks\`, \`start_tick\`, \`tick\`,
+  \`bpm_milli\` and a number for the pitch. Edit those, or replace them. Both forms of one thing are an error.
+- A quarter note is ${L.PPQ} ticks, so a 4/4 bar is ${L.PPQ * 4}. Bars on the command line start at 1 too, and
+  \`1..9\` means the first eight.
+- Pitches go from \`"C-1"\` (0) to \`"G9"\` (127), with \`#\` and \`b\`, and \`"C4"\` is 60. Names such as \`"kick"\` and
+  \`"hat_closed"\` work on a track with \`daw://builtin/drums\`.
 - \`kit = "Acoustic"\` in the params of \`daw://builtin/drums\` plays recordings of a real drum kit. Each pad
   has its own gain, pan, tuning and choke group, such as \`snare_tune_st = -2.0\`.
-- \`bpm_milli = 92000\` is 92 BPM. A new song has a tempo at tick 0 already: change that one, don't
-  add a second.
-- One push holds up to ${L.MAX_WRITES_PER_BATCH.toLocaleString("en")} writes. A note is one write, a new track about 10, a new clip or
-  plugin 5 to 12. Push a big song in parts, tracks first. Each push needs its parents to exist.
+- \`bpm = 92\` is \`bpm_milli = 92000\`. A new song has a tempo at tick 0 already: change that one.
+  \`diff\` and \`push\` refuse a second one on the same tick.
+- Push a whole song at once if you like. \`push\` splits an edit of over ${L.MAX_WRITES_PER_BATCH.toLocaleString("en")} writes, up to
+  ${(L.MAX_WRITES_PER_BATCH * L.MAX_BATCHES_PER_GROUP).toLocaleString("en")}, and one revert still undoes all of it. A note is one write, a new track about 10, a new
+  clip or plugin 5 to 12. If a push stops halfway, run it again: it sends only what is missing.
+- Read the warnings of \`diff\` and \`push\`. The edit is applied, but something in it won't do what you
+  want, such as a value out of range, an unknown parameter, or more synths than can play.
 - Always run \`daw analyze\` before you say that something sounds good. Keep the true peak below 0 dB,
   and look at how much of the energy is in the bass.
 - Instruments differ a lot in loudness. Compare tracks with \`--per-track\`, and even them out with the

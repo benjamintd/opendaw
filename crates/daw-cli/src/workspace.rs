@@ -3,6 +3,7 @@
 use crate::diff::{self, Plan};
 use crate::error::{CliError, Result};
 use crate::fsio::{Lock, atomic_write, read_bounded};
+use crate::group::PendingGroup;
 use crate::project::{Files, SONG_FILE, project};
 use daw_crdt::{BatchAck, ChangeBatch, CrdtStore, Hlc, HlcClock, compute_asset_hash};
 use daw_model::{ActorId, AudioAsset, validate_audio_asset};
@@ -36,6 +37,9 @@ pub struct StoreFile {
     /// Sent but never acknowledged; resent with the same `batch_id` by the next push.
     #[serde(default)]
     pub pending_push: Option<ChangeBatch>,
+    /// What comes after `pending_push`, if a big push was split.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_group: Option<PendingGroup>,
     pub crdt_store: CrdtStore,
 }
 
@@ -320,7 +324,7 @@ impl Workspace {
         let files = project(&state);
         let next = diff::plan(&self.store.crdt_store, &staged, &files)?;
         if next.writes.len() > max_writes {
-            return Err(crate::sync::too_many_writes(next.writes.len()));
+            return Err(crate::sync::too_many_writes(next.writes.len(), max_writes));
         }
         if staged != self.staged {
             self.staged = staged;
