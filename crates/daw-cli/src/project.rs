@@ -1,10 +1,11 @@
 //! Lossless deterministic `SongState` to TOML projection (ADR 0005 §2.2).
 
+use crate::groove;
 use daw_model::drum_kit::{DRUM_PADS, FIRST_PAD_PARAM, pad_setting};
 use daw_model::plugins::URI_BUILTIN_DRUMS;
 use daw_model::{
     AssetHash, AutomationCurve, AutomationPoint, AutomationTarget, Clip, ClipKind, EntityId,
-    FiniteF32, Note, ParamDescriptor, ParamUnit, PluginInstance, SongState, TempoMap, TimelinePos,
+    FiniteF32, GrooveMode, Note, ParamDescriptor, ParamUnit, PluginInstance, SongState, TempoMap, TimelinePos,
     Track, TrackKind, find_builtin,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -34,6 +35,7 @@ pub fn view(state: &SongState) -> SongState {
     v.audio_assets.clear();
     v.tempo_events.retain(|_, e| !e.deleted);
     v.markers.retain(|_, m| !m.deleted);
+    v.grooves.retain(|_, g| !g.deleted);
     v.tracks.retain(|_, t| !t.deleted);
     let tracks = &v.tracks;
     v.clips
@@ -197,6 +199,25 @@ fn song_file(v: &SongState) -> String {
     let _ = writeln!(o, "time_sig_num = {}", m.time_sig_num);
     let _ = writeln!(o, "time_sig_den = {}", m.time_sig_den);
     let _ = writeln!(o, "master_track_id = \"{}\"", m.master_track_id);
+    let default = m
+        .default_groove_id
+        .map_or("\"none\"".to_string(), |id| groove::reference(id, &v.grooves));
+    let amount = groove::percent(m.groove_amount_bp.into());
+    let _ = writeln!(o, "\n[groove]\ndefault = {default}\namount_pct = {amount}");
+    for (id, g) in &v.grooves {
+        let _ = writeln!(o, "\n[[grooves]]\nid = \"{id}\"");
+        let _ = writeln!(o, "name = {}", toml_string(&g.name));
+        let _ = writeln!(o, "base = \"{}\"", groove::base_name(g.base_ticks));
+        for (key, bp) in [
+            ("quantize_pct", g.quantize_bp.into()),
+            ("timing_pct", g.timing_bp.into()),
+            ("random_pct", g.random_bp.into()),
+            ("velocity_pct", i32::from(g.velocity_bp)),
+        ] {
+            let _ = writeln!(o, "{key} = {}", groove::percent(bp));
+        }
+        let _ = writeln!(o, "steps = {}", groove::steps_toml(&g.steps));
+    }
     let mut events: Vec<_> = v.tempo_events.iter().collect();
     events.sort_by_key(|(id, e)| (e.tick, **id));
     for (id, e) in events {
@@ -365,6 +386,14 @@ fn track_file(
     let _ = writeln!(o, "mute = {}\nsolo = {}", track.mute, track.solo);
     if let Some(dst) = track.output_track_id {
         track_ref(&mut o, "output_track_id", dst, v);
+    }
+    let groove = match track.groove_mode {
+        GrooveMode::Inherit => format!("\"{}\"", groove::INHERIT),
+        GrooveMode::None => format!("\"{}\"", groove::NONE),
+        GrooveMode::Custom(id) => groove::reference(id, &v.grooves),
+    };
+    if track.kind == TrackKind::Midi || track.groove_mode != GrooveMode::Inherit {
+        let _ = writeln!(o, "groove = {groove}");
     }
 
     let mut clips: Vec<_> = v.clips.iter().filter(|(_, c)| c.track_id == id).collect();

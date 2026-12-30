@@ -15,8 +15,8 @@ use daw_model::plugins::{
 };
 use daw_model::{
     AssetHash, AudioAsset, AudioCodec, AutomationCurve, AutomationPoint, AutomationTarget, Clip,
-    ClipKind, EntityId, FiniteF32, Note, PluginInstance, Rank, Route, SongMeta, SongState,
-    TempoEvent, TimelinePos, Track, TrackKind,
+    ClipKind, EntityId, FiniteF32, Groove, GrooveMode, GrooveStep, Note, PluginInstance, Rank,
+    Route, SongMeta, SongState, TempoEvent, TimelinePos, Track, TrackKind,
 };
 use proptest::prelude::*;
 use proptest::test_runner::{Config as ProptestConfig, RngAlgorithm, TestRng, TestRunner};
@@ -72,6 +72,7 @@ fn make_track(kind: TrackKind, rank: Rank, output_track_id: Option<EntityId>) ->
         solo: false,
         output_track_id,
         deleted: false,
+        groove_mode: daw_model::GrooveMode::Inherit,
     }
 }
 
@@ -90,6 +91,8 @@ fn base_song() -> (SongState, EntityId) {
             time_sig_num: 4,
             time_sig_den: 4,
             master_track_id: master_id,
+            default_groove_id: None,
+            groove_amount_bp: 10_000,
         },
         tempo_events: BTreeMap::new(),
         tracks,
@@ -99,6 +102,7 @@ fn base_song() -> (SongState, EntityId) {
         plugin_params: BTreeMap::new(),
         pad_samples: BTreeMap::new(),
         markers: BTreeMap::new(),
+        grooves: BTreeMap::new(),
         automation_points: BTreeMap::new(),
         routes: BTreeMap::new(),
         notes: BTreeMap::new(),
@@ -1859,4 +1863,110 @@ fn pad_samples_follow_their_drum_machine_and_survive_the_codec() {
     song.plugins.get_mut(&drums).unwrap().bypass = true;
     let (graph, _) = compile(&song);
     assert!(graph.pad_samples().iter().all(|p| p.asset_hash == hash(1)));
+}
+
+/// `midi_song` with one groove (300) on 1/16 that shifts every second step.
+fn grooved_song(even: (i16, i8), odd: (i16, i8)) -> SongState {
+    let mut song = midi_song();
+    let steps = [even, odd].map(|(tick_offset, velocity_delta)| GrooveStep {
+        tick_offset,
+        velocity_delta,
+    });
+    song.grooves.insert(
+        id(300),
+        Groove {
+            name: "Swing".into(),
+            base_ticks: 240,
+            steps: steps.to_vec(),
+            quantize_bp: 0,
+            timing_bp: 10_000,
+            random_bp: 0,
+            velocity_bp: 10_000,
+            deleted: false,
+        },
+    );
+    insert_note(&mut song, id(1000), id(100), 480, 240, 60);
+    insert_note(&mut song, id(1001), id(100), 720, 240, 60);
+    song
+}
+
+/// Start, length and velocity of every compiled note, in ticks at 120 BPM.
+fn played(song: &SongState) -> Vec<(u32, u32, u8)> {
+    let (graph, diagnostics) = compile(song);
+    assert_eq!(diagnostics, []);
+    let in_ticks = |n: &CompiledNote| (n.start_sample / 25, n.length_samples / 25, n.velocity);
+    graph.notes().iter().map(in_ticks).collect()
+}
+
+#[test]
+fn grooves_shift_notes_by_song_and_track() {
+    const STRAIGHT: [(u32, u32, u8); 2] = [(960, 240, 100), (1_200, 240, 100)];
+    const SWUNG: [(u32, u32, u8); 2] = [(960, 240, 110), (1_240, 240, 88)];
+    let mut song = grooved_song((0, 10), (40, -12));
+    let mode =
+        |song: &mut SongState, mode| song.tracks.get_mut(&id(10)).unwrap().groove_mode = mode;
+
+    assert_eq!(
+        played(&song),
+        STRAIGHT,
+        "a groove in the pool alone does nothing"
+    );
+    song.meta.default_groove_id = Some(id(300));
+    assert_eq!(played(&song), SWUNG);
+    mode(&mut song, GrooveMode::None);
+    assert_eq!(played(&song), STRAIGHT);
+    mode(&mut song, GrooveMode::Custom(id(300)));
+    song.meta.default_groove_id = None;
+    assert_eq!(played(&song), SWUNG);
+
+    song.meta.groove_amount_bp = 5_000;
+    assert_eq!(played(&song), [(960, 240, 105), (1_220, 240, 94)]);
+    // At 0% nothing is left but the quantization.
+    song.meta.groove_amount_bp = 0;
+    assert_eq!(played(&song), STRAIGHT);
+    insert_note(&mut song, id(1001), id(100), 700, 240, 60);
+    song.grooves.get_mut(&id(300)).unwrap().quantize_bp = 5_000;
+    assert_eq!(played(&song)[1], (1_190, 240, 100));
+    song.meta.groove_amount_bp = 10_000;
+    assert_eq!(played(&song)[1], (1_230, 240, 88));
+
+    // A groove that was deleted or never arrived means straight timing, without a diagnostic.
+    song.meta.default_groove_id = Some(id(300));
+    song.grooves.get_mut(&id(300)).unwrap().deleted = true;
+    assert_eq!(played(&song)[1], (1_180, 240, 100));
+    mode(&mut song, GrooveMode::Custom(id(301)));
+    assert_eq!(played(&song)[1], (1_180, 240, 100));
+}
+
+#[test]
+fn grooved_notes_stay_in_the_clip_and_follow_the_tempo() {
+    let mut song = grooved_song((-60, 0), (60, 0));
+    song.meta.default_groove_id = Some(id(300));
+    // The first note cannot leave the clip, and the last one can neither.
+    insert_note(&mut song, id(1002), id(100), 2_399, 240, 60);
+    assert_eq!(
+        played(&song),
+        [(960, 240, 100), (1_260, 240, 100), (2_819, 61, 100)]
+    );
+    insert_note(&mut song, id(1002), id(100), 2_160 + 235, 240, 60);
+    song.grooves.get_mut(&id(300)).unwrap().steps[0].tick_offset = 480;
+    assert_eq!(played(&song)[2], (2_879, 1, 100));
+
+    // Also at the very start of the song.
+    song.grooves.get_mut(&id(300)).unwrap().steps[0].tick_offset = -480;
+    song.clips.get_mut(&id(100)).unwrap().start = TimelinePos::Ticks(0);
+    assert_eq!(played(&song)[0], (0, 240, 100));
+
+    // The shift is in ticks, so the tempo applies to it.
+    song.tempo_events.insert(
+        id(500),
+        TempoEvent {
+            tick: 0,
+            bpm_milli: 240_000,
+            curve: AutomationCurve::Step,
+            deleted: false,
+        },
+    );
+    let (graph, _) = compile(&song);
+    assert_eq!(graph.notes()[1].start_sample * 2, 300 * 25);
 }

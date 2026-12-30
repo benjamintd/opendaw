@@ -146,6 +146,7 @@ fn song(devices: &[FactoryPreset], phrase: Phrase) -> SongState {
         solo: false,
         output_track_id: (kind != TrackKind::Master).then_some(master),
         deleted: false,
+        groove_mode: daw_model::GrooveMode::Inherit,
     };
     SongState {
         meta: SongMeta {
@@ -155,6 +156,8 @@ fn song(devices: &[FactoryPreset], phrase: Phrase) -> SongState {
             time_sig_num: 4,
             time_sig_den: 4,
             master_track_id: master,
+            default_groove_id: None,
+            groove_amount_bp: 10_000,
         },
         tempo_events: BTreeMap::new(),
         tracks: BTreeMap::from([
@@ -208,6 +211,7 @@ fn song(devices: &[FactoryPreset], phrase: Phrase) -> SongState {
         automation_points: BTreeMap::new(),
         pad_samples: BTreeMap::new(),
         markers: BTreeMap::new(),
+        grooves: BTreeMap::new(),
         routes: BTreeMap::new(),
         notes: phrase
             .into_iter()

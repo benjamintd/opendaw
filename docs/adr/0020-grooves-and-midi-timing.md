@@ -1,6 +1,6 @@
 # PRD 0020: Ableton-Style Grooves & Non-Destructive MIDI Grid Timing
 
-- **Status:** Proposed
+- **Status:** Proposed; phase 1 implemented (§5)
 - **Date:** 2026-12-30
 - **Builds on:** ADR 0001 (`PPQ = 960`, `TempoMap`, `quantize_tick`, `SongMeta`, `Track`), ADR 0002 (flat CRDT tables, `ChangeBatch`), ADR 0005 (`daw-cli` TOML), ADR 0008 (dark-studio tokens & Left Pane browser), ADR 0009 (`Note`, `ClipKind::Midi`, `PianoRoll`), PRD 0014 (`daw-analysis` onset detector), PRD 0018 (drag-and-drop onto tracks), PRD 0019 (MIDI FX / Arp tempo sync)
 
@@ -183,3 +183,11 @@ Adding a factory groove to the song copies its template into the song's `Groove`
 | 3 | **Extract Groove** from MIDI clips and audio clips (via `daw-analysis` onset detector) + optional per-clip `groove_mode` override + MIDI FX (PRD 0019 Arp) groove-pocket sync | Steal the pocket from any drum loop or MIDI take and apply it across tracks or clips | Extracted groove from a swung MIDI or audio loop reproduces the pocket within `<= 2` ticks and passes Playwright E2E |
 
 **Out of scope:** Real-time audio clip warping to a groove template (depends on future Elastic Audio / Warp Markers ADR; today audio tracks can use PRD 0014 slice-quantize + extracted groove offsets).
+
+## 5. Phase 1 as Built
+
+- The steps of a groove are one LWW cell, so two people editing one groove's steps at once keep one version.
+- A groove that is deleted or missing plays straight, without a diagnostic. `quantize_bp` applies at any global amount.
+- A grooved note start stays inside its clip's window and its length does not change. Notes outside the window are left alone, by the compiler and by a commit.
+- The new `SongMeta` and `Track` cells are optional: songs from before grooves have none, load with the defaults and need no migration. Undoing the first write of one writes its default.
+- `PROTOCOL_VERSION` is 5. A browser tab with version 4 gets `unsupported_protocol` and stops until it is reloaded. `daw` now sends `X-Daw-Protocol`; one that does not is refused with `unsupported_protocol` when it syncs a song with groove cells, which it could not read, and keeps working on other songs.

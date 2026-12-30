@@ -16,12 +16,13 @@ import {
 import { blobsExist, getBlob, getPackFile, putBlob } from "./blobs";
 import { buildInfo, buildVersion } from "./build-info";
 import { parseUuid, truncateUtf8 } from "./bytes";
+import { SongMetaField, TrackField } from "./fields";
 import { checkGate } from "./gate";
 import { HttpError, errorResponse, readJsonObject, readText } from "./http";
 import * as L from "./limits";
 import { llmsText } from "./llms";
 import { describeApi, matchRoute } from "./operations";
-import { ProtocolError, type Role } from "./protocol";
+import { ProtocolError, TableId, type CellEntry, type Role } from "./protocol";
 import { TICKET_HEADER, type Outcome, type SongDurableObject } from "./song-do";
 import { asText } from "./validator";
 
@@ -35,6 +36,22 @@ function bearer(request: Request): string {
   const token = /^Bearer (\S+)$/i.exec(request.headers.get("authorization") ?? "")?.[1];
   if (!token) throw new HttpError(401, "unauthenticated", "missing bearer token");
   return token;
+}
+
+/**
+ * A `daw` from before protocol 5. It fails on cells it does not know, with a message that helps
+ * nobody, so it is told to update instead. Newer ones say which protocol they speak.
+ */
+function isOutdatedDaw(request: Request): boolean {
+  return request.headers.get("user-agent") === "daw-cli" && !request.headers.has(L.PROTOCOL_HEADER);
+}
+
+function isGrooveCell({ key }: CellEntry): boolean {
+  return (
+    key.table === TableId.Groove ||
+    (key.table === TableId.Track && key.field_id === TrackField.GrooveMode) ||
+    (key.table === TableId.SongMeta && key.field_id >= SongMetaField.DefaultGrooveId)
+  );
 }
 
 function rejectToken(): never {
@@ -171,6 +188,10 @@ async function dispatch(request: Request, env: Env, name: string | null): Promis
       const identity = await authenticate(request, env, songId);
       const outcome = await song().sync(identity, parseUintParam(url, "since_seq", 0));
       if (!outcome.ok) return errorResponse(outcome.status, outcome.error);
+      if (isOutdatedDaw(request) && outcome.value.delta.cells.some(isGrooveCell)) {
+        const message = `this song uses grooves, which this version of daw cannot read; get the current one as ${url.origin}/llms.txt says`;
+        return errorResponse(400, { code: "unsupported_protocol", message });
+      }
       const { role, ...body } = outcome.value;
       const assetToken = await mintAssetToken(env.EDGE_TOKEN_SECRET, songId, role, Date.now());
       return Response.json({ ...body, asset_token: assetToken, ...buildVersion(env) });

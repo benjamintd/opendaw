@@ -19,6 +19,10 @@ const MAX_ERROR_BYTES: usize = 64 << 10;
 /// Server cap on hashes per `assets/exists` request.
 const MAX_EXISTS_HASHES: usize = 128;
 
+/// `PROTOCOL_VERSION` of the sync server that this program was made for. The server tells a `daw`
+/// that is too old for a song to update.
+const PROTOCOL_VERSION: &str = "5";
+
 /// Which R2 namespace a blob lives in.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum BlobKind {
@@ -237,7 +241,8 @@ impl Client {
             let mut request = self
                 .agent
                 .request(method, &url)
-                .set("Authorization", &format!("Bearer {token}"));
+                .set("Authorization", &format!("Bearer {token}"))
+                .set("X-Daw-Protocol", PROTOCOL_VERSION);
             if let Some(password) = &self.site_password {
                 request = request.set("X-Site-Password", password);
             }

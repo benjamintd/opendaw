@@ -14,7 +14,7 @@ use daw_crdt::{
 use daw_model::plugins::{URI_BUILTIN_DRIVE, drive_model, drive_params};
 use daw_model::{
     AssetHash, AudioAsset, AudioCodec, AutomationCurve, AutomationPoint, AutomationTarget, Clip,
-    ClipKind, EntityId, FiniteF32, Marker, Note, PluginInstance, Rank, Route, SongState,
+    ClipKind, EntityId, FiniteF32, Groove, GrooveMode, GrooveStep, Marker, Note, PluginInstance, Rank, Route, SongState,
     TempoEvent, TimelinePos, Track, TrackKind, find_builtin, takes_sidechain,
 };
 use std::collections::BTreeMap;
@@ -134,6 +134,33 @@ fn random_state(seed: u64) -> SongState {
         };
         s.markers.insert(eid(200 + i), m);
     }
+    let any_groove = |rng: &mut SimRng| eid(300 + rng.range_u64(0, 6) as u32);
+    for i in 0..rng.range_u64(0, 5) as u32 {
+        let bases = daw_model::limits::VALID_GROOVE_BASE_TICKS;
+        let steps = (0..rng.range_u64(1, 8)).map(|_| GrooveStep {
+            tick_offset: rng.range_u64(0, 960) as i16 - 480,
+            velocity_delta: (rng.range_u64(0, 254) as i16 - 127) as i8,
+        });
+        let steps = steps.collect();
+        let g = Groove {
+            name: match rng.range_u64(0, 4) {
+                0 => "none".into(),
+                1 => "inherit".into(),
+                2 => eid(300).to_string(),
+                _ => name(rng),
+            },
+            base_ticks: pick(rng, &bases),
+            steps,
+            quantize_bp: rng.range_u64(0, 10_000) as u16,
+            timing_bp: rng.range_u64(0, 10_000) as u16,
+            random_bp: rng.range_u64(0, 10_000) as u16,
+            velocity_bp: rng.range_u64(0, 20_000) as i16 - 10_000,
+            deleted: chance(rng, 20),
+        };
+        s.grooves.insert(eid(300 + i), g);
+    }
+    s.meta.default_groove_id = chance(rng, 50).then(|| any_groove(rng));
+    s.meta.groove_amount_bp = rng.range_u64(0, 13_000) as u16;
     let mut tracks = vec![eid(MASTER)];
     for i in 0..rng.range_u64(0, 7) as u32 {
         let id = eid(1_000 + i);
@@ -153,6 +180,11 @@ fn random_state(seed: u64) -> SongState {
             solo: chance(rng, 10),
             output_track_id: output,
             deleted: chance(rng, 25),
+            groove_mode: match rng.range_u64(0, 4) {
+                0 => GrooveMode::None,
+                1 | 2 => GrooveMode::Custom(any_groove(rng)),
+                _ => GrooveMode::Inherit,
+            },
         };
         s.tracks.insert(id, t);
         tracks.push(id);
@@ -327,6 +359,14 @@ fn editing_toml_into_any_other_state_reaches_exactly_that_state() {
         for t in wanted.tracks.values_mut() {
             t.output_track_id = t.output_track_id.filter(|id| ok_dst.contains(id));
         }
+        let grooves = view(&wanted).grooves;
+        for t in wanted.tracks.values_mut() {
+            if matches!(t.groove_mode, GrooveMode::Custom(id) if !grooves.contains_key(&id)) {
+                t.groove_mode = GrooveMode::None;
+            }
+        }
+        let default = &mut wanted.meta.default_groove_id;
+        *default = default.filter(|id| grooves.contains_key(id));
         let kinds: BTreeMap<EntityId, TrackKind> = wanted
             .tracks
             .iter()
@@ -367,6 +407,15 @@ fn editing_toml_into_any_other_state_reaches_exactly_that_state() {
             .unwrap_or_else(|e| panic!("seed {seed}: {e}"));
         // Reviving a deleted track also revives its orphans, which TOML never showed and so
         // must not tombstone (ADR 0005 §2.2.3). Everything else matches exactly.
+        // A track without notes that inherits has no `groove` line, which changes nothing.
+        for (id, t) in &mut wanted.tracks {
+            if t.kind != TrackKind::Midi
+                && t.groove_mode == GrooveMode::Inherit
+                && let Some(before) = base.tracks.get(id)
+            {
+                t.groove_mode = before.groove_mode;
+            }
+        }
         let mut reached = plan.desired.clone();
         let (seen, target) = (view(&base), view(&wanted));
         reached
@@ -412,6 +461,7 @@ fn demo() -> SongState {
             solo: false,
             output_track_id: Some(master),
             deleted: false,
+            groove_mode: daw_model::GrooveMode::Inherit,
         };
         s.tracks.insert(eid(id), t);
     }

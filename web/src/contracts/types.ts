@@ -31,6 +31,11 @@ export const MAX_PLUGINS_PER_TRACK = 8;
 export const MAX_ROUTES = 256;
 export const MAX_TEMPO_EVENTS = 256;
 export const MAX_MARKERS = 128;
+export const MAX_GROOVES = 64;
+export const MAX_GROOVE_STEPS = 64;
+/** 100% of `SongMetaDto.groove_amount_bp`, which goes up to 130%. */
+export const FULL_GROOVE_AMOUNT_BP = 10_000;
+export const MAX_GROOVE_AMOUNT_BP = 13_000;
 export const MAX_TEMPO_SEGMENTS = 4_096;
 export const TEMPO_RAMP_STEP_TICKS = 120;
 export const MAX_TEMPO_RAMP_SEGMENTS = 256;
@@ -40,7 +45,7 @@ export const MAX_TRACK_GAIN_DB = 12;
 export const MAX_ROUTE_GAIN_DB = 12;
 export const MAX_CLIP_GAIN_DB = 24;
 export const MASTER_DEFAULT_COLOR_RGB = 0x7b8794;
-export const PROTOCOL_VERSION = 4;
+export const PROTOCOL_VERSION = 5;
 export const MAX_CLOCK_DRIFT_MS = 60_000;
 export const MAX_WRITES_PER_BATCH = 1_024;
 /** New clips that fit in one batch, next to the deletion of the old one. */
@@ -62,6 +67,8 @@ export const TableId = {
   Marker: 9,
   /** Field ids are pads, from 0. */
   PadSample: 12,
+  /** The song's groove pool (PRD 0020 §2.4). */
+  Groove: 13,
 } as const;
 export type TableId = (typeof TableId)[keyof typeof TableId];
 
@@ -87,6 +94,9 @@ export const SongMetaField = {
   TimeSigNum: 3,
   TimeSigDen: 4,
   MasterTrackId: 5,
+  /** This and the next are absent in songs from before grooves. */
+  DefaultGrooveId: 6,
+  GrooveAmountBp: 7,
 } as const;
 
 export const TempoEventField = {
@@ -107,6 +117,8 @@ export const TrackField = {
   Solo: 7,
   OutputTrackId: 8,
   Deleted: 9,
+  /** Absent in songs from before grooves, and on new tracks: they inherit. */
+  GrooveMode: 10,
 } as const;
 
 export const ClipField = {
@@ -163,6 +175,17 @@ export const MarkerField = {
   Deleted: 3,
 } as const;
 
+export const GrooveField = {
+  Name: 0,
+  BaseTicks: 1,
+  Steps: 2,
+  QuantizeBp: 3,
+  TimingBp: 4,
+  RandomBp: 5,
+  VelocityBp: 6,
+  Deleted: 7,
+} as const;
+
 // ─── CRDT Wire Types (matches `workers/sync-server/src/protocol.ts`) ──────────
 
 export interface CellKeyDto {
@@ -197,6 +220,15 @@ export interface NoteValueDto {
   deleted: boolean;
 }
 
+/** One grid position of a groove. */
+export interface GrooveStepDto {
+  tick_offset: number;
+  velocity_delta: number;
+}
+
+/** The groove of a MIDI track: the song's default, straight, or one from the pool. */
+export type GrooveModeDto = { type: "inherit" } | { type: "none" } | { type: "custom"; value: EntityId };
+
 export type CellValueDto =
   | { type: "unset" }
   | { type: "bool"; value: boolean }
@@ -212,7 +244,10 @@ export type CellValueDto =
   | { type: "automation_target"; value: AutomationTargetDto }
   | { type: "enum_tag"; value: number }
   | { type: "str"; value: string }
-  | { type: "note"; value: NoteValueDto };
+  | { type: "note"; value: NoteValueDto }
+  | { type: "i32"; value: number }
+  | { type: "groove_steps"; value: GrooveStepDto[] }
+  | { type: "groove_mode"; value: GrooveModeDto };
 
 export interface CellEntryDto {
   key: CellKeyDto;
@@ -479,6 +514,10 @@ export interface SongMetaDto {
   time_sig_num: number;
   time_sig_den: number;
   master_track_id: EntityId;
+  /** Groove of the MIDI tracks that inherit. */
+  default_groove_id: EntityId | null;
+  /** Scales the timing, random and velocity of all grooves. */
+  groove_amount_bp: number;
 }
 
 export interface TempoEventDto {
@@ -502,6 +541,7 @@ export interface TrackDto {
   solo: boolean;
   output_track_id: EntityId | null;
   deleted: boolean;
+  groove_mode: GrooveModeDto;
 }
 
 export interface AudioClipDto {
@@ -583,6 +623,19 @@ export interface MarkerDto {
   deleted: boolean;
 }
 
+/** Repeating timing and velocity feel in the song's groove pool (PRD 0020 §2.4). */
+export interface GrooveDto {
+  id: EntityId;
+  name: string;
+  base_ticks: number;
+  steps: GrooveStepDto[];
+  quantize_bp: number;
+  timing_bp: number;
+  random_bp: number;
+  velocity_bp: number;
+  deleted: boolean;
+}
+
 export interface SongStateDto {
   meta: SongMetaDto;
   tempo_events: Record<EntityId, TempoEventDto>;
@@ -598,6 +651,7 @@ export interface SongStateDto {
   routes: Record<EntityId, RouteDto>;
   notes: Record<EntityId, NoteDto>;
   markers: Record<EntityId, MarkerDto>;
+  grooves: Record<EntityId, GrooveDto>;
 }
 
 export function pluginParamKey(pluginId: EntityId, paramId: number): string {

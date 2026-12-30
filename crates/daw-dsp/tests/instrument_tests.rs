@@ -38,6 +38,7 @@ fn track(kind: TrackKind, rank: &str) -> Track {
         solo: false,
         output_track_id: (kind != TrackKind::Master).then_some(MASTER),
         deleted: false,
+        groove_mode: daw_model::GrooveMode::Inherit,
     }
 }
 
@@ -51,6 +52,8 @@ fn song(instruments: &[&str]) -> SongState {
             time_sig_num: 4,
             time_sig_den: 4,
             master_track_id: MASTER,
+            default_groove_id: None,
+            groove_amount_bp: 10_000,
         },
         tempo_events: BTreeMap::new(),
         tracks: BTreeMap::from([(MASTER, track(TrackKind::Master, "V"))]),
@@ -60,6 +63,7 @@ fn song(instruments: &[&str]) -> SongState {
         plugin_params: BTreeMap::new(),
         pad_samples: BTreeMap::new(),
         markers: BTreeMap::new(),
+        grooves: BTreeMap::new(),
         automation_points: BTreeMap::new(),
         routes: BTreeMap::new(),
         notes: BTreeMap::new(),

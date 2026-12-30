@@ -16,8 +16,8 @@ use daw_graph::{
 use daw_model::limits::{ASSET_CHUNK_SAMPLES, CANONICAL_SAMPLE_RATE_HZ};
 use daw_model::packs;
 use daw_model::{
-    AssetHash, AudioAsset, AutomationPoint, Clip, ClipKind, EntityId, FiniteF32, Marker, Note,
-    PluginInstance, Route, SongMeta, SongState, TempoEvent, TimelinePos, Track,
+    AssetHash, AudioAsset, AutomationPoint, Clip, ClipKind, EntityId, FiniteF32, Groove, Marker,
+    Note, PluginInstance, Route, SongMeta, SongState, TempoEvent, TimelinePos, Track,
 };
 use serde::Deserialize;
 use std::cell::Cell;
@@ -218,6 +218,8 @@ struct SongStateDtoDe {
     notes: BTreeMap<EntityId, Note>,
     #[serde(default)]
     markers: BTreeMap<EntityId, Marker>,
+    #[serde(default)]
+    grooves: BTreeMap<EntityId, Groove>,
 }
 
 fn split_pair_key(key: &str) -> Result<(EntityId, u32), String> {
@@ -300,6 +302,7 @@ pub fn parse_song_state_dto(json: &str) -> Result<SongState, String> {
         routes: dto.routes,
         notes: dto.notes,
         markers: dto.markers,
+        grooves: dto.grooves,
     })
 }
 
@@ -695,7 +698,8 @@ impl StemExporter {
     }
 
     pub fn wav_header(&self) -> [u8; 44] {
-        self.mix_encoder.header_bytes(self.session.total_requested())
+        self.mix_encoder
+            .header_bytes(self.session.total_requested())
     }
 
     /// Total streams: `1` (`mix.wav` at index `0`) + `stem_track_ids.len()` (`1..=K`).

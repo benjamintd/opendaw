@@ -31,8 +31,9 @@ use daw_model::plugins::{
     URI_BUILTIN_SYNTH, URI_BUILTIN_TAPE, URI_BUILTIN_UTILITY, drum_pad, takes_sidechain,
 };
 use daw_model::{
-    AutomationCurve, AutomationTarget, ClipKind, EntityId, PluginDescriptor, PluginInstance, Rank,
-    Route, SongState, TempoMap, Tick, TimelinePos, Track, TrackKind, find_builtin,
+    AutomationCurve, AutomationTarget, ClipKind, ClipWindow, EntityId, Groove, PluginDescriptor,
+    PluginInstance, Rank, Route, SongState, TempoMap, Tick, TimelinePos, Track, TrackKind,
+    effective_groove, find_builtin, groove_clip_note,
 };
 use std::collections::BTreeMap;
 
@@ -77,11 +78,10 @@ struct PendingPlugin<'a> {
 }
 
 /// The audible window of a MIDI clip.
-struct MidiClip {
+struct MidiClip<'a> {
     topo_track: usize,
-    start_tick: Tick,
-    offset_ticks: Tick,
-    length_ticks: Tick,
+    window: ClipWindow,
+    groove: Option<&'a Groove>,
     note_count: usize,
 }
 
@@ -1053,7 +1053,7 @@ pub fn compile_into(
     // 10. Resolve Clips, Cross-Field CRDT Clamping & Voice Priority Rank
     // -------------------------------------------------------------------------
     let mut compiled_clips: Vec<CompiledClip> = Vec::new();
-    let mut midi_clips: BTreeMap<EntityId, MidiClip> = BTreeMap::new();
+    let mut midi_clips: BTreeMap<EntityId, MidiClip<'_>> = BTreeMap::new();
     let mut active_clip_count = 0usize;
 
     for (&clip_id, clip) in &state.clips {
@@ -1173,9 +1173,14 @@ pub fn compile_into(
                     clip_id,
                     MidiClip {
                         topo_track: topo_u,
-                        start_tick,
-                        offset_ticks: *offset_ticks,
-                        length_ticks: *length_ticks,
+                        window: ClipWindow {
+                            start_tick,
+                            offset_ticks: *offset_ticks,
+                            length_ticks: *length_ticks,
+                        },
+                        groove: kept_tracks[topo_raw[topo_u]]
+                            .track
+                            .and_then(|track| effective_groove(state, track)),
                         note_count: 0,
                     },
                 );
@@ -1224,7 +1229,7 @@ pub fn compile_into(
     out.clip_len = compiled_clips.len() as u32;
 
     // -------------------------------------------------------------------------
-    // 10b. Notes: window, tempo & limits (ADR 0009 §2.1, §2.3)
+    // 10b. Notes: window, groove, tempo & limits (ADR 0009 §2.1, §2.3; PRD 0020 §2.3)
     // -------------------------------------------------------------------------
     let has_instrument: Vec<bool> = pending_plugins_by_topo
         .iter()
@@ -1260,11 +1265,12 @@ pub fn compile_into(
         active_note_count += 1;
         clip.note_count += 1;
 
+        let window = clip.window;
         // A note that starts outside the window is silent, even if it reaches into it.
-        let Some(into_clip) = u64::from(note.start_tick).checked_sub(clip.offset_ticks) else {
+        let Some(into_clip) = u64::from(note.start_tick).checked_sub(window.offset_ticks) else {
             continue;
         };
-        if into_clip >= clip.length_ticks {
+        if into_clip >= window.length_ticks {
             continue;
         }
         if !has_instrument[clip.topo_track] {
@@ -1275,11 +1281,18 @@ pub fn compile_into(
         if !audible[clip.topo_track] && !plays_key[clip.topo_track] {
             continue;
         }
+        let (content_tick, velocity) = clip
+            .groove
+            .and_then(|groove| {
+                groove_clip_note(groove, state.meta.groove_amount_bp, note_id, note, window)
+            })
+            .unwrap_or((note.start_tick, note.velocity));
+        let into_clip = u64::from(content_tick).saturating_sub(window.offset_ticks);
         let end_in_clip = into_clip
             .saturating_add(u64::from(note.length_ticks))
-            .min(clip.length_ticks);
-        let start_tick = clip.start_tick.saturating_add(into_clip);
-        let end_tick = clip
+            .min(window.length_ticks);
+        let start_tick = window.start_tick.saturating_add(into_clip);
+        let end_tick = window
             .start_tick
             .saturating_add(end_in_clip)
             .min(MAX_SONG_TICKS);
@@ -1299,7 +1312,7 @@ pub fn compile_into(
                 length_samples: (end - start) as u32,
                 track_idx: clip.topo_track as u8,
                 pitch: note.pitch.min(MAX_MIDI_VALUE),
-                velocity: note.velocity.clamp(1, MAX_MIDI_VALUE),
+                velocity: velocity.clamp(1, MAX_MIDI_VALUE),
             },
             note_id,
         ));

@@ -8,6 +8,7 @@ pub mod diff;
 pub mod duplicate;
 pub mod error;
 pub mod fsio;
+pub mod groove;
 pub mod group;
 pub mod http;
 pub mod import;

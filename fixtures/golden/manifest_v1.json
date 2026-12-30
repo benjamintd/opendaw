@@ -239,6 +239,21 @@
       "sha256": "b848c24b8203984efa2b6126eca6e0a808d6932df84b45f241c7eab4f5280571",
       "song_state_file": "drum_kit.song.json",
       "start_sample": 0
+    },
+    {
+      "assets": [],
+      "compiled_graph_file": "grooves.dgrf",
+      "debug_assert_finite": true,
+      "description": "Song and track grooves with random timing and accents (PRD 0020)",
+      "end_sample": 48000,
+      "expected_nan_guard_faults": 0,
+      "layout": "planar_stereo_f32_le",
+      "name": "grooves",
+      "pdc_master_latency": 0,
+      "requires_test_plugins": false,
+      "sha256": "fd3846b3d7721dc0b2f18617cddfc36ae98ad42b8f205364377a2f80fcdfc375",
+      "song_state_file": "grooves.song.json",
+      "start_sample": 0
     }
   ],
   "hash_algorithm": "sha256_planar_stereo_f32_le_canonical_zero",

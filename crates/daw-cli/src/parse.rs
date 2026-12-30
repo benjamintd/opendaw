@@ -6,13 +6,14 @@
 //! pitches may be given in musical words, see `shorthand`.
 
 use crate::error::{CliError, Result};
+use crate::groove;
 use crate::project::{Files, SONG_FILE, curve_name, kind_name, pad_keys};
 use crate::shorthand;
 use daw_model::drum_kit::pad_by_key;
 use daw_model::limits::MAX_COLOR_RGB;
 use daw_model::{
     AssetHash, AudioAsset, AutomationCurve, AutomationPoint, AutomationTarget, Clip, ClipKind,
-    EntityId, FiniteF32, Marker, Note, ParamUnit, PluginInstance, Rank, Route, SongMeta, SongState,
+    EntityId, FiniteF32, Groove, GrooveMode, Marker, Note, ParamUnit, PluginInstance, Rank, Route, SongMeta, SongState,
     TempoEvent, TimelinePos, Track, TrackKind, find_builtin, takes_sidechain,
 };
 use serde_json::json;
@@ -125,6 +126,18 @@ impl<'a> Tbl<'a> {
             .map(|name| format!(" for {name:?}"))
             .unwrap_or_default();
         self.err("", format!("set {}, not both{name}", keys.join(" or ")))
+    }
+
+    /// A percentage with at most two decimals, in basis points.
+    fn percent<T: TryFrom<i32>>(&self, key: &'static str) -> Result<Option<T>> {
+        self.get(key)
+            .map(|v| {
+                let bp = groove::parse_percent(v).ok_or_else(|| {
+                    self.err(key, "must be a percentage with at most two decimals")
+                })?;
+                T::try_from(bp).map_err(|_| self.err(key, format!("{v} is out of range")))
+            })
+            .transpose()
     }
 
     fn float(&self, key: &'static str) -> Result<Option<FiniteF32>> {
@@ -299,7 +312,9 @@ impl<'a> Parser<'a> {
             time_sig_num: t.or("time_sig_num", t.uint("time_sig_num")?, None)?,
             time_sig_den: t.or("time_sig_den", t.uint("time_sig_den")?, None)?,
             master_track_id: t.or("master_track_id", t.entity_id("master_track_id")?, None)?,
+            ..self.view.meta.clone()
         };
+        self.grooves(&t)?;
         for e in t.tables("tempo_events")? {
             let (id, _) = self.id(&e)?;
             let tick = e.uint_or("tick", "bar", |v| {
@@ -348,6 +363,76 @@ impl<'a> Parser<'a> {
             }
         }
         t.finish()
+    }
+
+    /// The groove pool and the song's groove. What is left out of `[groove]` stays as it is, so
+    /// files that an older `daw` pulled still work.
+    fn grooves(&mut self, t: &Tbl<'_>) -> Result<()> {
+        for g in t.tables("grooves")? {
+            let (id, _) = self.id(&g)?;
+            let new = !self.base.grooves.contains_key(&id);
+            let base = g
+                .string("base")?
+                .map(|s| {
+                    let expected = || format!("must be one of {}", groove::base_names());
+                    groove::parse_base(s).ok_or_else(|| g.err("base", expected()))
+                })
+                .transpose()?;
+            let steps = g
+                .get("steps")
+                .map(|v| {
+                    let shape = "must be a list of [ticks, velocity], such as [[0, 0], [38, -12]]";
+                    groove::parse_steps(v).ok_or_else(|| g.err("steps", shape))
+                })
+                .transpose()?;
+            let full = daw_model::grooves::FULL_BP;
+            let entry = Groove {
+                name: g.or("name", g.string("name")?.map(str::to_string), None)?,
+                base_ticks: g.or("base", base, new.then_some(240))?,
+                steps: g.or("steps", steps, None)?,
+                quantize_bp: g.or("quantize_pct", g.percent("quantize_pct")?, new.then_some(0))?,
+                timing_bp: g.or("timing_pct", g.percent("timing_pct")?, new.then_some(full))?,
+                random_bp: g.or("random_pct", g.percent("random_pct")?, new.then_some(0))?,
+                velocity_bp: g.or("velocity_pct", g.percent("velocity_pct")?, new.then_some(0))?,
+                deleted: false,
+            };
+            g.finish()?;
+            if self.view.grooves.insert(id, entry).is_some() {
+                return Err(duplicate(&g, "groove", id));
+            }
+        }
+        let Some(value) = t.get("groove") else {
+            return Ok(());
+        };
+        let table = value
+            .as_table()
+            .ok_or_else(|| t.err("groove", "must be a table ([groove])"))?;
+        let settings = Tbl::new(t.file, "groove", table);
+        if let Some(name) = settings.string("default")? {
+            let before = self.base.meta.default_groove_id;
+            self.view.meta.default_groove_id = match name {
+                groove::NONE => None,
+                _ => Some(self.groove_ref(&settings, "default", name, before)?),
+            };
+        }
+        if let Some(amount) = settings.percent("amount_pct")? {
+            self.view.meta.groove_amount_bp = amount;
+        }
+        settings.finish()
+    }
+
+    /// A groove of the pool by name or id. The one it was `before` may be missing.
+    fn groove_ref(
+        &self,
+        t: &Tbl<'_>,
+        key: &str,
+        name: &str,
+        before: Option<EntityId>,
+    ) -> Result<EntityId> {
+        match before {
+            Some(id) if EntityId::from_str(name) == Ok(id) => Ok(id),
+            _ => groove::find_groove(name, &self.view.grooves).map_err(|e| t.err(key, e.message)),
+        }
     }
 
     fn clip(&mut self, t: &Tbl<'_>, track_id: EntityId, drums: bool) -> Result<()> {
@@ -598,6 +683,18 @@ impl<'a> Parser<'a> {
             solo: t.or("solo", t.boolean("solo")?, new.then_some(false))?,
             output_track_id: None,
             deleted: false,
+            groove_mode: match (t.string("groove")?, self.base.tracks.get(&id)) {
+                (None, old) => old.map_or(GrooveMode::Inherit, |old| old.groove_mode),
+                (Some(groove::INHERIT), _) => GrooveMode::Inherit,
+                (Some(groove::NONE), _) => GrooveMode::None,
+                (Some(name), old) => {
+                    let before = old.and_then(|old| match old.groove_mode {
+                        GrooveMode::Custom(id) => Some(id),
+                        _ => None,
+                    });
+                    GrooveMode::Custom(self.groove_ref(&t, "groove", name, before)?)
+                }
+            },
         };
         let output = Self::track_ref(&t, "output_track_id", "output_track")?;
         let drums = shorthand::plays_drums(t.table);
@@ -872,6 +969,7 @@ pub fn parse_workspace(
             routes: BTreeMap::new(),
             notes: BTreeMap::new(),
             markers: BTreeMap::new(),
+            grooves: BTreeMap::new(),
         },
         minted: 0,
     };

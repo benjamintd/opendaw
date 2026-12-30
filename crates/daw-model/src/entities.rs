@@ -15,6 +15,16 @@ pub struct SongMeta {
     pub time_sig_num: u8,
     pub time_sig_den: u8,
     pub master_track_id: EntityId,
+    /// Groove of every MIDI track that inherits (PRD 0020 §2.2). Songs from before it have none.
+    #[serde(default)]
+    pub default_groove_id: Option<EntityId>,
+    /// Scales the timing, random and velocity of all grooves. 10_000 is 100%.
+    #[serde(default = "full_groove")]
+    pub groove_amount_bp: u16,
+}
+
+fn full_groove() -> u16 {
+    10_000
 }
 
 /// Tempo marker anchored at a musical tick.
@@ -53,6 +63,43 @@ pub struct Track {
     pub mute: bool,
     pub solo: bool,
     pub output_track_id: Option<EntityId>,
+    pub deleted: bool,
+    /// Songs from before grooves have no such field.
+    #[serde(default)]
+    pub groove_mode: GrooveMode,
+}
+
+/// Which groove a MIDI track plays (PRD 0020 §2.2).
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "value", rename_all = "snake_case")]
+pub enum GrooveMode {
+    /// The song's default groove.
+    #[default]
+    Inherit,
+    /// Straight, also when the song has a default groove.
+    None,
+    Custom(EntityId),
+}
+
+/// One grid position of a groove.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GrooveStep {
+    pub tick_offset: i16,
+    pub velocity_delta: i8,
+}
+
+/// Repeating timing and velocity feel in the song's groove pool (PRD 0020 §2.4).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Groove {
+    pub name: String,
+    pub base_ticks: u16,
+    pub steps: Vec<GrooveStep>,
+    /// Straight quantization before the groove's own shift.
+    pub quantize_bp: u16,
+    pub timing_bp: u16,
+    pub random_bp: u16,
+    /// Negative values turn accents around.
+    pub velocity_bp: i16,
     pub deleted: bool,
 }
 
@@ -184,6 +231,9 @@ pub struct SongState {
     /// Arrangement markers / section dividers (PRD 0013 §2.4). Absent in snapshots written before it.
     #[serde(default)]
     pub markers: BTreeMap<EntityId, Marker>,
+    /// Groove pool (PRD 0020 §2.4). Absent in snapshots written before it.
+    #[serde(default)]
+    pub grooves: BTreeMap<EntityId, Groove>,
 }
 
 /// Maps by plugin and number, with `<uuid>:<u32>` keys in JSON.

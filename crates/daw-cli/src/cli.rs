@@ -9,6 +9,7 @@ use crate::inspect::{Topic, inspect};
 use crate::output::{Output, safe};
 use crate::parse::find_track;
 use crate::patch;
+use crate::groove;
 use crate::preset::{self, ApplyArgs};
 use crate::project;
 use crate::sync::{self, PullArgs};
@@ -134,6 +135,11 @@ enum Command {
     Patch {
         #[command(subcommand)]
         action: PatchAction,
+    },
+    /// List grooves, choose one for a track or the project, or write it into the notes
+    Groove {
+        #[command(subcommand)]
+        action: GrooveAction,
     },
     /// Render to WAV and print the SHA-256 of the samples
     Render {
@@ -262,6 +268,34 @@ enum PatchAction {
     Apply {
         /// Patch name, e.g. "Dusty Lo-Fi Rhodes"
         name: String,
+        /// Track name or id
+        #[arg(long)]
+        track: String,
+        #[command(flatten)]
+        push: PushArgs,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum GrooveAction {
+    /// The song's grooves and the factory grooves
+    List,
+    /// Set the groove of a track or the project; copies a factory groove into the song
+    #[command(group(clap::ArgGroup::new("target").required(true)))]
+    Apply {
+        /// Name or id, "none" for straight, or "inherit" for a track that follows the project
+        name: String,
+        /// Track name or id
+        #[arg(long, group = "target")]
+        track: Option<String>,
+        /// All tracks that inherit
+        #[arg(long, group = "target")]
+        project: bool,
+        #[command(flatten)]
+        push: PushArgs,
+    },
+    /// Write the groove into the notes of a track, which then sounds the same without one
+    Commit {
         /// Track name or id
         #[arg(long)]
         track: String,
@@ -574,6 +608,19 @@ fn run(cli: &Cli) -> Result<Output> {
             let push = label.as_deref();
             patch::apply(start, &patch::ApplyArgs { name, track, push })
         }
+        Command::Groove { action } => match action {
+            GrooveAction::List => groove::list(start),
+            GrooveAction::Apply {
+                name, track, push, ..
+            } => {
+                let label = push.label(&format!("Groove {name}"));
+                groove::apply(start, name, track.as_deref(), label.as_deref())
+            }
+            GrooveAction::Commit { track, push } => {
+                let label = push.label("Commit groove");
+                groove::commit(start, track, label.as_deref())
+            }
+        },
         Command::Render {
             range,
             out,

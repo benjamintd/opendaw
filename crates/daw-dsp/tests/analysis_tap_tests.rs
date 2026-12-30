@@ -67,6 +67,7 @@ fn build_eq4_song(bypass: bool, mid_gain_db: f32) -> (SongState, EntityId) {
             solo: false,
             output_track_id: None,
             deleted: false,
+            groove_mode: daw_model::GrooveMode::Inherit,
         },
     );
     tracks.insert(
@@ -82,6 +83,7 @@ fn build_eq4_song(bypass: bool, mid_gain_db: f32) -> (SongState, EntityId) {
             solo: false,
             output_track_id: Some(master_id),
             deleted: false,
+            groove_mode: daw_model::GrooveMode::Inherit,
         },
     );
 
@@ -152,9 +154,12 @@ fn build_eq4_song(bypass: bool, mid_gain_db: f32) -> (SongState, EntityId) {
             time_sig_num: 4,
             time_sig_den: 4,
             master_track_id: master_id,
+            default_groove_id: None,
+            groove_amount_bp: 10_000,
         },
         tempo_events: BTreeMap::new(),
         markers: BTreeMap::new(),
+        grooves: BTreeMap::new(),
         tracks,
         audio_assets,
         clips,

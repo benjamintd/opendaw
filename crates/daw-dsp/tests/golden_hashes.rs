@@ -22,7 +22,7 @@ use daw_model::plugins::{
 };
 use daw_model::{
     AssetHash, AudioAsset, AudioCodec, AutomationCurve, AutomationPoint, AutomationTarget, Clip,
-    ClipKind, EntityId, FiniteF32, Note, PluginInstance, Rank, SongMeta, SongState, TempoEvent,
+    ClipKind, EntityId, FiniteF32, Groove, GrooveMode, GrooveStep, Note, PluginInstance, Rank, SongMeta, SongState, TempoEvent,
     TimelinePos, Track, TrackKind,
 };
 use serde_json::Value;
@@ -129,6 +129,7 @@ fn base_song(title: &str) -> (SongState, EntityId) {
             solo: false,
             output_track_id: None,
             deleted: false,
+            groove_mode: daw_model::GrooveMode::Inherit,
         },
     );
     (
@@ -140,6 +141,8 @@ fn base_song(title: &str) -> (SongState, EntityId) {
                 time_sig_num: 4,
                 time_sig_den: 4,
                 master_track_id: master_id,
+                default_groove_id: None,
+                groove_amount_bp: 10_000,
             },
             tempo_events: BTreeMap::new(),
             tracks,
@@ -149,6 +152,7 @@ fn base_song(title: &str) -> (SongState, EntityId) {
             plugin_params: BTreeMap::new(),
             pad_samples: BTreeMap::new(),
             markers: BTreeMap::new(),
+            grooves: BTreeMap::new(),
             automation_points: BTreeMap::new(),
             routes: BTreeMap::new(),
             notes: BTreeMap::new(),
@@ -187,6 +191,7 @@ fn build_unity_passthrough() -> GoldenCase {
             solo: false,
             output_track_id: Some(master_id),
             deleted: false,
+            groove_mode: daw_model::GrooveMode::Inherit,
         },
     );
     song.tracks.insert(
@@ -202,6 +207,7 @@ fn build_unity_passthrough() -> GoldenCase {
             solo: false,
             output_track_id: Some(master_id),
             deleted: false,
+            groove_mode: daw_model::GrooveMode::Inherit,
         },
     );
 
@@ -290,6 +296,7 @@ fn build_crossfade_and_pan() -> GoldenCase {
             solo: false,
             output_track_id: Some(master_id),
             deleted: false,
+            groove_mode: daw_model::GrooveMode::Inherit,
         },
     );
     song.tracks.insert(
@@ -305,6 +312,7 @@ fn build_crossfade_and_pan() -> GoldenCase {
             solo: false,
             output_track_id: Some(master_id),
             deleted: false,
+            groove_mode: daw_model::GrooveMode::Inherit,
         },
     );
 
@@ -421,6 +429,7 @@ fn build_pdc_parallel_bus() -> GoldenCase {
             solo: false,
             output_track_id: Some(master_id),
             deleted: false,
+            groove_mode: daw_model::GrooveMode::Inherit,
         },
     );
     song.tracks.insert(
@@ -436,6 +445,7 @@ fn build_pdc_parallel_bus() -> GoldenCase {
             solo: false,
             output_track_id: Some(master_id),
             deleted: false,
+            groove_mode: daw_model::GrooveMode::Inherit,
         },
     );
     song.tracks.insert(
@@ -451,6 +461,7 @@ fn build_pdc_parallel_bus() -> GoldenCase {
             solo: false,
             output_track_id: Some(bus_id),
             deleted: false,
+            groove_mode: daw_model::GrooveMode::Inherit,
         },
     );
     song.plugins.insert(
@@ -545,6 +556,7 @@ fn build_full_channel_strip() -> GoldenCase {
             solo: false,
             output_track_id: Some(master_id),
             deleted: false,
+            groove_mode: daw_model::GrooveMode::Inherit,
         },
     );
     song.tracks.insert(
@@ -560,6 +572,7 @@ fn build_full_channel_strip() -> GoldenCase {
             solo: false,
             output_track_id: Some(bus_id),
             deleted: false,
+            groove_mode: daw_model::GrooveMode::Inherit,
         },
     );
 
@@ -792,6 +805,7 @@ fn build_fault_injection() -> GoldenCase {
             solo: false,
             output_track_id: Some(master_id),
             deleted: false,
+            groove_mode: daw_model::GrooveMode::Inherit,
         },
     );
 
@@ -872,6 +886,7 @@ fn build_instruments() -> GoldenCase {
                 solo: false,
                 output_track_id: Some(master_id),
                 deleted: false,
+                groove_mode: daw_model::GrooveMode::Inherit,
             },
         );
         let uri = if drums {
@@ -964,6 +979,7 @@ fn build_studio_fx() -> GoldenCase {
                 solo: false,
                 output_track_id: Some(output),
                 deleted: false,
+                groove_mode: daw_model::GrooveMode::Inherit,
             },
         );
     };
@@ -1151,6 +1167,7 @@ fn build_filter_tape_sync() -> GoldenCase {
                 solo: false,
                 output_track_id: Some(master_id),
                 deleted: false,
+                groove_mode: daw_model::GrooveMode::Inherit,
             },
         );
         let chain: [(&str, Vec<(u32, f32)>); 3] = [
@@ -1298,6 +1315,7 @@ fn build_sidechain() -> GoldenCase {
                 solo: false,
                 output_track_id: Some(master_id),
                 deleted: false,
+                groove_mode: daw_model::GrooveMode::Inherit,
             },
         );
         let mut clip_id = *track.as_bytes();
@@ -1437,6 +1455,7 @@ fn build_sampler() -> GoldenCase {
             solo: false,
             output_track_id: Some(master_id),
             deleted: false,
+            groove_mode: daw_model::GrooveMode::Inherit,
         },
     );
     song.plugins.insert(
@@ -1554,6 +1573,64 @@ fn build_drum_kit() -> GoldenCase {
     }
 }
 
+/// The tracks of `instruments` on straight sixteenths: two take the song's default groove, one
+/// another groove, one plays straight, and the last one's groove was deleted.
+fn build_grooves() -> GoldenCase {
+    let base = build_instruments();
+    let mut song = base.song;
+    song.meta.title = "grooves".into();
+    let groove = |name: &str, base_ticks, steps: &[(i16, i8)], random_bp| Groove {
+        name: name.into(),
+        base_ticks,
+        steps: steps
+            .iter()
+            .map(|&(tick_offset, velocity_delta)| GrooveStep {
+                tick_offset,
+                velocity_delta,
+            })
+            .collect(),
+        quantize_bp: 5_000,
+        timing_bp: 9_000,
+        random_bp,
+        velocity_bp: 10_000,
+        deleted: false,
+    };
+    let swing = groove("Swing", 240, &[(0, 10), (58, -20)], 0);
+    let mut drunk = groove(
+        "Drunk",
+        120,
+        &[(-30, 20), (12, -40), (40, 0), (-8, -25), (22, 9)],
+        4_000,
+    );
+    drunk.velocity_bp = -7_000;
+    let deleted = Groove {
+        deleted: true,
+        ..swing.clone()
+    };
+    song.grooves = BTreeMap::from([(id(50), swing), (id(51), drunk), (id(52), deleted)]);
+    song.meta.default_groove_id = Some(id(50));
+    song.meta.groove_amount_bp = 11_500;
+    for (track, mode) in [
+        (id(3), GrooveMode::None),
+        (id(5), GrooveMode::Custom(id(52))),
+        (id(6), GrooveMode::Custom(id(51))),
+    ] {
+        song.tracks.get_mut(&track).unwrap().groove_mode = mode;
+    }
+    for note in song.notes.values_mut() {
+        // Slightly loose, so that the quantization shows too.
+        note.start_tick = note.start_tick / 61 * 120 + note.start_tick % 7;
+        note.length_ticks = 100;
+    }
+    GoldenCase {
+        name: "grooves",
+        description: "Song and track grooves with random timing and accents (PRD 0020)",
+        end_sample: 48_000,
+        song,
+        ..base
+    }
+}
+
 fn fixtures_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -1624,6 +1701,7 @@ fn golden_audio_hashes_match_manifest_v1() {
         build_sidechain(),
         build_sampler(),
         build_drum_kit(),
+        build_grooves(),
     ];
 
     if update {

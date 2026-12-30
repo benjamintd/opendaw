@@ -273,6 +273,7 @@ describe("PRD 0011 Phase 2a — Stem planning, storage check, and stored ZIP / Z
         solo: false,
         output_track_id: masterId,
         deleted: false,
+        groove_mode: { type: "inherit" },
       },
       t2: {
         id: "t2",
@@ -286,6 +287,7 @@ describe("PRD 0011 Phase 2a — Stem planning, storage check, and stored ZIP / Z
         solo: false,
         output_track_id: "t3",
         deleted: false,
+        groove_mode: { type: "inherit" },
       },
       t3: {
         id: "t3",
@@ -299,6 +301,7 @@ describe("PRD 0011 Phase 2a — Stem planning, storage check, and stored ZIP / Z
         solo: false,
         output_track_id: masterId,
         deleted: false,
+        groove_mode: { type: "inherit" },
       },
       t4: {
         id: "t4",
@@ -312,6 +315,7 @@ describe("PRD 0011 Phase 2a — Stem planning, storage check, and stored ZIP / Z
         solo: false,
         output_track_id: masterId,
         deleted: false,
+        groove_mode: { type: "inherit" },
       },
       t5: {
         id: "t5",
@@ -325,6 +329,7 @@ describe("PRD 0011 Phase 2a — Stem planning, storage check, and stored ZIP / Z
         solo: false,
         output_track_id: masterId,
         deleted: false,
+        groove_mode: { type: "inherit" },
       },
       t6: {
         id: "t6",
@@ -338,6 +343,7 @@ describe("PRD 0011 Phase 2a — Stem planning, storage check, and stored ZIP / Z
         solo: false,
         output_track_id: masterId,
         deleted: false,
+        groove_mode: { type: "inherit" },
       },
     };
     song.clips = {

@@ -3,8 +3,10 @@
 //! LWW cell merge (ADR 0002 §2.1, §2.3, §2.5.B, §2.7).
 
 use crate::hlc::Hlc;
+use daw_model::grooves::FULL_BP;
 use daw_model::{
-    ActorId, AssetHash, AudioAsset, AutomationTarget, EntityId, FiniteF32, Note, Rank, TimelinePos,
+    ActorId, AssetHash, AudioAsset, AutomationCurve, AutomationTarget, EntityId, FiniteF32,
+    GrooveMode, GrooveStep, Note, Rank, TimelinePos,
 };
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use std::fmt;
@@ -97,6 +99,8 @@ pub enum TableId {
     /// Samples on the pads of a drum machine: the entity is the plugin and the field the index of
     /// the pad (ADR 0016 §2.2.A).
     PadSample = 12,
+    /// The song's groove pool (PRD 0020 §2.4).
+    Groove = 13,
 }
 
 impl TableId {
@@ -113,6 +117,7 @@ impl TableId {
             8 => Some(Self::Note),
             9 => Some(Self::Marker),
             12 => Some(Self::PadSample),
+            13 => Some(Self::Groove),
             _ => None,
         }
     }
@@ -129,6 +134,7 @@ impl TableId {
             Self::Automation => Some(automation_field::DELETED),
             Self::Route => Some(route_field::DELETED),
             Self::Marker => Some(marker_field::DELETED),
+            Self::Groove => Some(groove_field::DELETED),
         }
     }
 
@@ -145,7 +151,24 @@ impl TableId {
             Self::Route => Some(route_field::COUNT),
             Self::Note => Some(note_field::COUNT),
             Self::Marker => Some(marker_field::COUNT),
+            Self::Groove => Some(groove_field::COUNT),
         }
+    }
+
+    /// What an optional field means where a song has no cell for it, or `None` for a required
+    /// field. Undoing the first write of an optional field writes this.
+    pub const fn optional_default(self, field_id: u32) -> Option<CellValue> {
+        Some(match (self, field_id) {
+            (Self::SongMeta, song_meta_field::DEFAULT_GROOVE_ID) => CellValue::OptEntityId(None),
+            (Self::SongMeta, song_meta_field::GROOVE_AMOUNT_BP) => CellValue::U32(FULL_BP as u32),
+            (Self::TempoEvent, tempo_event_field::CURVE) => {
+                CellValue::EnumTag(AutomationCurve::Step as u8)
+            }
+            (Self::Track, track_field::GROOVE_MODE) => CellValue::GrooveMode(GrooveMode::Inherit),
+            (Self::Plugin, plugin_field::SIDECHAIN_TRACK_ID) => CellValue::OptEntityId(None),
+            (Self::Plugin, plugin_field::SIDECHAIN_PRE_FADER) => CellValue::Bool(false),
+            _ => return None,
+        })
     }
 }
 
@@ -170,6 +193,10 @@ pub mod song_meta_field {
     pub const TIME_SIG_NUM: u32 = 3;
     pub const TIME_SIG_DEN: u32 = 4;
     pub const MASTER_TRACK_ID: u32 = 5;
+    /// Optional, no groove if absent: songs from before it have no such cell. Not in `COUNT`.
+    pub const DEFAULT_GROOVE_ID: u32 = 6;
+    /// Optional, 100% if absent. Not in `COUNT`.
+    pub const GROOVE_AMOUNT_BP: u32 = 7;
     pub const COUNT: usize = 6;
 }
 
@@ -195,6 +222,8 @@ pub mod track_field {
     pub const SOLO: u32 = 7;
     pub const OUTPUT_TRACK_ID: u32 = 8;
     pub const DELETED: u32 = 9;
+    /// Optional, `Inherit` if absent: songs from before it have no such cell. Not in `COUNT`.
+    pub const GROOVE_MODE: u32 = 10;
     pub const COUNT: usize = 10;
 }
 
@@ -265,6 +294,20 @@ pub mod marker_field {
     pub const COLOR_RGB: u32 = 2;
     pub const DELETED: u32 = 3;
     pub const COUNT: usize = 4;
+}
+
+/// Canonical `FieldId` constants for `TableId::Groove` (PRD 0020 §2.4).
+pub mod groove_field {
+    pub const NAME: u32 = 0;
+    pub const BASE_TICKS: u32 = 1;
+    /// All steps in one cell, so that concurrent edits never mix two patterns.
+    pub const STEPS: u32 = 2;
+    pub const QUANTIZE_BP: u32 = 3;
+    pub const TIMING_BP: u32 = 4;
+    pub const RANDOM_BP: u32 = 5;
+    pub const VELOCITY_BP: u32 = 6;
+    pub const DELETED: u32 = 7;
+    pub const COUNT: usize = 8;
 }
 
 /// Frozen `#[repr(u8)]` wire tag for `ClipField::KIND_TAG`.
@@ -345,6 +388,9 @@ pub enum CellValue {
     EnumTag(u8),
     Str(String),
     Note(Note),
+    I32(i32),
+    GrooveSteps(Vec<GrooveStep>),
+    GrooveMode(GrooveMode),
 }
 
 /// Single LWW register entry with its winning HLC timestamp.

@@ -122,7 +122,7 @@ fn streaming_offline_exporter_matches_golden_fixtures_and_all_wav_formats_byte_f
         serde_json::from_str(&fs::read_to_string(dir.join("manifest_v1.json")).expect("manifest"))
             .expect("json");
     let fixtures = manifest["fixtures"].as_array().expect("fixtures array");
-    assert_eq!(fixtures.len(), 11, "expected all golden fixtures");
+    assert_eq!(fixtures.len(), 12, "expected all golden fixtures");
     let zones = |pack: usize| {
         packs::pack(pack)
             .unwrap()
@@ -398,6 +398,7 @@ fn stem_exporter_matches_plain_master_and_per_track_wavs_bit_for_bit() {
             solo: false,
             output_track_id: None,
             deleted: false,
+            groove_mode: daw_model::GrooveMode::Inherit,
         },
     );
     tracks.insert(
@@ -414,6 +415,7 @@ fn stem_exporter_matches_plain_master_and_per_track_wavs_bit_for_bit() {
             solo: false,
             output_track_id: Some(master),
             deleted: false,
+            groove_mode: daw_model::GrooveMode::Inherit,
         },
     );
     tracks.insert(
@@ -429,6 +431,7 @@ fn stem_exporter_matches_plain_master_and_per_track_wavs_bit_for_bit() {
             solo: false,
             output_track_id: Some(bus),
             deleted: false,
+            groove_mode: daw_model::GrooveMode::Inherit,
         },
     );
     tracks.insert(
@@ -444,6 +447,7 @@ fn stem_exporter_matches_plain_master_and_per_track_wavs_bit_for_bit() {
             solo: false,
             output_track_id: Some(master),
             deleted: false,
+            groove_mode: daw_model::GrooveMode::Inherit,
         },
     );
 
@@ -509,6 +513,8 @@ fn stem_exporter_matches_plain_master_and_per_track_wavs_bit_for_bit() {
             time_sig_num: 4,
             time_sig_den: 4,
             master_track_id: master,
+            default_groove_id: None,
+            groove_amount_bp: 10_000,
         },
         tempo_events: BTreeMap::new(),
         tracks,
@@ -518,6 +524,7 @@ fn stem_exporter_matches_plain_master_and_per_track_wavs_bit_for_bit() {
         plugin_params: BTreeMap::new(),
         pad_samples: BTreeMap::new(),
         markers: BTreeMap::new(),
+        grooves: BTreeMap::new(),
         automation_points: BTreeMap::new(),
         routes: BTreeMap::new(),
         notes: BTreeMap::new(),
@@ -597,7 +604,8 @@ fn stem_exporter_matches_plain_master_and_per_track_wavs_bit_for_bit() {
         );
 
         // mix.wav matches plain master render bit-for-bit
-        let expected_mix = encode_wav_bytes(enc, CANONICAL_SAMPLE_RATE_HZ, &ref_mix.left, &ref_mix.right);
+        let expected_mix =
+            encode_wav_bytes(enc, CANONICAL_SAMPLE_RATE_HZ, &ref_mix.left, &ref_mix.right);
         assert_eq!(streams[0], expected_mix, "mix.wav mismatch for {enc:?}");
 
         // Every stem WAV matches reference tap bit-for-bit

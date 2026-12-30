@@ -6,18 +6,19 @@ use daw_crdt::{
     CellKey, CellValue, ChangeBatch, ClockError, CrdtStore, Delta, Hlc, HlcClock,
     MAX_ASSETS_PER_BATCH, MAX_BATCH_JSON_BYTES, MAX_CLOCK_DRIFT_MS, MAX_SAFE_JS_INT,
     MAX_WRITES_PER_BATCH, MaterializeDiagnostic, SyncErrorCode, TableId, automation_field,
-    clip_field, compute_asset_hash, marker_field, materialize, merge_asset, merge_cell, note_field,
-    plugin_field, route_field, song_meta_field, tempo_event_field, track_field, validate_batch,
-    validate_batch_json, validate_entity_completeness,
+    clip_field, compute_asset_hash, groove_field, marker_field, materialize, merge_asset,
+    merge_cell, note_field, plugin_field, route_field, song_meta_field, tempo_event_field,
+    track_field, validate_batch, validate_batch_json, validate_entity_completeness,
 };
 use daw_model::limits::{
     CANONICAL_SAMPLE_RATE_HZ, MASTER_DEFAULT_COLOR_RGB, MAX_NAME_BYTES, MAX_STRING_BYTES,
 };
 use daw_model::{
     ActorId, AssetHash, AudioAsset, AudioCodec, AutomationCurve, AutomationTarget, EntityId,
-    FiniteF32, Note, Rank, TimelinePos, TrackKind, validate_song,
+    FiniteF32, GrooveMode, GrooveStep, Note, Rank, TimelinePos, TrackKind, validate_song,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::str::FromStr;
 
@@ -1676,6 +1677,66 @@ fn build_validation_vectors() -> ValidationVectorFile {
         SyncErrorCode::InvalidBatch,
     ));
 
+    // 11. Grooves (TableId = 13, PRD 0020 §2.4)
+    let groove_id = eid("01900000-0000-7000-8000-000000000090");
+    let gk = |field| CellKey::new(TableId::Groove, groove_id, field);
+    let meta = |field| CellKey::new(TableId::SongMeta, EntityId::NIL, field);
+    let mode = CellKey::new(TableId::Track, master_id, track_field::GROOVE_MODE);
+    let groove_batch = |writes| ChangeBatch {
+        label: "Groove".to_string(),
+        ..marker_batch(writes)
+    };
+    let mut create = groove_writes(groove_id);
+    create.extend([
+        (
+            meta(song_meta_field::DEFAULT_GROOVE_ID),
+            CellValue::OptEntityId(Some(groove_id)),
+        ),
+        (
+            meta(song_meta_field::GROOVE_AMOUNT_BP),
+            CellValue::U32(13_000),
+        ),
+        (mode, CellValue::GrooveMode(GrooveMode::Custom(groove_id))),
+    ]);
+    vectors.push(ok_vec("valid_create_groove", &groove_batch(create)));
+    for (name, value) in [("inherit", GrooveMode::Inherit), ("none", GrooveMode::None)] {
+        vectors.push(ok_vec(
+            &format!("valid_groove_mode_{name}"),
+            &groove_batch(vec![(mode, CellValue::GrooveMode(value))]),
+        ));
+    }
+    let steps = |n, tick_offset, velocity_delta| {
+        CellValue::GrooveSteps(vec![
+            GrooveStep {
+                tick_offset,
+                velocity_delta,
+            };
+            n
+        ])
+    };
+    for (name, key, value) in [
+        ("empty_name", gk(0), CellValue::Str(String::new())),
+        ("base", gk(1), CellValue::U32(200)),
+        ("no_steps", gk(2), steps(0, 0, 0)),
+        ("too_many_steps", gk(2), steps(65, 0, 0)),
+        ("step_offset", gk(2), steps(1, 481, 0)),
+        ("step_velocity", gk(2), steps(1, 0, -128)),
+        ("quantize", gk(3), CellValue::U32(10_001)),
+        ("timing_type", gk(4), CellValue::I32(5_000)),
+        ("random", gk(5), CellValue::U32(10_001)),
+        ("velocity", gk(6), CellValue::I32(-10_001)),
+        ("velocity_type", gk(6), CellValue::U32(0)),
+        ("unknown_field", gk(8), CellValue::Bool(false)),
+        ("amount", meta(7), CellValue::U32(13_001)),
+        ("mode_type", mode, CellValue::OptEntityId(None)),
+    ] {
+        vectors.push(err_vec(
+            &format!("reject_groove_{name}"),
+            batch_json(&groove_batch(vec![(key, value)])),
+            SyncErrorCode::InvalidBatch,
+        ));
+    }
+
     ValidationVectorFile {
         version: 1,
         master_track_id: master_id,
@@ -1970,9 +2031,153 @@ fn markers_materialize_validate_and_undo() {
     let redo = store.build_selective_undo(
         &undone.undo_record,
         eid("01900000-0000-7000-8000-000000000082"),
-        Hlc { wall_ms: 101, ..hlc },
+        Hlc {
+            wall_ms: 101,
+            ..hlc
+        },
         None,
     );
     store.apply_batch(&redo.batch).unwrap();
     assert!(!materialize(&store).0.markers[&marker_id].deleted);
+}
+
+/// Every required cell of a new groove.
+fn groove_writes(id: EntityId) -> Vec<(CellKey, CellValue)> {
+    let steps = [(0, 10), (38, -12)].map(|(tick_offset, velocity_delta)| GrooveStep {
+        tick_offset,
+        velocity_delta,
+    });
+    [
+        (groove_field::NAME, CellValue::Str("Swing".into())),
+        (groove_field::BASE_TICKS, CellValue::U32(240)),
+        (groove_field::STEPS, CellValue::GrooveSteps(steps.to_vec())),
+        (groove_field::QUANTIZE_BP, CellValue::U32(2_500)),
+        (groove_field::TIMING_BP, CellValue::U32(10_000)),
+        (groove_field::RANDOM_BP, CellValue::U32(1_000)),
+        (groove_field::VELOCITY_BP, CellValue::I32(-3_500)),
+        (groove_field::DELETED, CellValue::Bool(false)),
+    ]
+    .into_iter()
+    .map(|(field, value)| (CellKey::new(TableId::Groove, id, field), value))
+    .collect()
+}
+
+#[test]
+fn grooves_materialize_merge_and_undo() {
+    let master = eid("01900000-0000-7000-8000-000000000001");
+    let groove = eid("01900000-0000-7000-8000-000000000090");
+    let gk = |field| CellKey::new(TableId::Groove, groove, field);
+    let (alice, bob) = (ActorId::from_bytes([1; 16]), ActorId::from_bytes([2; 16]));
+    let batch = |n: u8, actor_id, writes| ChangeBatch {
+        group_id: None,
+        batch_id: EntityId::from_bytes([n; 16]),
+        hlc: Hlc {
+            wall_ms: n.into(),
+            counter: 0,
+            actor_id,
+        },
+        label: "Groove edit".into(),
+        assets: Vec::new(),
+        writes,
+    };
+
+    let create = batch(1, alice, groove_writes(groove));
+    assert!(validate_batch(&create, master, alice, 1_000, 200).is_ok());
+    assert!(validate_entity_completeness(&create, |_, _| false).is_ok());
+    let partial = batch(2, alice, groove_writes(groove)[1..].to_vec());
+    assert!(validate_entity_completeness(&partial, |_, _| false).is_err());
+
+    let mut store = CrdtStore::new();
+    let created = store.apply_batch(&create).unwrap();
+    let song = materialize(&store).0;
+    // Without cells for them, the fields that PRD 0020 added have their defaults.
+    assert_eq!(song.meta.default_groove_id, None);
+    assert_eq!(song.meta.groove_amount_bp, 10_000);
+    let g = &song.grooves[&groove];
+    assert_eq!((g.name.as_str(), g.base_ticks), ("Swing", 240));
+    assert_eq!((g.steps[1].tick_offset, g.velocity_bp), (38, -3_500));
+
+    // Two people change one groove at once: different fields both count, and one field has one
+    // winner whatever the order.
+    let by_alice = batch(
+        3,
+        alice,
+        vec![
+            (gk(groove_field::TIMING_BP), CellValue::U32(4_000)),
+            (gk(groove_field::RANDOM_BP), CellValue::U32(0)),
+        ],
+    );
+    let mut by_bob = batch(
+        4,
+        bob,
+        vec![(gk(groove_field::TIMING_BP), CellValue::U32(6_000))],
+    );
+    by_bob.hlc.wall_ms = 3;
+    let mut other = store.clone();
+    for edit in [&by_alice, &by_bob] {
+        store.apply_batch(edit).unwrap();
+    }
+    for edit in [&by_bob, &by_alice] {
+        other.apply_batch(edit).unwrap();
+    }
+    let (song, same) = (materialize(&store).0, materialize(&other).0);
+    assert_eq!(song.grooves, same.grooves);
+    let g = &song.grooves[&groove];
+    assert_eq!((g.timing_bp, g.random_bp), (6_000, 0));
+
+    // Undoing the first write of an optional field writes its default.
+    let first_use = vec![
+        (
+            CellKey::new(
+                TableId::SongMeta,
+                EntityId::NIL,
+                song_meta_field::DEFAULT_GROOVE_ID,
+            ),
+            CellValue::OptEntityId(Some(groove)),
+        ),
+        (
+            CellKey::new(
+                TableId::SongMeta,
+                EntityId::NIL,
+                song_meta_field::GROOVE_AMOUNT_BP,
+            ),
+            CellValue::U32(5_000),
+        ),
+        (
+            CellKey::new(TableId::Track, master, track_field::GROOVE_MODE),
+            CellValue::GrooveMode(GrooveMode::None),
+        ),
+    ];
+    let keys: Vec<_> = first_use.iter().map(|(key, _)| *key).collect();
+    let used = store.apply_batch(&batch(5, alice, first_use)).unwrap();
+    let hlc = Hlc {
+        wall_ms: 100,
+        counter: 0,
+        actor_id: alice,
+    };
+    let undo =
+        store.build_selective_undo(&used.undo_record, EntityId::from_bytes([6; 16]), hlc, None);
+    assert_eq!(undo.skipped_conflicts, 0);
+    let defaults = [
+        CellValue::OptEntityId(None),
+        CellValue::U32(10_000),
+        CellValue::GrooveMode(GrooveMode::Inherit),
+    ];
+    let expected: BTreeMap<_, _> = keys.into_iter().zip(defaults).collect();
+    assert_eq!(
+        undo.batch.writes.into_iter().collect::<BTreeMap<_, _>>(),
+        expected
+    );
+
+    // Undoing the creation leaves a tombstone.
+    let undo = store.build_selective_undo(
+        &created.undo_record,
+        EntityId::from_bytes([7; 16]),
+        hlc,
+        None,
+    );
+    assert_eq!(
+        undo.batch.writes,
+        [(gk(groove_field::DELETED), CellValue::Bool(true))]
+    );
 }

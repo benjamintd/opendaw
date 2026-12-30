@@ -99,17 +99,19 @@ pub type Part = (Vec<AudioAsset>, Vec<Write>);
 /// Parents go before what refers to them, so that others never see a note without its clip.
 fn order(table: TableId) -> u8 {
     match table {
-        TableId::SongMeta => 0,
-        TableId::TempoEvent => 1,
-        TableId::Track => 2,
-        TableId::Plugin => 3,
-        TableId::PluginParam => 4,
-        TableId::PadSample => 5,
-        TableId::Clip => 6,
-        TableId::Route => 7,
-        TableId::Note => 8,
-        TableId::Automation => 9,
-        TableId::Marker => 10,
+        // The song and its tracks refer to grooves.
+        TableId::Groove => 0,
+        TableId::SongMeta => 1,
+        TableId::TempoEvent => 2,
+        TableId::Track => 3,
+        TableId::Plugin => 4,
+        TableId::PluginParam => 5,
+        TableId::PadSample => 6,
+        TableId::Clip => 7,
+        TableId::Route => 8,
+        TableId::Note => 9,
+        TableId::Automation => 10,
+        TableId::Marker => 11,
     }
 }
 

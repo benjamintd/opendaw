@@ -4,6 +4,7 @@ import {
   AutomationField,
   ClipField,
   ClipKindTag,
+  GrooveField,
   MarkerField,
   NoteField,
   PluginField,
@@ -17,6 +18,7 @@ import {
   type CellValueDto,
   type CellWriteDto,
   type EntityId,
+  type GrooveDto,
   type NoteValueDto,
   type TimelinePosDto,
 } from "../contracts";
@@ -175,5 +177,19 @@ export function newMarkerWrites(
     write(MarkerField.Name, { type: "str", value: marker.name }),
     write(MarkerField.ColorRgb, { type: "u32", value: marker.colorRgb & 0xffffff }),
     write(MarkerField.Deleted, { type: "bool", value: false }),
+  ];
+}
+
+export function newGrooveWrites(id: EntityId, groove: Omit<GrooveDto, "id" | "deleted">): CellWriteDto[] {
+  const write = (field: number, value: CellValueDto) => cellWrite(TableId.Groove, id, field, value);
+  return [
+    write(GrooveField.Name, { type: "str", value: groove.name }),
+    write(GrooveField.BaseTicks, { type: "u32", value: groove.base_ticks }),
+    write(GrooveField.Steps, { type: "groove_steps", value: groove.steps }),
+    write(GrooveField.QuantizeBp, { type: "u32", value: groove.quantize_bp }),
+    write(GrooveField.TimingBp, { type: "u32", value: groove.timing_bp }),
+    write(GrooveField.RandomBp, { type: "u32", value: groove.random_bp }),
+    write(GrooveField.VelocityBp, { type: "i32", value: groove.velocity_bp }),
+    write(GrooveField.Deleted, { type: "bool", value: false }),
   ];
 }

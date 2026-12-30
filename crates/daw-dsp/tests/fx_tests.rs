@@ -823,6 +823,8 @@ fn song(tracks: u8) -> SongState {
             time_sig_num: 4,
             time_sig_den: 4,
             master_track_id: master,
+            default_groove_id: None,
+            groove_amount_bp: 10_000,
         },
         tempo_events: BTreeMap::new(),
         tracks: BTreeMap::new(),
@@ -832,6 +834,7 @@ fn song(tracks: u8) -> SongState {
         plugin_params: BTreeMap::new(),
         pad_samples: BTreeMap::new(),
         markers: BTreeMap::new(),
+        grooves: BTreeMap::new(),
         automation_points: BTreeMap::new(),
         routes: BTreeMap::new(),
         notes: BTreeMap::new(),
@@ -857,6 +860,7 @@ fn song(tracks: u8) -> SongState {
                 solo: false,
                 output_track_id: (!is_master).then_some(master),
                 deleted: false,
+                groove_mode: daw_model::GrooveMode::Inherit,
             },
         );
         rank = Rank::after(&rank).unwrap();

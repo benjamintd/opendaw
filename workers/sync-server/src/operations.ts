@@ -5,6 +5,7 @@
 import {
   AutomationField,
   ClipField,
+  GrooveField,
   MarkerField,
   PluginField,
   RouteField,
@@ -303,6 +304,7 @@ const FIELD_IDS: Partial<Record<TableId, Readonly<Record<string, number>>>> = {
   [TableId.Route]: RouteField,
   [TableId.Note]: { Note: 0 },
   [TableId.Marker]: MarkerField,
+  [TableId.Groove]: GrooveField,
 };
 
 function describeTables() {
@@ -316,6 +318,9 @@ function describeTables() {
     })),
     ...(table === TableId.PluginParam && {
       note: "entity_id is the plugin's id, field_id is the param_id from `daw inspect plugins`, type is finite_f32",
+    }),
+    ...(table === TableId.Groove && {
+      note: "base_ticks is 120, 160, 240, 320, 480 or 960. groove_steps is a list of {tick_offset, velocity_delta}, one for each multiple of base_ticks from the start of the song, repeating. Fields in _bp are hundredths of a percent",
     }),
     ...(table === TableId.PadSample && {
       note: "The user's samples on a daw://builtin/drums plugin. entity_id is the plugin's id, field_id is the pad from 0 to 15 (pitch 36 to 51), type is asset_hash, or unset for the sound of the kit",

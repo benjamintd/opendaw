@@ -3,6 +3,7 @@
 use crate::audio::{song_end, ticks_per_bar};
 use crate::diff::Plan;
 use crate::error::Result;
+use crate::groove;
 use crate::output::Output;
 use crate::parse::find_track;
 use crate::preset;
@@ -73,6 +74,7 @@ fn song(ws: &Workspace, plan: &Plan, v: &SongState) -> Value {
                 "mute": t.mute,
                 "solo": t.solo,
                 "output_track_id": t.output_track_id,
+                "groove": groove::mode_json(t.groove_mode),
                 "clips": v.clips.values().filter(|c| c.track_id == *id).count(),
                 "plugins": v.plugins.values().filter(|p| p.track_id == *id).count(),
                 "file": plan.track_files.get(id),
@@ -83,6 +85,7 @@ fn song(ws: &Workspace, plan: &Plan, v: &SongState) -> Value {
     tempo.sort_by_key(|e| e.tick);
     let mut markers: Vec<_> = v.markers.iter().collect();
     markers.sort_by_key(|(id, m)| (m.tick, **id));
+    let (groove_settings, grooves) = groove::pool(v);
     json!({
         "song_id": ws.config.song_id,
         "title": v.meta.title,
@@ -103,6 +106,8 @@ fn song(ws: &Workspace, plan: &Plan, v: &SongState) -> Value {
                 "color_rgb": format!("#{:06x}", m.color_rgb),
             }))
             .collect::<Vec<_>>(),
+        "groove": groove_settings,
+        "grooves": grooves,
         "end_sample": end,
         "duration_seconds": end as f64 / f64::from(CANONICAL_SAMPLE_RATE_HZ),
         "last_seen_seq": ws.store.last_seen_seq,
@@ -237,6 +242,7 @@ fn track(v: &SongState, id: EntityId) -> Value {
         "mute": t.mute,
         "solo": t.solo,
         "output_track_id": t.output_track_id,
+        "groove": groove::mode_json(t.groove_mode),
         "clips": clips,
         "plugins": plugin_instances(v, Some(id)),
         "routes": routes,

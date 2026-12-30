@@ -167,7 +167,12 @@ impl Check<'_> {
             }
             TableId::Automation => self.automation(id),
             TableId::TempoEvent => self.tempo_event(id),
-            TableId::SongMeta | TableId::PluginParam | TableId::PadSample | TableId::Marker => {}
+            // A groove that is gone means straight timing, which needs no warning.
+            TableId::SongMeta
+            | TableId::PluginParam
+            | TableId::PadSample
+            | TableId::Marker
+            | TableId::Groove => {}
         }
     }
 

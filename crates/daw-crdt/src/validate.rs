@@ -4,19 +4,21 @@ use crate::asset::compute_asset_hash;
 use crate::types::{
     CellKey, CellValue, ChangeBatch, ClipKindTag, MAX_ASSETS_PER_BATCH, MAX_BATCH_JSON_BYTES,
     MAX_CLOCK_DRIFT_MS, MAX_SAFE_JS_INT, MAX_WRITES_PER_BATCH, SyncErrorCode, TableId,
-    automation_field, clip_field, marker_field, note_field, plugin_field, route_field,
-    song_meta_field, tempo_event_field, track_field,
+    automation_field, clip_field, groove_field, marker_field, note_field, plugin_field,
+    route_field, song_meta_field, tempo_event_field, track_field,
 };
+use daw_model::grooves::FULL_BP;
 use daw_model::limits::{
-    MAX_ASSET_SAMPLES, MAX_BPM_MILLI, MAX_CLIP_GAIN_DB, MAX_COLOR_RGB, MAX_NAME_BYTES, MAX_PAN,
-    MAX_ROUTE_GAIN_DB, MAX_SONG_SAMPLES, MAX_SONG_TICKS, MAX_STRING_BYTES, MAX_TIME_SIG_NUM,
-    MAX_TRACK_GAIN_DB, MIN_BPM_MILLI, MIN_CLIP_GAIN_DB, MIN_PAN, MIN_ROUTE_GAIN_DB,
-    MIN_TIME_SIG_NUM, MIN_TRACK_GAIN_DB, VALID_TIME_SIG_DENS,
+    MAX_ASSET_SAMPLES, MAX_BPM_MILLI, MAX_CLIP_GAIN_DB, MAX_COLOR_RGB, MAX_GROOVE_AMOUNT_BP,
+    MAX_NAME_BYTES, MAX_PAN, MAX_ROUTE_GAIN_DB, MAX_SONG_SAMPLES, MAX_SONG_TICKS, MAX_STRING_BYTES,
+    MAX_TIME_SIG_NUM, MAX_TRACK_GAIN_DB, MIN_BPM_MILLI, MIN_CLIP_GAIN_DB, MIN_PAN,
+    MIN_ROUTE_GAIN_DB, MIN_TIME_SIG_NUM, MIN_TRACK_GAIN_DB, VALID_GROOVE_BASE_TICKS,
+    VALID_TIME_SIG_DENS,
 };
 use daw_model::plugins::drum_pad;
 use daw_model::{
     ActorId, AssetHash, AutomationCurve, EntityId, Rank, TimelinePos, TrackKind, ValidationError,
-    validate_audio_asset, validate_note,
+    validate_audio_asset, validate_groove_steps, validate_note,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -98,6 +100,12 @@ pub enum BatchValidationError {
         min_bits: u32,
         max_bits: u32,
     },
+    OutOfRangeI32 {
+        field: &'static str,
+        value: i32,
+        min: i32,
+        max: i32,
+    },
     InvalidEnumTag {
         key: CellKey,
         tag: u8,
@@ -111,6 +119,10 @@ pub enum BatchValidationError {
     },
     InvalidAsset(ValidationError),
     InvalidNote(ValidationError),
+    InvalidGrooveBase {
+        value: u32,
+    },
+    InvalidGroove(ValidationError),
     IncompleteNewEntity {
         table: TableId,
         entity_id: EntityId,
@@ -308,6 +320,29 @@ pub fn validate_cell_write(
                     });
                 }
             },
+            song_meta_field::DEFAULT_GROOVE_ID => match value {
+                CellValue::OptEntityId(_) => {}
+                _ => {
+                    return Err(BatchValidationError::TypeMismatch {
+                        key,
+                        expected: "opt_entity_id",
+                    });
+                }
+            },
+            song_meta_field::GROOVE_AMOUNT_BP => match value {
+                CellValue::U32(v) => check_u32_range(
+                    *v,
+                    "song_meta.groove_amount_bp",
+                    0,
+                    MAX_GROOVE_AMOUNT_BP.into(),
+                )?,
+                _ => {
+                    return Err(BatchValidationError::TypeMismatch {
+                        key,
+                        expected: "u32",
+                    });
+                }
+            },
             _ => return Err(BatchValidationError::UnknownFieldId(key)),
         },
 
@@ -470,6 +505,15 @@ pub fn validate_cell_write(
                         return Err(BatchValidationError::TypeMismatch {
                             key,
                             expected: "bool",
+                        });
+                    }
+                },
+                track_field::GROOVE_MODE => match value {
+                    CellValue::GrooveMode(_) => {}
+                    _ => {
+                        return Err(BatchValidationError::TypeMismatch {
+                            key,
+                            expected: "groove_mode",
                         });
                     }
                 },
@@ -832,6 +876,82 @@ pub fn validate_cell_write(
             },
             _ => return Err(BatchValidationError::UnknownFieldId(key)),
         },
+
+        TableId::Groove => match key.field_id {
+            groove_field::NAME => match value {
+                CellValue::Str(s) => check_string(s, "groove.name", MAX_NAME_BYTES, false)?,
+                _ => {
+                    return Err(BatchValidationError::TypeMismatch {
+                        key,
+                        expected: "str",
+                    });
+                }
+            },
+            groove_field::BASE_TICKS => match value {
+                CellValue::U32(v) => {
+                    if !VALID_GROOVE_BASE_TICKS.iter().any(|b| u32::from(*b) == *v) {
+                        return Err(BatchValidationError::InvalidGrooveBase { value: *v });
+                    }
+                }
+                _ => {
+                    return Err(BatchValidationError::TypeMismatch {
+                        key,
+                        expected: "u32",
+                    });
+                }
+            },
+            groove_field::STEPS => match value {
+                CellValue::GrooveSteps(steps) => {
+                    validate_groove_steps(steps).map_err(BatchValidationError::InvalidGroove)?;
+                }
+                _ => {
+                    return Err(BatchValidationError::TypeMismatch {
+                        key,
+                        expected: "groove_steps",
+                    });
+                }
+            },
+            groove_field::QUANTIZE_BP | groove_field::TIMING_BP | groove_field::RANDOM_BP => {
+                match value {
+                    CellValue::U32(v) => check_u32_range(*v, "groove.bp", 0, FULL_BP.into())?,
+                    _ => {
+                        return Err(BatchValidationError::TypeMismatch {
+                            key,
+                            expected: "u32",
+                        });
+                    }
+                }
+            }
+            groove_field::VELOCITY_BP => match value {
+                CellValue::I32(v) => {
+                    let max = i32::from(FULL_BP);
+                    if !(-max..=max).contains(v) {
+                        return Err(BatchValidationError::OutOfRangeI32 {
+                            field: "groove.velocity_bp",
+                            value: *v,
+                            min: -max,
+                            max,
+                        });
+                    }
+                }
+                _ => {
+                    return Err(BatchValidationError::TypeMismatch {
+                        key,
+                        expected: "i32",
+                    });
+                }
+            },
+            groove_field::DELETED => match value {
+                CellValue::Bool(_) => {}
+                _ => {
+                    return Err(BatchValidationError::TypeMismatch {
+                        key,
+                        expected: "bool",
+                    });
+                }
+            },
+            _ => return Err(BatchValidationError::UnknownFieldId(key)),
+        },
     }
 
     Ok(())
@@ -933,12 +1053,7 @@ pub fn validate_entity_completeness(
             TableId::Clip => clip_kinds
                 .get(&key.entity_id)
                 .is_none_or(|kind| kind.required_fields().contains(&key.field_id)),
-            TableId::TempoEvent => key.field_id != tempo_event_field::CURVE,
-            TableId::Plugin => !matches!(
-                key.field_id,
-                plugin_field::SIDECHAIN_TRACK_ID | plugin_field::SIDECHAIN_PRE_FADER
-            ),
-            _ => true,
+            table => table.optional_default(key.field_id).is_none(),
         };
         *count += usize::from(counted);
     }

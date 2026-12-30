@@ -12,6 +12,8 @@ const COMMANDS = `- \`daw pull\`: fetch the song and rewrite the files. Run it a
   effect settings, matched in loudness. The best place to start. Adds the plugin if the track has none
 - \`daw patch list [--category Keys]\` and \`daw patch apply "Dusty Lo-Fi Rhodes" --track <name>\`: an instrument
   with its effects. It takes the place of every plugin on the track
+- \`daw groove list\` and \`daw groove apply "MPC 16 Swing 58" --track <name>\` (or \`--project\` for all MIDI tracks):
+  swing and feel, without moving the notes. \`daw groove commit --track <name>\` writes the groove into the notes
 - \`daw duplicate --bars 1..9 --to 9 [--transpose 2] [--track <name>]\`: copy a section, with its notes and
   automation, in your files. It changes nothing if something is in the way there
 - \`daw diff\`: what you changed since the last pull or push, per track. \`--cells\` lists every single write
@@ -202,6 +204,29 @@ value = -4.0
 All commands (add \`--json\` for output you can parse):
 
 ${COMMANDS}
+
+### Grooves
+
+A groove shifts notes in time and changes their velocity when the song plays. The notes stay as
+they are. Start with \`daw groove apply\`, which copies a groove into \`song.toml\`, or write one:
+
+\`\`\`toml
+# song.toml
+[groove]
+default = "My swing"     # for each MIDI track with groove = "inherit"; or "none"
+amount_pct = 100         # of all grooves, 0 to 130
+
+[[grooves]]
+name = "My swing"
+base = "1/16"            # the grid of the steps: 1/32, 1/16t, 1/16, 1/8t, 1/8 or 1/4
+quantize_pct = 0         # pull notes to the grid first
+timing_pct = 100         # how much the ticks of the steps count
+random_pct = 5
+velocity_pct = 100       # how much their velocities count; 0 if left out
+steps = [[0, 6], [38, -8]]   # [ticks later, velocity change] for each step, repeating
+\`\`\`
+
+In a track's file, \`groove\` is \`"inherit"\`, \`"none"\` for straight, or the name of a groove in the song.
 
 ## Good to know
 

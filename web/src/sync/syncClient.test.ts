@@ -207,6 +207,18 @@ describe("SyncClient (ADR 0002 §2.5)", () => {
       expect(client.getConnectionStatus()).toBe("offline");
     });
 
+    it("stops for good when the server speaks a newer protocol", async () => {
+      const { client, ws, sockets } = await connected();
+      const fatal = vi.fn();
+      client.onFatalError(fatal);
+      ws.error("unsupported_protocol");
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(fatal).toHaveBeenCalledTimes(1);
+      expect(fatal.mock.calls[0][0]).toMatchObject({ code: "unsupported_protocol" });
+      expect(sockets).toHaveLength(1);
+      expect(client.getConnectionStatus()).toBe("offline");
+    });
+
     it("replaces a socket that stops answering pings", async () => {
       const { client, ws, sockets } = await connected();
       await vi.advanceTimersByTimeAsync(25_000);

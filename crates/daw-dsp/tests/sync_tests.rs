@@ -181,6 +181,7 @@ fn song(uri: &str, params: &[(u32, f32)], tempo: &[(u64, u32, AutomationCurve)])
         solo: false,
         output_track_id,
         deleted: false,
+        groove_mode: daw_model::GrooveMode::Inherit,
     };
     SongState {
         meta: SongMeta {
@@ -190,6 +191,8 @@ fn song(uri: &str, params: &[(u32, f32)], tempo: &[(u64, u32, AutomationCurve)])
             time_sig_num: 4,
             time_sig_den: 4,
             master_track_id: id(1),
+            default_groove_id: None,
+            groove_amount_bp: 10_000,
         },
         tempo_events: tempo
             .iter()
@@ -259,6 +262,7 @@ fn song(uri: &str, params: &[(u32, f32)], tempo: &[(u64, u32, AutomationCurve)])
         automation_points: BTreeMap::new(),
         pad_samples: BTreeMap::new(),
         markers: BTreeMap::new(),
+        grooves: BTreeMap::new(),
         routes: BTreeMap::new(),
         notes: BTreeMap::new(),
     }

@@ -19,14 +19,14 @@ use crate::store::{CrdtStore, UndoRecord};
 use crate::types::{
     ActorKind, BatchAck, CellEntry, CellKey, CellValue, ChangeBatch, ClipKindTag, Delta,
     MAX_CLOCK_DRIFT_MS, MAX_HISTORY_BATCHES, SyncErrorCode, TableId, automation_field, clip_field,
-    marker_field, note_field, plugin_field, route_field, song_meta_field, tempo_event_field,
-    track_field,
+    groove_field, marker_field, note_field, plugin_field, route_field, song_meta_field,
+    tempo_event_field, track_field,
 };
 use crate::validate::validate_batch;
 use daw_model::limits::{ASSET_CHUNK_SAMPLES, CANONICAL_SAMPLE_RATE_HZ, MAX_COLOR_RGB};
 use daw_model::{
     ActorId, AssetHash, AudioAsset, AudioCodec, AutomationCurve, AutomationTarget, EntityId,
-    FiniteF32, Note, Rank, SongState, TimelinePos, TrackKind,
+    FiniteF32, GrooveMode, GrooveStep, Note, Rank, SongState, TimelinePos, TrackKind,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -1034,6 +1034,16 @@ impl SimWorld {
         ids.into_iter().collect()
     }
 
+    fn random_groove_steps(&mut self) -> CellValue {
+        let steps = (0..self.rng.range_usize(1, 17))
+            .map(|_| GrooveStep {
+                tick_offset: self.rng.range_u64(0, 200) as i16 - 100,
+                velocity_delta: self.rng.range_u64(0, 60) as i8 - 30,
+            })
+            .collect();
+        CellValue::GrooveSteps(steps)
+    }
+
     fn build_random_edit_batch(&mut self, peer: usize, hlc: Hlc) -> ChangeBatch {
         let batch_id = self.rng.next_entity_id();
         let master_id = self.hub.master_track_id;
@@ -1051,6 +1061,7 @@ impl SimWorld {
         let plugins = self.known_entities(peer, TableId::Plugin);
         let routes = self.known_entities(peer, TableId::Route);
         let markers = self.known_entities(peer, TableId::Marker);
+        let grooves = self.known_entities(peer, TableId::Groove);
 
         let notes: Vec<(EntityId, Note)> = self.peers[peer]
             .store
@@ -1062,7 +1073,7 @@ impl SimWorld {
             })
             .collect();
 
-        let action = self.rng.range_usize(0, 15);
+        let action = self.rng.range_usize(0, 18);
         match action {
             // 0: Create a new Audio or Bus track
             0 => {
@@ -1578,7 +1589,84 @@ impl SimWorld {
                     }
                 }
             }
-            // 14 (and fallthrough): Edit mutable SongMeta.title & Master.gain_db
+            // 14: Add a groove to the pool, sometimes as the song's default
+            14 => {
+                let gid = self.rng.next_entity_id();
+                for (field, value) in [
+                    (
+                        groove_field::NAME,
+                        CellValue::Str(format!("Groove {}", self.tick)),
+                    ),
+                    (groove_field::BASE_TICKS, CellValue::U32(240)),
+                    (groove_field::STEPS, self.random_groove_steps()),
+                    (groove_field::QUANTIZE_BP, CellValue::U32(0)),
+                    (groove_field::TIMING_BP, CellValue::U32(10_000)),
+                    (
+                        groove_field::RANDOM_BP,
+                        CellValue::U32(self.rng.range_u64(0, 10_000) as u32),
+                    ),
+                    (groove_field::VELOCITY_BP, CellValue::I32(10_000)),
+                    (groove_field::DELETED, CellValue::Bool(false)),
+                ] {
+                    writes.push((CellKey::new(TableId::Groove, gid, field), value));
+                }
+                if self.rng.chance(1, 2) {
+                    writes.push((
+                        CellKey::new(
+                            TableId::SongMeta,
+                            EntityId::NIL,
+                            song_meta_field::DEFAULT_GROOVE_ID,
+                        ),
+                        CellValue::OptEntityId(Some(gid)),
+                    ));
+                }
+                label = "Add groove".to_string();
+            }
+            // 15: Change one parameter of a groove, or toggle its tombstone
+            15 if !grooves.is_empty() => {
+                let gid = grooves[self.rng.range_usize(0, grooves.len())];
+                let bp = self.rng.range_u64(0, 10_000);
+                let (field, value) = match self.rng.range_usize(0, 7) {
+                    0 => (groove_field::QUANTIZE_BP, CellValue::U32(bp as u32)),
+                    1 => (groove_field::TIMING_BP, CellValue::U32(bp as u32)),
+                    2 => (groove_field::RANDOM_BP, CellValue::U32(bp as u32)),
+                    3 => (groove_field::VELOCITY_BP, CellValue::I32(5_000 - bp as i32)),
+                    4 => (groove_field::STEPS, self.random_groove_steps()),
+                    5 => (
+                        groove_field::NAME,
+                        CellValue::Str(format!("Feel {}", self.tick)),
+                    ),
+                    _ => (
+                        groove_field::DELETED,
+                        CellValue::Bool(self.rng.chance(1, 2)),
+                    ),
+                };
+                writes.push((CellKey::new(TableId::Groove, gid, field), value));
+                label = "Edit groove".to_string();
+            }
+            // 16: Choose the groove of a track, and the song's amount
+            16 if !grooves.is_empty() && !tracks.is_empty() => {
+                let tid = tracks[self.rng.range_usize(0, tracks.len())];
+                let mode = match self.rng.range_usize(0, 3) {
+                    0 => GrooveMode::Inherit,
+                    1 => GrooveMode::None,
+                    _ => GrooveMode::Custom(grooves[self.rng.range_usize(0, grooves.len())]),
+                };
+                writes.push((
+                    CellKey::new(TableId::Track, tid, track_field::GROOVE_MODE),
+                    CellValue::GrooveMode(mode),
+                ));
+                writes.push((
+                    CellKey::new(
+                        TableId::SongMeta,
+                        EntityId::NIL,
+                        song_meta_field::GROOVE_AMOUNT_BP,
+                    ),
+                    CellValue::U32(self.rng.range_u64(0, 13_000) as u32),
+                ));
+                label = "Choose groove".to_string();
+            }
+            // 17 (and fallthrough): Edit mutable SongMeta.title & Master.gain_db
             _ => {
                 writes.push((
                     CellKey::new(TableId::SongMeta, EntityId::NIL, song_meta_field::TITLE),

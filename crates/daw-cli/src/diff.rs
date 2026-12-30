@@ -8,7 +8,7 @@ use crate::parse::{Parsed, parse_workspace};
 use crate::project::{self, Files};
 use daw_crdt::{
     CLIP_KIND_AUDIO_TAG, CLIP_KIND_MIDI_TAG, CellEntry, CellKey, CellValue, CrdtStore, Hlc,
-    MAX_SAFE_JS_INT, TableId, automation_field as af, clip_field as cf, marker_field as mkf,
+    MAX_SAFE_JS_INT, TableId, automation_field as af, clip_field as cf, groove_field as gf, marker_field as mkf,
     materialize, note_field, plugin_field as pf, route_field as rf, song_meta_field as mf,
     tempo_event_field as ef, track_field as tf,
 };
@@ -16,15 +16,15 @@ use daw_model::drum_kit::{
     DRUM_PADS, MAX_PAD_SAMPLE_FRAMES, MAX_PAD_SAMPLES_BYTES, pad_sample_bytes,
 };
 use daw_model::limits::{
-    MAX_AUTOMATION_POINTS, MAX_CLIPS, MAX_MARKERS, MAX_NOTES, MAX_NOTES_PER_CLIP, MAX_PAN,
+    MAX_AUTOMATION_POINTS, MAX_CLIPS, MAX_GROOVES, MAX_MARKERS, MAX_NOTES, MAX_NOTES_PER_CLIP, MAX_PAN,
     MAX_PARAMS_PER_PLUGIN, MAX_PLUGINS_PER_TRACK, MAX_ROUTE_GAIN_DB, MAX_ROUTES, MAX_TEMPO_EVENTS,
     MAX_TRACK_GAIN_DB, MAX_TRACKS, MIN_PAN, MIN_ROUTE_GAIN_DB, MIN_TRACK_GAIN_DB,
 };
 use daw_model::plugins::URI_BUILTIN_DRUMS;
 use daw_model::{
     ActorId, AssetHash, AudioAsset, AutomationPoint, AutomationTarget, Clip, ClipKind, EntityId,
-    Marker, Note, PluginInstance, Route, SongMeta, SongState, TempoEvent, Track, TrackKind,
-    ValidationError, find_builtin, validate_automation_point, validate_clip, validate_marker,
+    Groove, Marker, Note, PluginInstance, Route, SongMeta, SongState, TempoEvent, Track, TrackKind,
+    ValidationError, find_builtin, validate_automation_point, validate_clip, validate_groove, validate_marker,
     validate_note, validate_plugin_instance, validate_route, validate_song_meta,
     validate_tempo_event, validate_track,
 };
@@ -49,6 +49,8 @@ fn meta_fields(m: &SongMeta) -> Vec<CellValue> {
         CellValue::U8(m.time_sig_num),
         CellValue::U8(m.time_sig_den),
         CellValue::EntityId(m.master_track_id),
+        CellValue::OptEntityId(m.default_groove_id),
+        CellValue::U32(m.groove_amount_bp.into()),
     ]
 }
 
@@ -70,6 +72,19 @@ fn marker_fields(m: &Marker) -> Vec<CellValue> {
     ]
 }
 
+fn groove_fields(g: &Groove) -> Vec<CellValue> {
+    vec![
+        CellValue::Str(g.name.clone()),
+        CellValue::U32(g.base_ticks.into()),
+        CellValue::GrooveSteps(g.steps.clone()),
+        CellValue::U32(g.quantize_bp.into()),
+        CellValue::U32(g.timing_bp.into()),
+        CellValue::U32(g.random_bp.into()),
+        CellValue::I32(g.velocity_bp.into()),
+        CellValue::Bool(g.deleted),
+    ]
+}
+
 fn track_fields(t: &Track) -> Vec<CellValue> {
     vec![
         CellValue::Str(t.name.clone()),
@@ -82,6 +97,7 @@ fn track_fields(t: &Track) -> Vec<CellValue> {
         CellValue::Bool(t.solo),
         CellValue::OptEntityId(t.output_track_id),
         CellValue::Bool(t.deleted),
+        CellValue::GrooveMode(t.groove_mode),
     ]
 }
 
@@ -182,6 +198,14 @@ pub fn new_plugin_writes(id: EntityId, plugin: &PluginInstance) -> Vec<Write> {
         .collect()
 }
 
+/// All cells of a brand-new groove.
+pub fn new_groove_writes(id: EntityId, groove: &Groove) -> Vec<Write> {
+    (0..)
+        .zip(groove_fields(groove))
+        .map(|(field, value)| (CellKey::new(TableId::Groove, id, field), value))
+        .collect()
+}
+
 /// The cell of a note, new or not.
 pub fn new_note_write(id: EntityId, note: Note) -> Write {
     let key = CellKey::new(TableId::Note, id, note_field::NOTE);
@@ -248,6 +272,14 @@ pub fn diff(base: &SongState, base_view: &SongState, wanted: &SongState) -> Vec<
     );
     diff_table(
         &mut w,
+        TableId::Groove,
+        &base.grooves,
+        &base_view.grooves,
+        &wanted.grooves,
+        numbered(groove_fields),
+    );
+    diff_table(
+        &mut w,
         TableId::Track,
         &base.tracks,
         &base_view.tracks,
@@ -291,21 +323,16 @@ pub fn diff(base: &SongState, base_view: &SongState, wanted: &SongState) -> Vec<
         &wanted.plugins,
         numbered(plugin_fields),
     );
-    // A new plugin without a sidechain leaves these out, as do all clients.
+    // A new plugin without a sidechain and a new track that inherits its groove leave those fields
+    // out, as do all clients.
     w.retain(|(key, value)| {
-        let default = matches!(
-            (key.table, key.field_id, value),
-            (
-                TableId::Plugin,
-                pf::SIDECHAIN_TRACK_ID,
-                CellValue::OptEntityId(None)
-            ) | (
-                TableId::Plugin,
-                pf::SIDECHAIN_PRE_FADER,
-                CellValue::Bool(false)
-            )
-        );
-        !default || base.plugins.contains_key(&key.entity_id)
+        let id = &key.entity_id;
+        let is_new = match key.table {
+            TableId::Plugin => !base.plugins.contains_key(id),
+            TableId::Track => !base.tracks.contains_key(id),
+            _ => false,
+        };
+        !is_new || key.table.optional_default(key.field_id).as_ref() != Some(value)
     });
     for (&(plugin, param), &value) in &wanted.plugin_params {
         if base.plugin_params.get(&(plugin, param)) != Some(&value) {
@@ -396,6 +423,12 @@ fn describe(e: &ValidationError) -> String {
             min,
             max,
         } => format!("{field} = {value} is outside {min}..={max}"),
+        V::OutOfRangeI32 {
+            field,
+            value,
+            min,
+            max,
+        } => format!("{field} = {value} is outside {min}..={max}"),
         V::StringTooLong { field, len, max } => {
             format!("{field} is {len} bytes long, at most {max} allowed")
         }
@@ -450,6 +483,11 @@ fn problems(v: &SongState, assets: &BTreeMap<AssetHash, AudioAsset>) -> Problems
     for (id, m) in &v.markers {
         if let Err(e) = validate_marker(m) {
             add(format!("marker {id}"), describe(&e));
+        }
+    }
+    for (id, g) in &v.grooves {
+        if let Err(e) = validate_groove(g) {
+            add(format!("groove {id}"), describe(&e));
         }
     }
     let master = v.meta.master_track_id;
@@ -628,9 +666,10 @@ fn cap_problems(base: &SongState, wanted: &SongState) -> Problems {
         }
     };
     type Count = fn(&SongState) -> usize;
-    let tables: [(&str, Count, usize); 7] = [
+    let tables: [(&str, Count, usize); 8] = [
         ("tempo events", |s| s.tempo_events.len(), MAX_TEMPO_EVENTS),
         ("markers", |s| s.markers.len(), MAX_MARKERS),
+        ("grooves", |s| s.grooves.len(), MAX_GROOVES),
         ("tracks", |s| s.tracks.len(), MAX_TRACKS),
         ("clips", |s| s.clips.len(), MAX_CLIPS),
         ("notes", |s| s.notes.len(), MAX_NOTES),
@@ -813,6 +852,7 @@ pub fn table_name(table: TableId) -> &'static str {
         TableId::Note => "note",
         TableId::Marker => "marker",
         TableId::PadSample => "pad_sample",
+        TableId::Groove => "groove",
     }
 }
 
@@ -835,6 +875,16 @@ pub fn field_name(key: &CellKey, state: &SongState) -> String {
         (TableId::SongMeta, mf::TIME_SIG_NUM) => "time_sig_num",
         (TableId::SongMeta, mf::TIME_SIG_DEN) => "time_sig_den",
         (TableId::SongMeta, mf::MASTER_TRACK_ID) => "master_track_id",
+        (TableId::SongMeta, mf::DEFAULT_GROOVE_ID) => "groove",
+        (TableId::SongMeta, mf::GROOVE_AMOUNT_BP) => "groove_amount_bp",
+        (TableId::Track, tf::GROOVE_MODE) => "groove",
+        (TableId::Groove, gf::NAME) => "name",
+        (TableId::Groove, gf::BASE_TICKS) => "base",
+        (TableId::Groove, gf::STEPS) => "steps",
+        (TableId::Groove, gf::QUANTIZE_BP) => "quantize_bp",
+        (TableId::Groove, gf::TIMING_BP) => "timing_bp",
+        (TableId::Groove, gf::RANDOM_BP) => "random_bp",
+        (TableId::Groove, gf::VELOCITY_BP) => "velocity_bp",
         (TableId::TempoEvent, ef::TICK)
         | (TableId::Automation, af::TICK)
         | (TableId::Marker, mkf::TICK) => "tick",
@@ -899,6 +949,7 @@ pub fn plain_value(key: &CellKey, value: Option<&CellValue>) -> Value {
                 "audio"
             }),
         },
+        Some(CellValue::GrooveMode(mode)) => crate::groove::mode_json(*mode),
         Some(CellValue::TimelinePos(pos)) => json!(pos),
         Some(CellValue::AutomationTarget(target)) => json!(target),
         Some(other) => serde_json::to_value(other)
@@ -916,6 +967,7 @@ pub fn entity_name(key: &CellKey, states: [&SongState; 2]) -> String {
             TableId::Track => s.tracks.get(id).map(|t| t.name.clone()),
             TableId::Clip => s.clips.get(id).map(|c| c.name.clone()),
             TableId::Marker => s.markers.get(id).map(|m| m.name.clone()),
+            TableId::Groove => s.grooves.get(id).map(|g| g.name.clone()),
             TableId::Plugin | TableId::PluginParam | TableId::PadSample => {
                 s.plugins.get(id).map(|p| p.plugin_uri.clone())
             }

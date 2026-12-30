@@ -2,6 +2,7 @@
 
 import {
   CANONICAL_SAMPLE_RATE_HZ,
+  FULL_GROOVE_AMOUNT_BP,
   MASTER_DEFAULT_COLOR_RGB,
   PPQ,
   pluginParamKey,
@@ -38,6 +39,8 @@ export function createDemoSongState(): SongStateDto {
       time_sig_num: 4,
       time_sig_den: 4,
       master_track_id: masterId,
+      default_groove_id: null,
+      groove_amount_bp: FULL_GROOVE_AMOUNT_BP,
     },
     tempo_events: {
       [tempoId]: { id: tempoId, tick: 0, bpm_milli: 120_000, curve: "step", deleted: false },
@@ -55,6 +58,7 @@ export function createDemoSongState(): SongStateDto {
         solo: false,
         output_track_id: masterId,
         deleted: false,
+        groove_mode: { type: "inherit" },
       },
       [bassId]: {
         id: bassId,
@@ -68,6 +72,7 @@ export function createDemoSongState(): SongStateDto {
         solo: false,
         output_track_id: masterId,
         deleted: false,
+        groove_mode: { type: "inherit" },
       },
       [guitarId]: {
         id: guitarId,
@@ -81,6 +86,7 @@ export function createDemoSongState(): SongStateDto {
         solo: false,
         output_track_id: masterId,
         deleted: false,
+        groove_mode: { type: "inherit" },
       },
       [verbBusId]: {
         id: verbBusId,
@@ -94,6 +100,7 @@ export function createDemoSongState(): SongStateDto {
         solo: false,
         output_track_id: masterId,
         deleted: false,
+        groove_mode: { type: "inherit" },
       },
       [masterId]: {
         id: masterId,
@@ -107,6 +114,7 @@ export function createDemoSongState(): SongStateDto {
         solo: false,
         output_track_id: null,
         deleted: false,
+        groove_mode: { type: "inherit" },
       },
     },
     audio_assets: {
@@ -195,6 +203,7 @@ export function createDemoSongState(): SongStateDto {
     },
     pad_samples: {},
     markers: {},
+    grooves: {},
     plugin_params: {
       [pluginParamKey(eqPluginId, 1)]: 1.0,
       [pluginParamKey(eqPluginId, 2)]: 60.0,

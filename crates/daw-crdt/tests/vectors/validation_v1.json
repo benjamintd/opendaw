@@ -304,6 +304,108 @@
       "input_json": "{\"batch_id\":\"01900000-0000-7000-8000-0000000000ff\",\"hlc\":{\"wall_ms\":1735468800000,\"counter\":0,\"actor_id\":\"01900000-0000-7000-8000-0000000000aa\"},\"label\":\"Marker\",\"assets\":[],\"writes\":[[{\"table\":9,\"entity_id\":\"01900000-0000-7000-8000-000000000080\",\"field_id\":4},{\"type\":\"bool\",\"value\":false}]]}",
       "expect_ok": false,
       "expected_error_code": "invalid_batch"
+    },
+    {
+      "name": "valid_create_groove",
+      "input_json": "{\"batch_id\":\"01900000-0000-7000-8000-0000000000ff\",\"hlc\":{\"wall_ms\":1735468800000,\"counter\":0,\"actor_id\":\"01900000-0000-7000-8000-0000000000aa\"},\"label\":\"Groove\",\"assets\":[],\"writes\":[[{\"table\":13,\"entity_id\":\"01900000-0000-7000-8000-000000000090\",\"field_id\":0},{\"type\":\"str\",\"value\":\"Swing\"}],[{\"table\":13,\"entity_id\":\"01900000-0000-7000-8000-000000000090\",\"field_id\":1},{\"type\":\"u32\",\"value\":240}],[{\"table\":13,\"entity_id\":\"01900000-0000-7000-8000-000000000090\",\"field_id\":2},{\"type\":\"groove_steps\",\"value\":[{\"tick_offset\":0,\"velocity_delta\":10},{\"tick_offset\":38,\"velocity_delta\":-12}]}],[{\"table\":13,\"entity_id\":\"01900000-0000-7000-8000-000000000090\",\"field_id\":3},{\"type\":\"u32\",\"value\":2500}],[{\"table\":13,\"entity_id\":\"01900000-0000-7000-8000-000000000090\",\"field_id\":4},{\"type\":\"u32\",\"value\":10000}],[{\"table\":13,\"entity_id\":\"01900000-0000-7000-8000-000000000090\",\"field_id\":5},{\"type\":\"u32\",\"value\":1000}],[{\"table\":13,\"entity_id\":\"01900000-0000-7000-8000-000000000090\",\"field_id\":6},{\"type\":\"i32\",\"value\":-3500}],[{\"table\":13,\"entity_id\":\"01900000-0000-7000-8000-000000000090\",\"field_id\":7},{\"type\":\"bool\",\"value\":false}],[{\"table\":0,\"entity_id\":\"00000000-0000-0000-0000-000000000000\",\"field_id\":6},{\"type\":\"opt_entity_id\",\"value\":\"01900000-0000-7000-8000-000000000090\"}],[{\"table\":0,\"entity_id\":\"00000000-0000-0000-0000-000000000000\",\"field_id\":7},{\"type\":\"u32\",\"value\":13000}],[{\"table\":2,\"entity_id\":\"01900000-0000-7000-8000-000000000001\",\"field_id\":10},{\"type\":\"groove_mode\",\"value\":{\"type\":\"custom\",\"value\":\"01900000-0000-7000-8000-000000000090\"}}]]}",
+      "expect_ok": true,
+      "expected_canonical_json": "{\"batch_id\":\"01900000-0000-7000-8000-0000000000ff\",\"hlc\":{\"wall_ms\":1735468800000,\"counter\":0,\"actor_id\":\"01900000-0000-7000-8000-0000000000aa\"},\"label\":\"Groove\",\"assets\":[],\"writes\":[[{\"table\":13,\"entity_id\":\"01900000-0000-7000-8000-000000000090\",\"field_id\":0},{\"type\":\"str\",\"value\":\"Swing\"}],[{\"table\":13,\"entity_id\":\"01900000-0000-7000-8000-000000000090\",\"field_id\":1},{\"type\":\"u32\",\"value\":240}],[{\"table\":13,\"entity_id\":\"01900000-0000-7000-8000-000000000090\",\"field_id\":2},{\"type\":\"groove_steps\",\"value\":[{\"tick_offset\":0,\"velocity_delta\":10},{\"tick_offset\":38,\"velocity_delta\":-12}]}],[{\"table\":13,\"entity_id\":\"01900000-0000-7000-8000-000000000090\",\"field_id\":3},{\"type\":\"u32\",\"value\":2500}],[{\"table\":13,\"entity_id\":\"01900000-0000-7000-8000-000000000090\",\"field_id\":4},{\"type\":\"u32\",\"value\":10000}],[{\"table\":13,\"entity_id\":\"01900000-0000-7000-8000-000000000090\",\"field_id\":5},{\"type\":\"u32\",\"value\":1000}],[{\"table\":13,\"entity_id\":\"01900000-0000-7000-8000-000000000090\",\"field_id\":6},{\"type\":\"i32\",\"value\":-3500}],[{\"table\":13,\"entity_id\":\"01900000-0000-7000-8000-000000000090\",\"field_id\":7},{\"type\":\"bool\",\"value\":false}],[{\"table\":0,\"entity_id\":\"00000000-0000-0000-0000-000000000000\",\"field_id\":6},{\"type\":\"opt_entity_id\",\"value\":\"01900000-0000-7000-8000-000000000090\"}],[{\"table\":0,\"entity_id\":\"00000000-0000-0000-0000-000000000000\",\"field_id\":7},{\"type\":\"u32\",\"value\":13000}],[{\"table\":2,\"entity_id\":\"01900000-0000-7000-8000-000000000001\",\"field_id\":10},{\"type\":\"groove_mode\",\"value\":{\"type\":\"custom\",\"value\":\"01900000-0000-7000-8000-000000000090\"}}]]}"
+    },
+    {
+      "name": "valid_groove_mode_inherit",
+      "input_json": "{\"batch_id\":\"01900000-0000-7000-8000-0000000000ff\",\"hlc\":{\"wall_ms\":1735468800000,\"counter\":0,\"actor_id\":\"01900000-0000-7000-8000-0000000000aa\"},\"label\":\"Groove\",\"assets\":[],\"writes\":[[{\"table\":2,\"entity_id\":\"01900000-0000-7000-8000-000000000001\",\"field_id\":10},{\"type\":\"groove_mode\",\"value\":{\"type\":\"inherit\"}}]]}",
+      "expect_ok": true,
+      "expected_canonical_json": "{\"batch_id\":\"01900000-0000-7000-8000-0000000000ff\",\"hlc\":{\"wall_ms\":1735468800000,\"counter\":0,\"actor_id\":\"01900000-0000-7000-8000-0000000000aa\"},\"label\":\"Groove\",\"assets\":[],\"writes\":[[{\"table\":2,\"entity_id\":\"01900000-0000-7000-8000-000000000001\",\"field_id\":10},{\"type\":\"groove_mode\",\"value\":{\"type\":\"inherit\"}}]]}"
+    },
+    {
+      "name": "valid_groove_mode_none",
+      "input_json": "{\"batch_id\":\"01900000-0000-7000-8000-0000000000ff\",\"hlc\":{\"wall_ms\":1735468800000,\"counter\":0,\"actor_id\":\"01900000-0000-7000-8000-0000000000aa\"},\"label\":\"Groove\",\"assets\":[],\"writes\":[[{\"table\":2,\"entity_id\":\"01900000-0000-7000-8000-000000000001\",\"field_id\":10},{\"type\":\"groove_mode\",\"value\":{\"type\":\"none\"}}]]}",
+      "expect_ok": true,
+      "expected_canonical_json": "{\"batch_id\":\"01900000-0000-7000-8000-0000000000ff\",\"hlc\":{\"wall_ms\":1735468800000,\"counter\":0,\"actor_id\":\"01900000-0000-7000-8000-0000000000aa\"},\"label\":\"Groove\",\"assets\":[],\"writes\":[[{\"table\":2,\"entity_id\":\"01900000-0000-7000-8000-000000000001\",\"field_id\":10},{\"type\":\"groove_mode\",\"value\":{\"type\":\"none\"}}]]}"
+    },
+    {
+      "name": "reject_groove_empty_name",
+      "input_json": "{\"batch_id\":\"01900000-0000-7000-8000-0000000000ff\",\"hlc\":{\"wall_ms\":1735468800000,\"counter\":0,\"actor_id\":\"01900000-0000-7000-8000-0000000000aa\"},\"label\":\"Groove\",\"assets\":[],\"writes\":[[{\"table\":13,\"entity_id\":\"01900000-0000-7000-8000-000000000090\",\"field_id\":0},{\"type\":\"str\",\"value\":\"\"}]]}",
+      "expect_ok": false,
+      "expected_error_code": "invalid_batch"
+    },
+    {
+      "name": "reject_groove_base",
+      "input_json": "{\"batch_id\":\"01900000-0000-7000-8000-0000000000ff\",\"hlc\":{\"wall_ms\":1735468800000,\"counter\":0,\"actor_id\":\"01900000-0000-7000-8000-0000000000aa\"},\"label\":\"Groove\",\"assets\":[],\"writes\":[[{\"table\":13,\"entity_id\":\"01900000-0000-7000-8000-000000000090\",\"field_id\":1},{\"type\":\"u32\",\"value\":200}]]}",
+      "expect_ok": false,
+      "expected_error_code": "invalid_batch"
+    },
+    {
+      "name": "reject_groove_no_steps",
+      "input_json": "{\"batch_id\":\"01900000-0000-7000-8000-0000000000ff\",\"hlc\":{\"wall_ms\":1735468800000,\"counter\":0,\"actor_id\":\"01900000-0000-7000-8000-0000000000aa\"},\"label\":\"Groove\",\"assets\":[],\"writes\":[[{\"table\":13,\"entity_id\":\"01900000-0000-7000-8000-000000000090\",\"field_id\":2},{\"type\":\"groove_steps\",\"value\":[]}]]}",
+      "expect_ok": false,
+      "expected_error_code": "invalid_batch"
+    },
+    {
+      "name": "reject_groove_too_many_steps",
+      "input_json": "{\"batch_id\":\"01900000-0000-7000-8000-0000000000ff\",\"hlc\":{\"wall_ms\":1735468800000,\"counter\":0,\"actor_id\":\"01900000-0000-7000-8000-0000000000aa\"},\"label\":\"Groove\",\"assets\":[],\"writes\":[[{\"table\":13,\"entity_id\":\"01900000-0000-7000-8000-000000000090\",\"field_id\":2},{\"type\":\"groove_steps\",\"value\":[{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0},{\"tick_offset\":0,\"velocity_delta\":0}]}]]}",
+      "expect_ok": false,
+      "expected_error_code": "invalid_batch"
+    },
+    {
+      "name": "reject_groove_step_offset",
+      "input_json": "{\"batch_id\":\"01900000-0000-7000-8000-0000000000ff\",\"hlc\":{\"wall_ms\":1735468800000,\"counter\":0,\"actor_id\":\"01900000-0000-7000-8000-0000000000aa\"},\"label\":\"Groove\",\"assets\":[],\"writes\":[[{\"table\":13,\"entity_id\":\"01900000-0000-7000-8000-000000000090\",\"field_id\":2},{\"type\":\"groove_steps\",\"value\":[{\"tick_offset\":481,\"velocity_delta\":0}]}]]}",
+      "expect_ok": false,
+      "expected_error_code": "invalid_batch"
+    },
+    {
+      "name": "reject_groove_step_velocity",
+      "input_json": "{\"batch_id\":\"01900000-0000-7000-8000-0000000000ff\",\"hlc\":{\"wall_ms\":1735468800000,\"counter\":0,\"actor_id\":\"01900000-0000-7000-8000-0000000000aa\"},\"label\":\"Groove\",\"assets\":[],\"writes\":[[{\"table\":13,\"entity_id\":\"01900000-0000-7000-8000-000000000090\",\"field_id\":2},{\"type\":\"groove_steps\",\"value\":[{\"tick_offset\":0,\"velocity_delta\":-128}]}]]}",
+      "expect_ok": false,
+      "expected_error_code": "invalid_batch"
+    },
+    {
+      "name": "reject_groove_quantize",
+      "input_json": "{\"batch_id\":\"01900000-0000-7000-8000-0000000000ff\",\"hlc\":{\"wall_ms\":1735468800000,\"counter\":0,\"actor_id\":\"01900000-0000-7000-8000-0000000000aa\"},\"label\":\"Groove\",\"assets\":[],\"writes\":[[{\"table\":13,\"entity_id\":\"01900000-0000-7000-8000-000000000090\",\"field_id\":3},{\"type\":\"u32\",\"value\":10001}]]}",
+      "expect_ok": false,
+      "expected_error_code": "invalid_batch"
+    },
+    {
+      "name": "reject_groove_timing_type",
+      "input_json": "{\"batch_id\":\"01900000-0000-7000-8000-0000000000ff\",\"hlc\":{\"wall_ms\":1735468800000,\"counter\":0,\"actor_id\":\"01900000-0000-7000-8000-0000000000aa\"},\"label\":\"Groove\",\"assets\":[],\"writes\":[[{\"table\":13,\"entity_id\":\"01900000-0000-7000-8000-000000000090\",\"field_id\":4},{\"type\":\"i32\",\"value\":5000}]]}",
+      "expect_ok": false,
+      "expected_error_code": "invalid_batch"
+    },
+    {
+      "name": "reject_groove_random",
+      "input_json": "{\"batch_id\":\"01900000-0000-7000-8000-0000000000ff\",\"hlc\":{\"wall_ms\":1735468800000,\"counter\":0,\"actor_id\":\"01900000-0000-7000-8000-0000000000aa\"},\"label\":\"Groove\",\"assets\":[],\"writes\":[[{\"table\":13,\"entity_id\":\"01900000-0000-7000-8000-000000000090\",\"field_id\":5},{\"type\":\"u32\",\"value\":10001}]]}",
+      "expect_ok": false,
+      "expected_error_code": "invalid_batch"
+    },
+    {
+      "name": "reject_groove_velocity",
+      "input_json": "{\"batch_id\":\"01900000-0000-7000-8000-0000000000ff\",\"hlc\":{\"wall_ms\":1735468800000,\"counter\":0,\"actor_id\":\"01900000-0000-7000-8000-0000000000aa\"},\"label\":\"Groove\",\"assets\":[],\"writes\":[[{\"table\":13,\"entity_id\":\"01900000-0000-7000-8000-000000000090\",\"field_id\":6},{\"type\":\"i32\",\"value\":-10001}]]}",
+      "expect_ok": false,
+      "expected_error_code": "invalid_batch"
+    },
+    {
+      "name": "reject_groove_velocity_type",
+      "input_json": "{\"batch_id\":\"01900000-0000-7000-8000-0000000000ff\",\"hlc\":{\"wall_ms\":1735468800000,\"counter\":0,\"actor_id\":\"01900000-0000-7000-8000-0000000000aa\"},\"label\":\"Groove\",\"assets\":[],\"writes\":[[{\"table\":13,\"entity_id\":\"01900000-0000-7000-8000-000000000090\",\"field_id\":6},{\"type\":\"u32\",\"value\":0}]]}",
+      "expect_ok": false,
+      "expected_error_code": "invalid_batch"
+    },
+    {
+      "name": "reject_groove_unknown_field",
+      "input_json": "{\"batch_id\":\"01900000-0000-7000-8000-0000000000ff\",\"hlc\":{\"wall_ms\":1735468800000,\"counter\":0,\"actor_id\":\"01900000-0000-7000-8000-0000000000aa\"},\"label\":\"Groove\",\"assets\":[],\"writes\":[[{\"table\":13,\"entity_id\":\"01900000-0000-7000-8000-000000000090\",\"field_id\":8},{\"type\":\"bool\",\"value\":false}]]}",
+      "expect_ok": false,
+      "expected_error_code": "invalid_batch"
+    },
+    {
+      "name": "reject_groove_amount",
+      "input_json": "{\"batch_id\":\"01900000-0000-7000-8000-0000000000ff\",\"hlc\":{\"wall_ms\":1735468800000,\"counter\":0,\"actor_id\":\"01900000-0000-7000-8000-0000000000aa\"},\"label\":\"Groove\",\"assets\":[],\"writes\":[[{\"table\":0,\"entity_id\":\"00000000-0000-0000-0000-000000000000\",\"field_id\":7},{\"type\":\"u32\",\"value\":13001}]]}",
+      "expect_ok": false,
+      "expected_error_code": "invalid_batch"
+    },
+    {
+      "name": "reject_groove_mode_type",
+      "input_json": "{\"batch_id\":\"01900000-0000-7000-8000-0000000000ff\",\"hlc\":{\"wall_ms\":1735468800000,\"counter\":0,\"actor_id\":\"01900000-0000-7000-8000-0000000000aa\"},\"label\":\"Groove\",\"assets\":[],\"writes\":[[{\"table\":2,\"entity_id\":\"01900000-0000-7000-8000-000000000001\",\"field_id\":10},{\"type\":\"opt_entity_id\",\"value\":null}]]}",
+      "expect_ok": false,
+      "expected_error_code": "invalid_batch"
     }
   ]
 }

@@ -117,6 +117,7 @@ pub fn benchmark_song() -> SongState {
         solo: false,
         output_track_id,
         deleted: false,
+        groove_mode: daw_model::GrooveMode::Inherit,
     };
 
     let mut song = SongState {
@@ -127,6 +128,8 @@ pub fn benchmark_song() -> SongState {
             time_sig_num: 4,
             time_sig_den: 4,
             master_track_id: master,
+            default_groove_id: None,
+            groove_amount_bp: 10_000,
         },
         tempo_events: BTreeMap::new(),
         tracks: BTreeMap::new(),
@@ -136,6 +139,7 @@ pub fn benchmark_song() -> SongState {
         plugin_params: BTreeMap::new(),
         pad_samples: BTreeMap::new(),
         markers: BTreeMap::new(),
+        grooves: BTreeMap::new(),
         automation_points: BTreeMap::new(),
         routes: BTreeMap::new(),
         notes: BTreeMap::new(),

@@ -3,14 +3,16 @@
 
 use crate::store::CrdtStore;
 use crate::types::{
-    CellKey, CellValue, ClipKindTag, TableId, automation_field, clip_field, marker_field,
-    note_field, plugin_field, route_field, song_meta_field, tempo_event_field, track_field,
+    CellKey, CellValue, ClipKindTag, TableId, automation_field, clip_field, groove_field,
+    marker_field, note_field, plugin_field, route_field, song_meta_field, tempo_event_field,
+    track_field,
 };
+use daw_model::grooves::FULL_BP;
 use daw_model::limits::{CANONICAL_SAMPLE_RATE_HZ, PPQ};
 use daw_model::{
     AssetHash, AutomationCurve, AutomationPoint, AutomationTarget, Clip, ClipKind, EntityId,
-    FiniteF32, Marker, PluginInstance, Rank, Route, SongMeta, SongState, TempoEvent, TimelinePos,
-    Track, TrackKind,
+    FiniteF32, Groove, GrooveMode, Marker, PluginInstance, Rank, Route, SongMeta, SongState,
+    TempoEvent, TimelinePos, Track, TrackKind,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -52,6 +54,10 @@ fn get_u32(fields: &FieldMap<'_>, id: u32) -> Option<u32> {
         CellValue::U32(v) => Some(*v),
         _ => None,
     }
+}
+
+fn get_u16(fields: &FieldMap<'_>, id: u32) -> Option<u16> {
+    get_u32(fields, id)?.try_into().ok()
 }
 
 fn get_u64(fields: &FieldMap<'_>, id: u32) -> Option<u64> {
@@ -149,6 +155,9 @@ pub fn materialize(store: &CrdtStore) -> (SongState, Vec<MaterializeDiagnostic>)
             time_sig_num: get_u8(fields, song_meta_field::TIME_SIG_NUM)?,
             time_sig_den: get_u8(fields, song_meta_field::TIME_SIG_DEN)?,
             master_track_id: get_entity_id(fields, song_meta_field::MASTER_TRACK_ID)?,
+            default_groove_id: get_opt_entity_id(fields, song_meta_field::DEFAULT_GROOVE_ID)
+                .flatten(),
+            groove_amount_bp: get_u16(fields, song_meta_field::GROOVE_AMOUNT_BP).unwrap_or(FULL_BP),
         })
     }) {
         Some(m) => m,
@@ -161,6 +170,8 @@ pub fn materialize(store: &CrdtStore) -> (SongState, Vec<MaterializeDiagnostic>)
                 time_sig_num: 4,
                 time_sig_den: 4,
                 master_track_id: EntityId::NIL,
+                default_groove_id: None,
+                groove_amount_bp: FULL_BP,
             }
         }
     };
@@ -201,6 +212,10 @@ pub fn materialize(store: &CrdtStore) -> (SongState, Vec<MaterializeDiagnostic>)
                 solo: get_bool(&fields, track_field::SOLO)?,
                 output_track_id: get_opt_entity_id(&fields, track_field::OUTPUT_TRACK_ID)?,
                 deleted: get_bool(&fields, track_field::DELETED)?,
+                groove_mode: match fields.get(&track_field::GROOVE_MODE) {
+                    Some(CellValue::GrooveMode(mode)) => *mode,
+                    _ => GrooveMode::Inherit,
+                },
             })
         })();
         match tr {
@@ -384,6 +399,35 @@ pub fn materialize(store: &CrdtStore) -> (SongState, Vec<MaterializeDiagnostic>)
         }
     }
 
+    // 12. Groove
+    let mut grooves = BTreeMap::new();
+    for (entity_id, fields) in group_table(store, TableId::Groove) {
+        let groove = (|| {
+            let Some(CellValue::GrooveSteps(steps)) = fields.get(&groove_field::STEPS) else {
+                return None;
+            };
+            let Some(CellValue::I32(velocity_bp)) = fields.get(&groove_field::VELOCITY_BP) else {
+                return None;
+            };
+            Some(Groove {
+                name: get_str(&fields, groove_field::NAME)?.to_string(),
+                base_ticks: get_u16(&fields, groove_field::BASE_TICKS)?,
+                steps: steps.clone(),
+                quantize_bp: get_u16(&fields, groove_field::QUANTIZE_BP)?,
+                timing_bp: get_u16(&fields, groove_field::TIMING_BP)?,
+                random_bp: get_u16(&fields, groove_field::RANDOM_BP)?,
+                velocity_bp: (*velocity_bp).try_into().ok()?,
+                deleted: get_bool(&fields, groove_field::DELETED)?,
+            })
+        })();
+        match groove {
+            Some(v) => {
+                grooves.insert(entity_id, v);
+            }
+            None => diagnostics.push(MaterializeDiagnostic::IncompleteEntity(entity_id)),
+        }
+    }
+
     let state = SongState {
         meta,
         tempo_events,
@@ -397,6 +441,7 @@ pub fn materialize(store: &CrdtStore) -> (SongState, Vec<MaterializeDiagnostic>)
         notes,
         pad_samples,
         markers,
+        grooves,
     };
 
     (state, diagnostics)

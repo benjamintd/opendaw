@@ -7,10 +7,10 @@
 import {
   BUILTIN_PLUGINS,
   CANONICAL_SAMPLE_RATE_HZ,
+  FULL_GROOVE_AMOUNT_BP,
   MAX_PLUGINS_PER_TRACK,
   NIL_ENTITY_ID,
   PPQ,
-  AutomationCurveTag,
   TableId,
   pluginParamKey,
   type AudioAssetDto,
@@ -25,6 +25,7 @@ import {
   type CrdtEnginePort,
   type DeltaDto,
   type EntityId,
+  type GrooveModeDto,
   type HlcDto,
   type PluginDescriptorDto,
   type SongStateDto,
@@ -38,7 +39,7 @@ type CellType = CellValueDto["type"];
 
 interface FieldSpec {
   /** What an absent cell means, in a table where it may be absent. */
-  readonly fallback?: string | boolean | null;
+  readonly fallback?: string | number | boolean | GrooveModeDto | null;
   readonly name: string;
   readonly type: CellType;
   /** Names of `enum_tag` values, indexed by tag. */
@@ -74,6 +75,7 @@ const ENTITY_TABLES = [
       f("solo", "bool"),
       f("output_track_id", "opt_entity_id"),
       f("deleted", "bool"),
+      { ...f("groove_mode", "groove_mode"), fallback: { type: "inherit" } },
     ],
   },
   {
@@ -137,6 +139,20 @@ const ENTITY_TABLES = [
     collection: "markers",
     fields: [f("tick", "u64"), f("name", "str"), f("color_rgb", "u32"), f("deleted", "bool")],
   },
+  {
+    table: TableId.Groove,
+    collection: "grooves",
+    fields: [
+      f("name", "str"),
+      f("base_ticks", "u32"),
+      f("steps", "groove_steps"),
+      f("quantize_bp", "u32"),
+      f("timing_bp", "u32"),
+      f("random_bp", "u32"),
+      f("velocity_bp", "i32"),
+      f("deleted", "bool"),
+    ],
+  },
 ] as const satisfies ReadonlyArray<{
   table: TableId;
   collection: keyof SongStateDto;
@@ -159,16 +175,23 @@ function appliesTo(spec: FieldSpec, table: TableId, dto: Record<string, unknown>
   return !(dto.kind === "midi" ? AUDIO_CLIP_FIELDS : MIDI_CLIP_FIELDS).has(spec.name);
 }
 
-const META_FIELDS = [
+const META_FIELDS: readonly FieldSpec[] = [
   f("title", "str"),
   f("sample_rate_hz", "u32"),
   f("ppq", "u32"),
   f("time_sig_num", "u8"),
   f("time_sig_den", "u8"),
   f("master_track_id", "entity_id"),
-] as const;
+  // `createEmptySongState` has the same values, for the cells that are absent.
+  { ...f("default_groove_id", "opt_entity_id"), fallback: null },
+  { ...f("groove_amount_bp", "u32"), fallback: FULL_GROOVE_AMOUNT_BP },
+];
 
 const TABLE_BY_ID = new Map<TableId, (typeof ENTITY_TABLES)[number]>(ENTITY_TABLES.map((t) => [t.table, t]));
+
+function specOf(key: CellKeyDto): FieldSpec | undefined {
+  return (key.table === TableId.SongMeta ? META_FIELDS : TABLE_BY_ID.get(key.table)?.fields)?.[key.field_id];
+}
 
 const SEED_HLC: HlcDto = { wall_ms: 0, counter: 0, actor_id: NIL_ENTITY_ID };
 
@@ -248,6 +271,8 @@ export function createEmptySongState(): SongStateDto {
       time_sig_num: 4,
       time_sig_den: 4,
       master_track_id: NIL_ENTITY_ID,
+      default_groove_id: null,
+      groove_amount_bp: FULL_GROOVE_AMOUNT_BP,
     },
     tempo_events: {},
     tracks: {},
@@ -260,6 +285,7 @@ export function createEmptySongState(): SongStateDto {
     routes: {},
     notes: {},
     markers: {},
+    grooves: {},
   };
 }
 
@@ -507,7 +533,7 @@ export class MockCrdtEngine implements CrdtEnginePort {
         if (isDeletedField(key)) writes.push([key, { type: "bool", value: true }]);
       } else if (prev !== null) writes.push([key, prev.value]);
       else if (key.table === TableId.PluginParam || key.table === TableId.PadSample) writes.push([key, { type: "unset" }]);
-      else if (key.table === TableId.TempoEvent) writes.push([key, { type: "enum_tag", value: AutomationCurveTag.Step }]);
+      else if (specOf(key)?.fallback !== undefined) writes.push([key, toWire(specOf(key)!, specOf(key)!.fallback)]);
       else if (current.value.type === "note") writes.push(noteWrite(key.entity_id, { ...current.value.value, deleted: true }));
       else skippedConflicts += 1;
     }

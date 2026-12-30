@@ -7,6 +7,7 @@ pub mod catalog;
 #[macro_use]
 pub mod drum_kit;
 pub mod entities;
+pub mod grooves;
 pub mod limits;
 pub mod packs;
 pub mod patches;
@@ -18,8 +19,12 @@ pub mod types;
 pub mod validate;
 
 pub use entities::{
-    AudioAsset, AutomationPoint, AutomationTarget, Clip, ClipKind, Marker, Note, PluginInstance,
-    Route, SongMeta, SongState, TempoEvent, Track,
+    AudioAsset, AutomationPoint, AutomationTarget, Clip, ClipKind, Groove, GrooveMode, GrooveStep,
+    Marker, Note, PluginInstance, Route, SongMeta, SongState, TempoEvent, Track,
+};
+pub use grooves::{
+    ClipWindow, FactoryGroove, effective_groove, factory_groove, factory_grooves, groove_clip_note,
+    groove_note,
 };
 pub use patches::{FactoryPatch, factory_patches};
 pub use plugins::{
@@ -36,6 +41,7 @@ pub use types::{
 };
 pub use validate::{
     ValidationError, validate_audio_asset, validate_automation_point, validate_clip,
-    validate_marker, validate_note, validate_plugin_instance, validate_route, validate_song,
-    validate_song_meta, validate_tempo_event, validate_track,
+    validate_groove, validate_groove_steps, validate_marker, validate_note,
+    validate_plugin_instance, validate_route, validate_song, validate_song_meta,
+    validate_tempo_event, validate_track,
 };

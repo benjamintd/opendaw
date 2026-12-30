@@ -29,6 +29,8 @@ export const TableId = {
   Marker: 9,
   /** The user's samples on the pads of a drum machine. Ids 10 and 11 are not in use. */
   PadSample: 12,
+  /** The song's groove pool (PRD 0020 §2.4). */
+  Groove: 13,
 } as const;
 export type TableId = (typeof TableId)[keyof typeof TableId];
 
@@ -76,6 +78,15 @@ export interface Note {
   deleted: boolean;
 }
 
+/** One grid position of a groove. */
+export interface GrooveStep {
+  tick_offset: number;
+  velocity_delta: number;
+}
+
+/** The groove of a track: the song's default, straight, or one from the pool. */
+export type GrooveMode = { type: "inherit" } | { type: "none" } | { type: "custom"; value: EntityId };
+
 export type CellValue =
   | { type: "unset" }
   | { type: "bool"; value: boolean }
@@ -91,7 +102,10 @@ export type CellValue =
   | { type: "automation_target"; value: AutomationTarget }
   | { type: "enum_tag"; value: number }
   | { type: "str"; value: string }
-  | { type: "note"; value: Note };
+  | { type: "note"; value: Note }
+  | { type: "i32"; value: number }
+  | { type: "groove_steps"; value: GrooveStep[] }
+  | { type: "groove_mode"; value: GrooveMode };
 
 export interface CellEntry {
   key: CellKey;

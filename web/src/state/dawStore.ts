@@ -1232,7 +1232,12 @@ export class DawController {
       );
     }
     if (this.sync.onFatalError) {
-      this.unsubscribers.push(this.sync.onFatalError(() => this.notify("error", "Session rejected — sign in again")));
+      this.unsubscribers.push(
+        this.sync.onFatalError((err) => {
+          const outdated = "code" in err && err.code === "unsupported_protocol";
+          this.notify("error", outdated ? "This tab is out of date — reload the page" : "Session rejected — sign in again");
+        }),
+      );
     }
 
     this.updateState({

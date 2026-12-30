@@ -62,6 +62,7 @@ fn song_with_sections(sandbox: &Sandbox) -> SongState {
             solo: false,
             output_track_id: Some(eid(1)),
             deleted: false,
+            groove_mode: daw_model::GrooveMode::Inherit,
         },
     );
     s.clips.insert(

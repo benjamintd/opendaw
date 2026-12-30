@@ -952,6 +952,14 @@ fn the_examples_on_the_site_work() {
         let text = text
             .replace("<new-uuid-1>", "3f2a9c01-7d1e-4b52-9a63-0c5d8e7f1a2b")
             .replace("<new-uuid-2>", "3f2a9c01-7d1e-4b52-9a63-0c5d8e7f1a2c");
+        if path == "song.toml" {
+            // These lines go into the file that is there.
+            let song = sandbox.read(path);
+            let straight = "[groove]\ndefault = \"none\"\namount_pct = 100\n";
+            assert!(song.contains(straight), "{song}");
+            sandbox.write(path, &(song.replace(straight, "") + "\n" + &text));
+            continue;
+        }
         std::fs::create_dir_all(sandbox.ws().join(path).parent().unwrap()).unwrap();
         sandbox.write(path, &text);
         files.push(path.to_string());
@@ -970,6 +978,8 @@ fn the_examples_on_the_site_work() {
     let (state, _) = materialize(&mock.song().store);
     assert_eq!(state.automation_points.len(), 3);
     assert_eq!(state.routes.len(), 1);
+    assert_eq!(state.grooves.len(), 1);
+    assert!(state.meta.default_groove_id.is_some());
     let master = state.meta.master_track_id;
     for (id, track) in state.tracks.iter().filter(|(id, _)| **id != master) {
         assert_eq!(track.output_track_id, Some(master), "{} {id}", track.name);

@@ -125,6 +125,24 @@ pub const MAX_TEMPO_EVENTS: usize = 256;
 /// Maximum active arrangement markers per song (PRD 0013 §2.4).
 pub const MAX_MARKERS: usize = 128;
 
+/// Maximum active grooves per song (PRD 0020 §2.4).
+pub const MAX_GROOVES: usize = 64;
+
+/// Maximum steps of one groove.
+pub const MAX_GROOVE_STEPS: usize = 64;
+
+/// Grid divisions of a groove in ticks: 1/32, 1/16T, 1/16, 1/8T, 1/8 and 1/4.
+pub const VALID_GROOVE_BASE_TICKS: [u16; 6] = [120, 160, 240, 320, 480, 960];
+
+/// Largest shift of a groove step in ticks, either way.
+pub const MAX_GROOVE_STEP_OFFSET: i16 = 480;
+
+/// Shift in ticks, either way, of a groove at 100% random.
+pub const MAX_GROOVE_RANDOM_TICKS: i64 = 30;
+
+/// Highest song-wide groove amount in basis points (130%).
+pub const MAX_GROOVE_AMOUNT_BP: u16 = 13_000;
+
 /// Maximum constant-tempo segments of a song, after ramps are divided into short ones.
 pub const MAX_TEMPO_SEGMENTS: usize = 4_096;
 

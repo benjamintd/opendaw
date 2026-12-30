@@ -3,17 +3,19 @@
 
 use crate::drum_kit::MAX_PAD_SAMPLE_FRAMES;
 use crate::entities::{
-    AudioAsset, AutomationPoint, Clip, ClipKind, Marker, Note, PluginInstance, Route, SongMeta,
-    SongState, TempoEvent, Track,
+    AudioAsset, AutomationPoint, Clip, ClipKind, Groove, GrooveStep, Marker, Note, PluginInstance,
+    Route, SongMeta, SongState, TempoEvent, Track,
 };
+use crate::grooves::FULL_BP;
 use crate::limits::{
     ASSET_CHUNK_SAMPLES, CANONICAL_SAMPLE_RATE_HZ, MAX_ASSET_SAMPLES, MAX_AUTOMATION_POINTS,
-    MAX_BPM_MILLI, MAX_CHUNKS_PER_ASSET, MAX_CLIP_GAIN_DB, MAX_CLIPS, MAX_COLOR_RGB, MAX_MARKERS,
+    MAX_BPM_MILLI, MAX_CHUNKS_PER_ASSET, MAX_CLIP_GAIN_DB, MAX_CLIPS, MAX_COLOR_RGB,
+    MAX_GROOVE_AMOUNT_BP, MAX_GROOVE_STEP_OFFSET, MAX_GROOVE_STEPS, MAX_GROOVES, MAX_MARKERS,
     MAX_MIDI_VALUE, MAX_NAME_BYTES, MAX_NOTES, MAX_NOTES_PER_CLIP, MAX_PARAMS_PER_PLUGIN,
     MAX_PLUGINS_PER_TRACK, MAX_ROUTE_GAIN_DB, MAX_ROUTES, MAX_SONG_SAMPLES, MAX_SONG_TICKS,
     MAX_STRING_BYTES, MAX_TEMPO_EVENTS, MAX_TIME_SIG_NUM, MAX_TRACK_GAIN_DB, MAX_TRACKS,
     MIN_BPM_MILLI, MIN_CLIP_GAIN_DB, MIN_PAN, MIN_ROUTE_GAIN_DB, MIN_TIME_SIG_NUM,
-    MIN_TRACK_GAIN_DB, PPQ, VALID_TIME_SIG_DENS,
+    MIN_TRACK_GAIN_DB, PPQ, VALID_GROOVE_BASE_TICKS, VALID_TIME_SIG_DENS,
 };
 use crate::plugins::drum_pad;
 use crate::types::{AssetHash, EntityId, Rank, TimelinePos, TrackKind};
@@ -61,8 +63,17 @@ pub enum ValidationError {
         min_bits: u32,
         max_bits: u32,
     },
+    OutOfRangeI32 {
+        field: &'static str,
+        value: i32,
+        min: i32,
+        max: i32,
+    },
     InvalidTimeSigDen {
         value: u8,
+    },
+    InvalidGrooveBase {
+        value: u16,
     },
     NonCanonicalSampleRate {
         got: u32,
@@ -220,6 +231,63 @@ pub fn validate_song_meta(meta: &SongMeta) -> Result<(), ValidationError> {
         return Err(ValidationError::InvalidTimeSigDen {
             value: meta.time_sig_den,
         });
+    }
+    check_u64_range(
+        meta.groove_amount_bp.into(),
+        "song_meta.groove_amount_bp",
+        0,
+        MAX_GROOVE_AMOUNT_BP.into(),
+    )
+}
+
+pub fn validate_groove(groove: &Groove) -> Result<(), ValidationError> {
+    check_string(&groove.name, "groove.name", MAX_NAME_BYTES, false)?;
+    if !VALID_GROOVE_BASE_TICKS.contains(&groove.base_ticks) {
+        return Err(ValidationError::InvalidGrooveBase {
+            value: groove.base_ticks,
+        });
+    }
+    validate_groove_steps(&groove.steps)?;
+    for (field, value) in [
+        ("groove.quantize_bp", groove.quantize_bp),
+        ("groove.timing_bp", groove.timing_bp),
+        ("groove.random_bp", groove.random_bp),
+    ] {
+        check_u64_range(value.into(), field, 0, FULL_BP.into())?;
+    }
+    check_signed("groove.velocity_bp", groove.velocity_bp, FULL_BP as i16)
+}
+
+fn check_signed(field: &'static str, value: i16, limit: i16) -> Result<(), ValidationError> {
+    if !(-limit..=limit).contains(&value) {
+        return Err(ValidationError::OutOfRangeI32 {
+            field,
+            value: value.into(),
+            min: (-limit).into(),
+            max: limit.into(),
+        });
+    }
+    Ok(())
+}
+
+pub fn validate_groove_steps(steps: &[GrooveStep]) -> Result<(), ValidationError> {
+    check_u64_range(
+        steps.len() as u64,
+        "groove.steps",
+        1,
+        MAX_GROOVE_STEPS as u64,
+    )?;
+    for step in steps {
+        check_signed(
+            "groove.steps.tick_offset",
+            step.tick_offset,
+            MAX_GROOVE_STEP_OFFSET,
+        )?;
+        check_signed(
+            "groove.steps.velocity_delta",
+            step.velocity_delta.into(),
+            MAX_MIDI_VALUE.into(),
+        )?;
     }
     Ok(())
 }
@@ -503,6 +571,22 @@ pub fn validate_song(song: &SongState) -> Result<(), ValidationError> {
             table: "markers",
             count: active_markers,
             max: MAX_MARKERS,
+        });
+    }
+
+    // Groove pool. A track may name a groove that is gone: it then plays straight.
+    let mut active_grooves = 0usize;
+    for groove in song.grooves.values() {
+        validate_groove(groove)?;
+        if !groove.deleted {
+            active_grooves += 1;
+        }
+    }
+    if active_grooves > MAX_GROOVES {
+        return Err(ValidationError::TableLimitExceeded {
+            table: "grooves",
+            count: active_grooves,
+            max: MAX_GROOVES,
         });
     }
 

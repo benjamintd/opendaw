@@ -94,6 +94,7 @@ fn make_base_song() -> (SongState, EntityId) {
             solo: false,
             output_track_id: None,
             deleted: false,
+            groove_mode: daw_model::GrooveMode::Inherit,
         },
     );
     let state = SongState {
@@ -104,6 +105,8 @@ fn make_base_song() -> (SongState, EntityId) {
             time_sig_num: 4,
             time_sig_den: 4,
             master_track_id: master_id,
+            default_groove_id: None,
+            groove_amount_bp: 10_000,
         },
         tempo_events: BTreeMap::new(),
         tracks,
@@ -113,6 +116,7 @@ fn make_base_song() -> (SongState, EntityId) {
         plugin_params: BTreeMap::new(),
         pad_samples: BTreeMap::new(),
         markers: BTreeMap::new(),
+        grooves: BTreeMap::new(),
         automation_points: BTreeMap::new(),
         routes: BTreeMap::new(),
         notes: BTreeMap::new(),
@@ -141,6 +145,7 @@ fn unity_passthrough_is_bit_exact() {
             solo: false,
             output_track_id: Some(master_id),
             deleted: false,
+            groove_mode: daw_model::GrooveMode::Inherit,
         },
     );
     state.tracks.insert(
@@ -156,6 +161,7 @@ fn unity_passthrough_is_bit_exact() {
             solo: false,
             output_track_id: Some(master_id),
             deleted: false,
+            groove_mode: daw_model::GrooveMode::Inherit,
         },
     );
 
@@ -369,6 +375,7 @@ fn entity_id_keyed_dsp_state_persists_across_track_insert_reorder_and_delete() {
             solo: false,
             output_track_id: Some(master_id),
             deleted: false,
+            groove_mode: daw_model::GrooveMode::Inherit,
         },
     );
     song_a.plugins.insert(
@@ -435,6 +442,7 @@ fn entity_id_keyed_dsp_state_persists_across_track_insert_reorder_and_delete() {
             solo: false,
             output_track_id: Some(master_id),
             deleted: false,
+            groove_mode: daw_model::GrooveMode::Inherit,
         },
     );
 
@@ -675,6 +683,7 @@ fn non_128_aligned_loop_wrap_splits_clip_playback_cleanly() {
             solo: false,
             output_track_id: Some(master_id),
             deleted: false,
+            groove_mode: daw_model::GrooveMode::Inherit,
         },
     );
 
@@ -793,6 +802,7 @@ fn param_override_clears_automatically_when_swapped_graph_seq_supersedes() {
             solo: false,
             output_track_id: Some(master_id),
             deleted: false,
+            groove_mode: daw_model::GrooveMode::Inherit,
         },
     );
 
@@ -864,6 +874,7 @@ fn offline_renderer_pdc_alignment_and_trimmed_track_tap_at_start_zero() {
             solo: false,
             output_track_id: Some(master_id),
             deleted: false,
+            groove_mode: daw_model::GrooveMode::Inherit,
         },
     );
     state.tracks.insert(
@@ -879,6 +890,7 @@ fn offline_renderer_pdc_alignment_and_trimmed_track_tap_at_start_zero() {
             solo: false,
             output_track_id: Some(master_id),
             deleted: false,
+            groove_mode: daw_model::GrooveMode::Inherit,
         },
     );
     state.tracks.insert(
@@ -894,6 +906,7 @@ fn offline_renderer_pdc_alignment_and_trimmed_track_tap_at_start_zero() {
             solo: false,
             output_track_id: Some(bus_id),
             deleted: false,
+            groove_mode: daw_model::GrooveMode::Inherit,
         },
     );
     state.plugins.insert(
@@ -1066,6 +1079,7 @@ fn bypass_transitions_crossfade_smoothly_without_clicks() {
             solo: false,
             output_track_id: Some(master_id),
             deleted: false,
+            groove_mode: daw_model::GrooveMode::Inherit,
         },
     );
     song_on.plugins.insert(

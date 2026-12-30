@@ -24,6 +24,8 @@ import {
   type CellWrite,
   type ChangeBatch,
   type EntityId,
+  type GrooveMode,
+  type GrooveStep,
   type Hlc,
   type HlcStamp,
   type LivePreview,
@@ -162,6 +164,28 @@ function parseNote(raw: unknown, path: string): Note {
   };
 }
 
+function parseGrooveSteps(raw: unknown, path: string): GrooveStep[] {
+  const steps = asArray(raw, path);
+  if (steps.length > L.MAX_GROOVE_STEPS) invalid(`${path} has more than ${L.MAX_GROOVE_STEPS} steps`);
+  return steps.map((step) => {
+    const { tick_offset, velocity_delta } = asObject(step, path);
+    return { tick_offset: asInt(tick_offset, path), velocity_delta: asInt(velocity_delta, path) };
+  });
+}
+
+function parseGrooveMode(raw: unknown, path: string): GrooveMode {
+  const { type, value } = asObject(raw, path);
+  switch (type) {
+    case "inherit":
+    case "none":
+      return { type };
+    case "custom":
+      return { type, value: asId(value, path) };
+    default:
+      return invalid(`${path} has an unknown type`);
+  }
+}
+
 function parseCellValue(raw: unknown, path: string): CellValue {
   const { type, value } = asObject(raw, path);
   switch (type) {
@@ -195,6 +219,12 @@ function parseCellValue(raw: unknown, path: string): CellValue {
       return { type, value: asText(value, L.MAX_STRING_BYTES, path) };
     case "note":
       return { type, value: parseNote(value, path) };
+    case "i32":
+      return { type, value: asInt(value, path) };
+    case "groove_steps":
+      return { type, value: parseGrooveSteps(value, path) };
+    case "groove_mode":
+      return { type, value: parseGrooveMode(value, path) };
     default:
       return invalid(`${path} has an unknown type`);
   }
@@ -202,7 +232,7 @@ function parseCellValue(raw: unknown, path: string): CellValue {
 
 function parseCellKey(raw: unknown, path: string): CellKey {
   const key = asObject(raw, path);
-  const table = asUint(key.table, TableId.PadSample, `${path}.table`) as TableId;
+  const table = asUint(key.table, TableId.Groove, `${path}.table`) as TableId;
   if (!Object.hasOwn(TABLE_FIELDS, table)) invalid(`${path}.table is unknown`);
   const entityId = asId(key.entity_id, `${path}.entity_id`);
   if ((table === TableId.SongMeta) !== (entityId === NIL_ENTITY_ID)) {

@@ -1,6 +1,6 @@
-import { evictDurableObject, runInDurableObject } from "cloudflare:test";
+import { SELF, evictDurableObject, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { ClipField, MarkerField, PluginField, SongMetaField, TempoEventField, TrackField } from "../src/fields";
+import { ClipField, GrooveField, MarkerField, PluginField, SongMetaField, TempoEventField, TrackField } from "../src/fields";
 import * as L from "../src/limits";
 import {
   ClipKindTag,
@@ -17,6 +17,7 @@ import { TOTAL_CELLS_KEY, type SocketAttachment } from "../src/song-do";
 import {
   Actor,
   HASH,
+  ORIGIN,
   api,
   connect,
   createAgent,
@@ -441,6 +442,73 @@ describe("RevertBatch", () => {
     expect(cellValue(cells, markerId, MarkerField.Deleted)).toEqual({ type: "bool", value: true });
   });
 
+  it("creates grooves, and an undo of the first choice of one writes the defaults", async () => {
+    const songId = newSongId();
+    const { token, actor } = await httpActor(songId, "alice");
+    const [track, groove] = [newId(), newId()];
+    await pushBatch(songId, token, actor.batch(trackWrites(track)));
+    const cells: Record<keyof typeof GrooveField, CellValue> = {
+      Name: { type: "str", value: "Swing" },
+      BaseTicks: { type: "u32", value: 240 },
+      Steps: { type: "groove_steps", value: [{ tick_offset: 0, velocity_delta: 4 }, { tick_offset: 38, velocity_delta: -6 }] },
+      QuantizeBp: { type: "u32", value: 0 },
+      TimingBp: { type: "u32", value: 10_000 },
+      RandomBp: { type: "u32", value: 500 },
+      VelocityBp: { type: "i32", value: -2_500 },
+      Deleted: { type: "bool", value: false },
+    };
+    const writes = Object.entries(cells).map(([name, value]): CellWrite => [
+      { table: TableId.Groove, entity_id: groove, field_id: GrooveField[name as keyof typeof GrooveField] },
+      value,
+    ]);
+    const incomplete = await postBatch(songId, token, actor.batch(writes.slice(1)));
+    expect(incomplete.status).toBe(422);
+    const create = actor.batch(writes);
+    expect((await pushBatch(songId, token, create)).applied_count).toBe(8);
+
+    const meta = (field_id: number) => ({ table: TableId.SongMeta, entity_id: NIL_ENTITY_ID, field_id });
+    const choose = actor.batch([
+      [meta(SongMetaField.DefaultGrooveId), { type: "opt_entity_id", value: groove }],
+      [meta(SongMetaField.GrooveAmountBp), { type: "u32", value: 8_000 }],
+      trackField(track, TrackField.GrooveMode, { type: "groove_mode", value: { type: "custom", value: groove } }),
+    ]);
+    await pushBatch(songId, token, choose);
+    const chosen = (await sync(songId, token)).delta.cells;
+    for (const [{ field_id }, value] of writes) expect(cellValue(chosen, groove, field_id)).toEqual(value);
+    expect(cellValue(chosen, track, TrackField.GrooveMode)).toEqual({ type: "groove_mode", value: { type: "custom", value: groove } });
+
+    expect(await revert(songId, token, choose.batch_id)).toMatchObject({ applied_count: 3, skipped_conflicts: 0 });
+    await revert(songId, token, create.batch_id);
+    const after = (await sync(songId, token)).delta.cells;
+    expect(cellValue(after, NIL_ENTITY_ID, SongMetaField.DefaultGrooveId)).toEqual({ type: "opt_entity_id", value: null });
+    expect(cellValue(after, NIL_ENTITY_ID, SongMetaField.GrooveAmountBp)).toEqual({ type: "u32", value: 10_000 });
+    expect(cellValue(after, track, TrackField.GrooveMode)).toEqual({ type: "groove_mode", value: { type: "inherit" } });
+    expect(cellValue(after, groove, GrooveField.Deleted)).toEqual({ type: "bool", value: true });
+  });
+
+  it("tells a daw from before grooves to update, but only for a song that has them", async () => {
+    const songId = newSongId();
+    const { token, actor } = await httpActor(songId, "alice");
+    const track = newId();
+    await pushBatch(songId, token, actor.batch(trackWrites(track)));
+    const syncAs = (headers: Record<string, string>) =>
+      SELF.fetch(`${ORIGIN}/api/v1/songs/${songId}/sync?since_seq=0`, {
+        headers: { Authorization: `Bearer ${token}`, ...headers },
+      });
+    const old = { "User-Agent": "daw-cli" };
+    expect((await syncAs(old)).status).toBe(200);
+    await pushBatch(
+      songId,
+      token,
+      actor.batch([trackField(track, TrackField.GrooveMode, { type: "groove_mode", value: { type: "none" } })]),
+    );
+    const refused = await errorOf(await syncAs(old));
+    expect(refused).toMatchObject({ status: 400, code: "unsupported_protocol" });
+    expect(refused.message).toContain(`${ORIGIN}/llms.txt`);
+    expect((await syncAs({ ...old, "X-Daw-Protocol": "5" })).status).toBe(200);
+    expect((await syncAs({ "User-Agent": "curl/8" })).status).toBe(200);
+  });
+
   it("stamps past a target HLC that is ahead of the server clock", async () => {
     const songId = newSongId();
     const { token, actor } = await httpActor(songId);
@@ -554,7 +622,8 @@ describe("WebSocket", () => {
     const alice = await connect(songId, await human(songId));
     alice.send("hello", { protocol_version: 1, since_seq: 0 });
     expect((await alice.next("error")).code).toBe("unsupported_protocol");
-    alice.send("hello", { protocol_version: 3, since_seq: 0 });
+    // A tab from before grooves (PRD 0020) gets no cells that it cannot read.
+    alice.send("hello", { protocol_version: 4, since_seq: 0 });
     expect((await alice.next("error")).code).toBe("unsupported_protocol");
     alice.send("sync_pull", { since_seq: 99 });
     expect((await alice.next("error")).code).toBe("invalid_cursor");

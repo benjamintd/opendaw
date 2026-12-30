@@ -5,9 +5,10 @@ use daw_model::plugins::{
 };
 use daw_model::{
     ActorId, AssetHash, AudioAsset, AudioCodec, AutomationCurve, AutomationPoint, AutomationTarget,
-    Clip, ClipKind, EntityId, FiniteF32, Note, PluginInstance, Rank, Route, SongMeta, SongState,
-    TempoEvent, TempoMap, TimebaseError, TimelinePos, Track, TrackKind, ValidationError,
-    quantize_tick, validate_song,
+    Clip, ClipKind, ClipWindow, EntityId, FiniteF32, Groove, GrooveMode, GrooveStep, Note,
+    PluginInstance, Rank, Route, SongMeta, SongState, TempoEvent, TempoMap, TimebaseError,
+    TimelinePos, Track, TrackKind, ValidationError, effective_groove, factory_groove,
+    factory_grooves, groove_clip_note, groove_note, quantize_tick, validate_groove, validate_song,
 };
 use proptest::prelude::*;
 use proptest::test_runner::{Config as ProptestConfig, RngAlgorithm, TestRng, TestRunner};
@@ -42,6 +43,7 @@ fn minimal_valid_song() -> SongState {
             solo: false,
             output_track_id: None,
             deleted: false,
+            groove_mode: daw_model::GrooveMode::Inherit,
         },
     );
     let mut tempo_events = BTreeMap::new();
@@ -62,6 +64,8 @@ fn minimal_valid_song() -> SongState {
             time_sig_num: 4,
             time_sig_den: 4,
             master_track_id: master_id,
+            default_groove_id: None,
+            groove_amount_bp: 10_000,
         },
         tempo_events,
         tracks,
@@ -71,6 +75,7 @@ fn minimal_valid_song() -> SongState {
         plugin_params: BTreeMap::new(),
         pad_samples: BTreeMap::new(),
         markers: BTreeMap::new(),
+        grooves: BTreeMap::new(),
         automation_points: BTreeMap::new(),
         routes: BTreeMap::new(),
         notes: BTreeMap::new(),
@@ -280,6 +285,7 @@ fn validate_song_catches_invariants() {
             solo: false,
             output_track_id: None,
             deleted: false,
+            groove_mode: daw_model::GrooveMode::Inherit,
         },
     );
     assert_eq!(
@@ -315,6 +321,7 @@ fn validate_song_catches_invariants() {
             solo: false,
             output_track_id: Some(fade_song.meta.master_track_id),
             deleted: false,
+            groove_mode: daw_model::GrooveMode::Inherit,
         },
     );
     let asset_hash = make_hash(1);
@@ -414,6 +421,7 @@ fn validate_song_catches_invariants() {
             solo: false,
             output_track_id: Some(full.meta.master_track_id),
             deleted: false,
+            groove_mode: daw_model::GrooveMode::Inherit,
         },
     );
     let p_id = make_id(40);
@@ -1132,7 +1140,13 @@ fn markers_validate_and_round_trip() {
     assert!(validate_marker(&good).is_ok());
 
     // Empty name, oversized name, NUL byte, tick > MAX_SONG_TICKS, color > MAX_COLOR_RGB fail.
-    assert!(validate_marker(&Marker { name: String::new(), ..good.clone() }).is_err());
+    assert!(
+        validate_marker(&Marker {
+            name: String::new(),
+            ..good.clone()
+        })
+        .is_err()
+    );
     assert!(
         validate_marker(&Marker {
             name: "a".repeat(MAX_NAME_BYTES + 1),
@@ -1140,7 +1154,13 @@ fn markers_validate_and_round_trip() {
         })
         .is_err()
     );
-    assert!(validate_marker(&Marker { name: "a\0b".into(), ..good.clone() }).is_err());
+    assert!(
+        validate_marker(&Marker {
+            name: "a\0b".into(),
+            ..good.clone()
+        })
+        .is_err()
+    );
     assert!(
         validate_marker(&Marker {
             tick: MAX_SONG_TICKS + 1,
@@ -1160,7 +1180,8 @@ fn markers_validate_and_round_trip() {
     for i in 0..MAX_MARKERS {
         let mut bytes = [0u8; 16];
         bytes[14..16].copy_from_slice(&(i as u16 + 1).to_be_bytes());
-        song.markers.insert(EntityId::from_bytes(bytes), good.clone());
+        song.markers
+            .insert(EntityId::from_bytes(bytes), good.clone());
     }
     assert!(validate_song(&song).is_ok());
     // Tombstoned marker does not exceed MAX_MARKERS.
@@ -1182,4 +1203,330 @@ fn markers_validate_and_round_trip() {
             ..
         })
     ));
+}
+
+fn swing_groove() -> Groove {
+    Groove {
+        name: "Swing".into(),
+        base_ticks: 240,
+        steps: vec![step(0, 10), step(40, -12)],
+        quantize_bp: 0,
+        timing_bp: 10_000,
+        random_bp: 0,
+        velocity_bp: 10_000,
+        deleted: false,
+    }
+}
+
+fn step(tick_offset: i16, velocity_delta: i8) -> GrooveStep {
+    GrooveStep {
+        tick_offset,
+        velocity_delta,
+    }
+}
+
+#[test]
+fn grooves_validate_and_old_songs_load() {
+    let song = minimal_valid_song();
+    let mut json = serde_json::to_value(&song).unwrap();
+    json.as_object_mut().unwrap().remove("grooves");
+    let meta = json["meta"].as_object_mut().unwrap();
+    meta.remove("default_groove_id");
+    meta.remove("groove_amount_bp");
+    for track in json["tracks"].as_object_mut().unwrap().values_mut() {
+        track.as_object_mut().unwrap().remove("groove_mode");
+    }
+    assert_eq!(serde_json::from_value::<SongState>(json).unwrap(), song);
+
+    let good = swing_groove();
+    assert!(validate_groove(&good).is_ok());
+    for bad in [
+        Groove {
+            name: String::new(),
+            ..good.clone()
+        },
+        Groove {
+            name: "a".repeat(MAX_NAME_BYTES + 1),
+            ..good.clone()
+        },
+        Groove {
+            base_ticks: 0,
+            ..good.clone()
+        },
+        Groove {
+            base_ticks: 200,
+            ..good.clone()
+        },
+        Groove {
+            steps: vec![],
+            ..good.clone()
+        },
+        Groove {
+            steps: vec![step(0, 0); MAX_GROOVE_STEPS + 1],
+            ..good.clone()
+        },
+        Groove {
+            steps: vec![step(481, 0)],
+            ..good.clone()
+        },
+        Groove {
+            steps: vec![step(-481, 0)],
+            ..good.clone()
+        },
+        Groove {
+            steps: vec![step(0, -128)],
+            ..good.clone()
+        },
+        Groove {
+            quantize_bp: 10_001,
+            ..good.clone()
+        },
+        Groove {
+            timing_bp: 10_001,
+            ..good.clone()
+        },
+        Groove {
+            random_bp: 10_001,
+            ..good.clone()
+        },
+        Groove {
+            velocity_bp: 10_001,
+            ..good.clone()
+        },
+        Groove {
+            velocity_bp: -10_001,
+            ..good.clone()
+        },
+        Groove {
+            velocity_bp: i16::MIN,
+            ..good.clone()
+        },
+    ] {
+        assert!(validate_groove(&bad).is_err(), "{bad:?}");
+    }
+
+    let mut song = song;
+    song.meta.groove_amount_bp = MAX_GROOVE_AMOUNT_BP + 1;
+    assert!(validate_song(&song).is_err());
+    song.meta.groove_amount_bp = MAX_GROOVE_AMOUNT_BP;
+    // A default groove that is gone is no error.
+    song.meta.default_groove_id = Some(make_id(99));
+    for i in 0..MAX_GROOVES as u8 {
+        song.grooves.insert(make_id(i), good.clone());
+    }
+    let deleted = Groove {
+        deleted: true,
+        ..good.clone()
+    };
+    song.grooves.insert(make_id(200), deleted);
+    assert!(validate_song(&song).is_ok());
+    song.grooves.insert(make_id(201), good);
+    let error = validate_song(&song).unwrap_err();
+    assert!(matches!(
+        error,
+        ValidationError::TableLimitExceeded {
+            table: "grooves",
+            ..
+        }
+    ));
+}
+
+#[test]
+fn a_groove_shifts_quantizes_and_accents() {
+    let groove = swing_groove();
+    let id = make_id(7);
+    let at = |groove: &Groove, amount, tick| groove_note(groove, amount, id, tick, 100);
+
+    assert_eq!(at(&groove, 10_000, 0), (0, 110));
+    assert_eq!(at(&groove, 10_000, 240), (280, 88));
+    // Loose playing keeps its distance from the grid, and belongs to the nearest step.
+    assert_eq!(at(&groove, 10_000, 230), (270, 88));
+    assert_eq!(at(&groove, 10_000, 119), (119, 110));
+    assert_eq!(at(&groove, 10_000, 120), (160, 88));
+    assert_eq!(at(&groove, 5_000, 240), (260, 94));
+    assert_eq!(at(&groove, 13_000, 240), (292, 85));
+    let half = Groove {
+        timing_bp: 5_000,
+        velocity_bp: -5_000,
+        ..groove.clone()
+    };
+    assert_eq!(at(&half, 10_000, 240), (260, 106));
+    let tight = Groove {
+        quantize_bp: 10_000,
+        ..groove.clone()
+    };
+    assert_eq!(at(&tight, 10_000, 230), (280, 88));
+    // At an amount of 0% only the quantization is left.
+    assert_eq!(at(&groove, 0, 230), (230, 100));
+    assert_eq!(at(&tight, 0, 230), (240, 100));
+
+    // Nothing leaves its range.
+    let early = Groove {
+        steps: vec![step(-480, -127)],
+        ..groove.clone()
+    };
+    assert_eq!(groove_note(&early, 13_000, id, 0, 1), (0, 1));
+    let late = Groove {
+        steps: vec![step(480, 127)],
+        ..groove.clone()
+    };
+    assert_eq!(
+        groove_note(&late, 13_000, id, MAX_SONG_TICKS, 127),
+        (MAX_SONG_TICKS, 127)
+    );
+    // An invalid groove does nothing.
+    let empty = Groove {
+        steps: vec![],
+        ..groove.clone()
+    };
+    assert_eq!(at(&empty, 10_000, 240), (240, 100));
+    let no_grid = Groove {
+        base_ticks: 0,
+        ..groove
+    };
+    assert_eq!(at(&no_grid, 10_000, 240), (240, 100));
+}
+
+#[test]
+fn random_groove_timing_is_fixed_per_note_and_evenly_spread() {
+    let groove = Groove {
+        steps: vec![step(0, 0)],
+        random_bp: 10_000,
+        ..swing_groove()
+    };
+    let shifts: Vec<i64> = (0..4_000u32)
+        .map(|n| {
+            let mut bytes = [0; 16];
+            bytes[12..].copy_from_slice(&n.to_be_bytes());
+            let id = EntityId::from_bytes(bytes);
+            let shifted = groove_note(&groove, 10_000, id, 9_600, 100);
+            assert_eq!(shifted, groove_note(&groove, 10_000, id, 9_600, 100));
+            assert_eq!(shifted.1, 100);
+            shifted.0 as i64 - 9_600
+        })
+        .collect();
+    assert!(shifts.iter().all(|s| s.abs() <= MAX_GROOVE_RANDOM_TICKS));
+    assert!(shifts.iter().collect::<BTreeSet<_>>().len() > 55);
+    let mean = shifts.iter().sum::<i64>() as f64 / shifts.len() as f64;
+    assert!(mean.abs() < 1.5, "mean shift {mean}");
+    // Frozen: another value would change how existing songs sound.
+    let frozen: Vec<_> = [0, 240, 3_840]
+        .map(|tick| groove_note(&groove, 10_000, make_id(7), tick + 960, 100).0)
+        .to_vec();
+    assert_eq!(frozen, [948, 1179, 4771]);
+}
+
+#[test]
+fn a_grooved_note_stays_in_its_clip() {
+    let id = make_id(7);
+    let note = |start_tick| Note {
+        clip_id: make_id(8),
+        start_tick,
+        length_ticks: 100,
+        pitch: 60,
+        velocity: 100,
+        deleted: false,
+    };
+    let window = ClipWindow {
+        start_tick: 960,
+        offset_ticks: 480,
+        length_ticks: 960,
+    };
+    let shifted = |offset, start, window| {
+        let groove = Groove {
+            steps: vec![step(offset, 0)],
+            ..swing_groove()
+        };
+        groove_clip_note(&groove, 10_000, id, &note(start), window).map(|(tick, _)| tick)
+    };
+    assert_eq!(shifted(40, 480, window), Some(520));
+    assert_eq!(
+        shifted(-40, 480, window),
+        Some(480),
+        "not before the window"
+    );
+    assert_eq!(shifted(480, 1_430, window), Some(1_439), "not after it");
+    assert_eq!(shifted(40, 479, window), None, "silent before the window");
+    assert_eq!(shifted(-40, 1_440, window), None, "silent after it");
+    assert_eq!(
+        shifted(
+            0,
+            480,
+            ClipWindow {
+                length_ticks: 0,
+                ..window
+            }
+        ),
+        None
+    );
+    let at_the_end = ClipWindow {
+        start_tick: MAX_SONG_TICKS,
+        ..window
+    };
+    assert_eq!(shifted(40, 480, at_the_end), Some(480));
+    assert_eq!(shifted(0, 481, at_the_end), None);
+}
+
+#[test]
+fn a_track_resolves_its_groove() {
+    let mut song = minimal_valid_song();
+    let (a, b) = (make_id(10), make_id(11));
+    song.grooves.insert(a, swing_groove());
+    let other = Groove {
+        name: "Other".into(),
+        ..swing_groove()
+    };
+    song.grooves.insert(b, other);
+    let mut track = song.tracks[&make_id(1)].clone();
+    let name =
+        |song: &SongState, track: &Track| effective_groove(song, track).map(|g| g.name.clone());
+
+    assert_eq!(name(&song, &track), None);
+    song.meta.default_groove_id = Some(a);
+    assert_eq!(name(&song, &track).as_deref(), Some("Swing"));
+    track.groove_mode = GrooveMode::None;
+    assert_eq!(name(&song, &track), None);
+    track.groove_mode = GrooveMode::Custom(b);
+    assert_eq!(name(&song, &track).as_deref(), Some("Other"));
+    song.grooves.get_mut(&b).unwrap().deleted = true;
+    assert_eq!(name(&song, &track), None, "straight, not the default");
+}
+
+/// Also writes the web app's copy, which `web/src/contracts` imports.
+#[test]
+fn factory_grooves_are_valid_and_match_their_vectors() {
+    let grooves = factory_grooves();
+    assert_eq!(grooves.len(), 20);
+    let names: BTreeSet<_> = grooves
+        .iter()
+        .map(|f| f.groove.name.to_lowercase())
+        .collect();
+    assert_eq!(names.len(), grooves.len(), "names are unique");
+    for f in &grooves {
+        validate_groove(&f.groove).unwrap();
+        let does_something = |s: &GrooveStep| s.tick_offset != 0 || s.velocity_delta != 0;
+        assert!(
+            f.groove.steps.iter().any(does_something),
+            "{}",
+            f.groove.name
+        );
+    }
+    let late = |name: &str| factory_groove(name).unwrap().groove.steps[1].tick_offset;
+    assert_eq!(late("MPC 16 Swing 54"), 19);
+    assert_eq!(late("mpc 16 swing 58"), 38);
+    assert_eq!(late("MPC 16 Swing 70"), 96);
+    assert_eq!(late("MPC 8 Swing 62"), 115);
+
+    let rendered = format!("{}\n", serde_json::to_string_pretty(&grooves).unwrap());
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/vectors/factory_grooves_v1.json");
+    if std::env::var("UPDATE_VECTORS").as_deref() == Ok("1") {
+        std::fs::write(&path, &rendered).unwrap();
+    } else {
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            rendered,
+            "factory_grooves_v1.json drifted; run UPDATE_VECTORS=1 cargo test -p daw-model"
+        );
+    }
 }

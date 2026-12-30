@@ -21,6 +21,13 @@ export const MAX_COLOR_RGB = 0x00ff_ffff;
 export const MASTER_DEFAULT_COLOR_RGB = 0x7b_8794;
 export const MAX_TIME_SIG_NUM = 32;
 export const MAX_MARKERS = 128;
+export const MAX_GROOVES = 64;
+export const MAX_GROOVE_STEPS = 64;
+export const VALID_GROOVE_BASE_TICKS: readonly number[] = [120, 160, 240, 320, 480, 960];
+export const MAX_GROOVE_STEP_OFFSET = 480;
+export const MAX_GROOVE_AMOUNT_BP = 13_000;
+/** 100% in basis points. */
+export const FULL_BP = 10_000;
 export const MAX_MIDI_VALUE = 127;
 export const VALID_TIME_SIG_DENS: readonly number[] = [1, 2, 4, 8, 16, 32];
 /** Active instances per song, `daw_model::limits::max_plugin_instances`. */
@@ -36,7 +43,10 @@ export const MAX_PLUGIN_INSTANCES: Readonly<Record<string, number>> = {
 };
 
 // ADR 0002 (sync protocol)
-export const PROTOCOL_VERSION = 4;
+/** 5 added grooves (PRD 0020). */
+export const PROTOCOL_VERSION = 5;
+/** Protocol version of a `daw` that sends requests. */
+export const PROTOCOL_HEADER = "x-daw-protocol";
 export const DRUM_PAD_COUNT = 16;
 export const MAX_CLOCK_DRIFT_MS = 60_000;
 export const MAX_WRITES_PER_BATCH = 1_024;

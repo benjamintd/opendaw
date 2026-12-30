@@ -15,6 +15,9 @@ export const SongMetaField = {
   TimeSigNum: 3,
   TimeSigDen: 4,
   MasterTrackId: 5,
+  /** This and the next are optional, no groove and 100% if absent: songs from before them have no such cells. */
+  DefaultGrooveId: 6,
+  GrooveAmountBp: 7,
 } as const;
 /** `Curve` is optional, `Step` if absent: songs from before it have no such cell. */
 export const TempoEventField = { Tick: 0, BpmMilli: 1, Deleted: 2, Curve: 3 } as const;
@@ -29,6 +32,8 @@ export const TrackField = {
   Solo: 7,
   OutputTrackId: 8,
   Deleted: 9,
+  /** Optional, `inherit` if absent. */
+  GrooveMode: 10,
 } as const;
 export const ClipField = {
   TrackId: 0,
@@ -64,6 +69,11 @@ export const PluginField = {
 } as const;
 /** Fields that a new entity may leave out, and what an undo writes to take them back. */
 export const OPTIONAL_FIELDS: Partial<Record<TableId, ReadonlyMap<number, CellValue>>> = {
+  [TableId.SongMeta]: new Map<number, CellValue>([
+    [SongMetaField.DefaultGrooveId, { type: "opt_entity_id", value: null }],
+    [SongMetaField.GrooveAmountBp, { type: "u32", value: L.FULL_BP }],
+  ]),
+  [TableId.Track]: new Map([[TrackField.GrooveMode, { type: "groove_mode", value: { type: "inherit" } }]]),
   [TableId.TempoEvent]: new Map([[TempoEventField.Curve, { type: "enum_tag", value: AutomationCurve.Step }]]),
   [TableId.Plugin]: new Map<number, CellValue>([
     [PluginField.SidechainTrackId, { type: "opt_entity_id", value: null }],
@@ -84,6 +94,18 @@ export const MarkerField = {
   Name: 1,
   ColorRgb: 2,
   Deleted: 3,
+} as const;
+
+export const GrooveField = {
+  Name: 0,
+  BaseTicks: 1,
+  /** All steps in one cell, so that concurrent edits never mix two patterns. */
+  Steps: 2,
+  QuantizeBp: 3,
+  TimingBp: 4,
+  RandomBp: 5,
+  VelocityBp: 6,
+  Deleted: 7,
 } as const;
 
 type ValueOf<T extends CellValue["type"]> = Extract<CellValue, { type: T; value: unknown }>["value"];
@@ -126,6 +148,8 @@ export const TABLE_FIELDS: Record<TableId, readonly FieldSpec[] | null> = {
     field("u8", inRange(1, L.MAX_TIME_SIG_NUM)),
     field("u8", (v) => L.VALID_TIME_SIG_DENS.includes(v)),
     entity,
+    field("opt_entity_id"),
+    field("u32", inRange(0, L.MAX_GROOVE_AMOUNT_BP)),
   ],
   [TableId.TempoEvent]: [
     field("u64", inRange(0, L.MAX_SONG_TICKS)),
@@ -144,6 +168,7 @@ export const TABLE_FIELDS: Record<TableId, readonly FieldSpec[] | null> = {
     bool,
     field("opt_entity_id"),
     bool,
+    field("groove_mode"),
   ],
   [TableId.Clip]: [
     entity,
@@ -196,6 +221,25 @@ export const TABLE_FIELDS: Record<TableId, readonly FieldSpec[] | null> = {
     field("u32", inRange(0, L.MAX_COLOR_RGB)),
     bool,
   ],
+  [TableId.Groove]: [
+    text(1, L.MAX_NAME_BYTES),
+    field("u32", (v) => L.VALID_GROOVE_BASE_TICKS.includes(v)),
+    field(
+      "groove_steps",
+      (steps) =>
+        inRange(1, L.MAX_GROOVE_STEPS)(steps.length) &&
+        steps.every(
+          (s) =>
+            inRange(-L.MAX_GROOVE_STEP_OFFSET, L.MAX_GROOVE_STEP_OFFSET)(s.tick_offset) &&
+            inRange(-L.MAX_MIDI_VALUE, L.MAX_MIDI_VALUE)(s.velocity_delta),
+        ),
+    ),
+    field("u32", inRange(0, L.FULL_BP)),
+    field("u32", inRange(0, L.FULL_BP)),
+    field("u32", inRange(0, L.FULL_BP)),
+    field("i32", inRange(-L.FULL_BP, L.FULL_BP)),
+    bool,
+  ],
 };
 
 /** `Field::Deleted` per table; absent for tables without tombstones. A `Note` has its flag inside the value. */
@@ -207,4 +251,5 @@ export const DELETED_FIELD: Partial<Record<TableId, number>> = {
   [TableId.Automation]: AutomationField.Deleted,
   [TableId.Route]: RouteField.Deleted,
   [TableId.Marker]: MarkerField.Deleted,
+  [TableId.Groove]: GrooveField.Deleted,
 };

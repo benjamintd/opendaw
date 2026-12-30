@@ -131,6 +131,7 @@ fn noise_song(sandbox: &Sandbox, frames: usize, at: u64) -> (SongState, Memory) 
         solo: false,
         output_track_id: Some(eid(1)),
         deleted: false,
+        groove_mode: daw_model::GrooveMode::Inherit,
     };
     s.tracks.insert(eid(10), track);
     let clip = Clip {
@@ -480,6 +481,7 @@ fn render_stems_writes_layout_matches_mix_and_passes_null_test() {
             solo: false,
             output_track_id: Some(vox_bus),
             deleted: false,
+            groove_mode: daw_model::GrooveMode::Inherit,
         },
     );
     state.tracks.insert(
@@ -495,6 +497,7 @@ fn render_stems_writes_layout_matches_mix_and_passes_null_test() {
             solo: false,
             output_track_id: Some(master),
             deleted: false,
+            groove_mode: daw_model::GrooveMode::Inherit,
         },
     );
     state.tracks.insert(
@@ -510,6 +513,7 @@ fn render_stems_writes_layout_matches_mix_and_passes_null_test() {
             solo: false,
             output_track_id: Some(master),
             deleted: false,
+            groove_mode: daw_model::GrooveMode::Inherit,
         },
     );
     state.tracks.insert(
@@ -525,6 +529,7 @@ fn render_stems_writes_layout_matches_mix_and_passes_null_test() {
             solo: false,
             output_track_id: Some(master),
             deleted: false,
+            groove_mode: daw_model::GrooveMode::Inherit,
         },
     );
 
