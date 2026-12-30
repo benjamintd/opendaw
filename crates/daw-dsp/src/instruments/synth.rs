@@ -409,8 +409,9 @@ impl SynthNode {
         let hz = if lfo_st == 0.0 {
             self.param(synth_params::CUTOFF_HZ) * semitones_to_ratio(semitones * envelope)
         } else {
-            (self.param(synth_params::CUTOFF_HZ) * semitones_to_ratio(semitones * envelope + lfo_st))
-                .clamp(20.0, 20_000.0)
+            (self.param(synth_params::CUTOFF_HZ)
+                * semitones_to_ratio(semitones * envelope + lfo_st))
+            .clamp(20.0, 20_000.0)
         };
         cutoff_to_g(hz * (1.0 / SAMPLE_RATE))
     }
@@ -585,7 +586,9 @@ impl DspNode for SynthNode {
             let buf_l = &mut buffer_l[start..];
             let buf_r = &mut buffer_r[start..];
             if is_stereo {
-                voice.source.render_add_stereo(render_pitch, tone, buf_l, buf_r);
+                voice
+                    .source
+                    .render_add_stereo(render_pitch, tone, buf_l, buf_r);
             } else {
                 voice.source.render_add(render_pitch, tone, buf_l);
             }

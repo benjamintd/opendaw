@@ -19,10 +19,10 @@ use daw_model::{AssetHash, AutomationCurve, EntityId, TempoSegment, TrackKind};
 use std::fmt;
 
 const MAGIC: [u8; 4] = *b"DGRF";
-const FORMAT_VERSION: u32 = 4;
+const FORMAT_VERSION: u32 = 5;
 
 const HEADER_BYTES: usize = 4 + 4 + 2 + 4 + 1 + 1 + (11 * 4); // 60 bytes
-const TRACK_BYTES: usize = 16 + 8 + 8 + 8 + 4 + 4 + 4 + 4 + 2 + 2 + 2 + 2 + 2 + 1 + 1; // 68 bytes
+const TRACK_BYTES: usize = 16 + 8 + 8 + 8 + 4 + 4 + 4 + 4 + 2 + 2 + 2 + 2 + 2 + 1 + 1 + 1; // 69 bytes
 const PDC_SLOT_BYTES: usize = 16 + 4 + 1; // 21 bytes
 const CLIP_BYTES: usize = 16 + 32 + 8 + 8 + 8 + 4 + 4 + 4 + 4 + 2 + 1; // 91 bytes
 const PLUGIN_BYTES: usize = 16 + 8 + 4 + 1 + 1 + 1 + 1 + 2 + 2 + 2 + 1 + 1 + 4 + 4; // 48 bytes
@@ -341,6 +341,7 @@ pub fn encode_graph_into(graph: &CompiledGraph, buf: &mut [u8]) -> Result<usize,
         w.write_u16(t.rank_order);
         w.write_u8(t.kind as u8);
         w.write_bool(t.audible);
+        w.write_u8(t.midi_fx_mask);
     }
 
     for slot in graph.pdc_slots() {
@@ -553,6 +554,7 @@ fn decode_graph_inner(bytes: &[u8], out: &mut CompiledGraph) -> Result<(), Graph
             tag: kind_tag,
         })?;
         let audible = r.read_bool()?;
+        let midi_fx_mask = r.read_u8()?;
 
         check_range("track.clip_range", clip_range, clip_len)?;
         check_range("track.plugin_range", plugin_range, plugin_len)?;
@@ -582,6 +584,7 @@ fn decode_graph_inner(bytes: &[u8], out: &mut CompiledGraph) -> Result<(), Graph
             rank_order,
             kind,
             audible,
+            midi_fx_mask,
         };
     }
 
@@ -685,6 +688,22 @@ fn decode_graph_inner(bytes: &[u8], out: &mut CompiledGraph) -> Result<(), Graph
             effective_bypass,
             sidechain,
         };
+    }
+
+    for track in &out.tracks[..track_len] {
+        let slots = track.plugin_range.as_range();
+        for bit in (0..u8::BITS as usize).filter(|bit| track.midi_fx_mask & (1 << bit) != 0) {
+            let is_midi_effect = out.plugins[..plugin_len]
+                .get(slots.start + bit)
+                .is_some_and(|p| p.builtin_kind.is_midi_effect() && !p.effective_bypass);
+            if bit >= slots.len() || !is_midi_effect {
+                return Err(GraphCodecError::InvalidIndex {
+                    field: "track.midi_fx_mask",
+                    index: bit,
+                    len: slots.len(),
+                });
+            }
+        }
     }
 
     for i in 0..plugin_param_len {

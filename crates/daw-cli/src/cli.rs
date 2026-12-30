@@ -714,8 +714,7 @@ fn run(cli: &Cli) -> Result<Output> {
             let state = states.pick(source);
             let end = audio::song_end(state);
             let range = range.get();
-            let mut data =
-                states.measure(state, state, range.as_ref(), end, *per_track, &store)?;
+            let mut data = states.measure(state, state, range.as_ref(), end, *per_track, &store)?;
             data["source"] = json!(source.name());
             Ok(Output::tree(data))
         }
@@ -731,7 +730,14 @@ fn run(cli: &Cli) -> Result<Output> {
             let range = range.get();
             // Resolve `--section` from `local` so newly edited/added markers work in compare.
             let measure = |state| {
-                states.measure(state, &states.local, range.as_ref(), end, *per_track, &store)
+                states.measure(
+                    state,
+                    &states.local,
+                    range.as_ref(),
+                    end,
+                    *per_track,
+                    &store,
+                )
             };
             let synced = measure(&states.synced)?;
             let local = measure(&states.local)?;
@@ -938,7 +944,10 @@ fn render_stems(
     if rendered.clipping_stems == 1 {
         text.push_str("\nwarning: 1 stem clips");
     } else if rendered.clipping_stems > 1 {
-        text.push_str(&format!("\nwarning: {} stems clip", rendered.clipping_stems));
+        text.push_str(&format!(
+            "\nwarning: {} stems clip",
+            rendered.clipping_stems
+        ));
     }
     if rendered.sends_to_master {
         text.push_str("\nwarning: Sends to Master not in stems");

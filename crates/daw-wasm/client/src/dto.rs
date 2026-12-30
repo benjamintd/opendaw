@@ -221,6 +221,11 @@ impl CompileDiagnosticDto {
                 Some(*id),
                 "Only the first instrument plays".to_string(),
             ),
+            D::UnusedMidiEffect(id) => (
+                "UnusedMidiEffect",
+                Some(*id),
+                "MIDI effects work only before an instrument".to_string(),
+            ),
             D::MissingInstrument(id) => (
                 "MissingInstrument",
                 Some(*id),

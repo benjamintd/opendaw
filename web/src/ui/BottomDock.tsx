@@ -25,6 +25,7 @@ import {
 } from "../state/dragSession";
 import { compareByRankAndId } from "../state/id";
 import { DRUMS_URI, SAMPLER_URI } from "../state/notes";
+import { pluginZone, zoneSlot } from "../state/pluginZones";
 import { isOnLowLatencyPath } from "../state/tracks";
 import { useContextMenu } from "./ContextMenu";
 import { useControlMenu } from "./controlMenu";
@@ -124,19 +125,21 @@ export const BottomDock: React.FC<BottomDockProps> = (props) => {
 const DeviceChain: React.FC<BottomDockProps & { track: TrackDto }> = ({ controller, snapshot, track, timeline }) => {
   const isEditor = snapshot.role === "editor";
   const descriptors = controller.crdt.getBuiltinPlugins();
-  const isInstrument = (uri: string) => descriptors.find((d) => d.uri === uri)?.category === "instrument";
+  const categoryOf = (uri: string) => descriptors.find((d) => d.uri === uri)?.category;
   const addable = descriptors.map(({ uri, name }) => ({ value: uri, label: name }));
-  const effects = addable.filter((d) => !isInstrument(d.value));
+  const [midiEffects, instruments, effects] = [0, 1, 2].map((zone) =>
+    addable.filter((d) => pluginZone(categoryOf(d.value)) === zone),
+  );
   const chain = Object.values(snapshot.song.plugins)
     .filter((p) => !p.deleted && p.track_id === track.id)
     .sort((a, b) => compareByRankAndId({ rank: a.slot_rank, id: a.id }, { rank: b.slot_rank, id: b.id }));
   const lowLatency = isOnLowLatencyPath(snapshot.song, snapshot, track.id);
   const [dropSlot, setDropSlot] = useState<{ pluginId: string; pos: "before" | "after" } | null>(null);
   const [chainDrop, setChainDrop] = useState<{ valid: boolean; reason?: DropRejectReason } | null>(null);
-  const firstEffectIdx =
-    track.kind === "midi" ? chain.findIndex((p) => !isInstrument(p.plugin_uri)) : -1;
-  const instCount = track.kind === "midi" ? chain.filter((p) => isInstrument(p.plugin_uri)).length : 0;
-  const hasInstruments = instCount > 0;
+  const categories = chain.map((p) => categoryOf(p.plugin_uri));
+  /** Whether another zone starts at this card. */
+  const startsZone = (idx: number) =>
+    track.kind === "midi" && idx > 0 && pluginZone(categories[idx - 1]) !== pluginZone(categories[idx]);
 
   useEffect(
     () =>
@@ -155,13 +158,7 @@ const DeviceChain: React.FC<BottomDockProps & { track: TrackDto }> = ({ controll
   };
 
   const clampSlotIndex = (rawIdx: number, payload: DragPayload): number => {
-    if (track.kind === "midi") {
-      const payloadIsInst =
-        (payload.kind === "browser_item" || payload.kind === "plugin") && payload.category === "instrument";
-      return payloadIsInst
-        ? Math.max(0, Math.min(instCount, rawIdx))
-        : Math.max(instCount, Math.min(chain.length, rawIdx));
-    }
+    if (track.kind === "midi" && payload.kind !== "track" && payload.kind !== "patch") return zoneSlot(categories, payload.category, rawIdx);
     return Math.max(0, Math.min(chain.length, rawIdx));
   };
 
@@ -257,8 +254,12 @@ const DeviceChain: React.FC<BottomDockProps & { track: TrackDto }> = ({ controll
       )}
       {chain.map((plugin, idx) => (
         <React.Fragment key={plugin.id}>
-          {hasInstruments && idx === firstEffectIdx && (
-            <div className="daw-fx-zone-sep" aria-hidden="true" data-testid="fx-instrument-separator" />
+          {startsZone(idx) && (
+            <div
+              className="daw-fx-zone-sep"
+              aria-hidden="true"
+              data-testid={pluginZone(categories[idx]) === 1 ? "fx-midi-separator" : "fx-instrument-separator"}
+            />
           )}
           <DeviceCard
             controller={controller}
@@ -333,7 +334,8 @@ const DeviceChain: React.FC<BottomDockProps & { track: TrackDto }> = ({ controll
         options={
           track.kind === "midi"
             ? [
-                { label: "Instruments", options: addable.filter((d) => isInstrument(d.value)) },
+                { label: "MIDI Effects", options: midiEffects },
+                { label: "Instruments", options: instruments },
                 { label: "Effects", options: effects },
               ]
             : effects

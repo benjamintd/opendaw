@@ -71,6 +71,9 @@ pub enum CompileDiagnostic {
     /// An active instrument that cannot play: it is not on a MIDI track, or not the first
     /// active instrument there. Compiled as a bypass.
     UnusedInstrument(EntityId),
+    /// An active MIDI effect that no note can pass: it is not on a MIDI track, or it is after
+    /// the instrument. Compiled as a bypass.
+    UnusedMidiEffect(EntityId),
     /// A MIDI track has notes but no active instrument to play them.
     MissingInstrument(EntityId),
     /// The sample on this pad of a drum machine is missing or too long. The pad plays its kit.
@@ -97,6 +100,10 @@ impl fmt::Display for CompileDiagnostic {
             Self::UnusedInstrument(id) => write!(
                 f,
                 "instrument {id} is unused; only the first one on a MIDI track plays"
+            ),
+            Self::UnusedMidiEffect(id) => write!(
+                f,
+                "MIDI effect {id} is unused; it works only on a MIDI track, before the instrument"
             ),
             Self::MissingInstrument(id) => write!(f, "MIDI track {id} has no instrument"),
             Self::InvalidPadSample(id, pad) => {

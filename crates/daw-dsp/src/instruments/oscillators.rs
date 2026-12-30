@@ -844,10 +844,7 @@ impl NoiseSource {
             .wrapping_add(2_891_336_453))
             ^ ((pitch as u32).wrapping_mul(277_803_737))
             | 1;
-        let seed_r = seed_l
-            .wrapping_mul(2_246_822_519)
-            .wrapping_add(326_648_991)
-            | 1;
+        let seed_r = seed_l.wrapping_mul(2_246_822_519).wrapping_add(326_648_991) | 1;
         let mut rng_l = Noise(seed_l);
         let mut rng_r = Noise(seed_r);
         let held_l = 2.0 * rng_l.next() - 1.0;
@@ -886,13 +883,7 @@ impl NoiseSource {
         }
     }
 
-    fn render_add_stereo(
-        &mut self,
-        pitch: f32,
-        tone: Tone,
-        out_l: &mut [f32],
-        out_r: &mut [f32],
-    ) {
+    fn render_add_stereo(&mut self, pitch: f32, tone: Tone, out_l: &mut [f32], out_r: &mut [f32]) {
         let n = out_l.len();
         let (mut rate, rate_step) = self
             .clock_rate
@@ -991,13 +982,7 @@ impl Supersaw {
         }
     }
 
-    fn render_add_stereo(
-        &mut self,
-        pitch: f32,
-        tone: Tone,
-        out_l: &mut [f32],
-        out_r: &mut [f32],
-    ) {
+    fn render_add_stereo(&mut self, pitch: f32, tone: Tone, out_l: &mut [f32], out_r: &mut [f32]) {
         let n = out_l.len();
         let (mut base_f, f_step) = self.frequency.to(pitch_to_frequency(pitch).min(0.45), n);
         let (mut detune, detune_step) = self.detune.to(Self::detune_amount(tone.harmonics), n);

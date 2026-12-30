@@ -11,11 +11,11 @@ use daw_dsp::{AudioEngine, EngineConfig, ParamOverrideTarget, QuantumTransport, 
 use daw_graph::{CompileOptions, CompiledClip, CompiledGraph, compile_into, encode_graph_into};
 use daw_model::limits::{CANONICAL_SAMPLE_RATE_HZ, RENDER_QUANTUM_SAMPLES};
 use daw_model::plugins::{
-    URI_BUILTIN_COMP, URI_BUILTIN_DELAY, URI_BUILTIN_DRIVE, URI_BUILTIN_DRUMS, URI_BUILTIN_EQ4,
-    URI_BUILTIN_FILTER, URI_BUILTIN_GATE, URI_BUILTIN_LIMITER, URI_BUILTIN_MOD, URI_BUILTIN_REVERB,
-    URI_BUILTIN_SAMPLER, URI_BUILTIN_SPECTRUM, URI_BUILTIN_SYNTH, URI_BUILTIN_TAPE,
-    URI_BUILTIN_UTILITY, delay_params, drive_params, drum_params, eq4_params, filter_params,
-    mod_params, tape_params, utility_params,
+    URI_BUILTIN_ARP, URI_BUILTIN_COMP, URI_BUILTIN_DELAY, URI_BUILTIN_DRIVE, URI_BUILTIN_DRUMS,
+    URI_BUILTIN_EQ4, URI_BUILTIN_FILTER, URI_BUILTIN_GATE, URI_BUILTIN_LIMITER, URI_BUILTIN_MOD,
+    URI_BUILTIN_REVERB, URI_BUILTIN_SAMPLER, URI_BUILTIN_SPECTRUM, URI_BUILTIN_SYNTH,
+    URI_BUILTIN_TAPE, URI_BUILTIN_UTILITY, arp_params, delay_params, drive_params, drum_params,
+    eq4_params, filter_params, mod_params, tape_params, utility_params,
 };
 use daw_model::{
     AssetHash, AudioAsset, AudioCodec, AutomationCurve, AutomationPoint, AutomationTarget, Clip,
@@ -454,7 +454,7 @@ fn build_rich_song(alt_topology: bool) -> (SongState, EntityId, EntityId, Entity
             id(70 + n + if alt_topology { 5 } else { 0 }),
             PluginInstance {
                 track_id: track,
-                slot_rank: Rank::first(),
+                slot_rank: Rank::new("k").unwrap(),
                 plugin_uri: uri.into(),
                 bypass: false,
                 deleted: false,
@@ -488,6 +488,31 @@ fn build_rich_song(alt_topology: bool) -> (SongState, EntityId, EntityId, Entity
                     deleted: false,
                 },
             );
+        }
+    }
+
+    // Arpeggiators ahead of the synth and the piano; swaps bypass one and change the other.
+    for (n, track) in [(90u8, id(50)), (91, id(52))] {
+        plugins.insert(
+            id(n),
+            PluginInstance {
+                track_id: track,
+                slot_rank: Rank::new("A").unwrap(),
+                plugin_uri: URI_BUILTIN_ARP.into(),
+                bypass: alt_topology && n == 91,
+                deleted: false,
+                sidechain_track_id: None,
+                sidechain_pre_fader: false,
+            },
+        );
+        for (param, value) in [
+            (arp_params::STYLE, if alt_topology { 5.0 } else { 6.0 }),
+            (arp_params::RATE, 8.0),
+            (arp_params::GATE_PCT, 150.0),
+            (arp_params::OCTAVES, 3.0),
+            (arp_params::LATCH, 1.0),
+        ] {
+            plugin_params.insert((id(n), param), FiniteF32::new(value).unwrap());
         }
     }
 
@@ -581,6 +606,7 @@ fn main() {
 
     let mut checksum = 0.0f64;
     let mut most_voices = 0;
+    let mut most_generated = 0;
 
     // --- Flip strict zero-alloc guard ON ---
     ALLOC_COUNT.store(0, Ordering::SeqCst);
@@ -623,6 +649,14 @@ fn main() {
             engine.set_analysis_tap(None, false);
         }
 
+        // Chords by hand, latched and let go.
+        match q % 40 {
+            0..=5 => engine.live_note(id(50), 60 + (q % 40) as u8, 90),
+            20..=25 => engine.live_note(id(50), 40 + (q % 40) as u8, 0),
+            30 if q % 400 == 30 => engine.release_live_notes(),
+            _ => {}
+        }
+
         // Include negative count-in samples on first 64 quanta, then looping playback.
         let transport_sample = if q < 64 {
             (q as i64 - 64) * (RENDER_QUANTUM_SAMPLES as i64)
@@ -647,6 +681,7 @@ fn main() {
         engine.process_quantum(transport, &input_slices, &voices, &mut out_slices);
 
         most_voices = most_voices.max(engine.active_instrument_voices());
+        most_generated = most_generated.max(engine.generated_note_count());
         checksum += f64::from(out_l[0]) + f64::from(out_r[127]);
     }
 
@@ -657,6 +692,10 @@ fn main() {
     let deallocs = DEALLOC_COUNT.load(Ordering::SeqCst);
 
     assert!(most_voices >= 20, "the gate must play notes: {most_voices}");
+    assert!(
+        most_generated >= 20,
+        "the arpeggiators must play: {most_generated}"
+    );
     assert!(
         checksum.is_finite(),
         "expected finite accumulated output checksum, got {checksum}"

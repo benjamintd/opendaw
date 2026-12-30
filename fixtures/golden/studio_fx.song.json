@@ -5,7 +5,9 @@
     "ppq": 960,
     "time_sig_num": 4,
     "time_sig_den": 4,
-    "master_track_id": "01000000-0000-0000-0000-000000000001"
+    "master_track_id": "01000000-0000-0000-0000-000000000001",
+    "default_groove_id": null,
+    "groove_amount_bp": 10000
   },
   "tempo_events": {},
   "tracks": {
@@ -19,7 +21,10 @@
       "mute": false,
       "solo": false,
       "output_track_id": null,
-      "deleted": false
+      "deleted": false,
+      "groove_mode": {
+        "type": "inherit"
+      }
     },
     "01000000-0000-0000-0000-000000000002": {
       "name": "Loud Bus",
@@ -31,7 +36,10 @@
       "mute": false,
       "solo": false,
       "output_track_id": "01000000-0000-0000-0000-000000000001",
-      "deleted": false
+      "deleted": false,
+      "groove_mode": {
+        "type": "inherit"
+      }
     },
     "01000000-0000-0000-0000-000000000003": {
       "name": "FX",
@@ -43,7 +51,10 @@
       "mute": false,
       "solo": false,
       "output_track_id": "01000000-0000-0000-0000-000000000002",
-      "deleted": false
+      "deleted": false,
+      "groove_mode": {
+        "type": "inherit"
+      }
     },
     "01000000-0000-0000-0000-000000000004": {
       "name": "FX",
@@ -55,7 +66,10 @@
       "mute": false,
       "solo": false,
       "output_track_id": "01000000-0000-0000-0000-000000000002",
-      "deleted": false
+      "deleted": false,
+      "groove_mode": {
+        "type": "inherit"
+      }
     },
     "01000000-0000-0000-0000-000000000005": {
       "name": "FX",
@@ -67,7 +81,10 @@
       "mute": false,
       "solo": false,
       "output_track_id": "01000000-0000-0000-0000-000000000002",
-      "deleted": false
+      "deleted": false,
+      "groove_mode": {
+        "type": "inherit"
+      }
     },
     "01000000-0000-0000-0000-000000000006": {
       "name": "FX",
@@ -79,7 +96,10 @@
       "mute": false,
       "solo": false,
       "output_track_id": "01000000-0000-0000-0000-000000000001",
-      "deleted": false
+      "deleted": false,
+      "groove_mode": {
+        "type": "inherit"
+      }
     }
   },
   "audio_assets": {
@@ -187,119 +207,153 @@
       "slot_rank": "A",
       "plugin_uri": "daw://builtin/limiter",
       "bypass": false,
-      "deleted": false
+      "deleted": false,
+      "sidechain_track_id": null,
+      "sidechain_pre_fader": false
     },
     "01000000-0000-0000-0000-000000000015": {
       "track_id": "01000000-0000-0000-0000-000000000003",
       "slot_rank": "A",
       "plugin_uri": "daw://builtin/gate",
       "bypass": false,
-      "deleted": false
+      "deleted": false,
+      "sidechain_track_id": null,
+      "sidechain_pre_fader": false
     },
     "01000000-0000-0000-0000-000000000016": {
       "track_id": "01000000-0000-0000-0000-000000000003",
       "slot_rank": "B",
       "plugin_uri": "daw://builtin/drive",
       "bypass": false,
-      "deleted": false
+      "deleted": false,
+      "sidechain_track_id": null,
+      "sidechain_pre_fader": false
     },
     "01000000-0000-0000-0000-000000000017": {
       "track_id": "01000000-0000-0000-0000-000000000003",
       "slot_rank": "C",
       "plugin_uri": "daw://builtin/mod",
       "bypass": false,
-      "deleted": false
+      "deleted": false,
+      "sidechain_track_id": null,
+      "sidechain_pre_fader": false
     },
     "01000000-0000-0000-0000-000000000018": {
       "track_id": "01000000-0000-0000-0000-000000000003",
       "slot_rank": "D",
       "plugin_uri": "daw://builtin/utility",
       "bypass": false,
-      "deleted": false
+      "deleted": false,
+      "sidechain_track_id": null,
+      "sidechain_pre_fader": false
     },
     "01000000-0000-0000-0000-000000000019": {
       "track_id": "01000000-0000-0000-0000-000000000004",
       "slot_rank": "A",
       "plugin_uri": "daw://builtin/gate",
       "bypass": false,
-      "deleted": false
+      "deleted": false,
+      "sidechain_track_id": null,
+      "sidechain_pre_fader": false
     },
     "01000000-0000-0000-0000-00000000001a": {
       "track_id": "01000000-0000-0000-0000-000000000004",
       "slot_rank": "B",
       "plugin_uri": "daw://builtin/drive",
       "bypass": false,
-      "deleted": false
+      "deleted": false,
+      "sidechain_track_id": null,
+      "sidechain_pre_fader": false
     },
     "01000000-0000-0000-0000-00000000001b": {
       "track_id": "01000000-0000-0000-0000-000000000004",
       "slot_rank": "C",
       "plugin_uri": "daw://builtin/mod",
       "bypass": false,
-      "deleted": false
+      "deleted": false,
+      "sidechain_track_id": null,
+      "sidechain_pre_fader": false
     },
     "01000000-0000-0000-0000-00000000001c": {
       "track_id": "01000000-0000-0000-0000-000000000004",
       "slot_rank": "D",
       "plugin_uri": "daw://builtin/utility",
       "bypass": false,
-      "deleted": false
+      "deleted": false,
+      "sidechain_track_id": null,
+      "sidechain_pre_fader": false
     },
     "01000000-0000-0000-0000-00000000001d": {
       "track_id": "01000000-0000-0000-0000-000000000005",
       "slot_rank": "A",
       "plugin_uri": "daw://builtin/gate",
       "bypass": false,
-      "deleted": false
+      "deleted": false,
+      "sidechain_track_id": null,
+      "sidechain_pre_fader": false
     },
     "01000000-0000-0000-0000-00000000001e": {
       "track_id": "01000000-0000-0000-0000-000000000005",
       "slot_rank": "B",
       "plugin_uri": "daw://builtin/drive",
       "bypass": false,
-      "deleted": false
+      "deleted": false,
+      "sidechain_track_id": null,
+      "sidechain_pre_fader": false
     },
     "01000000-0000-0000-0000-00000000001f": {
       "track_id": "01000000-0000-0000-0000-000000000005",
       "slot_rank": "C",
       "plugin_uri": "daw://builtin/mod",
       "bypass": false,
-      "deleted": false
+      "deleted": false,
+      "sidechain_track_id": null,
+      "sidechain_pre_fader": false
     },
     "01000000-0000-0000-0000-000000000020": {
       "track_id": "01000000-0000-0000-0000-000000000005",
       "slot_rank": "D",
       "plugin_uri": "daw://builtin/utility",
       "bypass": false,
-      "deleted": false
+      "deleted": false,
+      "sidechain_track_id": null,
+      "sidechain_pre_fader": false
     },
     "01000000-0000-0000-0000-000000000021": {
       "track_id": "01000000-0000-0000-0000-000000000006",
       "slot_rank": "A",
       "plugin_uri": "daw://builtin/gate",
       "bypass": false,
-      "deleted": false
+      "deleted": false,
+      "sidechain_track_id": null,
+      "sidechain_pre_fader": false
     },
     "01000000-0000-0000-0000-000000000022": {
       "track_id": "01000000-0000-0000-0000-000000000006",
       "slot_rank": "B",
       "plugin_uri": "daw://builtin/drive",
       "bypass": false,
-      "deleted": false
+      "deleted": false,
+      "sidechain_track_id": null,
+      "sidechain_pre_fader": false
     },
     "01000000-0000-0000-0000-000000000023": {
       "track_id": "01000000-0000-0000-0000-000000000006",
       "slot_rank": "C",
       "plugin_uri": "daw://builtin/mod",
       "bypass": false,
-      "deleted": false
+      "deleted": false,
+      "sidechain_track_id": null,
+      "sidechain_pre_fader": false
     },
     "01000000-0000-0000-0000-000000000024": {
       "track_id": "01000000-0000-0000-0000-000000000006",
       "slot_rank": "D",
       "plugin_uri": "daw://builtin/utility",
       "bypass": false,
-      "deleted": false
+      "deleted": false,
+      "sidechain_track_id": null,
+      "sidechain_pre_fader": false
     }
   },
   "plugin_params": {
@@ -392,5 +446,8 @@
     }
   },
   "routes": {},
-  "notes": {}
+  "notes": {},
+  "pad_samples": {},
+  "markers": {},
+  "grooves": {}
 }

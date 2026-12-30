@@ -1,11 +1,12 @@
 //! `daw-dsp`: Zero-allocation real-time audio engine, pure-Rust `libm` built-in studio
 //! channel strip (`eq4`, `comp`, `delay`, `reverb`, `limiter`, `gate`, `drive`, `mod`, `utility`, `filter`,
-//! `tape`), built-in instruments (`synth`, `drums`), multi-tap PDC pool, sample-accurate
+//! `tape`), built-in instruments (`synth`, `drums`), MIDI effects (`arp`), multi-tap PDC pool, sample-accurate
 //! metronome, and deterministic `OfflineRenderer`.
 //!
 //! Frozen contracts: ADR 0001 §2.1/§2.3/§2.5.B.5, ADR 0003 §2.6/§3, ADR 0004 §2.1–2.2,
 //! ADR 0006 Pillar 3.
 
+pub mod arp;
 pub mod auto_filter;
 pub mod comp;
 pub mod delay;
@@ -18,6 +19,7 @@ pub mod instruments;
 pub mod limiter;
 pub mod math;
 pub mod metronome;
+pub mod midi_fx;
 pub mod modulation;
 pub mod node;
 pub mod offline;
@@ -28,6 +30,7 @@ pub mod tape;
 pub mod utility;
 pub mod wav;
 
+pub use arp::ArpNode;
 pub use auto_filter::FilterNode;
 pub use comp::CompNode;
 pub use delay::DelayNode;

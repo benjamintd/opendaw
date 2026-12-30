@@ -15,6 +15,8 @@ pub enum PluginCategory {
     Utility,
     /// Turns the notes of a MIDI track into sound (ADR 0009 §2.2).
     Instrument,
+    /// Changes the notes of a MIDI track on their way to its instrument (PRD 0019).
+    MidiEffect,
     Other,
 }
 
@@ -105,6 +107,7 @@ pub const URI_BUILTIN_UTILITY: &str = "daw://builtin/utility";
 pub const URI_BUILTIN_FILTER: &str = "daw://builtin/filter";
 pub const URI_BUILTIN_TAPE: &str = "daw://builtin/tape";
 pub const URI_BUILTIN_SPECTRUM: &str = "daw://builtin/spectrum";
+pub const URI_BUILTIN_ARP: &str = "daw://builtin/arp";
 
 /// Exact delay of `daw://builtin/limiter`: its lookahead.
 pub const LIMITER_LATENCY_SAMPLES: u32 = 64;
@@ -340,6 +343,56 @@ pub mod filter_mode {
     pub const BAND_PASS: u32 = 1;
     pub const HIGH_PASS: u32 = 2;
     pub const NOTCH: u32 = 3;
+}
+
+pub mod arp_params {
+    pub const STYLE: u32 = 1;
+    pub const RATE: u32 = 2;
+    pub const GATE_PCT: u32 = 3;
+    pub const OCTAVES: u32 = 4;
+    pub const SWING_PCT: u32 = 5;
+    pub const LATCH: u32 = 6;
+    pub const RETRIGGER: u32 = 7;
+    pub const VELOCITY_MODE: u32 = 8;
+    pub const FIXED_VEL: u32 = 9;
+}
+
+/// Values of `arp_params::STYLE`.
+pub mod arp_style {
+    pub const UP: u32 = 0;
+    pub const DOWN: u32 = 1;
+    pub const UP_DOWN: u32 = 2;
+    pub const DOWN_UP: u32 = 3;
+    pub const ORDER: u32 = 4;
+    pub const RANDOM: u32 = 5;
+    pub const CHORD: u32 = 6;
+}
+
+/// Length of each value of `arp_params::RATE` in quarter notes.
+pub const ARP_RATE_BEATS: [f64; 9] = [
+    2.0,
+    1.0,
+    2.0 / 3.0,
+    0.5,
+    0.75,
+    1.0 / 3.0,
+    0.25,
+    1.0 / 6.0,
+    0.125,
+];
+
+/// Values of `arp_params::RETRIGGER`.
+pub mod arp_retrigger {
+    pub const OFF: u32 = 0;
+    pub const NOTE: u32 = 1;
+    pub const BAR: u32 = 2;
+}
+
+/// Values of `arp_params::VELOCITY_MODE`.
+pub mod arp_velocity {
+    pub const INPUT: u32 = 0;
+    pub const FIXED: u32 = 1;
+    pub const ACCENT: u32 = 2;
 }
 
 pub mod tape_params {
@@ -1541,6 +1594,115 @@ const TAPE_PARAMS: &[ParamDescriptor] = &[
     ),
 ];
 
+const ARP_STYLES: &[Cow<'static, str>] = &[
+    Cow::Borrowed("Up"),
+    Cow::Borrowed("Down"),
+    Cow::Borrowed("UpDown"),
+    Cow::Borrowed("DownUp"),
+    Cow::Borrowed("Order"),
+    Cow::Borrowed("Random"),
+    Cow::Borrowed("Chord"),
+];
+
+const ARP_RATES: &[Cow<'static, str>] = &[
+    Cow::Borrowed("1/2"),
+    Cow::Borrowed("1/4"),
+    Cow::Borrowed("1/4T"),
+    Cow::Borrowed("1/8"),
+    Cow::Borrowed("1/8D"),
+    Cow::Borrowed("1/8T"),
+    Cow::Borrowed("1/16"),
+    Cow::Borrowed("1/16T"),
+    Cow::Borrowed("1/32"),
+];
+
+const ARP_RETRIGGERS: &[Cow<'static, str>] = &[
+    Cow::Borrowed("Off"),
+    Cow::Borrowed("Note"),
+    Cow::Borrowed("Bar"),
+];
+
+const ARP_VELOCITIES: &[Cow<'static, str>] = &[
+    Cow::Borrowed("Input"),
+    Cow::Borrowed("Fixed"),
+    Cow::Borrowed("Accent"),
+];
+
+const ARP_PARAMS: &[ParamDescriptor] = &[
+    enum_param(
+        arp_params::STYLE,
+        "style",
+        "Style",
+        ARP_STYLES,
+        arp_style::UP,
+    ),
+    enum_param(arp_params::RATE, "rate", "Rate", ARP_RATES, 6),
+    param(
+        arp_params::GATE_PCT,
+        "gate_pct",
+        "Gate",
+        ParamUnit::Percent,
+        5.0,
+        200.0,
+        65.0,
+        None,
+    ),
+    param(
+        arp_params::OCTAVES,
+        "octaves",
+        "Octaves",
+        ParamUnit::Linear,
+        1.0,
+        4.0,
+        1.0,
+        Some(1.0),
+    ),
+    param(
+        arp_params::SWING_PCT,
+        "swing_pct",
+        "Swing",
+        ParamUnit::Percent,
+        50.0,
+        75.0,
+        50.0,
+        None,
+    ),
+    param(
+        arp_params::LATCH,
+        "latch",
+        "Latch",
+        ParamUnit::Bool,
+        0.0,
+        1.0,
+        0.0,
+        Some(1.0),
+    ),
+    enum_param(
+        arp_params::RETRIGGER,
+        "retrigger",
+        "Retrigger",
+        ARP_RETRIGGERS,
+        arp_retrigger::NOTE,
+    ),
+    enum_param(
+        arp_params::VELOCITY_MODE,
+        "velocity_mode",
+        "Velocity Mode",
+        ARP_VELOCITIES,
+        arp_velocity::INPUT,
+    ),
+    param(
+        arp_params::FIXED_VEL,
+        "fixed_vel",
+        "Fixed Velocity",
+        ParamUnit::Linear,
+        1.0,
+        127.0,
+        100.0,
+        Some(1.0),
+    ),
+];
+
 /// Canonical v0.1 built-in studio plugin registry (single source of truth across all crates).
 pub const BUILTIN_PLUGINS: &[PluginDescriptor] = &[
     PluginDescriptor {
@@ -1647,6 +1809,13 @@ pub const BUILTIN_PLUGINS: &[PluginDescriptor] = &[
         category: PluginCategory::Utility,
         latency_samples: 0,
         params: Cow::Borrowed(&[]),
+    },
+    PluginDescriptor {
+        uri: Cow::Borrowed(URI_BUILTIN_ARP),
+        name: Cow::Borrowed("Arpeggiator"),
+        category: PluginCategory::MidiEffect,
+        latency_samples: 0,
+        params: Cow::Borrowed(ARP_PARAMS),
     },
 ];
 

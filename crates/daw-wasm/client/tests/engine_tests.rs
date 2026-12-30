@@ -677,12 +677,20 @@ fn batches_and_plugins_match_the_typescript_interfaces() {
     assert_shape(&undo["writes"][0][0], "CellKeyDto");
 
     let plugins: Value = serde_json::from_str(&daw_client::builtin_plugins_json()).unwrap();
-    assert_eq!(plugins.as_array().unwrap().len(), 15);
+    assert_eq!(plugins.as_array().unwrap().len(), 16);
     for plugin in plugins.as_array().unwrap() {
         assert_shape(plugin, "PluginDescriptorDto");
         assert!(
-            ["eq", "dynamics", "delay", "reverb", "instrument", "utility"]
-                .contains(&plugin["category"].as_str().unwrap())
+            [
+                "eq",
+                "dynamics",
+                "delay",
+                "reverb",
+                "instrument",
+                "midi_effect",
+                "utility"
+            ]
+            .contains(&plugin["category"].as_str().unwrap())
         );
         for param in plugin["params"].as_array().unwrap() {
             assert_shape(param, "ParamDescriptorDto");

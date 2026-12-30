@@ -42,7 +42,8 @@ describe("preset data", () => {
       ["Synth", FACTORY_PRESETS.filter((p) => p.plugin_uri === SYNTH).length],
       ["Drums", 5],
       ["Sampler", FACTORY_PRESETS.filter((p) => p.plugin_uri === "daw://builtin/sampler").length],
-      ["Effects", FACTORY_PRESETS.filter((p) => plugin(p.plugin_uri).category !== "instrument").length],
+      ["MIDI Effects", 6],
+      ["Effects", FACTORY_PRESETS.filter((p) => !["instrument", "midi_effect"].includes(plugin(p.plugin_uri).category)).length],
       ["User Presets", 0],
     ]);
     const tape = { ...plugin(DRIVE), uri: "daw://builtin/tape", name: "Tape" };

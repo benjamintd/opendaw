@@ -82,7 +82,7 @@ fn golden_fixtures_render_bit_exactly() {
         assert_eq!(data["pdc_master_latency"], f["pdc_master_latency"]);
         checked += 1;
     }
-    assert_eq!(checked, if cfg!(feature = "test-plugins") { 10 } else { 9 });
+    assert_eq!(checked, if cfg!(feature = "test-plugins") { 11 } else { 10 });
 }
 
 /// One stereo clip of noise starting at sample `at`, cached as real chunks.
@@ -581,9 +581,10 @@ fn render_stems_writes_layout_matches_mix_and_passes_null_test() {
             sidechain_pre_fader: false,
         },
     );
-    state
-        .plugin_params
-        .insert((rev_id, reverb_params::MIX_PCT), FiniteF32::new(100.0).unwrap());
+    state.plugin_params.insert(
+        (rev_id, reverb_params::MIX_PCT),
+        FiniteF32::new(100.0).unwrap(),
+    );
 
     state.routes.insert(
         eid(40),

@@ -694,7 +694,7 @@ fn inspect_topics() {
     let (mock, sandbox) = (Mock::start(), Sandbox::new());
     let plugins = sandbox.ok(&["inspect", "plugins"]);
     let available = plugins["available"].as_array().unwrap();
-    assert_eq!(available.len(), 15);
+    assert_eq!(available.len(), 16);
     let drive = available
         .iter()
         .find(|p| p["plugin_uri"] == "daw://builtin/drive")
@@ -777,6 +777,36 @@ fn presets_are_listed_and_loaded() {
     assert_eq!(track["plugins"][0]["plugin_uri"], "daw://builtin/synth");
     assert_eq!(track["plugins"][0]["params"]["engine"], 1.0);
 
+    // An arpeggiator goes in front of the synth, in the file too.
+    apply("Swung Pluck", "Keys");
+    let track = sandbox.ok(&["inspect", "track", "Keys"]);
+    let uris: Vec<&Value> = track["plugins"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| &p["plugin_uri"])
+        .collect();
+    assert_eq!(
+        uris,
+        [
+            "daw://builtin/arp",
+            "daw://builtin/synth",
+            "daw://builtin/eq4"
+        ]
+    );
+    assert_eq!(track["plugins"][0]["params"]["swing_pct"], 62.0);
+    let file = std::fs::read_dir(sandbox.ws().join("tracks"))
+        .unwrap()
+        .map(|entry| std::fs::read_to_string(entry.unwrap().path()).unwrap())
+        .find(|text| text.contains("daw://builtin/arp"))
+        .expect("a track file with the arpeggiator");
+    let at = |text: &str| {
+        file.find(text)
+            .unwrap_or_else(|| panic!("{text} in {file}"))
+    };
+    assert!(at("daw://builtin/arp") < at("daw://builtin/synth"));
+    assert!(at("swing_pct = 62") < at("daw://builtin/synth"));
+
     // Then replaces its values, and only those that differ. A push is one undoable step.
     sandbox.ok(&["push", "-m", "Add a synth"]);
     let args = [
@@ -804,6 +834,7 @@ fn presets_are_listed_and_loaded() {
     let code = |args: &[&str]| sandbox.fails(2, args)["code"].clone();
     let args = |name, track| ["preset", "apply", name, "--track", track];
     assert_eq!(code(&args("Koto String", "Lead")), "not_a_midi_track");
+    assert_eq!(code(&args("Swung Pluck", "Lead")), "not_a_midi_track");
     assert_eq!(code(&args("Nope", "Lead")), "preset_not_found");
     assert_eq!(code(&args("Safety", "Nope")), "track_not_found");
     assert_eq!(

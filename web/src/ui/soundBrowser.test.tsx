@@ -51,7 +51,7 @@ describe("categories", () => {
     buildCategoryTree(plugins, [], []).map((f) => f.label);
 
   it("sorts every sound, and shows no category that has none", () => {
-    expect(rows()).toEqual([...SOUND_CATEGORIES.filter((c) => c !== "MIDI Effects" && c !== "Grooves"), "User Presets"]);
+    expect(rows()).toEqual([...SOUND_CATEGORIES.filter((c) => c !== "Grooves"), "User Presets"]);
     for (const preset of FACTORY_PRESETS) expect(presetCategory(plugin(preset.plugin_uri), preset), preset.name).not.toBeNull();
     for (const { category, name } of FACTORY_PATCHES) expect(SOUND_CATEGORIES, name).toContain(category);
     const items = buildCategoryTree(BUILTIN_PLUGINS, [], []).flatMap((f) => [...f.items, ...f.folders.flatMap((c) => c.items)]);

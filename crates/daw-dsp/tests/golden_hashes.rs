@@ -13,12 +13,12 @@ use daw_graph::{CompileOptions, CompiledGraph, compile_into, encode_graph_into};
 use daw_model::drum_kit::{pad_param, pad_setting};
 use daw_model::limits::CANONICAL_SAMPLE_RATE_HZ;
 use daw_model::plugins::{
-    URI_BUILTIN_COMP, URI_BUILTIN_DELAY, URI_BUILTIN_DRIVE, URI_BUILTIN_DRUMS, URI_BUILTIN_EQ4,
-    URI_BUILTIN_FILTER, URI_BUILTIN_GATE, URI_BUILTIN_LIMITER, URI_BUILTIN_MOD, URI_BUILTIN_REVERB,
-    URI_BUILTIN_SAMPLER, URI_BUILTIN_SYNTH, URI_BUILTIN_TAPE, URI_BUILTIN_UTILITY, comp_params,
-    delay_params, drive_params, drum_params, eq4_params, filter_params, gate_params,
-    limiter_params, mod_params, reverb_params, sampler_params, synth_params, tape_params,
-    utility_params,
+    URI_BUILTIN_ARP, URI_BUILTIN_COMP, URI_BUILTIN_DELAY, URI_BUILTIN_DRIVE, URI_BUILTIN_DRUMS,
+    URI_BUILTIN_EQ4, URI_BUILTIN_FILTER, URI_BUILTIN_GATE, URI_BUILTIN_LIMITER, URI_BUILTIN_MOD,
+    URI_BUILTIN_REVERB, URI_BUILTIN_SAMPLER, URI_BUILTIN_SYNTH, URI_BUILTIN_TAPE,
+    URI_BUILTIN_UTILITY, arp_params, comp_params, delay_params, drive_params, drum_params,
+    eq4_params, filter_params, gate_params, limiter_params, mod_params, reverb_params,
+    sampler_params, synth_params, tape_params, utility_params,
 };
 use daw_model::{
     AssetHash, AudioAsset, AudioCodec, AutomationCurve, AutomationPoint, AutomationTarget, Clip,
@@ -1631,6 +1631,110 @@ fn build_grooves() -> GoldenCase {
     }
 }
 
+/// Seven tracks, one for each arpeggiator style, with every rate, swing, retrigger and velocity
+/// mode among them, and a tempo change.
+fn build_midi_fx() -> GoldenCase {
+    let (mut song, master_id) = base_song("midi_fx");
+    for (n, bpm) in [(200u8, 126.5f32), (201, 97.0)] {
+        song.tempo_events.insert(
+            id(n),
+            TempoEvent {
+                tick: u64::from(n - 200) * 960,
+                bpm_milli: (bpm * 1_000.0) as u32,
+                curve: AutomationCurve::Step,
+                deleted: false,
+            },
+        );
+    }
+    for n in 0..7u8 {
+        let (track, synth, arp, clip) = (id(2 + n), id(20 + n), id(30 + n), id(40 + n));
+        song.tracks.insert(
+            track,
+            Track {
+                name: "Arp".into(),
+                kind: TrackKind::Midi,
+                rank: Rank::new(["A", "B", "C", "D", "E", "F", "G"][usize::from(n)]).unwrap(),
+                color_rgb: 0x0044_88FF,
+                gain_db: FiniteF32::new(-12.0).unwrap(),
+                pan: FiniteF32::new(f32::from(n) * 0.25 - 0.75).unwrap(),
+                mute: false,
+                solo: false,
+                output_track_id: Some(master_id),
+                groove_mode: GrooveMode::Inherit,
+                deleted: false,
+            },
+        );
+        for (plugin, rank, uri) in [(arp, "A", URI_BUILTIN_ARP), (synth, "B", URI_BUILTIN_SYNTH)] {
+            song.plugins.insert(
+                plugin,
+                PluginInstance {
+                    track_id: track,
+                    slot_rank: Rank::new(rank).unwrap(),
+                    plugin_uri: uri.into(),
+                    bypass: false,
+                    deleted: false,
+                    sidechain_track_id: None,
+                    sidechain_pre_fader: false,
+                },
+            );
+        }
+        for (param, value) in [
+            (arp_params::STYLE, f32::from(n)),
+            (arp_params::RATE, f32::from(8 - n)),
+            (arp_params::GATE_PCT, 30.0 + 25.0 * f32::from(n)),
+            (arp_params::OCTAVES, f32::from(1 + n % 4)),
+            (arp_params::SWING_PCT, 50.0 + 4.0 * f32::from(n)),
+            (arp_params::LATCH, f32::from(n % 2)),
+            (arp_params::RETRIGGER, f32::from(n % 3)),
+            (arp_params::VELOCITY_MODE, f32::from((n + 1) % 3)),
+        ] {
+            song.plugin_params
+                .insert((arp, param), FiniteF32::new(value).unwrap());
+        }
+        song.plugin_params.insert(
+            (synth, synth_params::ENGINE),
+            FiniteF32::new(f32::from(n % 4)).unwrap(),
+        );
+        song.clips.insert(
+            clip,
+            Clip {
+                track_id: track,
+                name: "Chords".into(),
+                start: TimelinePos::Ticks(0),
+                mute: false,
+                kind: ClipKind::Midi {
+                    length_ticks: 3840,
+                    offset_ticks: 0,
+                },
+                deleted: false,
+            },
+        );
+        for k in 0..6u8 {
+            song.notes.insert(
+                id(100 + 6 * n + k),
+                Note {
+                    clip_id: clip,
+                    start_tick: if k < 3 { 0 } else { 1_100 },
+                    length_ticks: 900,
+                    pitch: 48 + [7, 0, 4, 5, 9, 12][usize::from(k)],
+                    velocity: 70 + 8 * k,
+                    deleted: false,
+                },
+            );
+        }
+    }
+    GoldenCase {
+        name: "midi_fx",
+        description: "Arpeggiator in every style over a tempo change (ADR 0019)",
+        requires_test_plugins: false,
+        debug_assert_finite: true,
+        start_sample: 0,
+        end_sample: 72_000,
+        song,
+        assets: GoldenAssetStore::new(),
+    }
+}
+
 fn fixtures_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -1702,6 +1806,7 @@ fn golden_audio_hashes_match_manifest_v1() {
         build_sampler(),
         build_drum_kit(),
         build_grooves(),
+        build_midi_fx(),
     ];
 
     if update {

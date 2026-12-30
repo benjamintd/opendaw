@@ -173,7 +173,11 @@ pub fn apply(start: &Path, args: &ApplyArgs<'_>) -> Result<Output> {
         Some(id) => id,
         None => {
             let is_midi = view.tracks[&track_id].kind == TrackKind::Midi;
-            if descriptor.category == PluginCategory::Instrument && !is_midi {
+            let needs_midi = matches!(
+                descriptor.category,
+                PluginCategory::Instrument | PluginCategory::MidiEffect
+            );
+            if needs_midi && !is_midi {
                 return Err(CliError::invalid(
                     "not_a_midi_track",
                     format!("{} needs a track of kind \"midi\"", descriptor.name),
@@ -215,22 +219,25 @@ pub fn apply(start: &Path, args: &ApplyArgs<'_>) -> Result<Output> {
     Ok(Output::new(data, text))
 }
 
-/// Instruments go before the effects, everything else to the end.
+/// MIDI effects go before the instruments, instruments before the audio effects, and everything
+/// else to the end.
 fn add_plugin(
     writes: &mut Vec<Write>,
     descriptor: &PluginDescriptor,
     track_id: EntityId,
     chain: &[(EntityId, &PluginInstance)],
 ) -> Result<EntityId> {
-    let is_effect =
-        |uri: &str| find_builtin(uri).is_none_or(|d| d.category != PluginCategory::Instrument);
+    let zone = |category| match category {
+        Some(PluginCategory::MidiEffect) => 0,
+        Some(PluginCategory::Instrument) => 1,
+        _ => 2,
+    };
+    let own_zone = zone(Some(descriptor.category));
     let id = fsio::new_id()?;
-    let at = if descriptor.category == PluginCategory::Instrument {
-        chain.iter().position(|(_, p)| is_effect(&p.plugin_uri))
-    } else {
-        None
-    }
-    .unwrap_or(chain.len());
+    let at = chain
+        .iter()
+        .position(|(_, p)| zone(find_builtin(&p.plugin_uri).map(|d| d.category)) > own_zone)
+        .unwrap_or(chain.len());
     let mut slots: Vec<(EntityId, Option<Rank>, bool)> = chain
         .iter()
         .map(|(id, p)| (*id, Some(p.slot_rank.clone()), true))

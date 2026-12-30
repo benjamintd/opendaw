@@ -99,6 +99,9 @@ pub const MAX_DRUM_INSTANCES: usize = 8;
 /// Maximum active non-bypassed `daw://builtin/sampler` instances (ADR 0016 §2.2.B).
 pub const MAX_SAMPLER_INSTANCES: usize = 8;
 
+/// Maximum active MIDI effects per song, of all kinds together (PRD 0019 §2.2).
+pub const MAX_MIDI_FX_INSTANCES: usize = 64;
+
 /// How many active instances of a built-in plugin one song can have, if that is limited.
 /// The compiler bypasses the others.
 pub fn max_plugin_instances(uri: &str) -> Option<usize> {
@@ -112,6 +115,7 @@ pub fn max_plugin_instances(uri: &str) -> Option<usize> {
         p::URI_BUILTIN_SYNTH => MAX_SYNTH_INSTANCES,
         p::URI_BUILTIN_DRUMS => MAX_DRUM_INSTANCES,
         p::URI_BUILTIN_SAMPLER => MAX_SAMPLER_INSTANCES,
+        p::URI_BUILTIN_ARP => MAX_MIDI_FX_INSTANCES,
         _ => return None,
     })
 }

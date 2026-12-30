@@ -5,7 +5,9 @@
     "ppq": 960,
     "time_sig_num": 4,
     "time_sig_den": 4,
-    "master_track_id": "01000000-0000-0000-0000-000000000001"
+    "master_track_id": "01000000-0000-0000-0000-000000000001",
+    "default_groove_id": null,
+    "groove_amount_bp": 10000
   },
   "tempo_events": {},
   "tracks": {
@@ -19,7 +21,10 @@
       "mute": false,
       "solo": false,
       "output_track_id": null,
-      "deleted": false
+      "deleted": false,
+      "groove_mode": {
+        "type": "inherit"
+      }
     },
     "01000000-0000-0000-0000-000000000002": {
       "name": "Dry Path",
@@ -31,7 +36,10 @@
       "mute": false,
       "solo": false,
       "output_track_id": "01000000-0000-0000-0000-000000000001",
-      "deleted": false
+      "deleted": false,
+      "groove_mode": {
+        "type": "inherit"
+      }
     },
     "01000000-0000-0000-0000-000000000003": {
       "name": "Delayed Bus Path",
@@ -43,7 +51,10 @@
       "mute": false,
       "solo": false,
       "output_track_id": "01000000-0000-0000-0000-000000000004",
-      "deleted": false
+      "deleted": false,
+      "groove_mode": {
+        "type": "inherit"
+      }
     },
     "01000000-0000-0000-0000-000000000004": {
       "name": "Latent Bus",
@@ -55,7 +66,10 @@
       "mute": false,
       "solo": false,
       "output_track_id": "01000000-0000-0000-0000-000000000001",
-      "deleted": false
+      "deleted": false,
+      "groove_mode": {
+        "type": "inherit"
+      }
     }
   },
   "audio_assets": {
@@ -121,11 +135,16 @@
       "slot_rank": "A",
       "plugin_uri": "daw://test/fixed_latency_64",
       "bypass": false,
-      "deleted": false
+      "deleted": false,
+      "sidechain_track_id": null,
+      "sidechain_pre_fader": false
     }
   },
   "plugin_params": {},
   "automation_points": {},
   "routes": {},
-  "notes": {}
+  "notes": {},
+  "pad_samples": {},
+  "markers": {},
+  "grooves": {}
 }

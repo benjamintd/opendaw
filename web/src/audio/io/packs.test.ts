@@ -7,7 +7,7 @@ import { readGraph, type GraphClip } from "../shared/graphReader.ts";
 import { bytesToHex } from "../shared/ids.ts";
 import type { ResidentReply } from "../worklet/messages.ts";
 import { FakeServer, MemoryFs, Rig, makeAsset, settle } from "../testing/rig.ts";
-import { encodeGraph, uuid } from "../testing/graphEncoder.ts";
+import { encodeGraph, uuid, type TestParam } from "../testing/graphEncoder.ts";
 import type { DawWorkletExports } from "../worklet/abi.ts";
 import { MAX_PACKS, PackMemory } from "../worklet/packMemory.ts";
 import { blake3Hex } from "./assetHash.ts";
@@ -139,6 +139,20 @@ describe("sample packs", () => {
     );
     const notes = [{ pitch: 40, velocity: 9 }];
     expect([...packNotes]).toEqual([[1, notes], [2, notes], [3, notes]]);
+  });
+
+  it("finds every note that an arpeggiator can make", () => {
+    const [octaves, velocityMode, fixedVelocity] = [4, 8, 9];
+    const notesFor = (arp: TestParam[], pitch = 60) => {
+      const graph = readGraph(encodeGraph(TRACKS, [], { arp, samplers: [{ track: 0 }], notes: [{ track: 0, pitch, velocity: 80 }] }));
+      return graph.packNotes.get(0)!.map((n) => [n.pitch, n.velocity]);
+    };
+    expect(notesFor([])).toEqual([[60, 80]]);
+    expect(notesFor([{ param: octaves, value: 1, automation: [1, 3] }])).toEqual([[60, 80], [72, 80], [84, 80]]);
+    // Too high for MIDI, so it comes back down.
+    expect(notesFor([{ param: octaves, value: 2 }], 120)).toEqual([[120, 80]]);
+    expect(notesFor([{ param: velocityMode, value: 1 }, { param: fixedVelocity, value: 33 }])).toEqual([[60, 33]]);
+    expect(notesFor([{ param: velocityMode, value: 2 }])).toEqual([[60, 100], [60, 60]]);
   });
 
   it("downloads a pack once, and replaces a file that a crash cut short", async () => {

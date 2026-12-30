@@ -481,7 +481,7 @@ export type ClientMessageDto =
 
 // ─── Built-In Plugin Descriptors (mirrors `builtin_plugins_v1.json`) ──────────
 
-export type PluginCategory = "eq" | "dynamics" | "delay" | "reverb" | "instrument" | "utility";
+export type PluginCategory = "eq" | "dynamics" | "delay" | "reverb" | "instrument" | "midi_effect" | "utility";
 export type ParamUnit = "db" | "hz" | "ms" | "percent" | "ratio" | "linear" | "bool" | "enum";
 
 export interface ParamDescriptorDto {
@@ -753,6 +753,7 @@ export type CompileDiagnosticKind =
   | "ClipPastSongEnd"
   | "FadeClamped"
   | "UnusedInstrument"
+  | "UnusedMidiEffect"
   | "MissingInstrument"
   | "InvalidPadSample"
   | "LimitExceeded";

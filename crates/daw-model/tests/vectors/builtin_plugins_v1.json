@@ -2000,5 +2000,133 @@
     "category": "utility",
     "latency_samples": 0,
     "params": []
+  },
+  {
+    "uri": "daw://builtin/arp",
+    "name": "Arpeggiator",
+    "category": "midi_effect",
+    "latency_samples": 0,
+    "params": [
+      {
+        "param_id": 1,
+        "key": "style",
+        "name": "Style",
+        "unit": "enum",
+        "min": 0.0,
+        "max": 6.0,
+        "default": 0.0,
+        "step": 1.0,
+        "enum_labels": [
+          "Up",
+          "Down",
+          "UpDown",
+          "DownUp",
+          "Order",
+          "Random",
+          "Chord"
+        ]
+      },
+      {
+        "param_id": 2,
+        "key": "rate",
+        "name": "Rate",
+        "unit": "enum",
+        "min": 0.0,
+        "max": 8.0,
+        "default": 6.0,
+        "step": 1.0,
+        "enum_labels": [
+          "1/2",
+          "1/4",
+          "1/4T",
+          "1/8",
+          "1/8D",
+          "1/8T",
+          "1/16",
+          "1/16T",
+          "1/32"
+        ]
+      },
+      {
+        "param_id": 3,
+        "key": "gate_pct",
+        "name": "Gate",
+        "unit": "percent",
+        "min": 5.0,
+        "max": 200.0,
+        "default": 65.0,
+        "step": null
+      },
+      {
+        "param_id": 4,
+        "key": "octaves",
+        "name": "Octaves",
+        "unit": "linear",
+        "min": 1.0,
+        "max": 4.0,
+        "default": 1.0,
+        "step": 1.0
+      },
+      {
+        "param_id": 5,
+        "key": "swing_pct",
+        "name": "Swing",
+        "unit": "percent",
+        "min": 50.0,
+        "max": 75.0,
+        "default": 50.0,
+        "step": null
+      },
+      {
+        "param_id": 6,
+        "key": "latch",
+        "name": "Latch",
+        "unit": "bool",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.0,
+        "step": 1.0
+      },
+      {
+        "param_id": 7,
+        "key": "retrigger",
+        "name": "Retrigger",
+        "unit": "enum",
+        "min": 0.0,
+        "max": 2.0,
+        "default": 1.0,
+        "step": 1.0,
+        "enum_labels": [
+          "Off",
+          "Note",
+          "Bar"
+        ]
+      },
+      {
+        "param_id": 8,
+        "key": "velocity_mode",
+        "name": "Velocity Mode",
+        "unit": "enum",
+        "min": 0.0,
+        "max": 2.0,
+        "default": 0.0,
+        "step": 1.0,
+        "enum_labels": [
+          "Input",
+          "Fixed",
+          "Accent"
+        ]
+      },
+      {
+        "param_id": 9,
+        "key": "fixed_vel",
+        "name": "Fixed Velocity",
+        "unit": "linear",
+        "min": 1.0,
+        "max": 127.0,
+        "default": 100.0,
+        "step": 1.0
+      }
+    ]
   }
 ]

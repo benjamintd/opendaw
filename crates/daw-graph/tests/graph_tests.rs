@@ -10,8 +10,8 @@ use daw_model::limits::{
     MAX_SONG_TICKS, MAX_SYNTH_INSTANCES, MAX_TEMPO_EVENTS, MAX_TRACKS, PPQ,
 };
 use daw_model::plugins::{
-    URI_BUILTIN_COMP, URI_BUILTIN_DELAY, URI_BUILTIN_DRUMS, URI_BUILTIN_EQ4, URI_BUILTIN_REVERB,
-    URI_BUILTIN_SYNTH, eq4_params,
+    URI_BUILTIN_ARP, URI_BUILTIN_COMP, URI_BUILTIN_DELAY, URI_BUILTIN_DRUMS, URI_BUILTIN_EQ4,
+    URI_BUILTIN_REVERB, URI_BUILTIN_SYNTH, eq4_params,
 };
 use daw_model::{
     AssetHash, AudioAsset, AudioCodec, AutomationCurve, AutomationPoint, AutomationTarget, Clip,
@@ -1506,6 +1506,60 @@ fn notes_follow_the_clip_window_tempo_and_order() {
         assert!(decode_graph_into(&bad, &mut decoded).is_err(), "{offset}");
         assert_eq!(decoded.note_len, 0);
     }
+}
+
+#[test]
+fn midi_effects_work_only_before_the_instrument_of_a_midi_track() {
+    let mut song = midi_song();
+    insert_note(&mut song, id(1000), id(100), 480, 240, 60);
+    // The synth of `midi_song` has rank 1; ranks sort as text.
+    insert_plugin(&mut song, id(201), id(10), 0, URI_BUILTIN_ARP);
+    insert_plugin(&mut song, id(202), id(10), 2, URI_BUILTIN_ARP);
+    let (graph, diags) = compile(&song);
+    assert_eq!(diags, [CompileDiagnostic::UnusedMidiEffect(id(202))]);
+    let track = graph.find_track(id(10)).unwrap();
+    assert_eq!(track.midi_fx_mask, 0b001);
+    assert_eq!(graph.track_midi_fx(track).collect::<Vec<_>>(), [0]);
+    let bypassed: Vec<bool> = graph.plugins().iter().map(|p| p.effective_bypass).collect();
+    assert_eq!(bypassed, [false, false, true]);
+
+    // The codec keeps the mask, and rejects a bit that is not on an active MIDI effect.
+    let mut buf = vec![0u8; encoded_size(&graph)];
+    encode_graph_into(&graph, &mut buf).unwrap();
+    let mut decoded = CompiledGraph::new_boxed();
+    decode_graph_into(&buf, &mut decoded).unwrap();
+    assert_eq!(&*graph, &*decoded);
+    let mut bad = CompiledGraph::new_boxed();
+    for mask in [0b010, 0b100, 0b1000] {
+        decode_graph_into(&buf, &mut bad).unwrap();
+        let t = graph.find_track_idx(id(10)).unwrap();
+        bad.tracks[t].midi_fx_mask = mask;
+        encode_graph_into(&bad, &mut buf).unwrap();
+        assert!(decode_graph_into(&buf, &mut decoded).is_err(), "{mask}");
+        bad.tracks[t].midi_fx_mask = 0b001;
+        encode_graph_into(&bad, &mut buf).unwrap();
+    }
+
+    // A bypassed one is out of the chain, and needs no warning anywhere.
+    for n in [201, 202] {
+        song.plugins.get_mut(&id(n)).unwrap().bypass = true;
+    }
+    let (graph, diags) = compile(&song);
+    assert_eq!(diags, []);
+    assert_eq!(graph.find_track(id(10)).unwrap().midi_fx_mask, 0);
+
+    // On its own it waits for an instrument, which has its own diagnostic.
+    song.plugins.get_mut(&id(201)).unwrap().bypass = false;
+    song.plugins.get_mut(&id(200)).unwrap().deleted = true;
+    let (graph, diags) = compile(&song);
+    assert_eq!(diags, [CompileDiagnostic::MissingInstrument(id(10))]);
+    assert_eq!(graph.find_track(id(10)).unwrap().midi_fx_mask, 0);
+
+    let (mut song, master) = base_song();
+    insert_plugin(&mut song, id(200), master, 1, URI_BUILTIN_ARP);
+    let (graph, diags) = compile(&song);
+    assert_eq!(diags, [CompileDiagnostic::UnusedMidiEffect(id(200))]);
+    assert!(graph.plugins()[0].effective_bypass);
 }
 
 #[test]

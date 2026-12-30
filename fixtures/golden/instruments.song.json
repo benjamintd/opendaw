@@ -5,7 +5,9 @@
     "ppq": 960,
     "time_sig_num": 4,
     "time_sig_den": 4,
-    "master_track_id": "01000000-0000-0000-0000-000000000001"
+    "master_track_id": "01000000-0000-0000-0000-000000000001",
+    "default_groove_id": null,
+    "groove_amount_bp": 10000
   },
   "tempo_events": {},
   "tracks": {
@@ -19,7 +21,10 @@
       "mute": false,
       "solo": false,
       "output_track_id": null,
-      "deleted": false
+      "deleted": false,
+      "groove_mode": {
+        "type": "inherit"
+      }
     },
     "01000000-0000-0000-0000-000000000002": {
       "name": "Synth",
@@ -31,7 +36,10 @@
       "mute": false,
       "solo": false,
       "output_track_id": "01000000-0000-0000-0000-000000000001",
-      "deleted": false
+      "deleted": false,
+      "groove_mode": {
+        "type": "inherit"
+      }
     },
     "01000000-0000-0000-0000-000000000003": {
       "name": "Synth",
@@ -43,7 +51,10 @@
       "mute": false,
       "solo": false,
       "output_track_id": "01000000-0000-0000-0000-000000000001",
-      "deleted": false
+      "deleted": false,
+      "groove_mode": {
+        "type": "inherit"
+      }
     },
     "01000000-0000-0000-0000-000000000004": {
       "name": "Synth",
@@ -55,7 +66,10 @@
       "mute": false,
       "solo": false,
       "output_track_id": "01000000-0000-0000-0000-000000000001",
-      "deleted": false
+      "deleted": false,
+      "groove_mode": {
+        "type": "inherit"
+      }
     },
     "01000000-0000-0000-0000-000000000005": {
       "name": "Synth",
@@ -67,7 +81,10 @@
       "mute": false,
       "solo": false,
       "output_track_id": "01000000-0000-0000-0000-000000000001",
-      "deleted": false
+      "deleted": false,
+      "groove_mode": {
+        "type": "inherit"
+      }
     },
     "01000000-0000-0000-0000-000000000006": {
       "name": "Drums",
@@ -79,7 +96,10 @@
       "mute": false,
       "solo": false,
       "output_track_id": "01000000-0000-0000-0000-000000000001",
-      "deleted": false
+      "deleted": false,
+      "groove_mode": {
+        "type": "inherit"
+      }
     }
   },
   "audio_assets": {},
@@ -176,35 +196,45 @@
       "slot_rank": "V",
       "plugin_uri": "daw://builtin/synth",
       "bypass": false,
-      "deleted": false
+      "deleted": false,
+      "sidechain_track_id": null,
+      "sidechain_pre_fader": false
     },
     "01000000-0000-0000-0000-000000000015": {
       "track_id": "01000000-0000-0000-0000-000000000003",
       "slot_rank": "V",
       "plugin_uri": "daw://builtin/synth",
       "bypass": false,
-      "deleted": false
+      "deleted": false,
+      "sidechain_track_id": null,
+      "sidechain_pre_fader": false
     },
     "01000000-0000-0000-0000-000000000016": {
       "track_id": "01000000-0000-0000-0000-000000000004",
       "slot_rank": "V",
       "plugin_uri": "daw://builtin/synth",
       "bypass": false,
-      "deleted": false
+      "deleted": false,
+      "sidechain_track_id": null,
+      "sidechain_pre_fader": false
     },
     "01000000-0000-0000-0000-000000000017": {
       "track_id": "01000000-0000-0000-0000-000000000005",
       "slot_rank": "V",
       "plugin_uri": "daw://builtin/synth",
       "bypass": false,
-      "deleted": false
+      "deleted": false,
+      "sidechain_track_id": null,
+      "sidechain_pre_fader": false
     },
     "01000000-0000-0000-0000-000000000018": {
       "track_id": "01000000-0000-0000-0000-000000000006",
       "slot_rank": "V",
       "plugin_uri": "daw://builtin/drums",
       "bypass": false,
-      "deleted": false
+      "deleted": false,
+      "sidechain_track_id": null,
+      "sidechain_pre_fader": false
     }
   },
   "plugin_params": {
@@ -868,5 +898,8 @@
       "velocity": 120,
       "deleted": false
     }
-  }
+  },
+  "pad_samples": {},
+  "markers": {},
+  "grooves": {}
 }

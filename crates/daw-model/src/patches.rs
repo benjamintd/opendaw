@@ -44,6 +44,7 @@ pub struct FactoryPatch {
 /// Where a plugin goes in the chain of an instrument track: lower comes first.
 pub const fn chain_zone(category: PluginCategory) -> u8 {
     match category {
+        PluginCategory::MidiEffect => 0,
         PluginCategory::Instrument => 1,
         _ => 2,
     }

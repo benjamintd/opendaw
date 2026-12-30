@@ -97,6 +97,8 @@ pub enum BuiltinPluginKind {
     Tape = 15,
     /// `daw://builtin/spectrum` (zero-latency, zero-pool pass-through analyzer)
     Spectrum = 16,
+    /// `daw://builtin/arp` (consumes 1 slot from `MAX_MIDI_FX_INSTANCES`)
+    Arp = 17,
 }
 
 impl BuiltinPluginKind {
@@ -120,6 +122,7 @@ impl BuiltinPluginKind {
             14 => Some(Self::Filter),
             15 => Some(Self::Tape),
             16 => Some(Self::Spectrum),
+            17 => Some(Self::Arp),
             _ => None,
         }
     }
@@ -127,6 +130,11 @@ impl BuiltinPluginKind {
     /// Whether this plugin plays notes instead of processing its input.
     pub const fn is_instrument(self) -> bool {
         matches!(self, Self::Synth | Self::Drums | Self::Sampler)
+    }
+
+    /// Whether this plugin changes notes ahead of the instrument, and never touches audio.
+    pub const fn is_midi_effect(self) -> bool {
+        matches!(self, Self::Arp)
     }
 }
 
@@ -171,7 +179,12 @@ pub struct CompiledTrack {
     pub rank_order: u16,
     pub kind: TrackKind,
     pub audible: bool,
+    /// The MIDI effects that the notes pass on their way to the instrument: bit `i` is the
+    /// plugin at `plugin_range.start + i`. A track has at most `MAX_PLUGINS_PER_TRACK = 8`.
+    pub midi_fx_mask: u8,
 }
+
+const _: () = assert!(MAX_PLUGINS_PER_TRACK <= u8::BITS as usize);
 
 impl Default for CompiledTrack {
     fn default() -> Self {
@@ -191,6 +204,7 @@ impl Default for CompiledTrack {
             rank_order: 0,
             kind: TrackKind::Audio,
             audible: false,
+            midi_fx_mask: 0,
         }
     }
 }
@@ -701,6 +715,19 @@ impl CompiledGraph {
         track.plugin_range.as_range().find(|&i| {
             self.plugins[i].builtin_kind.is_instrument() && !self.plugins[i].effective_bypass
         })
+    }
+
+    /// The MIDI effects of `track` in the order that notes pass them, as indices into
+    /// [`Self::plugins`].
+    #[inline]
+    pub fn track_midi_fx(&self, track: &CompiledTrack) -> impl Iterator<Item = usize> + use<> {
+        let mask = track.midi_fx_mask;
+        track
+            .plugin_range
+            .as_range()
+            .enumerate()
+            .take(u8::BITS as usize)
+            .filter_map(move |(i, p_idx)| (mask & (1 << i) != 0).then_some(p_idx))
     }
 
     /// Finds a compiled track index by stable `EntityId`.

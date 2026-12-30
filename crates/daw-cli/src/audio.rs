@@ -39,6 +39,7 @@ fn diagnostic_code(d: &CompileDiagnostic) -> &'static str {
         CompileDiagnostic::PdcPoolExhausted(..) => "pdc_pool_exhausted",
         CompileDiagnostic::UnavailablePlugin { .. } => "unavailable_plugin",
         CompileDiagnostic::UnusedInstrument(_) => "unused_instrument",
+        CompileDiagnostic::UnusedMidiEffect(_) => "unused_midi_effect",
         CompileDiagnostic::MissingInstrument(_) => "missing_instrument",
         CompileDiagnostic::InvalidPadSample(..) => "invalid_pad_sample",
     }
@@ -87,8 +88,11 @@ pub fn resolve_section_ticks(state: &SongState, name: &str) -> Result<(u64, Opti
         v.markers.iter().map(|(&id, m)| (id, m)).collect();
     active.sort_by_key(|(id, m)| (m.tick, *id));
 
-    let matches: Vec<(EntityId, &daw_model::Marker)> =
-        active.iter().copied().filter(|(_, m)| m.name == name).collect();
+    let matches: Vec<(EntityId, &daw_model::Marker)> = active
+        .iter()
+        .copied()
+        .filter(|(_, m)| m.name == name)
+        .collect();
     match matches.as_slice() {
         [] => {
             if active.is_empty() {
@@ -632,7 +636,10 @@ pub fn render_stems(
         for w in stem_writers {
             w.abort();
         }
-        return Err(CliError::io(&format!("cannot write {}", path.display()), &err));
+        return Err(CliError::io(
+            &format!("cannot write {}", path.display()),
+            &err,
+        ));
     }
 
     if let Err(err) = reader.finish() {
@@ -695,6 +702,7 @@ pub fn wav_encoding(format: WavFormat) -> WavEncoding {
 }
 
 pub fn write_wav(path: &Path, format: WavFormat, left: &[f32], right: &[f32]) -> Result<()> {
-    let bytes = daw_dsp::encode_wav_bytes(wav_encoding(format), CANONICAL_SAMPLE_RATE_HZ, left, right);
+    let bytes =
+        daw_dsp::encode_wav_bytes(wav_encoding(format), CANONICAL_SAMPLE_RATE_HZ, left, right);
     atomic_write(path, &bytes)
 }

@@ -132,7 +132,10 @@ fn markers_round_trip_with_zero_diff_and_section_matches_bars_bit_for_bit() {
     // `daw render --section` matches `--bars` SHA-256 bit-for-bit.
     let render_section = sandbox.ok(&["render", "--section", "Verse", "--offline"]);
     let render_bars = sandbox.ok(&["render", "--bars", "3..5", "--offline"]);
-    assert_eq!(render_section["render_sha256"], render_bars["render_sha256"]);
+    assert_eq!(
+        render_section["render_sha256"],
+        render_bars["render_sha256"]
+    );
     assert_eq!(render_section["start_sample"], render_bars["start_sample"]);
     assert_eq!(render_section["end_sample"], render_bars["end_sample"]);
 

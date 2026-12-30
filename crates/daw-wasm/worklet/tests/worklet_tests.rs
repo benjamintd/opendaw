@@ -267,8 +267,12 @@ fn analysis_tap_stages_pre_and_post_and_clears_when_disabled() {
     assert_eq!(w.regions.analysis_tap.meta[0], 1);
     assert_eq!(w.regions.analysis_tap.meta[1], 1);
     assert!(
-        w.regions.analysis_tap.samples[0].iter().any(|&s| s.abs() > 1e-4)
-            || w.regions.analysis_tap.samples[2].iter().any(|&s| s.abs() > 1e-4),
+        w.regions.analysis_tap.samples[0]
+            .iter()
+            .any(|&s| s.abs() > 1e-4)
+            || w.regions.analysis_tap.samples[2]
+                .iter()
+                .any(|&s| s.abs() > 1e-4),
         "expected non-silent staged tap signal"
     );
 

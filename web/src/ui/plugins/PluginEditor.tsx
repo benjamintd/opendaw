@@ -3,6 +3,8 @@ import type { EntityId, PackProgress, ParamDescriptorDto, PluginDescriptorDto } 
 import type { DawController } from "../../state/dawStore";
 import type { TimelineLink } from "../timelineLink";
 import { COLORS, mixRgb24 } from "../tokens";
+import { ArpEditor } from "./ArpEditor";
+import { ARP_GRAPH } from "./arpGraph";
 import { COMP_GRAPH } from "./compGraph";
 import { CompEditor } from "./CompEditor";
 import { DELAY_GRAPH } from "./delayGraph";
@@ -47,6 +49,7 @@ const GRAPHS: Readonly<Record<string, GraphSpec<string>>> = {
   "daw://builtin/utility": UTILITY_GRAPH,
   "daw://builtin/filter": FILTER_GRAPH,
   "daw://builtin/tape": TAPE_GRAPH,
+  "daw://builtin/arp": ARP_GRAPH,
 };
 
 /** Editors in files of their own. Those with a graph above also need its parameters. */
@@ -62,6 +65,7 @@ const EDITORS: Readonly<Record<string, React.FC<EditorProps>>> = {
   "daw://builtin/utility": UtilityEditor,
   "daw://builtin/filter": FilterEditor,
   "daw://builtin/tape": TapeEditor,
+  "daw://builtin/arp": ArpEditor,
   "daw://builtin/spectrum": SpectrumEditor,
 };
 

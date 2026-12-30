@@ -13,6 +13,7 @@ export const DIAGNOSTIC_LABEL: Record<CompileDiagnosticKind, string> = {
   ClipPastSongEnd: "Clip past song end",
   FadeClamped: "Fade shortened",
   UnusedInstrument: "Only the first instrument plays",
+  UnusedMidiEffect: "Works only before an instrument",
   MissingInstrument: "No instrument",
   InvalidPadSample: "Pad sample missing",
 };

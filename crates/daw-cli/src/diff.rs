@@ -905,9 +905,9 @@ pub fn field_name(key: &CellKey, state: &SongState) -> String {
         | (TableId::Automation, af::TICK)
         | (TableId::Marker, mkf::TICK) => "tick",
         (TableId::TempoEvent, ef::BPM_MILLI) => "bpm_milli",
-        (TableId::Track, tf::NAME)
-        | (TableId::Clip, cf::NAME)
-        | (TableId::Marker, mkf::NAME) => "name",
+        (TableId::Track, tf::NAME) | (TableId::Clip, cf::NAME) | (TableId::Marker, mkf::NAME) => {
+            "name"
+        }
         (TableId::Track, tf::KIND) | (TableId::Clip, cf::KIND_TAG) => "kind",
         (TableId::Track, tf::RANK) => "rank",
         (TableId::Track, tf::COLOR_RGB) | (TableId::Marker, mkf::COLOR_RGB) => "color_rgb",

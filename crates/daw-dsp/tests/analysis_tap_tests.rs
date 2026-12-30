@@ -225,7 +225,10 @@ fn analysis_tap_captures_pre_and_post_without_altering_output() {
     // +12 dB mid bell at 1 kHz boosts post RMS by ~4x relative to pre RMS.
     let pre_rms = rms(&tap.pre[0]);
     let post_rms = rms(&tap.post[0]);
-    assert!(pre_rms > 0.1, "expected non-silent pre signal, got {pre_rms}");
+    assert!(
+        pre_rms > 0.1,
+        "expected non-silent pre signal, got {pre_rms}"
+    );
     let gain_ratio = post_rms / pre_rms;
     assert!(
         (gain_ratio - 3.98).abs() < 0.35,

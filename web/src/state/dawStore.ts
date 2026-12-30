@@ -58,6 +58,7 @@ import {
   type MidiImportPlan,
   type NoteDto,
   type PeerStateDto,
+  type PluginCategory,
   type PluginDescriptorDto,
   type PresenceDto,
   type PresenceViewportDto,
@@ -106,8 +107,6 @@ import {
   generateUuidV7,
   planReorderRanks,
   rankAfter,
-  rankBefore,
-  rankBetween,
   siblingId,
   truncateUtf8,
 } from "./id";
@@ -137,6 +136,7 @@ import { Auditioner } from "./audition";
 import { PatchLoader } from "./patchLoader";
 import { LocalPatchStore, type PatchStore } from "./patchStore";
 import { LoadedPresets, type LoadedPreset } from "./loadedPresets";
+import { needsMidiTrack, zoneSlot } from "./pluginZones";
 import { isPresetLoaded, presetTarget, presetValues, userPresetKey, type PresetItem } from "./presets";
 import { MAX_TOTAL_PLUGINS, planInsertRank } from "./dragSession";
 import { clampBpmMilli, clampTempoTick, tempoChangeAt, tempoChanges } from "./tempoChanges";
@@ -3149,7 +3149,7 @@ export class DawController {
 
   /**
    * Reorders plugins within a track's FX chain in one atomic batch.
-   * On `Midi` tracks, instruments stay strictly inside the `[Instruments]` zone before `[Effects]`.
+   * On `Midi` tracks every plugin stays in its zone: MIDI effects, then instruments, then effects.
    */
   async reorderPlugin(pluginId: EntityId, targetIndex: number): Promise<void> {
     if (this.state.role !== "editor") return;
@@ -3160,20 +3160,15 @@ export class DawController {
     if (!track || track.deleted) return;
 
     const descriptors = this.crdt.getBuiltinPlugins();
-    const isInstrument = (uri: string) =>
-      descriptors.find((d) => d.uri === uri)?.category === "instrument";
+    const categoryOf = (uri: string) => descriptors.find((d) => d.uri === uri)?.category;
     const chain = Object.values(song.plugins)
       .filter((p) => !p.deleted && p.track_id === plugin.track_id)
       .sort((a, b) => compareByRankAndId({ rank: a.slot_rank, id: a.id }, { rank: b.slot_rank, id: b.id }));
 
     let clampedIndex = Math.max(0, Math.min(chain.length - 1, targetIndex));
     if (track.kind === "midi") {
-      const instCount = chain.filter((p) => isInstrument(p.plugin_uri)).length;
-      if (isInstrument(plugin.plugin_uri)) {
-        clampedIndex = Math.min(Math.max(0, instCount - 1), clampedIndex);
-      } else {
-        clampedIndex = Math.max(instCount, clampedIndex);
-      }
+      const others = chain.filter((p) => p.id !== pluginId).map((p) => categoryOf(p.plugin_uri));
+      clampedIndex = zoneSlot(others, categoryOf(plugin.plugin_uri), clampedIndex);
     }
 
     const updates = planReorderRanks(
@@ -3821,26 +3816,19 @@ export class DawController {
     song: SongStateDto,
     trackId: EntityId,
     pluginId: EntityId,
-    isInstrument: boolean,
+    category: PluginCategory | undefined,
     targetIndex: number | undefined,
   ): { slotRank: string; siblingWrites: CellWriteDto[] } {
     const descriptors = this.crdt.getBuiltinPlugins();
-    const uriIsInstrument = (uri: string) => descriptors.find((d) => d.uri === uri)?.category === "instrument";
     const chain = this.trackPluginChain(song, trackId);
-    const track = song.tracks[trackId];
-
-    let clampedIndex: number;
-    if (track?.kind === "midi") {
-      const instCount = chain.filter((p) => uriIsInstrument(p.plugin_uri)).length;
-      if (isInstrument) {
-        clampedIndex = targetIndex === undefined ? instCount : Math.max(0, Math.min(instCount, targetIndex));
-      } else {
-        clampedIndex =
-          targetIndex === undefined ? chain.length : Math.max(instCount, Math.min(chain.length, targetIndex));
-      }
-    } else {
-      clampedIndex = targetIndex === undefined ? chain.length : Math.max(0, Math.min(chain.length, targetIndex));
-    }
+    const clampedIndex =
+      song.tracks[trackId]?.kind === "midi"
+        ? zoneSlot(
+            chain.map((p) => descriptors.find((d) => d.uri === p.plugin_uri)?.category),
+            category,
+            targetIndex,
+          )
+        : Math.max(0, Math.min(chain.length, targetIndex ?? chain.length));
 
     const { slotRank, siblingUpdates } = planInsertRank(
       chain.map((p) => ({ id: p.id, rank: p.slot_rank })),
@@ -3870,8 +3858,7 @@ export class DawController {
     if (!track || track.deleted) return null;
     const desc = this.crdt.getBuiltinPlugins().find((d) => d.uri === pluginUri);
     if (!desc) return null;
-    const isInstrument = desc.category === "instrument";
-    if (isInstrument && track.kind !== "midi") return null;
+    if (needsMidiTrack(desc.category) && track.kind !== "midi") return null;
     if (
       this.trackPluginChain(song, trackId).length >= MAX_PLUGINS_PER_TRACK ||
       this.countLivePlugins(song) >= MAX_TOTAL_PLUGINS
@@ -3880,7 +3867,7 @@ export class DawController {
     }
 
     const newId = generateUuidV7();
-    const { slotRank, siblingWrites } = this.planZoneInsertRank(song, trackId, newId, isInstrument, targetIndex);
+    const { slotRank, siblingWrites } = this.planZoneInsertRank(song, trackId, newId, desc.category, targetIndex);
     const writes: CellWriteDto[] = [
       ...siblingWrites,
       ...newPluginWrites(newId, { trackId, slotRank, uri: pluginUri }),
@@ -3911,8 +3898,7 @@ export class DawController {
     if (!targetTrack || targetTrack.deleted) return false;
 
     const desc = this.crdt.getBuiltinPlugins().find((d) => d.uri === plugin.plugin_uri);
-    const isInstrument = desc?.category === "instrument";
-    if (isInstrument && targetTrack.kind !== "midi") return false;
+    if (needsMidiTrack(desc?.category) && targetTrack.kind !== "midi") return false;
 
     if (plugin.track_id === targetTrackId) {
       if (targetIndex !== undefined) {
@@ -3924,7 +3910,7 @@ export class DawController {
 
     if (this.trackPluginChain(song, targetTrackId).length >= MAX_PLUGINS_PER_TRACK) return false;
 
-    const { slotRank, siblingWrites } = this.planZoneInsertRank(song, targetTrackId, pluginId, isInstrument, targetIndex);
+    const { slotRank, siblingWrites } = this.planZoneInsertRank(song, targetTrackId, pluginId, desc?.category, targetIndex);
     const writes: CellWriteDto[] = [
       ...siblingWrites,
       cellWrite(TableId.Plugin, pluginId, PluginField.TrackId, { type: "entity_id", value: targetTrackId }),
@@ -3962,8 +3948,7 @@ export class DawController {
     if (!targetTrack || targetTrack.deleted) return null;
 
     const desc = this.crdt.getBuiltinPlugins().find((d) => d.uri === src.plugin_uri);
-    const isInstrument = desc?.category === "instrument";
-    if (isInstrument && targetTrack.kind !== "midi") return null;
+    if (needsMidiTrack(desc?.category) && targetTrack.kind !== "midi") return null;
     if (
       this.trackPluginChain(song, targetTrackId).length >= MAX_PLUGINS_PER_TRACK ||
       this.countLivePlugins(song) >= MAX_TOTAL_PLUGINS
@@ -3972,7 +3957,7 @@ export class DawController {
     }
 
     const newId = generateUuidV7();
-    const { slotRank, siblingWrites } = this.planZoneInsertRank(song, targetTrackId, newId, isInstrument, targetIndex);
+    const { slotRank, siblingWrites } = this.planZoneInsertRank(song, targetTrackId, newId, desc?.category, targetIndex);
     const baseWrites = newPluginWrites(newId, { trackId: targetTrackId, slotRank, uri: src.plugin_uri }).map(
       ([key, val]) =>
         key.field_id === PluginField.Bypass && src.bypass
@@ -4063,44 +4048,15 @@ export class DawController {
   private buildPlugin(trackId: EntityId, pluginUri: string): { id: EntityId; name: string; writes: CellWriteDto[] } {
     const descriptors = this.crdt.getBuiltinPlugins();
     const desc = descriptors.find((d) => d.uri === pluginUri);
-    const isInstrument = desc?.category === "instrument";
-    const chain = Object.values(this.state.song.plugins)
-      .filter((p) => !p.deleted && p.track_id === trackId)
-      .sort((a, b) => compareByRankAndId({ rank: a.slot_rank, id: a.id }, { rank: b.slot_rank, id: b.id }));
-
     const newId = generateUuidV7();
-    let slotRank: string | null = null;
-    const writes: CellWriteDto[] = [];
-
-    if (isInstrument && this.state.song.tracks[trackId]?.kind === "midi") {
-      // Instruments MUST precede effects on Midi tracks (ADR 0009 §2.2, PRD 0013 §2.2).
-      const firstEffectIdx = chain.findIndex(
-        (p) => descriptors.find((d) => d.uri === p.plugin_uri)?.category !== "instrument",
-      );
-      if (firstEffectIdx === 0) {
-        slotRank = rankBefore(chain[0].slot_rank);
-      } else if (firstEffectIdx > 0) {
-        slotRank = rankBetween(chain[firstEffectIdx - 1].slot_rank, chain[firstEffectIdx].slot_rank);
-      } else {
-        slotRank = rankAfter(chain[chain.length - 1]?.slot_rank ?? null);
-      }
-      if (slotRank === null) {
-        // Rebalance existing chain cleanly with the new instrument at `firstEffectIdx`.
-        const placeholder = { id: newId, rank: "V" };
-        const items = chain.map((p) => ({ id: p.id, rank: p.slot_rank }));
-        items.push(placeholder);
-        const updates = planReorderRanks(items, newId, firstEffectIdx >= 0 ? firstEffectIdx : chain.length);
-        slotRank = updates.find((u) => u.id === newId)?.rank ?? "V";
-        for (const u of updates) {
-          if (u.id !== newId) {
-            writes.push(cellWrite(TableId.Plugin, u.id, PluginField.SlotRank, { type: "rank", value: u.rank }));
-          }
-        }
-      }
-    } else {
-      slotRank = rankAfter(chain[chain.length - 1]?.slot_rank ?? null);
-    }
-
+    const { slotRank, siblingWrites } = this.planZoneInsertRank(
+      this.state.song,
+      trackId,
+      newId,
+      desc?.category,
+      undefined,
+    );
+    const writes: CellWriteDto[] = [...siblingWrites];
     writes.push(...newPluginWrites(newId, { trackId, slotRank, uri: pluginUri }));
     return { id: newId, name: desc?.name ?? pluginUri, writes };
   }
@@ -4220,7 +4176,9 @@ export class DawController {
       }
       return this.applyPluginPreset(target.pluginId, name, params, key);
     }
-    if (target.kind === "none") return this.notify("error", "Select a track first");
+    if (target.kind === "none") {
+      return this.notify("error", `Select ${needsMidiTrack(plugin.category) ? "an instrument" : "a"} track first`);
+    }
 
     const track = target.kind === "new_track" ? this.buildTrack({ plugin, preset: name }) : null;
     const added =

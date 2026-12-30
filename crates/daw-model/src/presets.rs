@@ -8,9 +8,9 @@
 
 use crate::packs::SAMPLE_PACKS;
 use crate::plugins::{
-    PluginDescriptor, URI_BUILTIN_COMP, URI_BUILTIN_DELAY, URI_BUILTIN_DRIVE, URI_BUILTIN_DRUMS,
-    URI_BUILTIN_EQ4, URI_BUILTIN_FILTER, URI_BUILTIN_GATE, URI_BUILTIN_LIMITER, URI_BUILTIN_MOD,
-    URI_BUILTIN_REVERB, URI_BUILTIN_SAMPLER, URI_BUILTIN_SYNTH, URI_BUILTIN_TAPE,
+    PluginDescriptor, URI_BUILTIN_ARP, URI_BUILTIN_COMP, URI_BUILTIN_DELAY, URI_BUILTIN_DRIVE,
+    URI_BUILTIN_DRUMS, URI_BUILTIN_EQ4, URI_BUILTIN_FILTER, URI_BUILTIN_GATE, URI_BUILTIN_LIMITER,
+    URI_BUILTIN_MOD, URI_BUILTIN_REVERB, URI_BUILTIN_SAMPLER, URI_BUILTIN_SYNTH, URI_BUILTIN_TAPE,
     URI_BUILTIN_UTILITY, find_builtin,
 };
 use serde::Serialize;
@@ -118,6 +118,17 @@ const RATIO_4: f32 = 75.0;
 const NO_FEEDBACK: f32 = 50.0;
 /// Analog's `harmonics_pct` with both oscillators at one pitch.
 const UNISON: f32 = 50.0;
+
+// Values of the arpeggiator's `style`, `rate`, `retrigger` and `velocity_mode`.
+const ARP_UP_DOWN: f32 = 2.0;
+const ARP_ORDER: f32 = 4.0;
+const ARP_RANDOM: f32 = 5.0;
+const ARP_CHORD: f32 = 6.0;
+const ARP_1_8: f32 = 3.0;
+const ARP_FREE: f32 = 0.0;
+const ARP_BAR: f32 = 2.0;
+const ARP_FIXED: f32 = 1.0;
+const ARP_ACCENT: f32 = 2.0;
 
 /// Levels are matched by loudness: `daw-integration-tests` measures every synth and drum preset.
 #[rustfmt::skip]
@@ -859,5 +870,23 @@ pub const FACTORY_PRESETS: &[FactoryPreset] = &[
     ]),
     preset(URI_BUILTIN_TAPE, "", "Broken Deck", &[
         ("drive_db", 10.0), ("wow_pct", 100.0), ("flutter_pct", 90.0), ("tone_hz", 3500.0), ("noise_pct", 35.0),
+    ]),
+    // ── Arpeggiator ──
+    preset(URI_BUILTIN_ARP, "", "16th Up Classic", &[]),
+    preset(URI_BUILTIN_ARP, "", "8th Acid Pulse", &[
+        ("style", ARP_UP_DOWN), ("rate", ARP_1_8), ("gate_pct", 45.0), ("octaves", 2.0), ("velocity_mode", ARP_ACCENT),
+    ]),
+    preset(URI_BUILTIN_ARP, "", "Trance 3-Octave", &[
+        ("octaves", 3.0), ("gate_pct", 80.0), ("retrigger", ARP_BAR), ("velocity_mode", ARP_ACCENT),
+    ]),
+    preset(URI_BUILTIN_ARP, "", "Chord Stab 1/8", &[
+        ("style", ARP_CHORD), ("rate", ARP_1_8), ("gate_pct", 35.0),
+    ]),
+    preset(URI_BUILTIN_ARP, "", "Swung Pluck", &[
+        ("style", ARP_ORDER), ("gate_pct", 40.0), ("swing_pct", 62.0),
+    ]),
+    preset(URI_BUILTIN_ARP, "", "Random Sparkle", &[
+        ("style", ARP_RANDOM), ("gate_pct", 120.0), ("octaves", 3.0), ("retrigger", ARP_FREE),
+        ("velocity_mode", ARP_FIXED), ("fixed_vel", 84.0),
     ]),
 ];

@@ -6,8 +6,8 @@ use daw_model::limits::{
     CANONICAL_SAMPLE_RATE_HZ, MAX_INSTRUMENT_VOICES, RENDER_QUANTUM_SAMPLES as Q,
 };
 use daw_model::plugins::{
-    URI_BUILTIN_DRUMS, URI_BUILTIN_SYNTH, drum_pad, sync_note, synth_engine, synth_params,
-    synth_voice_mode,
+    URI_BUILTIN_ARP, URI_BUILTIN_DRUMS, URI_BUILTIN_SYNTH, arp_params, drum_pad, sync_note,
+    synth_engine, synth_params, synth_voice_mode,
 };
 use daw_model::{
     Clip, ClipKind, EntityId, FiniteF32, Note, PluginInstance, Rank, SongMeta, SongState,
@@ -475,6 +475,17 @@ fn a_tap_shorter_than_a_quantum_is_heard() {
     assert!(peak(&player.play(40).left) > 0.005);
 }
 
+/// Parameter, lowest value and number of values.
+const ARP_FUZZ_PARAMS: [(u32, u32, u32); 7] = [
+    (arp_params::STYLE, 0, 7),
+    (arp_params::RATE, 0, 9),
+    (arp_params::GATE_PCT, 5, 196),
+    (arp_params::OCTAVES, 1, 4),
+    (arp_params::SWING_PCT, 50, 26),
+    (arp_params::LATCH, 0, 2),
+    (arp_params::RETRIGGER, 0, 3),
+];
+
 /// Random edits, seeks, loops, stops, restarts and live notes. Whatever happens, Stop must end every note.
 #[test]
 fn no_note_ever_hangs() {
@@ -501,7 +512,21 @@ fn no_note_ever_hangs() {
             set(&mut s, i, synth_params::ENGINE, random(6) as f32);
             set(&mut s, i, synth_params::VOICE_MODE, random(3) as f32);
             set(&mut s, i, synth_params::GLIDE_MS, (random(3) * 60) as f32);
-            set(&mut s, i, synth_params::SUB_LEVEL_PCT, (random(2) * 50) as f32);
+            set(
+                &mut s,
+                i,
+                synth_params::SUB_LEVEL_PCT,
+                (random(2) * 50) as f32,
+            );
+        }
+        for (n, track) in [(10, 0), (11, 0), (12, 1)] {
+            let mut arp = s.plugins[&id(3, track)].clone();
+            arp.plugin_uri = URI_BUILTIN_ARP.into();
+            s.plugins.insert(id(3, n), arp);
+            s.plugins.get_mut(&id(3, track)).unwrap().slot_rank = Rank::new("k").unwrap();
+            for param in ARP_FUZZ_PARAMS {
+                set(&mut s, n, param.0, (param.1 + random(param.2)) as f32);
+            }
         }
         for i in 0..200 {
             let (clip, at) = (random(4), random(8000));
@@ -510,7 +535,7 @@ fn no_note_ever_hangs() {
         }
         let mut player = Player::new(&s);
         for _ in 0..400 {
-            match random(24) {
+            match random(28) {
                 0 => player.at = i64::from(random(200_000)) - 5_000,
                 1 => {
                     player.transport.loop_enabled = random(2) == 0;
@@ -545,6 +570,22 @@ fn no_note_ever_hangs() {
                     player.swap(&s);
                 }
                 10 => player.engine.reset_for_seek(player.at.unsigned_abs()),
+                15 => {
+                    let plugin = s.plugins.get_mut(&id(3, 10 + random(3))).unwrap();
+                    plugin.bypass ^= true;
+                    player.swap(&s);
+                }
+                16 => {
+                    let param = ARP_FUZZ_PARAMS[random(ARP_FUZZ_PARAMS.len() as u32) as usize];
+                    set(
+                        &mut s,
+                        10 + random(3),
+                        param.0,
+                        (param.1 + random(param.2)) as f32,
+                    );
+                    player.swap(&s);
+                }
+                17 => player.engine.release_live_notes(),
                 11..=14 => {
                     let velocity = random(2) as u8 * 100;
                     player
@@ -560,6 +601,8 @@ fn no_note_ever_hangs() {
         player.play(1);
         player.engine.release_live_notes();
         assert_eq!(player.engine.held_note_count(), 0, "seed {seed}");
+        player.play(1);
+        assert_eq!(player.engine.generated_note_count(), 0, "seed {seed}");
         player.play(375 * 12);
         assert_eq!(
             player.engine.active_instrument_voices(),
@@ -578,7 +621,12 @@ fn synth_v2_noise_and_supersaw_engines() {
     for pitch in [45u8, 69, 93] {
         let hz = 440.0 * 2f32.powf((f32::from(pitch) - 69.0) / 12.0);
         let mut s = song(&[URI_BUILTIN_SYNTH]);
-        set(&mut s, 0, synth_params::ENGINE, synth_engine::SUPERSAW as f32);
+        set(
+            &mut s,
+            0,
+            synth_params::ENGINE,
+            synth_engine::SUPERSAW as f32,
+        );
         set(&mut s, 0, synth_params::HARMONICS_PCT, 20.0);
         set(&mut s, 0, synth_params::TIMBRE_PCT, 60.0);
         set(&mut s, 0, synth_params::MORPH_PCT, 50.0);
@@ -640,7 +688,10 @@ fn synth_v2_noise_and_supersaw_engines() {
         .zip(&sr)
         .map(|(l, r)| (l - r).abs())
         .fold(0.0, f32::max);
-    assert!(stereo_diff > 0.05, "morph 100% should be wide stereo: {stereo_diff}");
+    assert!(
+        stereo_diff > 0.05,
+        "morph 100% should be wide stereo: {stereo_diff}"
+    );
 
     // Harmonics = 0% (white) has far more high-frequency slope than Harmonics = 100% (brown).
     let (bl, _) = render_noise(100.0, 0.0, 0.0);
@@ -772,9 +823,13 @@ fn synth_v2_sub_osc_mono_legato_glide_lfo_and_pitch_env() {
     // than a non-pitch-enveloped note.
     let tail_220 = energy_at(&p.left[12_000..24_000], 220.0);
     let tail_440 = energy_at(&p.left[12_000..24_000], 440.0);
-    assert!(tail_220 > 10.0 * tail_440, "pitch env must settle on target pitch");
+    assert!(
+        tail_220 > 10.0 * tail_440,
+        "pitch env must settle on target pitch"
+    );
     let head_higher = energy_at(&p.left[0..1200], 350.0) + energy_at(&p.left[0..1200], 400.0);
-    let tail_higher = energy_at(&p.left[12_000..13_200], 350.0) + energy_at(&p.left[12_000..13_200], 400.0);
+    let tail_higher =
+        energy_at(&p.left[12_000..13_200], 350.0) + energy_at(&p.left[12_000..13_200], 400.0);
     assert!(
         head_higher > 5.0 * tail_higher,
         "pitch env attack should sweep down from higher pitch: {head_higher} vs {tail_higher}"

@@ -17,6 +17,7 @@ import {
   type TrackDto,
 } from "../contracts";
 import type { PatchDevice } from "./patches";
+import { needsMidiTrack } from "./pluginZones";
 import { compareByRankAndId, evenlySpacedRanks, rankAfterChecked, rankBefore, rankBetween } from "./id";
 
 export const MAX_TOTAL_PLUGINS = MAX_TRACKS * MAX_PLUGINS_PER_TRACK;
@@ -175,7 +176,7 @@ function canDropPatch(song: SongStateDto, devices: readonly PatchDevice[], track
  * Validates dropping a drag payload onto a track header or mixer strip (PRD 0018 §2.3).
  *
  * - Blocks viewer/read-only role.
- * - Rejects dropping an instrument onto `audio`, `bus`, or `master` tracks.
+ * - Rejects dropping an instrument or MIDI effect onto `audio`, `bus`, or `master` tracks.
  * - Enforces `MAX_PLUGINS_PER_TRACK = 8` when adding, moving from another track, or copying
  *   (except dropping a same-URI instrument preset onto a `midi` track that already hosts
  *   that instrument, which applies the preset in place).
@@ -206,7 +207,7 @@ export function canDropOnTrack(
   const targetPlugins = sortedTrackPlugins(song, targetTrackId);
 
   if (payload.kind === "browser_item") {
-    if (payload.category === "instrument" && targetTrack.kind !== "midi") {
+    if (needsMidiTrack(payload.category) && targetTrack.kind !== "midi") {
       return { ok: false, reason: "incompatible_track" };
     }
     if (payload.category === "instrument" && targetTrack.kind === "midi" && payload.presetParams !== undefined) {
@@ -225,7 +226,7 @@ export function canDropOnTrack(
   // payload.kind === "plugin"
   const srcPlugin = song.plugins[payload.pluginId];
   if (!srcPlugin || srcPlugin.deleted) return { ok: false, reason: "invalid_target" };
-  if (payload.category === "instrument" && targetTrack.kind !== "midi") {
+  if (needsMidiTrack(payload.category) && targetTrack.kind !== "midi") {
     return { ok: false, reason: "incompatible_track" };
   }
 
@@ -269,7 +270,7 @@ export function canDropInChain(
   const targetPlugins = sortedTrackPlugins(song, targetTrackId);
 
   if (payload.kind === "browser_item") {
-    if (payload.category === "instrument" && targetTrack.kind !== "midi") {
+    if (needsMidiTrack(payload.category) && targetTrack.kind !== "midi") {
       return { ok: false, reason: "incompatible_track" };
     }
     if (targetPlugins.length >= MAX_PLUGINS_PER_TRACK || countLivePlugins(song) >= MAX_TOTAL_PLUGINS) {
@@ -280,7 +281,7 @@ export function canDropInChain(
 
   const srcPlugin = song.plugins[payload.pluginId];
   if (!srcPlugin || srcPlugin.deleted) return { ok: false, reason: "invalid_target" };
-  if (payload.category === "instrument" && targetTrack.kind !== "midi") {
+  if (needsMidiTrack(payload.category) && targetTrack.kind !== "midi") {
     return { ok: false, reason: "incompatible_track" };
   }
   if (payload.sourceTrackId === targetTrackId && !copy) {

@@ -254,6 +254,21 @@
       "sha256": "fd3846b3d7721dc0b2f18617cddfc36ae98ad42b8f205364377a2f80fcdfc375",
       "song_state_file": "grooves.song.json",
       "start_sample": 0
+    },
+    {
+      "assets": [],
+      "compiled_graph_file": "midi_fx.dgrf",
+      "debug_assert_finite": true,
+      "description": "Arpeggiator in every style over a tempo change (ADR 0019)",
+      "end_sample": 72000,
+      "expected_nan_guard_faults": 0,
+      "layout": "planar_stereo_f32_le",
+      "name": "midi_fx",
+      "pdc_master_latency": 0,
+      "requires_test_plugins": false,
+      "sha256": "c73cd093346f3f527e8647c2bb8e74b6e92a009054e8ac700d4fb4512a05dc4f",
+      "song_state_file": "midi_fx.song.json",
+      "start_sample": 0
     }
   ],
   "hash_algorithm": "sha256_planar_stereo_f32_le_canonical_zero",

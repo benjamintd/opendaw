@@ -5,7 +5,9 @@
     "ppq": 960,
     "time_sig_num": 4,
     "time_sig_den": 4,
-    "master_track_id": "01000000-0000-0000-0000-000000000001"
+    "master_track_id": "01000000-0000-0000-0000-000000000001",
+    "default_groove_id": null,
+    "groove_amount_bp": 10000
   },
   "tempo_events": {},
   "tracks": {
@@ -19,7 +21,10 @@
       "mute": false,
       "solo": false,
       "output_track_id": null,
-      "deleted": false
+      "deleted": false,
+      "groove_mode": {
+        "type": "inherit"
+      }
     },
     "01000000-0000-0000-0000-000000000002": {
       "name": "Drums",
@@ -31,7 +36,10 @@
       "mute": false,
       "solo": false,
       "output_track_id": "01000000-0000-0000-0000-000000000001",
-      "deleted": false
+      "deleted": false,
+      "groove_mode": {
+        "type": "inherit"
+      }
     }
   },
   "audio_assets": {
@@ -424,5 +432,7 @@
   "pad_samples": {
     "01000000-0000-0000-0000-000000000014:1": "aa0000000000000000000000000000000000000000000000000000000000000a",
     "01000000-0000-0000-0000-000000000014:13": "aa0000000000000000000000000000000000000000000000000000000000000b"
-  }
+  },
+  "markers": {},
+  "grooves": {}
 }

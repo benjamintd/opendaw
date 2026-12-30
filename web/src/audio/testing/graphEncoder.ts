@@ -1,4 +1,4 @@
-/** Test helper: encodes a small `CompiledGraph` (`crates/daw-graph/src/codec.rs`, format 4). */
+/** Test helper: encodes a small `CompiledGraph` (`crates/daw-graph/src/codec.rs`, format 5). */
 import { hexToBytes, uuidToBytes } from "../shared/ids.ts";
 import {
   CLIP_BYTES,
@@ -25,9 +25,19 @@ export interface TestClip {
 }
 
 const NONE = 0xffff;
+/** `BuiltinPluginKind::Arp`. */
+const ARP_KIND = 17;
+
+export interface TestParam {
+  param: number;
+  value: number;
+  automation?: number[];
+}
 
 /** One sampler per entry, at most one per track, in track order; or a drum machine on track 0; and the song's notes. */
 export interface TestInstrument {
+  /** The parameters of an arpeggiator ahead of the sampler of track 0. */
+  arp?: TestParam[];
   samplers?: { track: number; pack?: number; automatedPacks?: number[] }[];
   drums?: { kit: number; pads: { pad: number; asset: string; frames: number; channels: 1 | 2 }[] };
   notes: { track: number; pitch: number; velocity: number }[];
@@ -41,14 +51,22 @@ export function encodeGraph(
 ): Uint8Array<ArrayBuffer> {
   const sorted = clips.map((c, rank) => ({ ...c, rank })).sort((a, b) => a.track - b.track);
   const drums = instrument?.drums;
-  /** Each has one parameter: its pack, or its kit. */
-  const plugins = drums
-    ? [{ track: 0, kind: 7, param: 12, value: drums.kit, automation: undefined }] // `Drums`, `drum_params::KIT`
-    : (instrument?.samplers ?? []).map((s) => ({ track: s.track, kind: 13, param: 6, value: s.pack ?? 0, automation: s.automatedPacks })); // `Sampler`, `sampler_params::PACK`
-  const lanes = plugins.flatMap(({ automation, param }, plugin) => (automation ? [{ plugin, param, values: automation }] : []));
+  /** An instrument has one parameter: its pack, or its kit. */
+  const plugins: { track: number; kind: number; params: TestParam[] }[] = drums
+    ? [{ track: 0, kind: 7, params: [{ param: 12, value: drums.kit }] }] // `Drums`, `drum_params::KIT`
+    : (instrument?.samplers ?? []).map((s) => ({
+        track: s.track,
+        kind: 13, // `Sampler`, `sampler_params::PACK`
+        params: [{ param: 6, value: s.pack ?? 0, automation: s.automatedPacks }],
+      }));
+  if (instrument?.arp) plugins.unshift({ track: 0, kind: ARP_KIND, params: instrument.arp });
+  const params = plugins.flatMap((p) => p.params);
+  const lanes = plugins.flatMap((p, plugin) =>
+    p.params.flatMap(({ automation, param }) => (automation ? [{ plugin, param, values: automation }] : [])),
+  );
   const points = lanes.flatMap((lane) => lane.values);
   const counts = [
-    tracks.length, 0, clips.length, plugins.length, plugins.length, 0, lanes.length, points.length, 1,
+    tracks.length, 0, clips.length, plugins.length, params.length, 0, lanes.length, points.length, 1,
     instrument?.notes.length ?? 0, drums?.pads.length ?? 0,
   ];
   const size = counts.reduce((n, c, i) => n + c * TABLE_RECORD_BYTES[i], GRAPH_HEADER_BYTES);
@@ -70,12 +88,13 @@ export function encodeGraph(
     v.setUint32(at + 20, n, true);
     const plugin = plugins.findIndex((p) => p.track === i);
     v.setUint32(at + 24, Math.max(0, plugin), true);
-    v.setUint32(at + 28, plugin < 0 ? 0 : 1, true);
+    v.setUint32(at + 28, plugins.filter((p) => p.track === i).length, true);
     v.setUint16(at + 56, master ? NONE : tracks.length - 1, true);
     for (const slot of [58, 60, 62]) v.setUint16(at + slot, NONE, true);
     v.setUint16(at + 64, i, true);
     out[at + 66] = master ? 2 : 0;
     out[at + 67] = 1;
+    out[at + 68] = plugins[plugin]?.kind === ARP_KIND ? 1 : 0;
     at += TRACK_BYTES;
   });
   for (const c of sorted) {
@@ -89,16 +108,18 @@ export function encodeGraph(
     out[at + 90] = c.channels;
     at += CLIP_BYTES;
   }
-  plugins.forEach(({ kind }, i) => {
+  let firstParam = 0;
+  plugins.forEach(({ kind, params }, i) => {
     out.set(uuidToBytes(uuid(77 + i)), at);
-    v.setUint32(at + 16, i, true);
-    v.setUint32(at + 20, 1, true);
+    v.setUint32(at + 16, firstParam, true);
+    v.setUint32(at + 20, params.length, true);
+    firstParam += params.length;
     out[at + 28] = i; // pool slot
     out[at + 29] = kind; // `BuiltinPluginKind`
     for (const slot of [32, 34, 36]) v.setUint16(at + slot, NONE, true); // no sidechain
     at += TABLE_RECORD_BYTES[3];
   });
-  for (const { param, value } of plugins) {
+  for (const { param, value } of params) {
     v.setUint32(at, param, true);
     v.setFloat32(at + 4, value, true);
     at += TABLE_RECORD_BYTES[4];

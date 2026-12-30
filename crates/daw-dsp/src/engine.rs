@@ -4,6 +4,7 @@
 //! `EntityId`-keyed DSP pools, live parameter override table, and smoothing tables) is
 //! pre-allocated upfront inside [`AudioEngine::new`] without placing large structs on the stack.
 
+use crate::arp::ArpNode;
 use crate::auto_filter::FilterNode;
 use crate::comp::CompNode;
 use crate::delay::DelayNode;
@@ -19,6 +20,10 @@ use crate::math::{
     stereo_balance_pan,
 };
 use crate::metronome::Metronome;
+use crate::midi_fx::{
+    DownstreamNoteTracker, MAX_MIDI_EVENTS_PER_QUANTUM, MidiBlock, MidiCut, MidiEffectNode,
+    MidiEvent, MidiEventBuf,
+};
 use crate::modulation::ModNode;
 use crate::node::DspNode;
 #[cfg(feature = "test-plugins")]
@@ -33,11 +38,11 @@ use daw_graph::{
 };
 use daw_model::limits::{
     CANONICAL_SAMPLE_RATE_HZ, MASTER_SAFETY_CEILING_LINEAR, MAX_CLIP_GAIN_DB, MAX_DELAY_INSTANCES,
-    MAX_DRUM_INSTANCES, MAX_INSTRUMENT_VOICES, MAX_LIMITER_INSTANCES, MAX_MOD_INSTANCES, MAX_PAN,
-    MAX_REVERB_INSTANCES, MAX_ROUTE_GAIN_DB, MAX_ROUTES, MAX_SAMPLER_INSTANCES,
-    MAX_SIMULTANEOUS_VOICES, MAX_SONG_SAMPLES, MAX_SYNTH_INSTANCES, MAX_TAPE_INSTANCES,
-    MAX_TRACK_GAIN_DB, MAX_TRACKS, MIN_CLIP_GAIN_DB, MIN_PAN, MIN_ROUTE_GAIN_DB, MIN_TRACK_GAIN_DB,
-    PPQ, RENDER_QUANTUM_SAMPLES,
+    MAX_DRUM_INSTANCES, MAX_INSTRUMENT_VOICES, MAX_LIMITER_INSTANCES, MAX_MIDI_FX_INSTANCES,
+    MAX_MOD_INSTANCES, MAX_PAN, MAX_PLUGINS_PER_TRACK, MAX_REVERB_INSTANCES, MAX_ROUTE_GAIN_DB,
+    MAX_ROUTES, MAX_SAMPLER_INSTANCES, MAX_SIMULTANEOUS_VOICES, MAX_SONG_SAMPLES,
+    MAX_SYNTH_INSTANCES, MAX_TAPE_INSTANCES, MAX_TRACK_GAIN_DB, MAX_TRACKS, MIN_CLIP_GAIN_DB,
+    MIN_PAN, MIN_ROUTE_GAIN_DB, MIN_TRACK_GAIN_DB, PPQ, RENDER_QUANTUM_SAMPLES,
 };
 use daw_model::plugins::drum_pad;
 use daw_model::{AssetHash, AutomationCurve, EntityId, TempoSegment, TrackKind};
@@ -53,7 +58,10 @@ pub const MAX_PARAM_OVERRIDES: usize = 256;
 pub const MAX_NOTE_ONS_PER_QUANTUM: usize = 64;
 
 /// One more than the highest `BuiltinPluginKind`.
-const PLUGIN_KINDS: usize = 17;
+const PLUGIN_KINDS: usize = 18;
+
+/// Notes of all tracks on their way to the first MIDI effect, in one quantum.
+const MAX_QUEUED_MIDI_EVENTS: usize = 2 * MAX_MIDI_EVENTS_PER_QUANTUM;
 
 #[cfg(feature = "test-plugins")]
 const MAX_TEST_FIXED_LATENCY_INSTANCES: usize = 16;
@@ -258,8 +266,21 @@ struct HeldNote {
     pitch: u8,
     /// Played by hand: it ends with its key, not with the song.
     live: bool,
+    /// It goes to the MIDI effects of its track, not straight to the instrument.
+    through_fx: bool,
     start_sample: u32,
     end_sample: u32,
+}
+
+/// The MIDI effects of one track, and what they play in its instrument.
+#[derive(Copy, Clone, Debug)]
+struct MidiChain {
+    track_id: EntityId,
+    track_idx: usize,
+    effects: [Option<EntityId>; MAX_PLUGINS_PER_TRACK],
+    instrument_id: EntityId,
+    instrument_kind: BuiltinPluginKind,
+    sounding: DownstreamNoteTracker,
 }
 
 /// Runs `$body` with the DSP pool of a plugin kind, or yields `$unavailable`.
@@ -320,6 +341,10 @@ macro_rules! with_pool {
             }
             BuiltinPluginKind::Tape => {
                 let $pool = &mut *$engine.tape_pool;
+                $body
+            }
+            BuiltinPluginKind::Arp => {
+                let $pool = &mut *$engine.arp_pool;
                 $body
             }
             #[cfg(feature = "test-plugins")]
@@ -482,6 +507,7 @@ pub struct AudioEngine {
     sampler_pool: Box<EntityPool<SamplerNode, MAX_SAMPLER_INSTANCES>>,
     filter_pool: Box<EntityPool<FilterNode, MAX_TOTAL_PLUGINS>>,
     tape_pool: Box<EntityPool<TapeNode, MAX_TAPE_INSTANCES>>,
+    arp_pool: Box<EntityPool<ArpNode, MAX_MIDI_FX_INSTANCES>>,
     #[cfg(feature = "test-plugins")]
     fixed_lat64_pool: Box<EntityPool<FixedLatency64Node, MAX_TEST_FIXED_LATENCY_INSTANCES>>,
 
@@ -511,6 +537,14 @@ pub struct AudioEngine {
     held_notes: [Option<HeldNote>; MAX_INSTRUMENT_VOICES],
     next_note_id: u32,
     next_song_sample: Option<i64>,
+
+    // MIDI effects: the tracks that have any, the notes on their way there, what to cut before
+    // the next quantum, and buffers between two effects
+    midi_chains: Box<[Option<MidiChain>; MAX_TRACKS]>,
+    midi_queue: Box<[(EntityId, MidiEvent); MAX_QUEUED_MIDI_EVENTS]>,
+    midi_queue_len: usize,
+    midi_cut: MidiCut,
+    midi_bufs: Box<[MidiEventBuf; 2]>,
 
     // Internal sample-accurate metronome
     metronome: Metronome,
@@ -557,6 +591,7 @@ impl AudioEngine {
         let sampler_pool = EntityPool::new_boxed_with(SamplerNode::init_in_place);
         let filter_pool = EntityPool::new_boxed_with(init_default_in_place::<FilterNode>);
         let tape_pool = EntityPool::new_boxed_with(init_default_in_place::<TapeNode>);
+        let arp_pool = EntityPool::new_boxed_with(init_default_in_place::<ArpNode>);
         #[cfg(feature = "test-plugins")]
         let fixed_lat64_pool = EntityPool::new_boxed_with(init_fixed_lat64_in_place);
 
@@ -594,6 +629,7 @@ impl AudioEngine {
             ptr::addr_of_mut!((*dst).sampler_pool).write(sampler_pool);
             ptr::addr_of_mut!((*dst).filter_pool).write(filter_pool);
             ptr::addr_of_mut!((*dst).tape_pool).write(tape_pool);
+            ptr::addr_of_mut!((*dst).arp_pool).write(arp_pool);
             #[cfg(feature = "test-plugins")]
             ptr::addr_of_mut!((*dst).fixed_lat64_pool).write(fixed_lat64_pool);
             ptr::addr_of_mut!((*dst).plugin_pool_slot).write([None; MAX_TOTAL_PLUGINS]);
@@ -614,6 +650,14 @@ impl AudioEngine {
             ptr::addr_of_mut!((*dst).held_notes).write([None; MAX_INSTRUMENT_VOICES]);
             ptr::addr_of_mut!((*dst).next_note_id).write(0);
             ptr::addr_of_mut!((*dst).next_song_sample).write(None);
+            ptr::addr_of_mut!((*dst).midi_chains).write(Box::new([None; MAX_TRACKS]));
+            ptr::addr_of_mut!((*dst).midi_queue).write(Box::new(
+                [(EntityId::NIL, MidiEvent::EMPTY); MAX_QUEUED_MIDI_EVENTS],
+            ));
+            ptr::addr_of_mut!((*dst).midi_queue_len).write(0);
+            ptr::addr_of_mut!((*dst).midi_cut).write(MidiCut::default());
+            ptr::addr_of_mut!((*dst).midi_bufs)
+                .write(Box::new([MidiEventBuf::new(), MidiEventBuf::new()]));
             ptr::addr_of_mut!((*dst).metronome).write(Metronome::new());
             ptr::addr_of_mut!((*dst).has_processed_quantum).write(false);
             ptr::addr_of_mut!((*dst).topology_declick_pending).write(false);
@@ -767,7 +811,11 @@ impl AudioEngine {
         self.sampler_pool.reset_all();
         self.filter_pool.reset_all();
         self.tape_pool.reset_all();
+        self.arp_pool.reset_all();
         self.held_notes.fill(None);
+        self.midi_chains.fill(None);
+        self.midi_queue_len = 0;
+        self.midi_cut = MidiCut::default();
         self.next_song_sample = None;
         #[cfg(feature = "test-plugins")]
         self.fixed_lat64_pool.reset_all();
@@ -795,7 +843,11 @@ impl AudioEngine {
         self.sampler_pool.reset_all();
         self.filter_pool.reset_all();
         self.tape_pool.reset_all();
+        self.arp_pool.reset_all();
         self.held_notes.fill(None);
+        self.midi_chains.fill(None);
+        self.midi_queue_len = 0;
+        self.midi_cut = MidiCut::default();
         self.next_song_sample = None;
         #[cfg(feature = "test-plugins")]
         self.fixed_lat64_pool.reset_all();
@@ -1024,6 +1076,8 @@ impl AudioEngine {
                 .map(|s| s.was_active);
 
             let is_active = !plugin.effective_bypass;
+            // Nothing to fade: `reconcile_midi_chains` ends the notes of a MIDI effect.
+            let immediate_hydrate = immediate_hydrate || plugin.builtin_kind.is_midi_effect();
 
             let existing_slot: Option<usize> = with_pool!(
                 self, plugin.builtin_kind, pool => pool.find_slot(plugin.plugin_id), None
@@ -1109,6 +1163,7 @@ impl AudioEngine {
         }
 
         self.assign_pad_samples(g_idx);
+        self.reconcile_midi_chains(g_idx);
 
         // Snapshot current plugin active states for next swap's bypass transition detection.
         self.prev_plugin_states.fill(None);
@@ -1453,16 +1508,33 @@ impl AudioEngine {
         // 2. Build loop-split playback segments (only voice/clip + metronome split across loop_end).
         let (segments, seg_count) = build_playback_segments(&transport);
 
+        // Automation sample coordinate for this quantum (clamped to valid timeline range).
+        let auto_sample: u64 = if transport.transport_sample <= 0 {
+            0
+        } else {
+            (transport.transport_sample as u64).min(MAX_SONG_SAMPLES)
+        };
+
         // 3. Render overlapping clips for each playback segment (bounded by MAX_SIMULTANEOUS_VOICES).
         if transport.is_playing {
             for seg in &segments[..seg_count] {
                 self.mix_clips_for_segment(g_idx, *seg, voices);
             }
-            self.play_notes(g_idx, &segments[..seg_count]);
+            let jumps = self.play_notes(g_idx, &segments[..seg_count]);
+            self.run_midi_effects(g_idx, &segments[..seg_count], jumps, true, auto_sample);
         } else {
             self.metronome.reset();
             self.release_held_notes(0, |n| !n.live);
-            self.next_song_sample = None;
+            if self.next_song_sample.take().is_some() {
+                self.midi_cut.song = true;
+                self.midi_cut.latched = true;
+            }
+            let rest = PlaybackSegment {
+                offset: 0,
+                len: RENDER_QUANTUM_SAMPLES,
+                start_sample: transport.transport_sample,
+            };
+            self.run_midi_effects(g_idx, &[rest], 0, false, auto_sample);
         }
 
         for sampler in self.sampler_pool.occupied() {
@@ -1494,13 +1566,6 @@ impl AudioEngine {
                 *dst += src;
             }
         }
-
-        // Automation sample coordinate for this quantum (clamped to valid timeline range).
-        let auto_sample: u64 = if transport.transport_sample <= 0 {
-            0
-        } else {
-            (transport.transport_sample as u64).min(MAX_SONG_SAMPLES)
-        };
 
         let (bpm, beat) = tempo_at(
             self.graphs[g_idx].tempo_segments(),
@@ -1706,13 +1771,17 @@ impl AudioEngine {
 
     /// Sends the note-ons and note-offs of one quantum. No note may hang: every note that
     /// starts is held until its end, the next jump of the timeline, or Stop.
-    fn play_notes(&mut self, g_idx: usize, segments: &[PlaybackSegment]) {
+    ///
+    /// Returns the segments that start with a jump, one bit for each.
+    fn play_notes(&mut self, g_idx: usize, segments: &[PlaybackSegment]) -> u32 {
         let mut note_ons = 0usize;
-        for seg in segments {
+        let mut jumps = 0;
+        for (seg_idx, seg) in segments.iter().enumerate() {
             let offset_of = |sample: i64| (seg.offset as i64 + sample - seg.start_sample) as u8;
             // A seek or a loop wrap.
             if self.next_song_sample.is_some_and(|s| s != seg.start_sample) {
                 self.release_held_notes(seg.offset as u8, |n| !n.live);
+                jumps |= 1 << seg_idx;
             }
             let end = seg.start_sample + seg.len as i64;
             self.next_song_sample = Some(end);
@@ -1732,6 +1801,233 @@ impl AudioEngine {
             }
             self.release_ended_notes(seg.start_sample, end - 1, offset_of);
         }
+        jumps
+    }
+
+    /// After a graph swap: a track keeps what its MIDI effects do as long as they and the
+    /// instrument stay the same. Otherwise everything that they play ends, and they start anew.
+    fn reconcile_midi_chains(&mut self, g_idx: usize) {
+        let mut kept = [false; MAX_TRACKS];
+        for i in 0..self.midi_chains.len() {
+            let Some(mut chain) = self.midi_chains[i].take() else {
+                continue;
+            };
+            let next = self.graphs[g_idx]
+                .find_track_idx(chain.track_id)
+                .and_then(|t| self.compiled_midi_chain(g_idx, t));
+            if let Some(next) = next
+                && next.effects == chain.effects
+                && next.instrument_id == chain.instrument_id
+            {
+                kept[next.track_idx] = true;
+                self.midi_chains[i] = Some(MidiChain {
+                    sounding: chain.sounding,
+                    ..next
+                });
+                continue;
+            }
+            self.end_generated_notes(&mut chain, 0, true, true);
+            for held in &mut self.held_notes {
+                if held.is_some_and(|n| n.through_fx && n.track_id == chain.track_id) {
+                    *held = None;
+                }
+            }
+            self.drop_queued_notes(|track_id, _| track_id == chain.track_id);
+        }
+
+        for t_idx in 0..self.graphs[g_idx].track_len as usize {
+            if kept[t_idx] {
+                continue;
+            }
+            let Some(chain) = self.compiled_midi_chain(g_idx, t_idx) else {
+                continue;
+            };
+            for id in chain.effects.iter().flatten() {
+                if let Some(slot) = self.arp_pool.find_slot(*id) {
+                    self.arp_pool.items[slot].reset();
+                }
+            }
+            if let Some(free) = self.midi_chains.iter_mut().find(|c| c.is_none()) {
+                *free = Some(chain);
+            }
+        }
+    }
+
+    fn compiled_midi_chain(&self, g_idx: usize, t_idx: usize) -> Option<MidiChain> {
+        let graph = &self.graphs[g_idx];
+        let track = &graph.tracks[t_idx];
+        let instrument = &graph.plugins[graph.track_instrument(track)?];
+        let mut effects = [None; MAX_PLUGINS_PER_TRACK];
+        for (effect, p_idx) in effects.iter_mut().zip(graph.track_midi_fx(track)) {
+            *effect = Some(graph.plugins[p_idx].plugin_id);
+        }
+        effects[0]?;
+        Some(MidiChain {
+            track_id: track.track_id,
+            track_idx: t_idx,
+            effects,
+            instrument_id: instrument.plugin_id,
+            instrument_kind: instrument.builtin_kind,
+            sounding: DownstreamNoteTracker::EMPTY,
+        })
+    }
+
+    /// Takes the queued notes of every track through its MIDI effects, to its instrument.
+    /// `jumps` has a bit for every segment where the song does not go on from the one before.
+    fn run_midi_effects(
+        &mut self,
+        g_idx: usize,
+        segments: &[PlaybackSegment],
+        jumps: u32,
+        is_playing: bool,
+        auto_sample: u64,
+    ) {
+        let first_cut = core::mem::take(&mut self.midi_cut);
+        let graph = &self.graphs[g_idx];
+        let beats_per_bar =
+            4.0 * f64::from(graph.time_sig_num.max(1)) / f64::from(graph.time_sig_den.max(1));
+        for i in 0..self.midi_chains.len() {
+            let Some(mut chain) = self.midi_chains[i] else {
+                continue;
+            };
+            let track = self.graphs[g_idx].tracks[chain.track_idx];
+            // A latched chord must not go on unheard.
+            let is_muted = !track.audible && self.key_source_muted[chain.track_idx] != Some(false);
+            let mask = track.midi_fx_mask;
+            let first_plugin = track.plugin_range.start as usize;
+            let effects = (0..u8::BITS as usize)
+                .filter(|bit| mask & (1 << bit) != 0)
+                .map(|bit| first_plugin + bit);
+
+            for p_idx in effects.clone() {
+                if let Some(slot) = self.plugin_pool_slot[p_idx] {
+                    self.push_plugin_params(g_idx, p_idx, usize::from(slot), auto_sample, true);
+                }
+            }
+
+            for (seg_idx, seg) in segments.iter().enumerate() {
+                let mut cut = if seg_idx == 0 {
+                    first_cut
+                } else {
+                    MidiCut::default()
+                };
+                cut.song |= is_muted || jumps & (1 << seg_idx) != 0;
+                cut.latched |= is_muted;
+                self.end_generated_notes(&mut chain, seg.offset as u8, cut.song, cut.live);
+
+                let [input, _] = &mut *self.midi_bufs;
+                input.clear();
+                for (track_id, event) in &self.midi_queue[..self.midi_queue_len] {
+                    let offset = usize::from(event.offset);
+                    if *track_id == chain.track_id
+                        && (seg.offset..seg.offset + seg.len).contains(&offset)
+                    {
+                        input.push(*event);
+                    }
+                }
+
+                let (bpm, beat) = tempo_at(self.graphs[g_idx].tempo_segments(), seg.start_sample);
+                for p_idx in effects.clone() {
+                    let Some(slot) = self.plugin_pool_slot[p_idx] else {
+                        continue;
+                    };
+                    let block = MidiBlock {
+                        offset: seg.offset as u8,
+                        len: seg.len as u8,
+                        bpm,
+                        beat: is_playing.then_some(beat),
+                        beats_per_bar,
+                        cut,
+                        seed: seed_of(self.graphs[g_idx].plugins[p_idx].plugin_id),
+                    };
+                    let [input, output] = &mut *self.midi_bufs;
+                    output.clear();
+                    self.arp_pool.items[usize::from(slot)].process_midi(
+                        &block,
+                        input.as_slice(),
+                        output,
+                        &mut self.next_note_id,
+                    );
+                    self.midi_bufs.swap(0, 1);
+                }
+
+                for e in 0..self.midi_bufs[0].as_slice().len() {
+                    let event = self.midi_bufs[0].as_slice()[e];
+                    self.play_generated_note(&mut chain, event);
+                }
+            }
+            self.midi_chains[i] = Some(chain);
+        }
+        self.midi_queue_len = 0;
+    }
+
+    /// Sends what comes out of the last MIDI effect to the instrument.
+    fn play_generated_note(&mut self, chain: &mut MidiChain, event: MidiEvent) {
+        match event.kind {
+            NoteEvent::On { note_id, .. } => {
+                if chain.sounding.is_full()
+                    && let Some(oldest) = chain.sounding.oldest()
+                {
+                    chain.sounding.end(oldest);
+                    self.send_generated(chain, event.offset, NoteEvent::Off { note_id: oldest });
+                }
+                self.make_room_for_voice();
+                chain.sounding.start(note_id, event.live);
+            }
+            NoteEvent::Off { note_id } => {
+                if !chain.sounding.end(note_id) {
+                    return;
+                }
+            }
+        }
+        self.send_generated(chain, event.offset, event.kind);
+    }
+
+    fn end_generated_notes(&mut self, chain: &mut MidiChain, offset: u8, song: bool, live: bool) {
+        while let Some(note_id) = chain.sounding.take(song, live) {
+            self.send_generated(chain, offset, NoteEvent::Off { note_id });
+        }
+    }
+
+    fn send_generated(&mut self, chain: &MidiChain, offset: u8, event: NoteEvent) {
+        self.send_to_instrument(chain.instrument_kind, chain.instrument_id, offset, event);
+    }
+
+    /// Notes that MIDI effects have started and not ended.
+    pub fn generated_note_count(&self) -> usize {
+        self.midi_chains
+            .iter()
+            .flatten()
+            .map(|c| c.sounding.len())
+            .sum()
+    }
+
+    /// Whether a note of `track_id` can go to its MIDI effects, and every note that is held can
+    /// still end there in the same quantum.
+    fn has_room_in_midi_queue(&self, track_id: EntityId) -> bool {
+        let held = |of_track: bool| {
+            self.held_notes
+                .iter()
+                .flatten()
+                .filter(|n| n.through_fx && (!of_track || n.track_id == track_id))
+                .count()
+        };
+        let queued = &self.midi_queue[..self.midi_queue_len];
+        let queued_of_track = queued.iter().filter(|(id, _)| *id == track_id).count();
+        queued.len() + held(false) + 2 <= MAX_QUEUED_MIDI_EVENTS
+            && queued_of_track + held(true) + 2 <= MAX_MIDI_EVENTS_PER_QUANTUM
+    }
+
+    fn drop_queued_notes(&mut self, which: impl Fn(EntityId, &MidiEvent) -> bool) {
+        let mut len = 0;
+        for i in 0..self.midi_queue_len {
+            let (track_id, event) = self.midi_queue[i];
+            if !which(track_id, &event) {
+                self.midi_queue[len] = (track_id, event);
+                len += 1;
+            }
+        }
+        self.midi_queue_len = len;
     }
 
     /// Releases the held notes that end at or before `until`.
@@ -1802,9 +2098,12 @@ impl AudioEngine {
         }
     }
 
-    /// Releases every note that is played by hand.
+    /// Releases every note that is played by hand, and those that a MIDI effect latched.
     pub fn release_live_notes(&mut self) {
         self.release_held_notes(LIVE_RELEASE_OFFSET, |n| n.live);
+        self.drop_queued_notes(|_, event| event.live);
+        self.midi_cut.live = true;
+        self.midi_cut.latched = true;
     }
 
     fn start_note(&mut self, g_idx: usize, note: CompiledNote, live: bool, offset: u8) {
@@ -1814,6 +2113,10 @@ impl AudioEngine {
             return;
         };
         let plugin = &graph.plugins[p_idx];
+        let through_fx = track.midi_fx_mask != 0;
+        if through_fx && !self.has_room_in_midi_queue(track.track_id) {
+            return;
+        }
         let held = HeldNote {
             note_id: self.next_note_id,
             track_id: track.track_id,
@@ -1821,12 +2124,15 @@ impl AudioEngine {
             plugin_kind: plugin.builtin_kind,
             pitch: note.pitch,
             live,
+            through_fx,
             start_sample: note.start_sample,
             end_sample: note.end_sample(),
         };
         self.next_note_id = self.next_note_id.wrapping_add(1);
 
-        self.make_room_for_voice();
+        if !through_fx {
+            self.make_room_for_voice();
+        }
         let slot = match self.held_notes.iter().position(Option::is_none) {
             Some(free) => free,
             None => {
@@ -1892,8 +2198,35 @@ impl AudioEngine {
     }
 
     fn send_note(&mut self, note: HeldNote, offset: u8, event: NoteEvent) {
-        with_pool!(self, note.plugin_kind, pool => {
-            if let Some(slot) = pool.find_slot(note.plugin_id) {
+        if !note.through_fx {
+            self.send_to_instrument(note.plugin_kind, note.plugin_id, offset, event);
+            return;
+        }
+        // `start_note` leaves room for the end of every note.
+        debug_assert!(self.midi_queue_len < MAX_QUEUED_MIDI_EVENTS);
+        if let Some(entry) = self.midi_queue.get_mut(self.midi_queue_len) {
+            let live = note.live;
+            *entry = (
+                note.track_id,
+                MidiEvent {
+                    offset,
+                    kind: event,
+                    live,
+                },
+            );
+            self.midi_queue_len += 1;
+        }
+    }
+
+    fn send_to_instrument(
+        &mut self,
+        kind: BuiltinPluginKind,
+        plugin_id: EntityId,
+        offset: u8,
+        event: NoteEvent,
+    ) {
+        with_pool!(self, kind, pool => {
+            if let Some(slot) = pool.find_slot(plugin_id) {
                 pool.items[slot].note_event(offset, event);
             }
         }, ());
@@ -1910,6 +2243,7 @@ impl AudioEngine {
             let graph = &self.graphs[self.active_graph_idx];
             let end_sample = graph
                 .find_track_idx(held.track_id)
+                .filter(|&t| (graph.tracks[t].midi_fx_mask != 0) == held.through_fx)
                 .filter(|&t| {
                     graph
                         .track_instrument(&graph.tracks[t])
@@ -2074,6 +2408,9 @@ impl AudioEngine {
         plugin: CompiledPlugin,
         auto_sample: u64,
     ) {
+        if plugin.builtin_kind.is_midi_effect() {
+            return;
+        }
         let has_key = plugin.sidechain.src_track_idx.is_some();
         let transition = self.plugin_transitions[p_idx];
         if transition == PluginTransition::SteadyBypassed {
@@ -2087,24 +2424,7 @@ impl AudioEngine {
         // Push per-quantum parameter targets (override > automation > compiled param).
         if transition != PluginTransition::FadeOutToBypass {
             let immediate = transition == PluginTransition::FadeInFromBypass;
-            let param_range = plugin.param_range.as_range();
-            let moving = self.has_moving_params(g_idx, p_idx, plugin.plugin_id);
-            for pp_idx in param_range {
-                let pp = self.graphs[g_idx].plugin_params[pp_idx];
-                let val = if moving {
-                    self.resolve_plugin_param_value(
-                        g_idx,
-                        p_idx,
-                        plugin.plugin_id,
-                        pp.param_id,
-                        pp.value,
-                        auto_sample,
-                    )
-                } else {
-                    pp.value
-                };
-                self.set_pool_param(plugin.builtin_kind, slot, pp.param_id, val, immediate);
-            }
+            self.push_plugin_params(g_idx, p_idx, slot, auto_sample, immediate);
         }
 
         with_pool!(
@@ -2165,6 +2485,34 @@ impl AudioEngine {
                 }
                 self.release_bypassed_plugin(p_idx, plugin.builtin_kind, slot);
             }
+        }
+    }
+
+    fn push_plugin_params(
+        &mut self,
+        g_idx: usize,
+        p_idx: usize,
+        slot: usize,
+        auto_sample: u64,
+        immediate: bool,
+    ) {
+        let plugin = self.graphs[g_idx].plugins[p_idx];
+        let moving = self.has_moving_params(g_idx, p_idx, plugin.plugin_id);
+        for pp_idx in plugin.param_range.as_range() {
+            let pp = self.graphs[g_idx].plugin_params[pp_idx];
+            let val = if moving {
+                self.resolve_plugin_param_value(
+                    g_idx,
+                    p_idx,
+                    plugin.plugin_id,
+                    pp.param_id,
+                    pp.value,
+                    auto_sample,
+                )
+            } else {
+                pp.value
+            };
+            self.set_pool_param(plugin.builtin_kind, slot, pp.param_id, val, immediate);
         }
     }
 
@@ -2318,6 +2666,12 @@ pub fn eval_automation_lane(
     }
     let t = (sample - p0.sample_frame) as f64 / (span as f64);
     Some(p0.value + (p1.value - p0.value) * p0.curve.shape(t) as f32)
+}
+
+/// A number for the random choices of a plugin.
+fn seed_of(plugin_id: EntityId) -> u64 {
+    let id = u128::from_be_bytes(*plugin_id.as_bytes());
+    (id >> 64) as u64 ^ id as u64
 }
 
 /// Tempo in BPM and song position in quarter notes at `sample`, which is negative in a count-in.

@@ -11,6 +11,7 @@ import {
 import { compareByRankAndId } from "./id";
 import type { PatchItem } from "./patches";
 import { DRUMS_URI, SAMPLER_URI, SYNTH_URI } from "./notes";
+import { needsMidiTrack } from "./pluginZones";
 import type { UserPreset } from "./presetStore";
 
 export interface PresetItem {
@@ -74,7 +75,7 @@ function childFolder(parent: { folders: PresetFolder[] }, key: string, label: st
   return folder;
 }
 
-/** An instrument has its own folder at the top, effects share one. Plugins without presets are left out. */
+/** An instrument has its own folder at the top, MIDI effects and effects share one each. Plugins without presets are left out. */
 export function buildPresetTree(
   descriptors: readonly PluginDescriptorDto[],
   userPresets: readonly UserPreset[],
@@ -83,13 +84,14 @@ export function buildPresetTree(
   const byUri = new Map(descriptors.map((d) => [d.uri, d]));
   const order = (uri: string) => (INSTRUMENT_ORDER.indexOf(uri) + INSTRUMENT_ORDER.length + 1) % (INSTRUMENT_ORDER.length + 1);
   const instruments: PresetFolder[] = [];
+  const midiEffects: PresetFolder = { key: "midi-effects", label: "MIDI Effects", folders: [], items: [] };
   const effects: PresetFolder = { key: "effects", label: "Effects", folders: [], items: [] };
   for (const { plugin_uri: uri, category, name, params } of factory) {
     const plugin = byUri.get(uri);
     if (!plugin) continue;
     const isInstrument = plugin.category === "instrument";
     const home = childFolder(
-      isInstrument ? { folders: instruments } : effects,
+      isInstrument ? { folders: instruments } : plugin.category === "midi_effect" ? midiEffects : effects,
       uri,
       (isInstrument && INSTRUMENT_LABELS[uri]) || plugin.name,
     );
@@ -112,7 +114,7 @@ export function buildPresetTree(
   }
   user.folders.sort((a, b) => a.label.localeCompare(b.label));
   for (const folder of user.folders) folder.items.sort((a, b) => a.name.localeCompare(b.name));
-  return [...instruments, effects, user];
+  return [...instruments, ...(midiEffects.folders.length > 0 ? [midiEffects] : []), effects, user];
 }
 
 export type PresetRow =
@@ -159,7 +161,7 @@ export type PresetTarget =
   | { kind: "plugin"; pluginId: EntityId; trackId: EntityId }
   | { kind: "add"; trackId: EntityId }
   | { kind: "new_track" }
-  /** An effect, and no track is selected. */
+  /** An effect, and no track is selected that could have it. */
   | { kind: "none" };
 
 /**
@@ -180,7 +182,9 @@ export function presetTarget(
     .sort((a, b) => compareByRankAndId({ rank: a.slot_rank, id: a.id }, { rank: b.slot_rank, id: b.id }));
   const focused = alike.find((p) => p.id === focusedPluginId) ?? (isInstrument ? alike.find((p) => !p.bypass) ?? alike[0] : undefined);
   if (focused) return { kind: "plugin", pluginId: focused.id, trackId: track.id };
-  return isInstrument ? { kind: "new_track" } : { kind: "add", trackId: track.id };
+  if (isInstrument) return { kind: "new_track" };
+  if (needsMidiTrack(plugin.category) && track.kind !== "midi") return { kind: "none" };
+  return { kind: "add", trackId: track.id };
 }
 
 /** Every parameter of the plugin with the preset's value, or its default. Out-of-range values are clamped. */

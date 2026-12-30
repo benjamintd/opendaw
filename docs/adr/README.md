@@ -41,7 +41,7 @@ We design **TigerStyle**: safety, performance, and developer experience—in tha
 | [0016](./0016-sound-palette-fx-instruments-and-plugins.md) | PRD: Sound Palette — Essential Studio FX, Sampled Instruments & Third-Party Plugins | **Phases 1 & 2 implemented**; phases 3–4 proposed |
 | [0017](./0017-agent-ergonomics-and-site-interface.md) | PRD: Agent Ergonomics — the Site Helps Like `daw` Does | **Proposed**; phase 1 and phase 2 implemented except the parts of §3.5 outside `daw` |
 | [0018](./0018-drag-and-drop-fx-chain.md) | PRD: Drag-and-Drop Effects & Cross-Track Device Routing | **Implemented** |
-| [0019](./0019-midi-effects-and-arpeggiator.md) | PRD: MIDI Effects & Arpeggiator | **Proposed** |
+| [0019](./0019-midi-effects-and-arpeggiator.md) | PRD: MIDI Effects & Arpeggiator | **Phase 1 implemented**; phases 2–3 proposed |
 | [0020](./0020-grooves-and-midi-timing.md) | PRD: Ableton-Style Grooves & Non-Destructive MIDI Grid Timing | **Proposed**; phase 1 implemented |
 | [0021](./0021-midi-mapping-and-automation-recording.md) | PRD: MIDI Controller Mapping (MIDI Learn) & Hardware Automation Recording | **Implemented** |
 | [0022](./0022-spectrum-analyzer-and-eq-viewer.md) | PRD: Real-Time Spectrum Analyzer — EQ4 Overlay & Standalone `Spectrum` Utility | **Implemented** |

@@ -1,6 +1,6 @@
 # PRD 0019: MIDI Effects & Arpeggiator
 
-- **Status:** Proposed
+- **Status:** Phase 1 implemented (§2.5 has what was built differently); phases 2–3 proposed
 - **Date:** 2026-12-30
 - **Builds on:** ADR 0001 (`TrackKind::Midi`, `MAX_PLUGINS_PER_TRACK = 8`, `MAX_NOTES = 16_384`), ADR 0003 (zero-alloc audio thread, `daw-worklet` memory gate), ADR 0004 (`PluginDescriptor`, `DspNode`), ADR 0008 (dark-studio hardware editors), ADR 0009 (MIDI clips, live Web MIDI/keyboard input, `NoteEvent`), PRD 0016 (`ParamUnit::Enum`, `set_tempo(bpm, beat)`, `LeftPane` browser), PRD 0018 (drag-and-drop FX zones), PRD 0020 (groove integration)
 
@@ -103,6 +103,15 @@ MIDI effects MUST run in real time inside `daw-dsp` (rather than only pre-expand
 - `CompiledGraph` `FORMAT_VERSION` bumps (`4 → 5`) to encode per-track `midi_fx` chain indices and new plugin kinds.
 - `PROTOCOL_VERSION` stays unchanged (`3`) because MIDI FX are standard `PluginInstance` + `PluginParam` cells (no new CRDT tables or fields required!).
 - `daw-cli` automatically projects MIDI FX in `tracks/<track>.toml` under `[[plugins]]` before the instrument, and `daw preset list` / `daw preset apply` include all MIDI FX presets automatically via `daw-model/src/presets.rs`.
+
+### 2.5 Phase 1 as Built
+
+- The compiled graph (format 5) has one byte per track, `midi_fx_mask`: bit `i` is the `i`th plugin of the track. A track with no active instrument has no MIDI effects and reports only `MissingInstrument`.
+- While the song plays, steps lie on its beat grid from beat 0, so a render from any start has the same steps. While it stands still, the first key starts the grid.
+- A chord held by hand plays on at Stop; a latched one ends. `release_live_notes` also ends latched notes. A muted track drops its latched chord.
+- An edit that changes which MIDI effects or instrument a track has ends its generated notes, and held keys have to be pressed again. Edits to parameters or notes do not.
+- A key tapped by hand between two steps still plays the next step. A note of a clip that ends before a step does not.
+- `swing_pct` does not follow the track's groove yet (PRD 0020).
 
 ---
 

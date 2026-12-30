@@ -95,7 +95,12 @@ impl MultiStemCollector {
     fn new(track_ids: &[EntityId], frames: usize) -> Self {
         let stems = track_ids
             .iter()
-            .map(|&tid| (tid, (Vec::with_capacity(frames), Vec::with_capacity(frames))))
+            .map(|&tid| {
+                (
+                    tid,
+                    (Vec::with_capacity(frames), Vec::with_capacity(frames)),
+                )
+            })
             .collect();
         Self { stems }
     }
@@ -201,32 +206,88 @@ fn build_null_test_song(with_sidechain: bool) -> (SongState, ToneAssets) {
     );
     tracks.insert(
         drums,
-        mk_track("Drums", TrackKind::Audio, "A", -2.0, -0.1, false, Some(master)),
+        mk_track(
+            "Drums",
+            TrackKind::Audio,
+            "A",
+            -2.0,
+            -0.1,
+            false,
+            Some(master),
+        ),
     );
     tracks.insert(
         bass,
-        mk_track("Bass", TrackKind::Audio, "B", -1.0, 0.0, false, Some(master)),
+        mk_track(
+            "Bass",
+            TrackKind::Audio,
+            "B",
+            -1.0,
+            0.0,
+            false,
+            Some(master),
+        ),
     );
     tracks.insert(
         lead_vox,
-        mk_track("Lead Vocal", TrackKind::Audio, "C", -3.0, 0.15, false, Some(vox_bus)),
+        mk_track(
+            "Lead Vocal",
+            TrackKind::Audio,
+            "C",
+            -3.0,
+            0.15,
+            false,
+            Some(vox_bus),
+        ),
     );
     tracks.insert(
         harmony,
-        mk_track("Harmony", TrackKind::Audio, "D", -4.0, -0.2, false, Some(vox_bus)),
+        mk_track(
+            "Harmony",
+            TrackKind::Audio,
+            "D",
+            -4.0,
+            -0.2,
+            false,
+            Some(vox_bus),
+        ),
     );
     tracks.insert(
         vox_bus,
-        mk_track("Vocal Bus", TrackKind::Bus, "E", -1.5, 0.0, false, Some(master)),
+        mk_track(
+            "Vocal Bus",
+            TrackKind::Bus,
+            "E",
+            -1.5,
+            0.0,
+            false,
+            Some(master),
+        ),
     );
     tracks.insert(
         rev_bus,
-        mk_track("Reverb Bus", TrackKind::Bus, "F", -3.0, 0.0, false, Some(master)),
+        mk_track(
+            "Reverb Bus",
+            TrackKind::Bus,
+            "F",
+            -3.0,
+            0.0,
+            false,
+            Some(master),
+        ),
     );
     // Muted track that only keys the sidechain compressor on Bass.
     tracks.insert(
         kick_key,
-        mk_track("Kick Key", TrackKind::Audio, "G", 0.0, 0.0, true, Some(master)),
+        mk_track(
+            "Kick Key",
+            TrackKind::Audio,
+            "G",
+            0.0,
+            0.0,
+            true,
+            Some(master),
+        ),
     );
 
     let mut audio_assets = BTreeMap::new();
@@ -312,12 +373,30 @@ fn build_null_test_song(with_sidechain: bool) -> (SongState, ToneAssets) {
     );
 
     let mut plugin_params = BTreeMap::new();
-    plugin_params.insert((bass_comp, comp_params::THRESHOLD_DB), FiniteF32::new(-30.0).unwrap());
-    plugin_params.insert((bass_comp, comp_params::RATIO), FiniteF32::new(8.0).unwrap());
-    plugin_params.insert((bass_comp, comp_params::ATTACK_MS), FiniteF32::new(1.0).unwrap());
-    plugin_params.insert((bass_lim, limiter_params::CEILING_DB), FiniteF32::new(-0.3).unwrap());
-    plugin_params.insert((vox_eq, eq4_params::MID_GAIN_DB), FiniteF32::new(2.5).unwrap());
-    plugin_params.insert((rev_plug, reverb_params::MIX_PCT), FiniteF32::new(100.0).unwrap());
+    plugin_params.insert(
+        (bass_comp, comp_params::THRESHOLD_DB),
+        FiniteF32::new(-30.0).unwrap(),
+    );
+    plugin_params.insert(
+        (bass_comp, comp_params::RATIO),
+        FiniteF32::new(8.0).unwrap(),
+    );
+    plugin_params.insert(
+        (bass_comp, comp_params::ATTACK_MS),
+        FiniteF32::new(1.0).unwrap(),
+    );
+    plugin_params.insert(
+        (bass_lim, limiter_params::CEILING_DB),
+        FiniteF32::new(-0.3).unwrap(),
+    );
+    plugin_params.insert(
+        (vox_eq, eq4_params::MID_GAIN_DB),
+        FiniteF32::new(2.5).unwrap(),
+    );
+    plugin_params.insert(
+        (rev_plug, reverb_params::MIX_PCT),
+        FiniteF32::new(100.0).unwrap(),
+    );
 
     let mut routes = BTreeMap::new();
     routes.insert(
@@ -516,9 +595,25 @@ fn force_track_audible_renders_muted_audio_and_midi_tracks() {
     );
     tracks.insert(
         midi_trk,
-        mk_track("Lead Synth", TrackKind::Midi, "A", 0.0, 0.0, true, Some(master)), // Muted!
+        mk_track(
+            "Lead Synth",
+            TrackKind::Midi,
+            "A",
+            0.0,
+            0.0,
+            true,
+            Some(master),
+        ), // Muted!
     );
-    let mut other = mk_track("Other", TrackKind::Audio, "B", 0.0, 0.0, false, Some(master));
+    let mut other = mk_track(
+        "Other",
+        TrackKind::Audio,
+        "B",
+        0.0,
+        0.0,
+        false,
+        Some(master),
+    );
     other.solo = true; // Another track soloed!
     tracks.insert(other_trk, other);
 
@@ -593,7 +688,10 @@ fn force_track_audible_renders_muted_audio_and_midi_tracks() {
     let mut graph = CompiledGraph::new_boxed();
     compile_into(&forced, CompileOptions::default(), &mut graph);
     assert!(graph.find_track(midi_trk).unwrap().audible);
-    assert_eq!(graph.note_len, 1, "forced audible MIDI track keeps its notes");
+    assert_eq!(
+        graph.note_len, 1,
+        "forced audible MIDI track keeps its notes"
+    );
 
     let frames = 12_000u64;
     let mut collector = MultiStemCollector::new(&[midi_trk], frames as usize);
@@ -605,7 +703,10 @@ fn force_track_audible_renders_muted_audio_and_midi_tracks() {
         .iter()
         .map(|s| s.abs())
         .fold(0.0f32, f32::max);
-    assert!(peak > 0.01, "forced audible muted MIDI track must produce sound (peak={peak})");
+    assert!(
+        peak > 0.01,
+        "forced audible muted MIDI track must produce sound (peak={peak})"
+    );
 }
 
 #[test]
@@ -624,19 +725,51 @@ fn plan_stems_keeps_tape_hiss_skips_silent_tracks_and_flags_sends_to_master() {
     );
     tracks.insert(
         tape_trk,
-        mk_track("Tape Hiss", TrackKind::Audio, "A", 0.0, 0.0, false, Some(master)),
+        mk_track(
+            "Tape Hiss",
+            TrackKind::Audio,
+            "A",
+            0.0,
+            0.0,
+            false,
+            Some(master),
+        ),
     );
     tracks.insert(
         empty_trk,
-        mk_track("Empty", TrackKind::Audio, "B", 0.0, 0.0, false, Some(master)),
+        mk_track(
+            "Empty",
+            TrackKind::Audio,
+            "B",
+            0.0,
+            0.0,
+            false,
+            Some(master),
+        ),
     );
     tracks.insert(
         empty_bus,
-        mk_track("Empty Bus", TrackKind::Bus, "C", 0.0, 0.0, false, Some(master)),
+        mk_track(
+            "Empty Bus",
+            TrackKind::Bus,
+            "C",
+            0.0,
+            0.0,
+            false,
+            Some(master),
+        ),
     );
     tracks.insert(
         send_trk,
-        mk_track("Direct Send", TrackKind::Audio, "D", 0.0, 0.0, false, Some(master)),
+        mk_track(
+            "Direct Send",
+            TrackKind::Audio,
+            "D",
+            0.0,
+            0.0,
+            false,
+            Some(master),
+        ),
     );
 
     let tape_id = id(30);
@@ -654,7 +787,10 @@ fn plan_stems_keeps_tape_hiss_skips_silent_tracks_and_flags_sends_to_master() {
         },
     );
     let mut plugin_params = BTreeMap::new();
-    plugin_params.insert((tape_id, tape_params::NOISE_PCT), FiniteF32::new(30.0).unwrap());
+    plugin_params.insert(
+        (tape_id, tape_params::NOISE_PCT),
+        FiniteF32::new(30.0).unwrap(),
+    );
 
     let mut audio_assets = BTreeMap::new();
     audio_assets.insert(h, mk_asset(h, 4_800));
@@ -726,6 +862,10 @@ fn plan_stems_keeps_tape_hiss_skips_silent_tracks_and_flags_sends_to_master() {
 
     assert_eq!(plan.archive_name, "tempo-shift-stems");
     assert!(plan.sends_to_master);
-    let paths: Vec<&str> = plan.stems.iter().map(|s| s.relative_path.as_str()).collect();
+    let paths: Vec<&str> = plan
+        .stems
+        .iter()
+        .map(|s| s.relative_path.as_str())
+        .collect();
     assert_eq!(paths, vec!["01-tape-hiss.wav", "04-direct-send.wav"]);
 }

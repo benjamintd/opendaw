@@ -354,3 +354,21 @@
 .daw-spectrum__actions .ctl-btn {
   flex: 1 1 0;
 }
+
+.daw-graph .daw-arp-note {
+  fill: var(--plugin-color);
+  pointer-events: none;
+}
+
+.daw-graph .daw-arp-note--soft {
+  opacity: var(--alpha-secondary);
+}
+
+.daw-arp-row {
+  display: flex;
+  gap: var(--sp-2);
+}
+
+.daw-arp-row > .daw-seg-wrap {
+  flex: 1;
+}

@@ -13,13 +13,16 @@ import {
   MIME_BROWSER_ITEM,
   MIME_PLUGIN,
   MIME_TRACK,
+  canDropInChain,
   canDropOnTrack,
+  canDropToSpawnTrack,
   endDrag,
   getDragPayload,
   planInsertRank,
 } from "../state/dragSession";
 import { compareByRankAndId } from "../state/id";
 import { DRUMS_URI, SYNTH_URI } from "../state/notes";
+import { zoneSlot } from "../state/pluginZones";
 import { isPresetLoaded } from "../state/presets";
 import { TEST_SESSION, createHarness, type HarnessOptions } from "../state/testHarness";
 import { DawApp } from "./DawApp";
@@ -29,6 +32,7 @@ afterEach(() => {
   cleanup();
 });
 
+const ARP_URI = "daw://builtin/arp";
 const COMP_URI = "daw://builtin/comp";
 const DRIVE_URI = "daw://builtin/drive";
 const REVERB_URI = "daw://builtin/reverb";
@@ -151,6 +155,52 @@ describe("DragSession pure validation & rank planning (PRD 0018)", () => {
       expect(res.action).toBe("apply_preset");
       expect(res.existingPluginId).toBeDefined();
     }
+  });
+
+  it("keeps MIDI effects before the instruments, and off tracks without notes", async () => {
+    const h = createHarness();
+    await h.controller.boot(TEST_SESSION);
+    await h.controller.addTrack("synth");
+    const song = () => h.crdt.getSongState();
+    const midiTrack = Object.values(song().tracks).find((t) => !t.deleted && t.kind === "midi")!;
+    const chain = () =>
+      Object.values(song().plugins)
+        .filter((p) => !p.deleted && p.track_id === midiTrack.id)
+        .sort((a, b) => compareByRankAndId({ rank: a.slot_rank, id: a.id }, { rank: b.slot_rank, id: b.id }));
+    const uris = () => chain().map((p) => p.plugin_uri);
+
+    const payload = { kind: "browser_item" as const, pluginUri: ARP_URI, category: "midi_effect" as const };
+    for (const t of [h.track("Drums"), h.track("Room Bus"), h.track("Master")]) {
+      const refused = { ok: false, reason: "incompatible_track" };
+      expect(canDropOnTrack(song(), payload, t.id, false, "editor")).toEqual(refused);
+      expect(canDropInChain(song(), payload, t.id, false, "editor")).toEqual(refused);
+      expect(await h.controller.insertPluginAt(t.id, ARP_URI)).toBeNull();
+    }
+    expect(canDropToSpawnTrack(song(), payload)).toBe(false);
+
+    await h.controller.addPlugin(midiTrack.id, DRIVE_URI);
+    await h.controller.addPlugin(midiTrack.id, ARP_URI);
+    expect(uris()).toEqual([ARP_URI, SYNTH_URI, DRIVE_URI]);
+    // Dropped at the end, or dragged there: it stays in its zone.
+    const second = await h.controller.insertPluginAt(midiTrack.id, ARP_URI, 3);
+    expect(uris()).toEqual([ARP_URI, ARP_URI, SYNTH_URI, DRIVE_URI]);
+    const [first] = chain();
+    await h.controller.reorderPlugin(first.id, 3);
+    expect(chain().slice(0, 2).map((p) => p.id)).toEqual([second, first.id]);
+    await h.controller.reorderPlugin(chain()[2].id, 0);
+    expect(uris()).toEqual([ARP_URI, ARP_URI, SYNTH_URI, DRIVE_URI]);
+    expect(await h.controller.movePluginToTrack(first.id, h.track("Drums").id)).toBe(false);
+    expect(await h.controller.copyPlugin(first.id, h.track("Drums").id)).toBeNull();
+  });
+
+  it("finds the slot of a plugin even in a chain that is out of order", () => {
+    expect(zoneSlot([], "midi_effect")).toBe(0);
+    expect(zoneSlot(["instrument", "eq"], "midi_effect", 2)).toBe(0);
+    expect(zoneSlot(["midi_effect", "instrument", "eq"], "instrument", 0)).toBe(1);
+    expect(zoneSlot(["midi_effect", "instrument", "eq"], "delay", 0)).toBe(2);
+    expect(zoneSlot(["eq", "instrument"], "instrument")).toBe(0);
+    expect(zoneSlot(["eq", "instrument"], "midi_effect")).toBe(0);
+    expect(zoneSlot(["eq", "instrument"], undefined, 0)).toBe(2);
   });
 
   it("rebalances concurrent duplicate ranks cleanly in planInsertRank", () => {

@@ -9,9 +9,9 @@
 
 use crate::drum_kit::{DRUM_PADS, FIRST_PAD_PARAM, pad_setting};
 use crate::limits::{
-    MAX_DELAY_INSTANCES, MAX_DRUM_INSTANCES, MAX_LIMITER_INSTANCES, MAX_MOD_INSTANCES,
-    MAX_PLUGINS_PER_TRACK, MAX_REVERB_INSTANCES, MAX_SAMPLER_INSTANCES, MAX_SYNTH_INSTANCES,
-    MAX_TAPE_INSTANCES, MAX_TRACKS,
+    MAX_DELAY_INSTANCES, MAX_DRUM_INSTANCES, MAX_LIMITER_INSTANCES, MAX_MIDI_FX_INSTANCES,
+    MAX_MOD_INSTANCES, MAX_PLUGINS_PER_TRACK, MAX_REVERB_INSTANCES, MAX_SAMPLER_INSTANCES,
+    MAX_SYNTH_INSTANCES, MAX_TAPE_INSTANCES, MAX_TRACKS,
 };
 use crate::plugins::*;
 
@@ -299,6 +299,28 @@ pub fn param_help(uri: &str, param_id: u32) -> Option<&'static str> {
             tape_params::NOISE_PCT => "Tape hiss, only while the song plays",
             _ => return None,
         },
+        URI_BUILTIN_ARP => match param_id {
+            arp_params::STYLE => {
+                "Order in which the held notes play. Order is that of the key presses, and Chord repeats all notes together"
+            }
+            arp_params::RATE => {
+                "One step per this note length, on the grid of the song while it plays"
+            }
+            arp_params::GATE_PCT => "Length of a note in steps. Above 100 the notes overlap",
+            arp_params::OCTAVES => "Repeats the pattern this many octaves up. 1 is as played",
+            arp_params::SWING_PCT => "Delays every second step. 50 is straight, 66.7 is a triplet",
+            arp_params::LATCH => {
+                "Goes on after the notes end, until other notes start, the song stops or this is turned off"
+            }
+            arp_params::RETRIGGER => {
+                "When the pattern starts over: Note does with a new chord, Bar with every bar, and Off follows the song only"
+            }
+            arp_params::VELOCITY_MODE => {
+                "Input keeps the velocity of each note, Fixed uses fixed_vel, and Accent makes the first step of a round louder than the others"
+            }
+            arp_params::FIXED_VEL => "Only used while velocity_mode is Fixed",
+            _ => return None,
+        },
         _ => return None,
     };
     Some(help)
@@ -316,6 +338,7 @@ pub fn max_instances(uri: &str) -> usize {
         URI_BUILTIN_LIMITER => MAX_LIMITER_INSTANCES,
         URI_BUILTIN_MOD => MAX_MOD_INSTANCES,
         URI_BUILTIN_TAPE => MAX_TAPE_INSTANCES,
+        URI_BUILTIN_ARP => MAX_MIDI_FX_INSTANCES,
         // Only as many as fit on the tracks.
         _ => MAX_TRACKS * MAX_PLUGINS_PER_TRACK,
     }
