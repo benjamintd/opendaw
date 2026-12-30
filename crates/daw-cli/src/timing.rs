@@ -12,7 +12,9 @@ use daw_analysis::{
     DetectedOnset, OnsetAnalyzer, OnsetConfig, QuantizePlanError, SliceQuantizeParams,
     compute_onset_grid_timing, grid_token_to_ticks, plan_quantized_slices, slice_offsets,
 };
-use daw_crdt::{CellKey, CellValue, MAX_WRITES_PER_BATCH, TableId, clip_field};
+use daw_crdt::{
+    CellKey, CellValue, MAX_WRITES_PER_BATCH, MAX_WRITES_PER_GROUP, TableId, clip_field,
+};
 use daw_dsp::AssetReader;
 use daw_model::{AudioAsset, Clip, ClipKind, EntityId, TempoMap, TimelinePos};
 use serde_json::{Value, json};
@@ -196,7 +198,7 @@ pub fn quantize(start: &Path, args: &QuantizeArgs<'_>) -> Result<Output> {
         .map_err(|e| match e {
         QuantizePlanError::BatchLimitExceeded {
             estimated_writes, ..
-        } => too_many_writes(estimated_writes),
+        } => too_many_writes(estimated_writes, MAX_WRITES_PER_BATCH),
         other => CliError::invalid("quantize_failed", other.to_string()),
     })?;
     let mut writes: Vec<Write> = vec![(
@@ -219,7 +221,7 @@ pub fn quantize(start: &Path, args: &QuantizeArgs<'_>) -> Result<Output> {
             "length_samples": length_samples,
         }));
     }
-    let next = ws.apply_local_edit(&plan, &writes, None, MAX_WRITES_PER_BATCH)?;
+    let next = ws.apply_local_edit(&plan, &writes, None, MAX_WRITES_PER_GROUP)?;
 
     let mut data = json!({
         "tombstoned_clip_id": id,

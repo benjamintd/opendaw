@@ -11,7 +11,7 @@ use crate::parse::find_track;
 use crate::project;
 use crate::sync::{check_label, push_locked};
 use crate::workspace::{Workspace, require_root};
-use daw_crdt::{CellKey, CellValue, MAX_WRITES_PER_BATCH, TableId, compute_asset_hash};
+use daw_crdt::{CellKey, CellValue, MAX_WRITES_PER_GROUP, TableId, compute_asset_hash};
 use daw_model::drum_kit::{DRUM_PADS, MAX_PAD_SAMPLE_FRAMES};
 use daw_model::limits::{CANONICAL_SAMPLE_RATE_HZ, MAX_ASSET_SAMPLES, MAX_NAME_BYTES};
 use daw_model::plugins::URI_BUILTIN_DRUMS;
@@ -395,7 +395,7 @@ pub fn import(start: &Path, args: &ImportArgs<'_>) -> Result<Output> {
         &plan,
         &placed.writes,
         Some(asset.clone()),
-        MAX_WRITES_PER_BATCH,
+        MAX_WRITES_PER_GROUP,
     )?;
 
     let mut data = json!({
