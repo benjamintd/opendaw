@@ -1977,6 +1977,14 @@ export class DawController {
     return this.liveAutomation.rides;
   }
 
+  isTrackWritingAutomation(trackId: EntityId): boolean {
+    const { song, automationWritingKeys } = this.state;
+    if (automationWritingKeys.size === 0) return false;
+    return [...this.getAutomationRides().values()].some(
+      ({ lane }) => automationTrackId(song, lane.previewTarget) === trackId,
+    );
+  }
+
   /** Pastes at the playhead, or at `atTick`; a single lane may go `onto` another target. */
   async pasteAutomation(atTick?: number, onto?: PreviewTarget): Promise<void> {
     if (this.state.role !== "editor" || this.clipboard?.kind !== "automation") return;
@@ -2673,7 +2681,11 @@ export class DawController {
 
   async pasteAtPlayhead(): Promise<void> {
     if (this.state.role !== "editor" || !this.clipboard) return;
-    if (this.clipboard.kind === "automation") return this.pasteAutomation();
+    if (this.clipboard.kind === "automation") {
+      const lanes = [...this.state.automationLanes.values()].flat();
+      const focused = lanes.find((lane) => lane.key === this.state.focusedAutomationLane);
+      return this.pasteAutomation(undefined, focused?.previewTarget);
+    }
     const song = this.crdt.getSongState();
     const playheadSample = Math.max(0, Math.round(this.transportSample));
     const playheadTick = Math.max(0, Math.round(this.crdt.sampleToTick(playheadSample)));

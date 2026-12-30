@@ -327,4 +327,24 @@ describe("live automation in the controller (PRD 0012 §3.5)", () => {
     expect(s.sync.appliedBatches).toHaveLength(0);
     expect(s.sync.livePreviewsSent).toHaveLength(0);
   });
+
+  it("pastes one lane onto the lane in focus", async () => {
+    const s = await setup();
+    const { controller } = s;
+    controller.showAutomationLane(s.gain);
+    controller.showAutomationLane(s.pan);
+    await controller.addAutomationPoint({ type: "track_gain", value: s.trackId }, 960, -12);
+    controller.selectAutomationPoints(s.lane(s.gain).map((p) => p.id));
+    controller.copySelection();
+    controller.focusAutomationLane(`track_pan:${s.trackId}`);
+    await controller.pasteAtPlayhead();
+    expect(s.lane(s.pan).length).toBeGreaterThan(0);
+    // Of a closed lane nobody sees that it has the focus.
+    const before = s.lane(s.pan).length;
+    controller.toggleAutomationLanes(s.trackId);
+    controller.seekToSample(s.crdt.tickToSample(BAR));
+    await controller.pasteAtPlayhead();
+    expect(s.lane(s.pan)).toHaveLength(before);
+    expect(s.lane(s.gain).some((p) => p.tick >= BAR)).toBe(true);
+  });
 });

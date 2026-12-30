@@ -191,7 +191,7 @@ export function dispatchDawShortcut(
       // Never hijack native text copy when the user has highlighted text.
       const sel = typeof globalThis.window?.getSelection === "function" ? globalThis.window.getSelection()?.toString() : "";
       if (sel && sel.length > 0) return null;
-      if (!ctx.hasSelectedClip && !ctx.hasSelectedNotes) return null;
+      if (!ctx.hasSelectedClip && !ctx.hasSelectedNotes && !ctx.hasSelectedAutomation) return null;
       e.preventDefault();
       handlers.copySelection();
       return "copy_selection";
@@ -200,7 +200,7 @@ export function dispatchDawShortcut(
       if (ctx.role !== "editor") return null;
       const sel = typeof globalThis.window?.getSelection === "function" ? globalThis.window.getSelection()?.toString() : "";
       if (sel && sel.length > 0) return null;
-      if (!ctx.hasSelectedClip && !ctx.hasSelectedNotes) return null;
+      if (!ctx.hasSelectedClip && !ctx.hasSelectedNotes && !ctx.hasSelectedAutomation) return null;
       e.preventDefault();
       handlers.cutSelection();
       return "cut_selection";
