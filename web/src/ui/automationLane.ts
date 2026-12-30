@@ -234,12 +234,14 @@ function drawRide(
   ctx.lineWidth = 1.5;
   ctx.beginPath();
   let y = yOf(samples[0].value);
+  let prevStep = lane.stepped || samples[0].curve === "step";
   ctx.moveTo(startX, y);
-  for (const { tick, value } of samples) {
+  for (const { tick, value, curve } of samples) {
     const x = xOf(tick);
-    if (lane.stepped) ctx.lineTo(x, y);
+    if (prevStep) ctx.lineTo(x, y);
     y = yOf(value);
     ctx.lineTo(x, y);
+    prevStep = lane.stepped || curve === "step";
   }
   ctx.lineTo(endX, y);
   ctx.stroke();

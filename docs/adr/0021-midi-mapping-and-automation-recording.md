@@ -1,6 +1,6 @@
 # PRD 0021: MIDI Controller Mapping (MIDI Learn) & Hardware Automation Recording
 
-- **Status:** Proposed
+- **Status:** Implemented
 - **Date:** 2026-12-30
 - **Builds on:** ADR 0001 (`AutomationPoint`, `AutomationTarget`), ADR 0003 (`CommandParamSAB`), ADR 0008 (dark-studio tokens & Left Pane / Right Drawer layout), ADR 0009 (Web MIDI input in `web/src/state/noteInput.ts` & `midi.ts`), PRD 0012 (Automation Lanes, `Read`/`Touch`/`Latch` live write & perceptual-space RDP thinning)
 

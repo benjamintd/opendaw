@@ -378,6 +378,8 @@ const REMOTE_PREVIEW_MS = 2_000;
 const PREVIEW_REFRESH_MS = REMOTE_PREVIEW_MS / 2;
 /** A MIDI controller has no release: a knob that rests this long was let go (PRD 0021 §2.5). */
 const CONTROLLER_REST_MS = 400;
+/** Max window to coalesce simultaneous multi-knob CC auto-releases into 1 atomic ChangeBatch. */
+const CONTROLLER_COALESCE_MS = 60;
 const UNCALIBRATED_RTL_SAMPLES = -1;
 const MIN_LOOPBACK_SNR_RATIO = 5.0;
 const SNR_TOO_LOW = "Loopback SNR too low — check input";
@@ -440,13 +442,20 @@ export class DawController {
   private audioInit: ReturnType<AudioEnginePort["init"]> | null = null;
   private graphWriteSeq = 0;
   private syncedAssets: string | null = null;
-  private activeDrags = new Map<string, { target: PreviewTarget; value: number | null }>();
+  private activeDrags = new Map<
+    string,
+    { target: PreviewTarget; value: number | null; curve?: "linear" | "step"; wroteAutomation?: boolean }
+  >();
   private lastHistorySeq = 0;
   private historyLoaded = false;
   private historyDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   private noticeTimer: ReturnType<typeof setTimeout> | null = null;
   private peerPresence = new Map<ActorId, { presence: PresenceDto; receivedAtMs: number }>();
-  private controllerTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private controllerDeadlines = new Map<
+    string,
+    { target: PreviewTarget; deadlineMs: number; inputId: string | null }
+  >();
+  private controllerFlushTimer: ReturnType<typeof setTimeout> | null = null;
   private lastPreviewSentMs = new Map<string, number>();
   private remotePreviewTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private lastPresenceSentMs = -Infinity;
@@ -534,6 +543,7 @@ export class DawController {
       heardSampleAt: (timeMs) => this.audio.heardSampleAt(timeMs),
       transportSample: () => this.transportSample,
       drags: () => this.activeDrags.values(),
+      onLoopWrap: (keys, movingKey) => this.dropWrappedControllers(keys, movingKey),
       onHoldTick: () => this.refreshHeldPreviews(performance.now()),
       commit: (targets, writes) =>
         this.commitChunked(`Automate ${targets.map((t) => this.describeLane(t)).join(", ")}`, writes),
@@ -551,7 +561,8 @@ export class DawController {
         isLoopEnabled: () => this.state.loopEnabled,
         isAutomationArmed: () => this.state.automationArmed,
         liveParamValue: (target) => this.liveParamValue(target),
-        applyParamValue: (target, value, timeMs, gesture) => this.applyMidiParamValue(target, value, timeMs, gesture),
+        applyParamValue: (target, value, timeMs, gesture, inputId) =>
+          this.applyMidiParamValue(target, value, timeMs, gesture, inputId),
         setTrackMute: (trackId, mute) => {
           const track = this.state.song.tracks[trackId];
           if (track && !track.deleted && track.mute !== mute) void this.toggleTrackMute(trackId);
@@ -594,14 +605,24 @@ export class DawController {
       requestMidi: requestMidi ? () => requestMidi({ sysex: false }) : undefined,
       onMidiEvent: (inputId, event, timeMs) => this.midiMapper.handleMidiEvent(inputId, event, timeMs),
       onMidiDevicesDisconnected: (inputIds) => {
-        this.midiMapper.onDevicesDisconnected(inputIds);
-        // Finalize any active CC controller touch passes cleanly on unplug (PRD 0021 §3).
-        const activeTargets: PreviewTarget[] = [];
-        for (const key of [...this.controllerTimers.keys()]) {
-          const drag = this.activeDrags.get(key);
-          if (drag) activeTargets.push(drag.target);
+        const now = performance.now();
+        this.liveAutomation.advance(now);
+        const touchTargets: PreviewTarget[] = [];
+        // Finalize any active CC controller touch passes for the unplugged device(s) cleanly (PRD 0021 §3).
+        for (const { target, inputId } of this.controllerDeadlines.values()) {
+          if (inputId === null || inputIds.includes(inputId)) touchTargets.push(target);
         }
-        if (activeTargets.length > 0) void this.endParamDrags(activeTargets);
+        // Batch any active Touch-mode momentary holds from the unplugged device(s) into the same commit.
+        for (const hold of this.midiMapper.detachDisconnectedMomentary(inputIds)) {
+          const target = hold.resolved.previewTarget;
+          const drag = target && this.activeDrags.get(previewTargetKey(target));
+          if (target && drag?.curve === "step" && this.liveAutomation.modeOf(target) === "touch") {
+            touchTargets.push(target);
+          } else {
+            this.midiMapper.applyDisconnectedMomentary(hold, now);
+          }
+        }
+        if (touchTargets.length > 0) void this.endParamDrags(touchTargets, now);
       },
     });
 
@@ -1209,7 +1230,9 @@ export class DawController {
 
   dispose(): void {
     this.bootEpoch += 1;
-    for (const key of [...this.controllerTimers.keys()]) this.clearControllerTimer(key);
+    this.controllerDeadlines.clear();
+    if (this.controllerFlushTimer !== null) clearTimeout(this.controllerFlushTimer);
+    this.controllerFlushTimer = null;
     this.midiMapper.resetRuntimeState();
     this.liveAutomation.dispose();
     this.audioQuantizer.close();
@@ -1315,8 +1338,10 @@ export class DawController {
       this.state.recordingPhase === "idle" &&
       nowMs - this.lastTransportCommandMs > TRANSPORT_SETTLE_MS
     ) {
-      if (!telemetry.isPlaying) this.liveAutomation.finish();
-      else this.liveAutomation.beforeRelocation(this.transportSample);
+      if (!telemetry.isPlaying) {
+        this.clearControllerDrags();
+        this.liveAutomation.finish();
+      } else this.liveAutomation.beforeRelocation(this.transportSample);
       this.updateState({ isPlaying: telemetry.isPlaying });
       this.broadcastPresence();
     } else if (this.state.isPlaying && nowMs - this.lastPresenceSentMs >= PRESENCE_INTERVAL_MS) {
@@ -1389,6 +1414,7 @@ export class DawController {
 
   private sendTransport(cmd: AudioCommand): void {
     const isTake = cmd.kind === "start_record" || cmd.kind === "start_note_record";
+    this.clearControllerDrags();
     this.liveAutomation.beforeRelocation(
       isTake
         ? cmd.punchInSample - cmd.countInSamples
@@ -1413,13 +1439,21 @@ export class DawController {
   }
 
   /** `timeMs` is when the hand moved, on the clock of `Event.timeStamp`. */
-  updateParamDrag(target: PreviewTarget, value: number, timeMs = performance.now()): void {
+  updateParamDrag(
+    target: PreviewTarget,
+    value: number,
+    timeMs = performance.now(),
+    curve?: "linear" | "step",
+  ): void {
     const drag = this.activeDrags.get(previewTargetKey(target));
     if (!drag || this.state.role !== "editor") return;
     drag.value = value;
+    if (curve !== undefined) drag.curve = curve;
     this.sendLiveValue(target, value);
     // Last, because it may commit a pass that a loop wrap ended, and that swaps the graph.
-    this.liveAutomation.move(target, value, timeMs);
+    if (this.liveAutomation.move(target, value, timeMs, false, drag.curve)) {
+      drag.wroteAutomation = true;
+    }
     this.liveAutomation.updateHolding();
   }
 
@@ -1444,70 +1478,89 @@ export class DawController {
    * A value from a source that never lets go, such as a MIDI knob. The gesture ends when it has
    * been still for `CONTROLLER_REST_MS`. A pointer on the same control wins.
    */
-  moveParamByController(target: PreviewTarget, value: number, timeMs = performance.now()): void {
+  moveParamByController(
+    target: PreviewTarget,
+    value: number,
+    timeMs = performance.now(),
+    inputId: string | null = null,
+  ): void {
     const key = previewTargetKey(target);
-    const timer = this.controllerTimers.get(key);
-    if (timer === undefined && (this.activeDrags.has(key) || !this.beginParamDrag(target))) return;
-    clearTimeout(timer);
-    this.controllerTimers.set(
-      key,
-      setTimeout(() => void this.endParamDrag(target), CONTROLLER_REST_MS),
-    );
+    const existing = this.controllerDeadlines.get(key);
+    if (!existing && (this.activeDrags.has(key) || !this.beginParamDrag(target))) return;
+    this.controllerDeadlines.set(key, {
+      target,
+      deadlineMs: performance.now() + CONTROLLER_REST_MS,
+      inputId: inputId ?? existing?.inputId ?? null,
+    });
+    this.scheduleControllerFlush();
     this.updateParamDrag(target, value, timeMs);
   }
 
   /**
    * Applies an automatable parameter change driven by `MidiMapper` (PRD 0021).
    * Routes CCs through `moveParamByController` (400 ms auto-release), momentary buttons through
-   * hold/release drag sessions, and discrete step buttons through `setPluginParam` / latched writes.
+   * hold/release drag sessions with crisp step transitions, and discrete step buttons through
+   * `setPluginParam` / latched step writes.
    */
   private applyMidiParamValue(
     target: PreviewTarget,
     value: number,
     timeMs: number,
     gesture: MidiParamGesture,
+    inputId?: string,
   ): void {
     if (this.state.role !== "editor") return;
+    const key = previewTargetKey(target);
     if (gesture === "cc") {
-      this.moveParamByController(target, value, timeMs);
+      this.moveParamByController(target, value, timeMs, inputId ?? null);
       return;
     }
+    // A pointer on the same control wins. Only drags of MIDI buttons are steps.
+    const held = this.activeDrags.get(key);
+    if (held && held.curve !== "step" && !this.controllerDeadlines.has(key)) return;
     if (gesture === "momentary_press") {
-      if (this.beginParamDrag(target)) this.updateParamDrag(target, value, timeMs);
+      if (this.beginParamDrag(target)) this.updateParamDrag(target, value, timeMs, "step");
       return;
     }
     if (gesture === "momentary_release") {
-      const key = previewTargetKey(target);
-      if (this.activeDrags.has(key)) {
+      const drag = this.activeDrags.get(key);
+      if (drag) {
         if (this.liveAutomation.modeOf(target) === "touch") {
           void this.endParamDrag(target, timeMs);
+        } else if (drag.wroteAutomation && !this.state.isPlaying) {
+          this.activeDrags.delete(key);
+          this.settleParam(target);
         } else {
-          this.updateParamDrag(target, value, timeMs);
+          this.updateParamDrag(target, value, timeMs, "step");
           void this.endParamDrag(target, timeMs);
         }
         return;
       }
       if (target.kind === "plugin_param") {
-        void this.setPluginParam(target.pluginId, target.paramId, value, timeMs);
+        void this.setPluginParam(target.pluginId, target.paramId, value, timeMs, "step");
       } else if (this.beginParamDrag(target)) {
-        this.updateParamDrag(target, value, timeMs);
+        this.updateParamDrag(target, value, timeMs, "step");
         void this.endParamDrag(target, timeMs);
       }
       return;
     }
     // Discrete step (toggle / cycle / jump / bool / enum)
+    this.clearControllerTimer(key);
+    if (this.activeDrags.delete(key) && !this.liveAutomation.modeOf(target) && this.isTargetAutomated(target)) {
+      this.settleParam(target);
+    }
     if (target.kind === "plugin_param") {
-      void this.setPluginParam(target.pluginId, target.paramId, value, timeMs);
+      void this.setPluginParam(target.pluginId, target.paramId, value, timeMs, "step");
       return;
     }
-    if (this.liveAutomation.move(target, value, timeMs, true)) {
+    if (this.liveAutomation.move(target, value, timeMs, true, "step")) {
       this.liveAutomation.release([target], timeMs);
       this.sendLiveValue(target, value);
       return;
     }
     if (this.isTargetAutomated(target)) return;
     if (this.beginParamDrag(target)) {
-      this.updateParamDrag(target, value, timeMs);
+      this.updateParamDrag(target, value, timeMs, "step");
       void this.endParamDrag(target, timeMs);
     }
   }
@@ -1604,8 +1657,74 @@ export class DawController {
   }
 
   private clearControllerTimer(key: string): void {
-    clearTimeout(this.controllerTimers.get(key));
-    this.controllerTimers.delete(key);
+    if (!this.controllerDeadlines.delete(key)) return;
+    this.scheduleControllerFlush();
+  }
+
+  private scheduleControllerFlush(): void {
+    if (this.controllerFlushTimer !== null) {
+      clearTimeout(this.controllerFlushTimer);
+      this.controllerFlushTimer = null;
+    }
+    if (this.controllerDeadlines.size === 0) return;
+    const now = performance.now();
+    let earliest = Infinity;
+    for (const entry of this.controllerDeadlines.values()) {
+      if (entry.deadlineMs < earliest) earliest = entry.deadlineMs;
+    }
+    let targetMs = earliest;
+    const maxCoalesceMs = earliest + CONTROLLER_COALESCE_MS;
+    for (const entry of this.controllerDeadlines.values()) {
+      if (entry.deadlineMs > targetMs && entry.deadlineMs <= maxCoalesceMs) {
+        targetMs = entry.deadlineMs;
+      }
+    }
+    const delayMs = Math.max(0, Math.ceil(targetMs - now));
+    this.controllerFlushTimer = setTimeout(() => {
+      this.controllerFlushTimer = null;
+      this.flushExpiredControllers();
+    }, delayMs);
+  }
+
+  private flushExpiredControllers(): void {
+    const now = performance.now();
+    this.liveAutomation.advance(now);
+    const expired: PreviewTarget[] = [];
+    for (const [key, entry] of [...this.controllerDeadlines]) {
+      if (entry.deadlineMs <= now) {
+        this.controllerDeadlines.delete(key);
+        expired.push(entry.target);
+      }
+    }
+    if (expired.length > 0) void this.endParamDrags(expired, now);
+    this.scheduleControllerFlush();
+  }
+
+  /** Knobs of a controller let go where the loop wraps, or they would write into its next pass while they rest. */
+  private dropWrappedControllers(keys: readonly string[], movingKey?: string): string[] {
+    const dropped = keys.filter((key) => this.controllerDeadlines.has(key));
+    for (const key of dropped) {
+      if (key === movingKey) continue;
+      this.controllerDeadlines.delete(key);
+      this.activeDrags.delete(key);
+    }
+    this.scheduleControllerFlush();
+    return dropped;
+  }
+
+  /** Before Stop, Seek and Play: knobs of a controller let go now, not when their rest is over. */
+  private clearControllerDrags(): void {
+    if (this.controllerDeadlines.size === 0) return;
+    this.liveAutomation.advance(performance.now());
+    const resting: PreviewTarget[] = [];
+    for (const [key, { target }] of [...this.controllerDeadlines]) {
+      // The passes themselves end with all others, in one batch.
+      if (this.liveAutomation.rides.has(key)) this.activeDrags.delete(key);
+      else resting.push(target);
+    }
+    this.controllerDeadlines.clear();
+    this.scheduleControllerFlush();
+    void this.endParamDrags(resting);
   }
 
   private isParamHeld(key: string): boolean {
@@ -3767,9 +3886,15 @@ export class DawController {
   }
 
   /** For toggles, which have no drag to preview. While its track records, the switch stays until Stop, Seek or a wrap. */
-  async setPluginParam(pluginId: EntityId, paramId: number, value: number, timeMs = performance.now()): Promise<void> {
+  async setPluginParam(
+    pluginId: EntityId,
+    paramId: number,
+    value: number,
+    timeMs = performance.now(),
+    curve?: "linear" | "step",
+  ): Promise<void> {
     const target = { kind: "plugin_param" as const, pluginId, paramId };
-    if (this.liveAutomation.move(target, value, timeMs, true)) {
+    if (this.liveAutomation.move(target, value, timeMs, true, curve)) {
       this.liveAutomation.release([target], timeMs);
       this.sendLiveValue(target, value);
       return;

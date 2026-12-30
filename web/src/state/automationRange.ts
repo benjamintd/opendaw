@@ -68,7 +68,7 @@ export interface RangeEdit {
   readonly endTick: number;
   /** In ascending ticks, inside the range. */
   readonly points: readonly CurvePoint[];
-  /** The number of points to aim for; without it every point stays. Only for linear points. */
+  /** The number of points to aim for; without it every point stays. Steps always do. */
   readonly thinTo?: number;
   /** The curve goes through the points, and is not held at both edges of the range. */
   readonly plain?: boolean;
@@ -172,10 +172,20 @@ export function rangeEditWrites(edits: readonly RangeEdit[], ctx: RangeContext):
         const left = resample(lane, [before, old[next]], before.tick, anchorTick, ctx);
         runs.push({ lane, points: left, thin: true, startsOnOld: true });
         comfortablePoints += RESAMPLE_POINTS;
-      } else single(anchorTick, lane.stepped ? "step" : "linear");
+      } else single(anchorTick, lane.stepped || points[0]?.curve === "step" ? "step" : "linear");
     }
 
-    runs.push({ lane, points, thin: thinTo !== undefined, startsOnOld: false });
+    if (thinTo === undefined) runs.push({ lane, points, thin: false, startsOnOld: false });
+    else {
+      // Every step stays, and only the lines between them are thinned.
+      for (let from = 0; from < points.length; ) {
+        const step = points[from].curve === "step";
+        let to = from + 1;
+        while (to < points.length && (points[to].curve === "step") === step) to += 1;
+        runs.push({ lane, points: points.slice(from, to), thin: !step, startsOnOld: false });
+        from = to;
+      }
+    }
     comfortablePoints += thinTo ?? 0;
 
     if (!plain && endTick <= MAX_SONG_TICKS && !old.some((p) => p.tick === endTick)) {

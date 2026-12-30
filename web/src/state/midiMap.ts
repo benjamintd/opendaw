@@ -96,13 +96,20 @@ export interface ResolvedMidiTarget {
   readonly isAutomatable: boolean;
 }
 
-/** Emitted when a mapped MIDI controller drives an automatable parameter (hook for Phase 2 / BEN-74). */
+/** Emitted when a mapped MIDI controller drives an automatable parameter (PRD 0021 Phase 2 / BEN-74). */
 export interface MidiMappedParamEvent {
   readonly mapping: MidiMapping;
   readonly target: PreviewTarget;
   readonly value: number;
   readonly timeMs: number;
   readonly gesture: MidiParamGesture;
+  readonly inputId?: string;
+}
+
+export interface DisconnectedMomentaryHold {
+  readonly mapping: MidiMapping;
+  readonly resolved: ResolvedMidiTarget;
+  readonly inputId: string;
 }
 
 export type MidiParamGesture = "cc" | "step" | "momentary_press" | "momentary_release";
@@ -117,7 +124,13 @@ export interface MidiMapperHost {
   isLoopEnabled(): boolean;
   isAutomationArmed(): boolean;
   liveParamValue(target: PreviewTarget): number | null;
-  applyParamValue(target: PreviewTarget, value: number, timeMs: number, gesture: MidiParamGesture): void;
+  applyParamValue(
+    target: PreviewTarget,
+    value: number,
+    timeMs: number,
+    gesture: MidiParamGesture,
+    inputId?: string,
+  ): void;
   setTrackMute(trackId: EntityId, mute: boolean): void;
   setTrackSolo(trackId: EntityId, solo: boolean): void;
   setTrackArm(trackId: EntityId, armed: boolean): void;
@@ -776,16 +789,31 @@ export class MidiMapper {
     return { ok: true, count: this.mappings.length };
   }
 
-  /** Releases active momentary holds if a MIDI controller is unplugged mid-press. */
-  onDevicesDisconnected(inputIds: readonly string[], timeMs = performance.now()): void {
+  /** Detaches active momentary holds belonging to disconnected inputs without applying them yet. */
+  detachDisconnectedMomentary(inputIds: readonly string[]): DisconnectedMomentaryHold[] {
     const lost = new Set(inputIds);
+    const detached: DisconnectedMomentaryHold[] = [];
     for (const [id, held] of [...this.momentaryHeld]) {
       if (!lost.has(held.inputId)) continue;
       this.momentaryHeld.delete(id);
       this.pressedByMappingId.set(id, false);
       if (this.host.getRole() !== "editor") continue;
       const resolved = this.resolve(held.mapping.target);
-      if (resolved.exists) this.applyMomentary(held.mapping, resolved, false, timeMs);
+      if (resolved.exists) detached.push({ mapping: held.mapping, resolved, inputId: held.inputId });
+    }
+    return detached;
+  }
+
+  /** Applies the release action for a previously detached momentary hold. */
+  applyDisconnectedMomentary(hold: DisconnectedMomentaryHold, timeMs = performance.now()): void {
+    if (this.host.getRole() !== "editor") return;
+    this.applyMomentary(hold.mapping, hold.resolved, false, timeMs, hold.inputId);
+  }
+
+  /** Releases active momentary holds if a MIDI controller is unplugged mid-press. */
+  onDevicesDisconnected(inputIds: readonly string[], timeMs = performance.now()): void {
+    for (const hold of this.detachDisconnectedMomentary(inputIds)) {
+      this.applyDisconnectedMomentary(hold, timeMs);
     }
   }
 
@@ -879,7 +907,7 @@ export class MidiMapper {
   ): void {
     switch (mapping.mode) {
       case "absolute":
-        this.applyAbsolute(mapping, resolved, event, timeMs);
+        this.applyAbsolute(mapping, resolved, event, timeMs, inputId);
         return;
       case "toggle":
       case "momentary":
@@ -891,13 +919,13 @@ export class MidiMapper {
           const pressed = edge === "press";
           if (pressed) this.momentaryHeld.set(mapping.id, { mapping, inputId });
           else this.momentaryHeld.delete(mapping.id);
-          this.applyMomentary(mapping, resolved, pressed, timeMs);
+          this.applyMomentary(mapping, resolved, pressed, timeMs, inputId);
           return;
         }
         if (edge !== "press") return;
-        if (mapping.mode === "toggle") this.applyToggle(mapping, resolved, timeMs);
-        else if (mapping.mode === "cycle") this.applyCycle(mapping, resolved, timeMs);
-        else if (mapping.mode === "jump") this.applyJump(mapping, resolved, timeMs);
+        if (mapping.mode === "toggle") this.applyToggle(mapping, resolved, timeMs, inputId);
+        else if (mapping.mode === "cycle") this.applyCycle(mapping, resolved, timeMs, inputId);
+        else if (mapping.mode === "jump") this.applyJump(mapping, resolved, timeMs, inputId);
         return;
       }
     }
@@ -929,7 +957,13 @@ export class MidiMapper {
     return clamp01(lowU + clamp01(norm01) * (highU - lowU));
   }
 
-  private applyAbsolute(mapping: MidiMapping, resolved: ResolvedMidiTarget, event: MidiEvent, timeMs: number): void {
+  private applyAbsolute(
+    mapping: MidiMapping,
+    resolved: ResolvedMidiTarget,
+    event: MidiEvent,
+    timeMs: number,
+    inputId: string,
+  ): void {
     let rawNorm: number;
     if (event.kind === "cc") rawNorm = event.value / 127;
     else if (event.kind === "pitch_bend") rawNorm = (event.value - PITCH_BEND_MIN) / PITCH_BEND_SPAN;
@@ -942,20 +976,20 @@ export class MidiMapper {
       const appliedU = this.applyTakeover(mapping, targetU, currentU);
       if (appliedU === null) return;
       const value = resolved.taper.uToValue(appliedU);
-      this.emitAutomatable(mapping, resolved.previewTarget, value, timeMs, "cc");
+      this.emitAutomatable(mapping, resolved.previewTarget, value, timeMs, "cc", inputId);
       return;
     }
 
     if (resolved.valueKind === "enum" && resolved.enumCount && resolved.previewTarget) {
       const u = this.mapU(mapping, rawNorm);
       const idx = Math.min(resolved.enumCount - 1, Math.max(0, Math.floor(u * resolved.enumCount)));
-      this.emitAutomatable(mapping, resolved.previewTarget, idx, timeMs, "step");
+      this.emitAutomatable(mapping, resolved.previewTarget, idx, timeMs, "step", inputId);
       return;
     }
 
     if (resolved.valueKind === "bool") {
       const on = mapping.invert ? rawNorm < 0.5 : rawNorm >= 0.5;
-      this.setBoolTarget(mapping, resolved, on, timeMs, "step");
+      this.setBoolTarget(mapping, resolved, on, timeMs, "step", inputId);
     }
   }
 
@@ -1028,7 +1062,12 @@ export class MidiMapper {
     return appliedU;
   }
 
-  private applyToggle(mapping: MidiMapping, resolved: ResolvedMidiTarget, timeMs: number): void {
+  private applyToggle(
+    mapping: MidiMapping,
+    resolved: ResolvedMidiTarget,
+    timeMs: number,
+    inputId: string,
+  ): void {
     if (resolved.valueKind === "bool") {
       if (mapping.target.kind === "transport_play_stop") {
         this.host.toggleTransportPlayStop();
@@ -1038,7 +1077,7 @@ export class MidiMapper {
         this.host.toggleTransportRecord();
         return;
       }
-      this.setBoolTarget(mapping, resolved, !(resolved.currentBool ?? false), timeMs, "step");
+      this.setBoolTarget(mapping, resolved, !(resolved.currentBool ?? false), timeMs, "step", inputId);
       return;
     }
     const [lowU, highU] = this.endpoints(mapping);
@@ -1046,7 +1085,7 @@ export class MidiMapper {
       const curU = resolved.taper.valueToU(resolved.currentValue ?? resolved.taper.min);
       const atHigh = Math.abs(curU - highU) <= Math.abs(curU - lowU);
       const nextU = atHigh ? lowU : highU;
-      this.emitAutomatable(mapping, resolved.previewTarget, resolved.taper.uToValue(nextU), timeMs, "step");
+      this.emitAutomatable(mapping, resolved.previewTarget, resolved.taper.uToValue(nextU), timeMs, "step", inputId);
       return;
     }
     if (resolved.valueKind === "enum" && resolved.enumCount && resolved.previewTarget) {
@@ -1054,7 +1093,7 @@ export class MidiMapper {
       const hiIdx = Math.round(highU * (resolved.enumCount - 1));
       const curIdx = Math.round(resolved.currentValue ?? 0);
       const nextIdx = curIdx === hiIdx ? loIdx : hiIdx;
-      this.emitAutomatable(mapping, resolved.previewTarget, nextIdx, timeMs, "step");
+      this.emitAutomatable(mapping, resolved.previewTarget, nextIdx, timeMs, "step", inputId);
     }
   }
 
@@ -1063,26 +1102,32 @@ export class MidiMapper {
     resolved: ResolvedMidiTarget,
     pressed: boolean,
     timeMs: number,
+    inputId: string,
   ): void {
     const gesture: MidiParamGesture = pressed ? "momentary_press" : "momentary_release";
     if (resolved.valueKind === "bool") {
       const desired = mapping.invert ? !pressed : pressed;
-      this.setBoolTarget(mapping, resolved, desired, timeMs, gesture);
+      this.setBoolTarget(mapping, resolved, desired, timeMs, gesture, inputId);
       return;
     }
     const [lowU, highU] = this.endpoints(mapping);
     const nextU = pressed ? highU : lowU;
     if (resolved.valueKind === "continuous" && resolved.taper && resolved.previewTarget) {
-      this.emitAutomatable(mapping, resolved.previewTarget, resolved.taper.uToValue(nextU), timeMs, gesture);
+      this.emitAutomatable(mapping, resolved.previewTarget, resolved.taper.uToValue(nextU), timeMs, gesture, inputId);
       return;
     }
     if (resolved.valueKind === "enum" && resolved.enumCount && resolved.previewTarget) {
       const idx = Math.round(nextU * (resolved.enumCount - 1));
-      this.emitAutomatable(mapping, resolved.previewTarget, idx, timeMs, gesture);
+      this.emitAutomatable(mapping, resolved.previewTarget, idx, timeMs, gesture, inputId);
     }
   }
 
-  private applyCycle(mapping: MidiMapping, resolved: ResolvedMidiTarget, timeMs: number): void {
+  private applyCycle(
+    mapping: MidiMapping,
+    resolved: ResolvedMidiTarget,
+    timeMs: number,
+    inputId: string,
+  ): void {
     if (resolved.valueKind === "enum" && resolved.enumCount && resolved.previewTarget) {
       const maxValid = resolved.enumCount - 1;
       const a = Math.round(clamp01(mapping.minU) * maxValid);
@@ -1098,11 +1143,11 @@ export class MidiMapper {
             ? hi
             : lo
           : lo + (((cur - lo + step) % span) + span) % span;
-      this.emitAutomatable(mapping, resolved.previewTarget, next, timeMs, "step");
+      this.emitAutomatable(mapping, resolved.previewTarget, next, timeMs, "step", inputId);
       return;
     }
     if (resolved.valueKind === "bool") {
-      this.applyToggle(mapping, resolved, timeMs);
+      this.applyToggle(mapping, resolved, timeMs, inputId);
       return;
     }
     if (resolved.valueKind === "continuous" && resolved.taper && resolved.previewTarget) {
@@ -1114,24 +1159,36 @@ export class MidiMapper {
       let nextU = curU + dir * stepU;
       if (nextU > hi + 1e-6) nextU = lo;
       else if (nextU < lo - 1e-6) nextU = hi;
-      this.emitAutomatable(mapping, resolved.previewTarget, resolved.taper.uToValue(clamp01(nextU)), timeMs, "step");
+      this.emitAutomatable(
+        mapping,
+        resolved.previewTarget,
+        resolved.taper.uToValue(clamp01(nextU)),
+        timeMs,
+        "step",
+        inputId,
+      );
     }
   }
 
-  private applyJump(mapping: MidiMapping, resolved: ResolvedMidiTarget, timeMs: number): void {
+  private applyJump(
+    mapping: MidiMapping,
+    resolved: ResolvedMidiTarget,
+    timeMs: number,
+    inputId: string,
+  ): void {
     const [, highU] = this.endpoints(mapping);
     if (resolved.valueKind === "enum" && resolved.enumCount && resolved.previewTarget) {
       const rawIdx = mapping.jumpIndex ?? Math.round(highU * (resolved.enumCount - 1));
       const idx = Math.min(resolved.enumCount - 1, Math.max(0, rawIdx));
-      this.emitAutomatable(mapping, resolved.previewTarget, idx, timeMs, "step");
+      this.emitAutomatable(mapping, resolved.previewTarget, idx, timeMs, "step", inputId);
       return;
     }
     if (resolved.valueKind === "continuous" && resolved.taper && resolved.previewTarget) {
-      this.emitAutomatable(mapping, resolved.previewTarget, resolved.taper.uToValue(highU), timeMs, "step");
+      this.emitAutomatable(mapping, resolved.previewTarget, resolved.taper.uToValue(highU), timeMs, "step", inputId);
       return;
     }
     if (resolved.valueKind === "bool") {
-      this.setBoolTarget(mapping, resolved, !mapping.invert, timeMs, "step");
+      this.setBoolTarget(mapping, resolved, !mapping.invert, timeMs, "step", inputId);
     }
   }
 
@@ -1141,12 +1198,13 @@ export class MidiMapper {
     desired: boolean,
     timeMs: number,
     gesture: MidiParamGesture,
+    inputId: string,
   ): void {
     const t = mapping.target;
     switch (t.kind) {
       case "plugin_param":
         if (resolved.previewTarget) {
-          this.emitAutomatable(mapping, resolved.previewTarget, desired ? 1 : 0, timeMs, gesture);
+          this.emitAutomatable(mapping, resolved.previewTarget, desired ? 1 : 0, timeMs, gesture, inputId);
         }
         return;
       case "track_mute":
@@ -1182,9 +1240,10 @@ export class MidiMapper {
     value: number,
     timeMs: number,
     gesture: MidiParamGesture,
+    inputId: string,
   ): void {
-    this.host.applyParamValue(target, value, timeMs, gesture);
-    this.host.onMappedParamChange?.({ mapping, target, value, timeMs, gesture });
+    this.host.applyParamValue(target, value, timeMs, gesture, inputId);
+    this.host.onMappedParamChange?.({ mapping, target, value, timeMs, gesture, inputId });
   }
 
   private persist(): void {

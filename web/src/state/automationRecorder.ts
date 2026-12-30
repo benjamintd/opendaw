@@ -22,6 +22,8 @@ export interface SongPosition {
 export interface RideSample {
   tick: number;
   value: number;
+  /** `"step"` for stepped lanes or discrete MIDI button writes (PRD 0021 §2.5). */
+  curve?: "linear" | "step";
 }
 
 export interface FinishedPass {
@@ -62,14 +64,21 @@ export class AutomationRecorder {
   }
 
   /** Moves a control, and punches in if it is not being recorded yet. `latched` rides outlive the hand. */
-  move(lane: AutomationLaneSpec, value: number, at: SongPosition, latched: boolean): FinishedPass[][] {
+  move(
+    lane: AutomationLaneSpec,
+    value: number,
+    at: SongPosition,
+    latched: boolean,
+    curve?: "linear" | "step",
+  ): FinishedPass[][] {
     const finished = this.advance(at);
+    const sampleCurve: "linear" | "step" = lane.stepped || curve === "step" ? "step" : "linear";
     const ride = this.active.get(lane.key);
     if (ride) {
       ride.held = true;
       ride.latched = latched;
       ride.value = value;
-      this.capture(ride, at.pass < ride.pass ? 0 : at.tick);
+      this.capture(ride, at.pass < ride.pass ? 0 : at.tick, sampleCurve);
     } else {
       this.active.set(lane.key, {
         lane,
@@ -78,10 +87,18 @@ export class AutomationRecorder {
         value,
         pass: at.pass,
         startTick: at.tick,
-        samples: [{ tick: at.tick, value }],
+        samples: [{ tick: at.tick, value, curve: sampleCurve }],
       });
     }
     return finished;
+  }
+
+  /** Marks active rides as no longer held without finishing them yet (e.g. controller CC on loop wrap). */
+  unhold(keys: Iterable<string>): void {
+    for (const key of keys) {
+      const ride = this.active.get(key);
+      if (ride) ride.held = false;
+    }
   }
 
   /** The hand leaves these controls: touched ones punch out together, latched ones stay where they are. */
@@ -112,9 +129,10 @@ export class AutomationRecorder {
           continue;
         }
         // After a long silence, one pass at the held value stands for all that were missed.
+        const lastCurve = ride.samples.at(-1)?.curve;
         ride.pass = Math.max(ride.pass + 1, at.pass - 1);
         ride.startTick = from;
-        ride.samples = [{ tick: from, value: ride.value }];
+        ride.samples = [{ tick: from, value: ride.value, ...(lastCurve ? { curve: lastCurve } : {}) }];
       }
       if (group.length === 0) return finished;
       finished.push(group);
@@ -136,23 +154,28 @@ export class AutomationRecorder {
     return group;
   }
 
-  private capture(ride: Ride, tick: number): void {
+  private capture(ride: Ride, tick: number, sampleCurve: "linear" | "step"): void {
     const { samples, value, lane } = ride;
     const last = samples.at(-1)!;
+    const isStep = lane.stepped || sampleCurve === "step";
     // Events may arrive a little out of order; time does not go back.
     const at = Math.max(tick, last.tick);
-    if (lane.stepped && value === last.value) return;
+    if (isStep && value === last.value && (lane.stepped || last.curve === "step")) return;
     if (at === last.tick) {
       last.value = value;
+      last.curve = sampleCurve;
       return;
     }
-    if (!lane.stepped && at - last.tick > REST_TICKS && value !== last.value) {
-      samples.push({ tick: at - REST_TICKS / 2, value: last.value });
+    // Up to a step the old value holds; nothing leads into it.
+    if (isStep) last.curve = "step";
+    else if (last.curve !== "step" && at - last.tick > REST_TICKS && value !== last.value) {
+      samples.push({ tick: at - REST_TICKS / 2, value: last.value, curve: "linear" });
     }
-    samples.push({ tick: at, value });
+    samples.push({ tick: at, value, curve: sampleCurve });
     if (samples.length < MAX_RIDE_SAMPLES) return;
     // Nobody hears single steps at such a rate. The first and the last one stay.
-    const kept = lane.stepped
+    const allStepped = lane.stepped || samples.every((s) => s.curve === "step");
+    const kept = allStepped
       ? samples.map((_, i) => i % 2 === 0 || i === samples.length - 1)
       : thinRuns([{ points: samples.map((s) => ({ x: s.tick, value: s.value })), taper: lane.taper }], {
           maxPoints: MAX_RIDE_SAMPLES / 2,
@@ -179,24 +202,23 @@ export function passEdit(
   const { lane, startTick, samples, limitTick } = pass;
   const last = samples.at(-1)!;
   const outTick = Math.max(pass.endTick, last.tick);
-  if (lane.stepped) {
-    // Back at once: between two choices there is nothing to ramp through.
-    return {
-      lane,
-      startTick,
-      endTick: Math.min(limitTick ?? MAX_SONG_TICKS + 1, outTick + 1),
-      points: samples.map(({ tick, value }) => ({ tick, value, curve: "step" })),
-    };
-  }
-  const points: CurvePoint[] = samples.map(({ tick, value }) => ({ tick, value, curve: "linear" }));
-  if (outTick > last.tick) points.push({ tick: outTick, value: last.value, curve: "linear" });
-  const backTick = Math.round(tempo.sampleToTick(tempo.tickToSample(outTick) + PUNCH_OUT_RAMP_SAMPLES));
+  const points: CurvePoint[] = samples.map(({ tick, value, curve = "linear" }) => ({
+    tick,
+    value,
+    curve: lane.stepped ? "step" : curve,
+  }));
+  const endsOnStep = points.at(-1)!.curve === "step";
+  // From a step it goes back at once: between two choices, or two states of a button, there is nothing to ramp through.
+  const backTick = endsOnStep
+    ? outTick + 1
+    : Math.round(tempo.sampleToTick(tempo.tickToSample(outTick) + PUNCH_OUT_RAMP_SAMPLES));
+  if (!endsOnStep && outTick > last.tick) points.push({ tick: outTick, value: last.value, curve: "linear" });
   const beats = (outTick - startTick) / PPQ;
   return {
     lane,
     startTick,
     endTick: Math.min(limitTick ?? MAX_SONG_TICKS + 1, Math.max(outTick + 1, backTick)),
     points,
-    thinTo: Math.max(MIN_THIN_POINTS, Math.round(beats * THIN_POINTS_PER_BEAT)),
+    thinTo: lane.stepped ? undefined : Math.max(MIN_THIN_POINTS, Math.round(beats * THIN_POINTS_PER_BEAT)),
   };
 }

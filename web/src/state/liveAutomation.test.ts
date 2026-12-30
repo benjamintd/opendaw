@@ -226,7 +226,7 @@ describe("live automation in the controller (PRD 0012 §3.5)", () => {
     }
     expect(s.sync.appliedBatches).toHaveLength(0);
     await vi.advanceTimersByTimeAsync(400);
-    expect(s.sync.appliedBatches).toHaveLength(2);
+    expect(s.sync.appliedBatches).toHaveLength(1);
     expect(s.lane(s.gain).length).toBeGreaterThan(2);
     expect(s.lane(s.pan).length).toBeGreaterThan(2);
 

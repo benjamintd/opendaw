@@ -41,7 +41,12 @@ export interface LiveAutomationHost {
   /** The playhead of the last frame. */
   transportSample(): number;
   /** Values that a hand holds now. */
-  drags(): Iterable<{ target: PreviewTarget; value: number | null }>;
+  drags(): Iterable<{ target: PreviewTarget; value: number | null; curve?: "linear" | "step" }>;
+  /**
+   * The loop wrapped under the rides `keys`. Returns those that nobody holds, and that end at the
+   * loop end. `movingKey` is about to move again.
+   */
+  onLoopWrap(keys: readonly string[], movingKey?: string): readonly string[];
   /** Called now and then while anything is held. */
   onHoldTick(): void;
   /** One undo step. Must swap in the new graph before it returns, and resolves to whether the server took it. */
@@ -84,7 +89,13 @@ export class LiveAutomation {
    * A control moved to `value`. Returns whether that is being recorded. With `latch` it stays
    * there without a hand, whatever the mode: a switch that was flipped does not flip back.
    */
-  move(target: PreviewTarget, value: number, timeMs: number, latch = false): boolean {
+  move(
+    target: PreviewTarget,
+    value: number,
+    timeMs: number,
+    latch = false,
+    curve?: "linear" | "step",
+  ): boolean {
     const mode = this.modeOf(target);
     const at = mode && this.position(timeMs);
     if (!mode || !at) return false;
@@ -93,7 +104,8 @@ export class LiveAutomation {
       this.rides.get(previewTargetKey(target))?.lane ??
       automationLaneSpec(getSnapshot().song, target, crdt.getBuiltinPlugins());
     if (!lane) return false;
-    this.commit(this.recorder.move(lane, value, at, latch || mode === "latch"));
+    const wrapped = this.advanceTo(at, lane.key);
+    this.commit([...wrapped, ...this.recorder.move(lane, value, at, latch || mode === "latch", curve)]);
     this.updateHolding();
     return true;
   }
@@ -103,7 +115,7 @@ export class LiveAutomation {
     const keys = new Set(targets.map(previewTargetKey).filter((key) => this.rides.has(key)));
     if (keys.size === 0) return keys;
     const at = this.position(timeMs);
-    this.commit(at ? this.recorder.release(keys, at) : [this.recorder.finish(keys, null)]);
+    this.commit(at ? [...this.advanceTo(at), ...this.recorder.release(keys, at)] : [this.recorder.finish(keys, null)]);
     this.updateHolding();
     return keys;
   }
@@ -116,7 +128,7 @@ export class LiveAutomation {
       .filter((r) => trackId === undefined || automationTrackId(song, r.lane.previewTarget) === trackId)
       .map((r) => r.lane.key);
     const at = this.position(timeMs);
-    this.commit([...(at ? this.recorder.advance(at) : []), this.recorder.finish(keys, at)]);
+    this.commit([...(at ? this.advanceTo(at) : []), this.recorder.finish(keys, at)]);
     this.updateHolding();
   }
 
@@ -130,15 +142,24 @@ export class LiveAutomation {
   tick(timeMs: number): void {
     const { isPlaying } = this.host.getSnapshot();
     if (!isPlaying) return;
-    if (this.rides.size > 0) {
-      const at = this.position(timeMs);
-      if (at) this.commit(this.recorder.advance(at));
-    }
+    this.advance(timeMs);
     // Held since before playback, before the punch-in, or before the mode was set.
-    for (const { target, value } of this.host.drags()) {
-      if (value !== null && !this.rides.has(previewTargetKey(target))) this.move(target, value, timeMs);
+    for (const { target, value, curve } of this.host.drags()) {
+      if (value !== null && !this.rides.has(previewTargetKey(target))) this.move(target, value, timeMs, false, curve);
     }
     this.updateHolding();
+  }
+
+  /** Ends the passes that a loop wrap has ended, also where no frame was drawn since. */
+  advance(timeMs: number): void {
+    const at = this.rides.size > 0 ? this.position(timeMs) : null;
+    if (at) this.commit(this.advanceTo(at));
+  }
+
+  private advanceTo(at: SongPosition, activeKey?: string): FinishedPass[][] {
+    const wrapped = [...this.rides.values()].filter((r) => r.pass < at.pass).map((r) => r.lane.key);
+    if (wrapped.length > 0) this.recorder.unhold(this.host.onLoopWrap(wrapped, activeKey));
+    return this.recorder.advance(at);
   }
 
   dispose(): void {
