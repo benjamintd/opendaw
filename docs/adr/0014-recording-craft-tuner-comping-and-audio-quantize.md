@@ -95,7 +95,7 @@ Live overdubbing already works for single linear passes with sample-accurate RTL
 - `detect_onsets` normalizes by the loudest flux of the whole signal, so no onset is known before the end. `OnsetAnalyzer` keeps one number per 256 samples and the attack positions, not the audio. Another threshold needs no second read.
 - Onsets no longer use `rustfft`: its SIMD code and the system's sine tables can give other last bits in WASM than in the CLI. A small scalar FFT with `libm` gives the same bits everywhere. The CLI uses it too and finds what it found before.
 - The CLI's rule for sound before the first transient (a slice of its own) moved to `daw_analysis::slice_offsets`, so both follow it.
-- `daw quantize` has no `--threshold`; it uses 15%, the default in the browser. Snap at 1 bar has no CLI grid. With Snap off the grid is 1/16, as for notes.
+- `daw quantize` has no `--threshold`; it uses 15%, the default in the browser. Snap at 1 bar has no CLI grid. With Snap off the grid is 1/16, as for notes. The settings and the preview are in the Clip tab of the lower panel, which `Q` opens.
 - One clip at a time: with several audio clips selected, `Q` shows `Select one audio clip`.
 
 ---

@@ -29,11 +29,13 @@ async function open(opts?: HarnessOptions) {
 }
 
 describe("audio quantize panel", () => {
-  it("opens with Q, changes the threshold, applies with Enter and undoes once", async () => {
+  it("opens in the Clip tab with Q, changes the threshold, applies with Enter and undoes once", async () => {
     const h = await open();
     const before = h.count();
     fireEvent.keyDown(document.body, { key: "q" });
-    const panel = screen.getByTestId("audio-quantize");
+    const dock = screen.getByTestId("bottom-dock");
+    expect(within(dock).getByTestId("audio-clip-editor")).toBeTruthy();
+    const panel = within(dock).getByTestId("audio-quantize");
     expect(panel.textContent).toContain("Analyzing");
     await settle();
     expect(within(panel).getByTestId("audio-quantize-status").textContent).toContain("16 slices");

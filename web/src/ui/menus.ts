@@ -158,6 +158,7 @@ export function clipMenuItems(
           SEPARATOR,
         ]
       : [
+          { label: "Edit clip", shortcut: "3", onSelect: () => controller.showDockTab("notes") },
           { label: "Quantize audio…", shortcut: "Q", disabled, onSelect: () => controller.audioQuantizer.open(clip.id) },
           SEPARATOR,
         ]),

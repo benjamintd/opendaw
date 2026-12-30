@@ -529,6 +529,7 @@ export class DawController {
       audio: this.audio,
       commit: (label, writes) => this.commit(label, writes),
       gridTicks: () => this.gridTicks(),
+      openDock: () => this.showDockTab("notes"),
     });
     this.subscribe(() => this.audioQuantizer.sync());
     this.loadedPresets = new LoadedPresets({
@@ -2945,24 +2946,43 @@ export class DawController {
     this.audio.sendCommand({ kind: "set_clip_gain", clipId, gainDb: clamped });
   }
 
+  previewClipsGain(clipIds: readonly EntityId[], gainDb: number): void {
+    for (const clipId of clipIds) this.previewClipGain(clipId, gainDb);
+  }
+
   clearClipGainPreview(clipId: EntityId): void {
     this.audio.sendCommand({ kind: "clear_clip_gain_override", clipId });
   }
 
+  clearClipsGainPreview(clipIds: readonly EntityId[]): void {
+    for (const clipId of clipIds) this.clearClipGainPreview(clipId);
+  }
+
   async setClipGain(clipId: EntityId, gainDb: number): Promise<void> {
+    await this.setClipsGain([clipId], gainDb);
+  }
+
+  /** Commits clip gain for one or more audio clips in a single atomic undo batch. */
+  async setClipsGain(clipIds: readonly EntityId[], gainDb: number): Promise<void> {
     if (this.state.role !== "editor") return;
-    const clip = this.state.song.clips[clipId];
-    if (!clip || clip.deleted || clip.kind !== "audio") return;
     const f = Math.fround(Math.min(MAX_CLIP_GAIN_DB, Math.max(MIN_GAIN_DB, gainDb)));
     const value = Object.is(f, -0) ? 0 : f;
-    if (clip.gain_db === value) {
-      this.clearClipGainPreview(clipId);
+    const targets: EntityId[] = [];
+    const writes: CellWriteDto[] = [];
+    for (const clipId of clipIds) {
+      const clip = this.state.song.clips[clipId];
+      if (!clip || clip.deleted || clip.kind !== "audio") continue;
+      targets.push(clipId);
+      if (clip.gain_db !== value) {
+        writes.push(cellWrite(TableId.Clip, clipId, ClipField.GainDb, { type: "finite_f32", value }));
+      }
+    }
+    if (writes.length === 0) {
+      this.clearClipsGainPreview(targets);
       return;
     }
-    const ok = await this.commit("Clip gain", [
-      cellWrite(TableId.Clip, clipId, ClipField.GainDb, { type: "finite_f32", value }),
-    ]);
-    if (!ok) this.clearClipGainPreview(clipId);
+    const ok = await this.commitChunked("Clip gain", writes);
+    if (!ok) this.clearClipsGainPreview(targets);
   }
 
   /** Reorders non-Master tracks in one atomic batch with automatic base-62 rebalancing. */
@@ -3240,9 +3260,16 @@ export class DawController {
   }
 
   async setClipFade(clipId: EntityId, edge: "in" | "out", samples: number): Promise<void> {
+    if (this.state.role !== "editor") return;
+    const clip = this.state.song.clips[clipId];
+    if (!clip || clip.deleted || clip.kind !== "audio") return;
+    const other = edge === "in" ? clip.fade_out_samples : clip.fade_in_samples;
+    const clamped = Math.min(Math.max(0, clip.length_samples - other), Math.max(0, Math.round(samples)));
+    const current = edge === "in" ? clip.fade_in_samples : clip.fade_out_samples;
+    if (clamped === current) return;
     const field = edge === "in" ? ClipField.FadeInSamples : ClipField.FadeOutSamples;
     await this.commit(`Fade ${edge}`, [
-      cellWrite(TableId.Clip, clipId, field, { type: "u32", value: Math.max(0, Math.round(samples)) }),
+      cellWrite(TableId.Clip, clipId, field, { type: "u32", value: clamped }),
     ]);
   }
 
@@ -3346,14 +3373,23 @@ export class DawController {
     this.updateState({ takeLaneTrackIds: next });
   }
 
-  /** Mutes the selected clips, or unmutes them when all are muted already. */
-  async toggleSelectedClipsMute(): Promise<void> {
-    const clips = this.selectedClips();
+  /** Mutes the given clips, or unmutes them when all are muted already (1 atomic batch). */
+  async toggleClipsMute(clipIds: readonly EntityId[]): Promise<void> {
+    if (this.state.role !== "editor") return;
+    const clips = clipIds
+      .map((id) => this.state.song.clips[id])
+      .filter((c): c is ClipDto => Boolean(c && !c.deleted));
+    if (clips.length === 0) return;
     const mute = clips.some((c) => !c.mute);
     const writes = clips
       .filter((c) => c.mute !== mute)
       .map((c) => cellWrite(TableId.Clip, c.id, ClipField.Mute, { type: "bool", value: mute }));
     if (writes.length > 0) await this.commitChunked(mute ? "Mute clips" : "Unmute clips", writes);
+  }
+
+  /** Mutes the selected clips, or unmutes them when all are muted already. */
+  async toggleSelectedClipsMute(): Promise<void> {
+    await this.toggleClipsMute([...this.state.selectedClipIds]);
   }
 
   /** Copies the selected clips to right after the last of them. */

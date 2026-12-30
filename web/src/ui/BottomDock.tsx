@@ -3,6 +3,7 @@ import { ACOUSTIC, KIT_PARAM } from "../audio/shared/drumPads";
 import { ACOUSTIC_KIT, ALL_PACKS, SAMPLE_PACKS } from "../audio/shared/packs";
 import {
   pluginParamKey,
+  type AudioClipDto,
   type CompileDiagnosticDto,
   type PackProgress,
   type ParamDescriptorDto,
@@ -38,6 +39,7 @@ import { pluginMenuItems } from "./menus";
 import type { MeterRegistry } from "./meterRegistry";
 import { formatParamValue, parseParamValue } from "./meters";
 import { MidiBadge, useMidiMapControl, useMidiTargetMenu } from "./MidiMappable";
+import { AudioClipEditor } from "./AudioClipEditor";
 import { Mixer } from "./Mixer";
 import { PianoRoll } from "./PianoRoll";
 import { useLiveChoice } from "./plugins/editorKit";
@@ -57,10 +59,16 @@ export interface BottomDockProps {
   timeline: TimelineLink;
 }
 
-const TABS: readonly Segment<DockTab>[] = [
+const NOTES_TABS: readonly Segment<DockTab>[] = [
   { value: "mixer", label: "Mixer" },
   { value: "fx", label: "Effects" },
   { value: "notes", label: "Notes" },
+];
+
+const CLIP_TABS: readonly Segment<DockTab>[] = [
+  { value: "mixer", label: "Mixer" },
+  { value: "fx", label: "Effects" },
+  { value: "notes", label: "Clip" },
 ];
 
 export const BottomDock: React.FC<BottomDockProps> = (props) => {
@@ -68,6 +76,14 @@ export const BottomDock: React.FC<BottomDockProps> = (props) => {
   if (!snapshot.dockOpen) return null;
   const selected = snapshot.selectedTrackId ? snapshot.song.tracks[snapshot.selectedTrackId] : undefined;
   const track = selected && !selected.deleted ? selected : null;
+  const selectedAudioClips: AudioClipDto[] = [];
+  for (const id of snapshot.selectedClipIds) {
+    const clip = snapshot.song.clips[id];
+    if (clip && !clip.deleted && clip.kind === "audio") selectedAudioClips.push(clip);
+  }
+  const isAudioClipMode =
+    track?.kind === "audio" || (track?.kind !== "midi" && selectedAudioClips.length > 0);
+  const tabs = isAudioClipMode ? CLIP_TABS : NOTES_TABS;
   return (
     <section
       className={`daw-dock ${snapshot.dockTab === "notes" ? "daw-dock--notes" : ""}`}
@@ -76,7 +92,7 @@ export const BottomDock: React.FC<BottomDockProps> = (props) => {
       <div className="daw-dock__tabs">
         <SegmentedControl
           label="Lower panel"
-          segments={TABS}
+          segments={tabs}
           value={snapshot.dockTab}
           onChange={(tab) => controller.showDockTab(tab)}
         />
@@ -86,7 +102,15 @@ export const BottomDock: React.FC<BottomDockProps> = (props) => {
         {snapshot.dockTab === "mixer" && <Mixer {...props} />}
         {snapshot.dockTab === "fx" && track && <DeviceChain {...props} track={track} />}
         {snapshot.dockTab === "notes" &&
-          (track?.kind === "midi" ? (
+          (isAudioClipMode ? (
+            selectedAudioClips.length > 0 ? (
+              <AudioClipEditor {...props} clips={selectedAudioClips} />
+            ) : (
+              <span className="daw-notes__empty" data-testid="audio-clip-editor-empty">
+                Select an audio clip
+              </span>
+            )
+          ) : track?.kind === "midi" ? (
             <PianoRoll {...props} track={track} />
           ) : (
             <span className="daw-notes__empty">Select an instrument track</span>

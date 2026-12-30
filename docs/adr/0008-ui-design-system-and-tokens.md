@@ -71,7 +71,7 @@ The viewport is locked to `100vw × 100vh; overflow: hidden` on a strict **`4 px
 │ └────────────────┘ │ └────────────────────────────────────────────────┘ │  • Calibrate │
 │                    │                                                    │  • Auto-mute │
 ├────────────────────┴────────────────────────────────────────────────────┴──────────────┤
-│ BOTTOM DOCK (0 px collapsed | 276 px open — [Mixer | Effects | Notes])               │
+│ BOTTOM DOCK (0 px collapsed | 276 px open — [Mixer | Effects | Notes / Clip])        │
 │ • Effects: Horizontal Device Chain (208 px cards, graphs wider; 228 px tall)           │
 │ • Mixer: 112 px channel strips (2×2 M/S + R/I, >= 100 px fader; Master pinned R)       │
 └────────────────────────────────────────────────────────────────────────────────────────┘
@@ -88,7 +88,7 @@ The viewport is locked to `100vw × 100vh; overflow: hidden` on a strict **`4 px
 | Take Lane *(PRD 0014)* | `40 px` height | Under its track, one per take, while the take lanes are open. Header: `3 px` track-color strip + number + name. Canvas: heard parts tinted, the rest at `38%`. |
 | Time Ruler | `24 px` height | Top `8 px` draggable loop brace; bottom `16 px` bar numbers & beat ticks. Canvas scales by `devicePixelRatio` with `0.5 px` hairline snapping. |
 | Clip Header Bar | `16 px` height | Clip name on the clip's one flat tint; remainder draws min/max waveform. |
-| Bottom Dock (`Mixer` / `Effects` / `Notes`) | `276 px` height, `352 px` for Notes (collapsible to `0 px`) | `40 px` tab row + content (`228 px` device cards, `>= 100 px` mixer fader throw). |
+| Bottom Dock (`Mixer` / `Effects` / `Notes`, or `Clip` for audio) | `276 px` height, `352 px` for Notes (collapsible to `0 px`) | `40 px` tab row + content (`228 px` device cards, `>= 100 px` mixer fader throw). |
 | Mixer Channel Strip | `112 px` width, `8 px` apart | From the top: `Sends` with their count, output bus by its full name; round-capped vertical fader (`>= 100 px`), dual `5 px` L/R peak meters with `-18`/`-6`/`0` dB ticks + `4 px` clip LED cap, `28 px` pan knob over its value, `2×2` `M/S` + `R/I` (`20×20 px`); track color, name and level. The sends open above the strips. `Master` pinned right. |
 | Notes | keys `56 px` wide, velocity lane `54 px` | Quantize, strength and transpose at the left, together with the keys as wide as the track headers. The softer a note, the duller its color; selected notes are `--ink-1` and show their pitch. The keyboard is the one light surface (`PIANO_KEYS`). |
 | Device Chain Plugin Card | `208 px` width (bespoke built-in editors: as wide as their controls) × `228 px` height | Built-in effects & instruments render bespoke dark-studio vector graphs, 60 Hz rotary knobs (`KnobControl`), scopes, and playable pads using DSP formulas. Header: power, name, preset, `…`. Others: 2-column compact parameter grid. See §2.3.G. |
@@ -257,7 +257,7 @@ Every control exports both `uToValue(u)` and exact inverse `valueToU(v)` in `web
 | Arrows | Selected notes: up/down a semitone (`Shift`: an octave), left/right one grid step (`editor` only) |
 | `Cmd/Ctrl+A` | Select all notes, when the `Notes` tab is open |
 | `Cmd/Ctrl+Wheel` or `=` / `+` / `-` | Horizontal timeline zoom anchored at playhead/cursor |
-| `1` / `2` / `3` | Toggle Bottom Dock: `Mixer` / `FX Device Chain` / `Notes` (taller, `340 px`) |
+| `1` / `2` / `3` | Toggle Bottom Dock: `Mixer` / `FX Device Chain` / `Notes` or, for audio, `Clip` (taller, `340 px`) |
 | `Cmd/Ctrl+Opt+B` | Toggle the preset browser, also from its search field. In it: `↑` `↓` step and swap the sound in focus, `Enter` loads, `←` `→` fold, `F2` renames a user preset |
 | `Shift+Drag` / `Double-Click` | `10×` incremental fine drag / Reset fader or knob to default |
 | `Cmd/Ctrl+Drag` | Bypass snap grid on any timeline or piano roll drag (can be toggled mid-drag; combine with `Opt/Alt` to copy off-grid) |

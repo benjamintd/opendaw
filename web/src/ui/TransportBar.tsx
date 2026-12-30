@@ -474,7 +474,7 @@ const PanelToggles: React.FC<{ controller: DawController; snapshot: DawUiSnapsho
         className="daw-transport__view"
         on={dockOpen}
         label="Bottom panel"
-        tip="Mixer, Effects and Notes (1, 2, 3)"
+        tip="Mixer, Effects and Clip/Notes (1, 2, 3)"
         testId="toggle-bottom-panel"
         onClick={() => controller.toggleDockTab(dockTab)}
       >

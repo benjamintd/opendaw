@@ -15,6 +15,7 @@ import {
   type CrdtEnginePort,
   type EntityId,
   type OnsetAnalysis,
+  type QuantizedSlice,
   type SongStateDto,
 } from "../contracts";
 import type { DawUiSnapshot } from "./dawStore";
@@ -47,6 +48,8 @@ export interface AudioQuantizePreview extends AudioQuantizeSettings {
   onsets: readonly number[] | null;
   /** Offsets where the clip will be cut. The other onsets land on a grid line that is taken. */
   cuts: ReadonlySet<number>;
+  /** Planned slices with projected quantized `start_tick` targets; empty until ready. */
+  slices: readonly QuantizedSlice[];
   /** Why there is nothing to apply. */
   problem: string | null;
   /** The audio could not be read; trying again may help. */
@@ -63,6 +66,8 @@ export interface AudioQuantizeHost {
   notify(level: "info" | "error", text: string): void;
   /** `null` when snap is off. */
   gridTicks(): number | null;
+  /** Shows the Clip tab, where the settings are. */
+  openDock(): void;
 }
 
 interface Session {
@@ -108,12 +113,19 @@ export class AudioQuantizer {
   }
 
   open(clipId: EntityId): void {
-    const { audioQuantize, selectedClipIds } = this.host.getSnapshot();
+    const { audioQuantize, selectedClipIds, selectedTrackId } = this.host.getSnapshot();
     const clip = this.audioClip(clipId);
-    if (!clip || (audioQuantize?.clipId === clipId && !audioQuantize.failed)) return;
-    if (selectedClipIds.size !== 1 || !selectedClipIds.has(clipId)) {
-      this.host.updateState({ selectedClipIds: new Set([clipId]), selectedNoteIds: new Set() });
+    if (!clip) return;
+    // The settings are in the Clip tab, which shows notes while an instrument track is selected.
+    if (selectedClipIds.size !== 1 || !selectedClipIds.has(clipId) || selectedTrackId !== clip.track_id) {
+      this.host.updateState({
+        selectedClipIds: new Set([clipId]),
+        selectedNoteIds: new Set(),
+        selectedTrackId: clip.track_id,
+      });
     }
+    this.host.openDock();
+    if (audioQuantize?.clipId === clipId && !audioQuantize.failed) return;
     this.start(clip);
   }
 
@@ -125,6 +137,7 @@ export class AudioQuantizer {
       percent: 0,
       onsets: null,
       cuts: new Set(),
+      slices: [],
       problem: null,
       failed: false,
     };
@@ -217,17 +230,26 @@ export class AudioQuantizer {
     this.update({
       onsets: session.found.offsets,
       cuts: new Set(plan?.status === "ready" ? plan.slices.map((s) => s.source_offset_samples) : []),
+      slices: plan?.status === "ready" ? plan.slices : [],
       problem: problemOf(plan),
     });
+  }
+
+  /** Whether the Clip tab is open on this clip: a preview without its settings could not be applied or closed. */
+  private isShown(clipId: EntityId): boolean {
+    const { song, dockOpen, dockTab, selectedTrackId, selectedClipIds } = this.host.getSnapshot();
+    if (!dockOpen || dockTab !== "notes" || (selectedTrackId && song.tracks[selectedTrackId]?.kind === "midi")) return false;
+    const audio = [...selectedClipIds].filter((id) => song.clips[id]?.kind === "audio" && !song.clips[id].deleted);
+    return audio.at(-1) === clipId;
   }
 
   /** Follows the song: call it after every change of the state. */
   sync(): void {
     const { session } = this;
     if (!session) return;
-    const { song, selectedClipIds } = this.host.getSnapshot();
+    const { song } = this.host.getSnapshot();
     const clip = this.audioClip(session.clipId);
-    if (!clip || !selectedClipIds.has(clip.id)) this.close();
+    if (!clip || !this.isShown(clip.id)) this.close();
     else if (audioKeyOf(clip) !== session.audioKey) this.start(clip);
     else if (session.found && (song !== session.plannedSong || this.grid !== session.plannedGrid)) this.plan();
   }

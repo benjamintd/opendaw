@@ -30,7 +30,6 @@ import {
   type AutomationLaneLayout,
   type AutomationPointDraft,
 } from "./automationLane";
-import { AudioQuantizePanel } from "./AudioQuantizePanel";
 import { useContextMenu } from "./ContextMenu";
 import { RenameInput } from "./InlineRename";
 import { LiveWaveform } from "./liveWaveform";
@@ -1088,14 +1087,6 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
     void controller.importAudioFile(file, track?.id ?? null, sampleAt(x, isSnapBypassed(e)));
   };
 
-  const quantizedClipRect = (): DOMRect | null => {
-    const { song, audioQuantize } = snapshotRef.current;
-    const box = layoutClips(currentView(), song, EMPTY_DRAFT).find((b) => b.clip.id === audioQuantize?.clipId);
-    if (!box || !canvasRef.current) return null;
-    const canvas = canvasRef.current.getBoundingClientRect();
-    return new DOMRect(canvas.left + Math.max(0, box.x), canvas.top + box.y, box.w, box.h);
-  };
-
   const renamedClip = renaming ? snapshot.song.clips[renaming.clipId] : undefined;
   const renamedMarker = renamingMarker ? snapshot.song.markers[renamingMarker.markerId] : undefined;
   return (
@@ -1121,7 +1112,10 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
             void controller.setClipGain(hit.box.clip.id, 0);
           } else if (hit.kind === "clip" && y < hit.box.bodyY) renameClip(hit.box);
           else if (hit.kind === "clip" && hit.box.clip.kind === "midi") controller.showDockTab("notes");
-          else if (hit.kind === "marker") {
+          else if (hit.kind === "clip" && hit.box.clip.kind === "audio") {
+            if (!snapshot.selectedClipIds.has(hit.box.clip.id)) controller.selectClip(hit.box.clip.id);
+            controller.showDockTab("notes");
+          } else if (hit.kind === "marker") {
             if (hit.marker) controller.loopMarkerSection(hit.marker.id);
             else if (snapshot.role === "editor") {
               void controller.addMarkerAtTick(controller.snapTick(xToTick(currentView(), x)));
@@ -1175,14 +1169,6 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
           style={valueEdit.style}
           onCommit={commitValueEdit}
           onClose={() => setValueEdit(null)}
-        />
-      )}
-      {snapshot.audioQuantize && (
-        <AudioQuantizePanel
-          quantizer={controller.audioQuantizer}
-          preview={snapshot.audioQuantize}
-          timeline={timeline}
-          clipRect={quantizedClipRect}
         />
       )}
       <input

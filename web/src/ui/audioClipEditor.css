@@ -1,0 +1,189 @@
+/* Audio Clip Editor inside the lower panel's Clip tab (ADR 0008 tokens). */
+
+.daw-clip-editor {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface-panel);
+}
+
+.daw-clip-editor__toolbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: calc(var(--control-md) + var(--sp-3));
+  padding: var(--sp-1) var(--sp-2);
+  border-bottom: 1px solid var(--edge-line);
+  background: var(--surface-panel);
+  overflow-x: auto;
+}
+
+.daw-clip-editor__identity {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1-5);
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+.daw-clip-editor__name {
+  max-width: 148px;
+  color: var(--ink-1);
+  font-size: var(--type-label);
+  line-height: var(--type-label-lh);
+  font-weight: 500;
+}
+
+.daw-clip-editor__count {
+  flex: none;
+  color: var(--ink-3);
+  font-size: var(--type-caption);
+  line-height: var(--type-caption-lh);
+  font-variant-numeric: tabular-nums;
+}
+
+.daw-clip-editor__controls {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.daw-clip-editor__control {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1-5);
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.daw-clip-editor__label {
+  flex: none;
+  color: var(--ink-2);
+  font-size: var(--type-caption);
+  line-height: var(--type-caption-lh);
+  white-space: nowrap;
+}
+
+.daw-clip-editor__slider-wrap {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  width: 132px;
+  flex: none;
+}
+
+.daw-clip-editor__slider-wrap--fade {
+  width: 120px;
+}
+
+.daw-clip-editor__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  margin-left: auto;
+  flex: none;
+}
+
+.daw-clip-editor__quantize-btn kbd {
+  font: inherit;
+  font-size: var(--type-caption);
+  color: var(--ink-3);
+}
+
+.daw-clip-editor__quantize-btn[aria-pressed="true"]:not(:disabled) kbd {
+  color: var(--surface-canvas);
+}
+
+.daw-clip-editor__body {
+  flex: 1 1 0;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+.daw-clip-editor__waveform-wrap {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  background: var(--surface-canvas);
+}
+
+.daw-clip-editor__canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+}
+
+/* ─── Embedded Quantize Section (replaces floating AudioQuantizePanel) ──── */
+
+.daw-clip-editor__quantize {
+  flex: none;
+  width: 256px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  padding: var(--sp-2) var(--sp-3);
+  border-left: 1px solid var(--edge-line);
+  background: var(--surface-panel);
+  overflow-y: auto;
+}
+
+.daw-clip-editor__quantize-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  color: var(--ink-1);
+  font-size: var(--type-label);
+  line-height: var(--type-label-lh);
+  font-weight: 500;
+}
+
+.daw-clip-editor__quantize-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: var(--control-md);
+}
+
+.daw-clip-editor__quantize-label {
+  flex: none;
+  width: 62px;
+  color: var(--ink-2);
+  font-size: var(--type-caption);
+  line-height: var(--type-caption-lh);
+}
+
+.daw-clip-editor__quantize-grid {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.daw-clip-editor__quantize-status,
+.daw-clip-editor__quantize-problem {
+  min-height: var(--type-label-lh);
+  font-size: var(--type-caption);
+  line-height: var(--type-caption-lh);
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.daw-clip-editor__quantize-problem {
+  color: var(--role-record);
+}
+
+.daw-clip-editor__quantize-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--sp-1);
+  padding-top: var(--sp-1);
+  margin-top: auto;
+}

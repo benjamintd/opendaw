@@ -136,16 +136,17 @@ export const DawApp: React.FC<DawAppProps> = ({ controller, session }) => {
         dockOpen,
         dockTab,
       } = controller.getSnapshot();
+      const selectedTrackKind = (selectedTrackId && song.tracks[selectedTrackId]?.kind) || null;
       dispatchDawShortcut(
         e,
         {
           role,
           sampleRateHz,
-          selectedTrackKind: (selectedTrackId && song.tracks[selectedTrackId]?.kind) || null,
+          selectedTrackKind,
           hasSelectedClip: selectedClipIds.size > 0,
           hasSelectedNotes: selectedNoteIds.size > 0,
           hasSelectedAutomation: selectedAutomationIds.size > 0,
-          notesOpen: dockOpen && dockTab === "notes",
+          notesOpen: dockOpen && dockTab === "notes" && selectedTrackKind === "midi",
         },
         handlers,
       );
