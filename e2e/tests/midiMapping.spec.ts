@@ -1,7 +1,7 @@
 /** MIDI Controller Mapping (MIDI Learn) E2E tests (PRD 0021 Phase 1). */
 
 import { expect, test, type Page } from "@playwright/test";
-import { addTrack, chooseOption, join, meterIsLit, readHealth, trackHeader, uniqueSong } from "./helpers.ts";
+import { addTrack, chooseOption, join, meterIsLit, readHealth, trackHeader, uniqueSong, visit } from "./helpers.ts";
 
 /** Injects a simulated Web MIDI controller with a `window.__sendMidi(status, d1, d2)` hook. */
 function installMockWebMidi(): void {
@@ -166,8 +166,7 @@ test("maps MIDI Note buttons, enum cycle, continuous CCs, and multi-target macro
   await page.keyboard.press("Escape");
 
   // 9. Reload the page and verify mappings persist in localStorage and still work!
-  await page.reload();
-  await expect(page.getByTestId("diagnostics-pill")).toContainText("Synced");
+  await visit(page, song, "Alice");
   await expect
     .poll(() => page.evaluate(() => Boolean((window as unknown as { __midiReady?: boolean }).__midiReady)))
     .toBe(true);

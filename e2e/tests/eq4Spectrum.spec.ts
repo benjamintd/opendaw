@@ -70,10 +70,10 @@ test("displays a live 440 Hz sine peaking accurately at 440 Hz (A4) inside EQ4",
 
   // Switch between Pre+Post and Pre modes while playing and verify peak stays at A4.
   const eqCard = page.locator("[data-testid^=device-card-]").filter({ has: canvas });
-  await eqCard.getByRole("button", { name: "Pre+Post" }).click();
+  await eqCard.getByRole("button", { name: "Pre+Post", exact: true }).click();
   await expect.poll(() => canvas.getAttribute("data-peak-note")).toBe("A4");
 
-  await eqCard.getByRole("button", { name: "Pre" }).click();
+  await eqCard.getByRole("button", { name: "Pre", exact: true }).click();
   await expect.poll(() => canvas.getAttribute("data-peak-note")).toBe("A4");
 
   // Hover near 440 Hz on the EQ4 graph and verify cursor frequency + musical note + dBFS readout.
@@ -84,7 +84,7 @@ test("displays a live 440 Hz sine peaking accurately at 440 Hz (A4) inside EQ4",
   await expect(readout).toContainText("dBFS");
 
   // Turning Off clears the live spectrum cleanly.
-  await eqCard.getByRole("button", { name: "Off" }).click();
+  await eqCard.getByRole("button", { name: "Off", exact: true }).click();
   await expect.poll(() => canvas.getAttribute("data-peak-hz")).toBeNull();
 
   await page.getByRole("button", { name: "Stop" }).click();
