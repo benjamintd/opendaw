@@ -26,7 +26,15 @@ import { layoutRows, takesInRow, type AutomationRow, type TakeRow } from "./rowL
 import { LANE_HEIGHT_PX } from "./timelineView";
 import { isTempoLaneOpen } from "./tempoLane";
 import { COLORS, LAYOUT, mixRgb24, rgb24ToHex } from "./tokens";
-import { NoteInputPopover, OutputSelect, PAN_TAPER, SendsPopover, TRACK_FADER_TAPER, TrackToggles } from "./trackControls";
+import {
+  AutomationModeSelect,
+  NoteInputPopover,
+  OutputSelect,
+  PAN_TAPER,
+  SendsPopover,
+  TRACK_FADER_TAPER,
+  TrackToggles,
+} from "./trackControls";
 
 export const INPUT_MODE_LABEL: Record<InputChannelMode, string> = {
   mono_ch0: "Ch1",
@@ -398,6 +406,15 @@ const AutomationLaneHeader: React.FC<{
       <div className="daw-track-header__color" style={{ backgroundColor: rgb24ToHex(track.color_rgb) }} />
       <div className="daw-auto-header__body">
         <div className="daw-auto-header__row">
+          {snapshot.automationWritingKeys.has(lane.key) && (
+            <span
+              className="daw-auto-dot"
+              style={{ backgroundColor: COLORS.sem.record }}
+              role="img"
+              aria-label="Writing automation"
+              data-testid={`auto-lane-writing-${lane.key}`}
+            />
+          )}
           <select
             className="daw-select daw-auto-select"
             aria-label={`${track.name} automation parameter`}
@@ -641,6 +658,7 @@ const TrackHeaderRow: React.FC<{
             <PeerArmed key={peer.actor_id} peer={peer} />
           ))}
           <div className="daw-track-header__toggles">
+            <AutomationModeSelect {...controls} />
             <TrackToggles {...controls} />
           </div>
         </div>

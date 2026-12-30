@@ -2,6 +2,7 @@
 
 import React, { useMemo } from "react";
 import type { EntityId, RouteDto, TrackDto } from "../contracts";
+import type { AutomationMode } from "../state/automationRecorder";
 import type { DawController, DawUiSnapshot } from "../state/dawStore";
 import { ALL_MIDI_INPUTS } from "../state/noteInput";
 import { routeTargets } from "../state/tracks";
@@ -78,6 +79,40 @@ export const TrackToggles: React.FC<TrackControlProps> = ({ controller, snapshot
         />
       )}
     </>
+  );
+};
+
+const AUTOMATION_MODES: readonly (readonly [AutomationMode, string])[] = [
+  ["read", "Read"],
+  ["touch", "Touch"],
+  ["latch", "Latch"],
+];
+
+/** Whether moving this track's controls during playback writes automation. Red while it does. */
+export const AutomationModeSelect: React.FC<TrackControlProps> = ({ controller, snapshot, track }) => {
+  const mode = snapshot.automationModeByTrack[track.id] ?? "read";
+  const writing = controller.isTrackWritingAutomation(track.id);
+  const look = writing ? "daw-auto-mode--writing" : mode === "read" ? "" : "daw-auto-mode--on";
+  return (
+    <select
+      className={`daw-select daw-auto-mode ${look}`}
+      aria-label={`${track.name} automation mode`}
+      data-tip={writing ? "Writing Automation" : "Automation Mode"}
+      data-testid={`auto-mode-${track.id}`}
+      disabled={snapshot.role !== "editor"}
+      value={mode}
+      onClick={(e) => e.stopPropagation()}
+      onChange={(e) => {
+        controller.setAutomationMode(track.id, e.target.value as AutomationMode);
+        e.target.blur(); // The next thing is to press Space, which would open the menu again.
+      }}
+    >
+      {AUTOMATION_MODES.map(([value, label]) => (
+        <option key={value} value={value}>
+          {label}
+        </option>
+      ))}
+    </select>
   );
 };
 

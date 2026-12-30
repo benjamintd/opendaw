@@ -5,7 +5,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { createTelemetryView, type ActorId, type AssetHash, type EntityId, type TimelinePosDto } from "../contracts";
-import { clampAutomationTick, sanitizeAutomationValue } from "../state/automation";
+import { clampAutomationTick, sanitizeAutomationValue, type AutomationLaneMeta } from "../state/automation";
 import type { ClipMove, DawController, DawUiSnapshot } from "../state/dawStore";
 import { MIN_SWIPE_SAMPLES } from "../state/comp";
 import { movesWith, type TakePiece } from "../state/takes";
@@ -52,6 +52,7 @@ import {
 } from "./timelineView";
 
 const DRAG_THRESHOLD_PX = 3;
+const VALUE_INPUT_WIDTH_PX = 72;
 
 export interface TimelineCanvasProps {
   controller: DawController;
@@ -87,6 +88,13 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
 }) => {
   const openMenu = useContextMenu();
   const [renaming, setRenaming] = useState<{ clipId: EntityId; style: React.CSSProperties } | null>(null);
+  /** Points of one lane that get a typed value. */
+  const [valueEdit, setValueEdit] = useState<{
+    meta: AutomationLaneMeta;
+    ids: readonly EntityId[];
+    value: number;
+    style: React.CSSProperties;
+  } | null>(null);
   const importAtRef = useRef<{ trackId: EntityId | null; sample: number } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -235,6 +243,7 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
         hoveredTempoTick: hoveredTempoTickRef.current,
         hoveredAutomationPointId: hoveredAutoPointIdRef.current,
         automationIndex: controller.getAutomationIndex(),
+        automationRides: controller.getAutomationRides(),
         nowMs: performance.now(),
         dtSec,
         cursorStates: peerCursorStatesRef.current,
@@ -773,6 +782,14 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
     setRenaming({ clipId: box.clip.id, style: { left, top: box.y, width: Math.max(96, Math.min(240, box.x + box.w - left)) } });
   };
 
+  const commitValueEdit = (text: string) => {
+    const value = valueEdit?.meta.parseValue?.(text.trim());
+    if (!valueEdit || value == null || !Number.isFinite(value)) return;
+    const { automation_points: points } = controller.getSnapshot().song;
+    const moves = valueEdit.ids.flatMap((id) => (points[id] ? [{ id, tick: points[id].tick, value }] : []));
+    void controller.moveAutomationPoints(valueEdit.meta.target, moves);
+  };
+
   const handleContextMenu = (e: React.MouseEvent<HTMLCanvasElement>) => {
     e.preventDefault();
     if (dragRef.current) return;
@@ -794,7 +811,16 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
         ? [...snap.selectedAutomationIds]
         : [hit.point.id];
       if (!snap.selectedAutomationIds.has(hit.point.id)) controller.selectAutomationPoint(hit.point.id);
-      openMenu(e, automationMenuItems(controller, controller.getSnapshot(), ids, hit.point.curve, true));
+      const { lane, point } = hit;
+      const editValue = () =>
+        setValueEdit({
+          meta: lane.meta,
+          ids: lane.points.filter((p) => ids.includes(p.id)).map((p) => p.id),
+          value: point.value,
+          style: { left: Math.max(0, Math.min(x, currentView().widthPx - VALUE_INPUT_WIDTH_PX)), top: lane.topPx, width: VALUE_INPUT_WIDTH_PX },
+        });
+      const onSetValue = lane.meta.parseValue ? editValue : null;
+      openMenu(e, automationMenuItems(controller, controller.getSnapshot(), ids, point.curve, true, onSetValue));
       return;
     }
     if (hit.kind === "auto-segment") {
@@ -1025,6 +1051,16 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
           style={renaming!.style}
           onCommit={(name) => void controller.renameClip(renamedClip.id, name)}
           onClose={() => setRenaming(null)}
+        />
+      )}
+      {valueEdit && (
+        <RenameInput
+          value={valueEdit.meta.formatValue(valueEdit.value)}
+          ariaLabel={`${valueEdit.meta.label} value`}
+          className="daw-clip-rename"
+          style={valueEdit.style}
+          onCommit={commitValueEdit}
+          onClose={() => setValueEdit(null)}
         />
       )}
       {snapshot.audioQuantize && (
