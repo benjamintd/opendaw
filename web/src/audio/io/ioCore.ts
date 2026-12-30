@@ -104,7 +104,12 @@ export class IoCore {
     }
     if (more) return 0;
     if (now < this.fastUntil) return POLL_FAST_MS;
-    return capturing || this.tuner.enabled || Atomics.load(this.tel, Tel.IsPlaying) !== 0 ? POLL_ACTIVE_MS : POLL_IDLE_MS;
+    return capturing ||
+      this.tuner.enabled ||
+      this.scheduler.hasPendingQuiesce() ||
+      Atomics.load(this.tel, Tel.IsPlaying) !== 0
+      ? POLL_ACTIVE_MS
+      : POLL_IDLE_MS;
   }
 
   private kick(): void {

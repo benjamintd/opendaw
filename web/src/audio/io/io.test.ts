@@ -1,11 +1,23 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { ASSET_CHUNK_SAMPLES } from "../../contracts/types.ts";
+import type { GraphClip } from "../shared/graphReader.ts";
+import {
+  MAX_STREAMING_VOICES,
+  SLOT_CAPACITY,
+  SLOT_WORDS,
+  Slot,
+  Tel,
+  createEngineSabs,
+} from "../shared/layout.ts";
+import { SlotProducer, ackEpoch } from "../shared/playbackSlots.ts";
 import { FakeServer, MemoryFs, makeAsset, seededRandom } from "../testing/rig.ts";
 import { blake3Hex, computeAssetHash } from "./assetHash.ts";
 import { BlobClient, BlobHttpError, MAX_ATTEMPTS } from "./blobClient.ts";
 import { BlobStore } from "./blobStore.ts";
+import type { StreamSource } from "./library.ts";
 import { Chunker, PeaksBuilder } from "./pcm.ts";
+import { LEAD_SAMPLES, StreamScheduler } from "./scheduler.ts";
 
 const bytes = (n: number, fill = 1) => new Uint8Array(n).fill(fill);
 
@@ -140,5 +152,142 @@ describe("BlobClient", () => {
     const hashes = Array.from({ length: 200 }, (_, i) => i.toString(16).padStart(64, "0"));
     const missing = await client.missing(hashes, [hash]);
     expect([missing.chunks.size, missing.peaks.has(hash), server.log.length]).toEqual([200, true, 2]);
+  });
+});
+
+describe("StreamScheduler quiesce and background recovery", () => {
+  const CLIP_A: GraphClip = {
+    clipId: "01940000-0000-7000-8000-000000000001",
+    clipIdWords: Int32Array.of(1, 2, 3, 4),
+    trackIdx: 0,
+    assetHash: "a".repeat(64),
+    channels: 1,
+    startSample: 0,
+    endSample: SLOT_CAPACITY * 4,
+    assetOffsetSamples: 0,
+    voicePriorityRank: 0,
+  };
+
+  function setupScheduler() {
+    const sabs = createEngineSabs();
+    const tel = new Int32Array(sabs.telemetry);
+    tel[Tel.MapSeq] = 2;
+    tel[Tel.MapBase] = 0;
+    tel[Tel.WorkletRunning] = 1;
+    let onSleep = () => {
+      for (let s = 0; s < MAX_STREAMING_VOICES; s++) ackEpoch(producer.slots, s);
+    };
+    const producer = new SlotProducer(sabs.playback, sabs.telemetry, () => onSleep());
+    const source: StreamSource = {
+      channels: () => 1,
+      prepare: () => true,
+      read: (_hash, from, frames, left) => {
+        for (let i = 0; i < frames; i++) left[i] = from + i + 1;
+        return frames;
+      },
+    };
+    const scheduler = new StreamScheduler(producer, source);
+    const epochs = () => Array.from({ length: MAX_STREAMING_VOICES }, (_, s) => producer.slots[s * SLOT_WORDS + Slot.Epoch]);
+    const allEven = () => epochs().every((e) => (e & 1) === 0);
+    const setOnSleep = (fn: () => void) => {
+      onSleep = fn;
+    };
+    return { tel, producer, scheduler, epochs, allEven, setOnSleep };
+  }
+
+  it("recovers released slots with even epochs after a quiesce timeout", () => {
+    const { producer, scheduler, epochs, allEven, setOnSleep } = setupScheduler();
+    scheduler.setClips([CLIP_A]);
+    scheduler.tick();
+    expect(scheduler.boundClipIds()[0]).toBe(CLIP_A.clipId);
+    expect(allEven()).toBe(true);
+
+    // Tick N: clip is removed, but the worklet is throttled and never acks -> quiesce returns false.
+    scheduler.setClips([]);
+    setOnSleep(() => {});
+    scheduler.tick();
+    expect(scheduler.hasPendingQuiesce()).toBe(true);
+    expect(epochs()[0] & 1).toBe(1);
+
+    // Tick N+1: worklet acks -> slot is cleanly unbound and restored to an even epoch.
+    setOnSleep(() => {
+      for (let s = 0; s < MAX_STREAMING_VOICES; s++) ackEpoch(producer.slots, s);
+    });
+    scheduler.tick();
+    expect(scheduler.hasPendingQuiesce()).toBe(false);
+    expect(allEven()).toBe(true);
+    expect(scheduler.boundClipIds()[0]).toBeNull();
+    expect(producer.slots[Slot.MapSeq]).toBe(-1);
+  });
+
+  it("recovers newly claimed slots whether the clip stays or disappears before the next tick", () => {
+    const { producer, scheduler, epochs, allEven, setOnSleep } = setupScheduler();
+
+    // Case 1: clip stays across timeout -> binds cleanly on tick N+1.
+    scheduler.setClips([CLIP_A]);
+    setOnSleep(() => {});
+    scheduler.tick();
+    expect(scheduler.hasPendingQuiesce()).toBe(true);
+    expect(epochs()[0] & 1).toBe(1);
+    expect(scheduler.boundClipIds()[0]).toBeNull();
+
+    setOnSleep(() => {
+      for (let s = 0; s < MAX_STREAMING_VOICES; s++) ackEpoch(producer.slots, s);
+    });
+    scheduler.tick();
+    expect(scheduler.hasPendingQuiesce()).toBe(false);
+    expect(allEven()).toBe(true);
+    expect(scheduler.boundClipIds()[0]).toBe(CLIP_A.clipId);
+
+    // Case 2: bind times out, then clip is removed before tick N+1 -> unbound to even epoch.
+    scheduler.setClips([]);
+    scheduler.tick();
+    expect(allEven()).toBe(true);
+
+    scheduler.setClips([CLIP_A]);
+    setOnSleep(() => {});
+    scheduler.tick();
+    expect(scheduler.hasPendingQuiesce()).toBe(true);
+    expect(epochs()[0] & 1).toBe(1);
+
+    scheduler.setClips([]);
+    setOnSleep(() => {
+      for (let s = 0; s < MAX_STREAMING_VOICES; s++) ackEpoch(producer.slots, s);
+    });
+    scheduler.tick();
+    expect(scheduler.hasPendingQuiesce()).toBe(false);
+    expect(allEven()).toBe(true);
+    expect(producer.slots[Slot.MapSeq]).toBe(-1);
+  });
+
+  it("never leaks odd-epoch slots when the transport map changes during quiesce", () => {
+    const { tel, producer, scheduler, allEven, setOnSleep } = setupScheduler();
+    scheduler.setClips([CLIP_A]);
+    setOnSleep(() => {
+      for (let s = 0; s < MAX_STREAMING_VOICES; s++) ackEpoch(producer.slots, s);
+      // Map sequence changes while quiesce is waiting on the worklet.
+      Atomics.store(tel, Tel.MapSeq, 4);
+    });
+    scheduler.tick();
+    expect(scheduler.hasPendingQuiesce()).toBe(false);
+    expect(allEven()).toBe(true);
+    expect(producer.slots[Slot.MapSeq]).toBe(-1);
+  });
+
+  it("rebinds slots cleanly when playback jumps more than a full ring ahead during a background pause", () => {
+    const { tel, producer, scheduler, allEven } = setupScheduler();
+    scheduler.setClips([CLIP_A]);
+    scheduler.tick();
+    expect(producer.slots[Slot.OriginClock]).toBe(0);
+    expect(allEven()).toBe(true);
+
+    // Simulate a long background pause where the playback clock advances > 1 full slot capacity.
+    const jumpedClock = SLOT_CAPACITY * 2;
+    Atomics.store(tel, Tel.PlaybackClock, jumpedClock);
+    scheduler.tick();
+    expect(allEven()).toBe(true);
+    expect(scheduler.boundClipIds()[0]).toBe(CLIP_A.clipId);
+    expect(producer.slots[Slot.OriginClock]).toBe(jumpedClock + LEAD_SAMPLES);
+    expect(producer.writePos(0)).toBeGreaterThan(0);
   });
 });

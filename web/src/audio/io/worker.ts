@@ -21,18 +21,29 @@ async function boot(init: IoInit): Promise<IoCore> {
   await io.start();
 
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let running = false;
+  let tickRequested = false;
   const schedule = (ms: number) => {
+    if (running) {
+      if (ms === 0) tickRequested = true;
+      return;
+    }
     if (timer !== null) clearTimeout(timer);
     timer = setTimeout(run, ms);
   };
   const run = () => {
+    timer = null;
+    running = true;
+    tickRequested = false;
     let next = 50;
     try {
       next = io.tick();
     } catch (error) {
       console.error("[daw-audio] IO tick failed", error);
+    } finally {
+      running = false;
     }
-    schedule(next);
+    schedule(tickRequested ? 0 : next);
   };
   io.requestTick = () => schedule(0);
   run();

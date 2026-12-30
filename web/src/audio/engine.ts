@@ -31,6 +31,13 @@ const WASM_URL = "/wasm/daw_worklet.wasm";
 const FLUSH_MS = 8;
 const FLUSH_SUSPENDED_MS = 100;
 const LOOPBACK_TIMEOUT_MS = 5_000;
+/** Grace period before suspending an AudioContext that became idle while hidden. */
+export const HIDDEN_IDLE_SUSPEND_MS = 1_000;
+/**
+ * Hidden duration after which a still-running AudioContext cycles suspend→resume on return
+ * to recover from macOS/Chromium CoreAudio throttling or system sleep.
+ */
+export const LONG_HIDDEN_RECOVERY_MS = 15_000;
 
 type AudioContextWithSink = AudioContext & { setSinkId?: (id: string) => Promise<void> };
 
@@ -100,6 +107,13 @@ export class BrowserAudioEngine implements AudioEnginePort {
   /** Session between `start_record` and its finalized event. */
   private recording: { sessionId: number; stopped: boolean } | null = null;
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
+  private hiddenIdleTimer: ReturnType<typeof setTimeout> | null = null;
+  private removeVisibilityListener: (() => void) | null = null;
+  private suspendedByIdle = false;
+  private hiddenAtWallMs: number | null = null;
+  private hiddenAtMonoMs: number | null = null;
+  private suspendInFlight: Promise<void> | null = null;
+  private recovery: Promise<void> | null = null;
   private loopback: ((result: LoopbackResult) => void) | null = null;
   private readonly calls = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
   private unhydrated: ReadonlySet<AssetHash> = new Set();
@@ -147,7 +161,7 @@ export class BrowserAudioEngine implements AudioEnginePort {
         }),
       ]);
       const telemetry = new Int32Array(sabs.telemetry);
-      this.runtime = {
+      const runtime: Runtime = {
         ctx,
         node,
         worker,
@@ -155,11 +169,31 @@ export class BrowserAudioEngine implements AudioEnginePort {
         commands: new CommandProducer(sabs.command),
         graphs: new GraphProducer(sabs.graph),
       };
-      const syncRunning = () => {
-        if (ctx.state !== "running") Atomics.store(telemetry, Tel.WorkletRunning, 0);
+      this.runtime = runtime;
+      let lastCtxState: string = ctx.state;
+      const onStateChange = () => {
+        if (this.runtime !== runtime) return;
+        const state = ctx.state as string;
+        const prev = lastCtxState;
+        lastCtxState = state;
+        if (state !== "running") Atomics.store(telemetry, Tel.WorkletRunning, 0);
+        if (state === "running") {
+          this.suspendedByIdle = false;
+        } else if (state === "interrupted" && prev !== "interrupted" && !this.isDocumentHidden()) {
+          void this.recoverContext(runtime, false);
+        }
       };
-      ctx.onstatechange = syncRunning;
-      syncRunning();
+      ctx.onstatechange = onStateChange;
+      if (ctx.state !== "running") Atomics.store(telemetry, Tel.WorkletRunning, 0);
+      if (typeof document !== "undefined") {
+        const onVisibilityChange = () => this.onVisibilityChange();
+        document.addEventListener("visibilitychange", onVisibilityChange);
+        this.removeVisibilityListener = () => document.removeEventListener("visibilitychange", onVisibilityChange);
+        if (document.hidden) {
+          this.recordHidden();
+          if (this.isIdleForSuspend() && ctx.state === "running") void this.suspendForIdle(runtime);
+        }
+      }
       node.onprocessorerror = () => {
         Atomics.store(telemetry, Tel.WorkletRunning, 0);
         this.failRecording("The audio engine stopped unexpectedly");
@@ -208,7 +242,10 @@ export class BrowserAudioEngine implements AudioEnginePort {
         break;
       case "take":
         // An earlier take may finish uploading while the next one records.
-        if (this.recording?.sessionId === message.sessionId) this.recording = null;
+        if (this.recording?.sessionId === message.sessionId) {
+          this.recording = null;
+          this.scheduleHiddenIdleSuspend();
+        }
         this.emitFinalized(message.event);
         break;
       case "tuner-pitch":
@@ -234,6 +271,7 @@ export class BrowserAudioEngine implements AudioEnginePort {
   private failRecording(message: string): void {
     if (!this.recording) return;
     this.recording = null;
+    this.scheduleHiddenIdleSuspend();
     this.emitFinalized({ status: "error", message });
   }
 
@@ -255,7 +293,182 @@ export class BrowserAudioEngine implements AudioEnginePort {
   }
 
   async resume(): Promise<void> {
-    await this.requireRuntime().ctx.resume();
+    const runtime = this.requireRuntime();
+    this.clearHiddenIdleTimer();
+    if (this.suspendInFlight) {
+      await this.suspendInFlight;
+      if (this.runtime !== runtime) return;
+    }
+    if (this.recovery) {
+      await this.recovery;
+      if (this.runtime !== runtime) return;
+    }
+    if ((runtime.ctx.state as string) !== "running") {
+      await runtime.ctx.resume();
+      if (this.runtime !== runtime) return;
+      this.suspendedByIdle = false;
+      this.scheduleFlush();
+      this.post({ type: "kick" });
+    } else {
+      this.suspendedByIdle = false;
+    }
+  }
+
+  // ─── Visibility & AudioContext lifecycle ──────────────────────────────────
+
+  private isDocumentHidden(): boolean {
+    return typeof document !== "undefined" && document.hidden;
+  }
+
+  private recordHidden(): void {
+    this.hiddenAtWallMs = Date.now();
+    this.hiddenAtMonoMs = performance.now();
+  }
+
+  private consumeHiddenDurationMs(): number {
+    const wall = this.hiddenAtWallMs === null ? 0 : Math.max(0, Date.now() - this.hiddenAtWallMs);
+    const mono = this.hiddenAtMonoMs === null ? 0 : Math.max(0, performance.now() - this.hiddenAtMonoMs);
+    this.hiddenAtWallMs = null;
+    this.hiddenAtMonoMs = null;
+    return Math.max(wall, mono);
+  }
+
+  private isIdleForSuspend(): boolean {
+    const runtime = this.runtime;
+    if (!runtime) return false;
+    return (
+      Atomics.load(runtime.telemetry, Tel.IsPlaying) === 0 &&
+      this.recording === null &&
+      this.loopback === null &&
+      this.input === null &&
+      this.tunerListeners.size === 0
+    );
+  }
+
+  private onVisibilityChange(): void {
+    const runtime = this.runtime;
+    if (!runtime) return;
+    if (this.isDocumentHidden()) {
+      this.recordHidden();
+      this.clearHiddenIdleTimer();
+      if (this.isIdleForSuspend() && (runtime.ctx.state === "running" || this.recovery !== null)) {
+        void this.suspendForIdle(runtime);
+      }
+      return;
+    }
+
+    const hiddenMs = this.consumeHiddenDurationMs();
+    this.clearHiddenIdleTimer();
+    const state = runtime.ctx.state as string;
+    if (state === "closed") return;
+
+    if (this.suspendedByIdle || this.suspendInFlight !== null || state === "interrupted") {
+      void this.recoverContext(runtime, false);
+      return;
+    }
+    if (
+      hiddenMs >= LONG_HIDDEN_RECOVERY_MS &&
+      state === "running" &&
+      this.recording === null &&
+      this.loopback === null
+    ) {
+      void this.recoverContext(runtime, true);
+      return;
+    }
+    if (state === "running") {
+      this.scheduleFlush();
+      this.post({ type: "kick" });
+    }
+  }
+
+  private suspendForIdle(runtime: Runtime): Promise<void> {
+    if (this.suspendInFlight) return this.suspendInFlight;
+    const task = (async () => {
+      try {
+        if (this.recovery) await this.recovery;
+        if (this.runtime !== runtime || !this.isDocumentHidden() || !this.isIdleForSuspend()) return;
+        if (runtime.ctx.state !== "running") return;
+        this.suspendedByIdle = true;
+        await runtime.ctx.suspend();
+        if (this.runtime !== runtime) return;
+        Atomics.store(runtime.telemetry, Tel.WorkletRunning, 0);
+      } catch {
+        if (this.runtime === runtime && runtime.ctx.state === "running") {
+          this.suspendedByIdle = false;
+        }
+      }
+    })().finally(() => {
+      if (this.suspendInFlight === task) this.suspendInFlight = null;
+    });
+    this.suspendInFlight = task;
+    return task;
+  }
+
+  private recoverContext(runtime: Runtime, cycleSuspend: boolean): Promise<void> {
+    if (this.recovery) return this.recovery;
+    const task = (async () => {
+      try {
+        if (this.suspendInFlight) await this.suspendInFlight;
+        if (this.runtime !== runtime) return;
+        const state = runtime.ctx.state as string;
+        if (state === "closed") return;
+        let didSuspend = false;
+        if (cycleSuspend && state === "running") {
+          this.suspendedByIdle = true;
+          await runtime.ctx.suspend();
+          if (this.runtime !== runtime) return;
+          Atomics.store(runtime.telemetry, Tel.WorkletRunning, 0);
+          didSuspend = true;
+        }
+        if (didSuspend || (runtime.ctx.state as string) !== "running") {
+          await runtime.ctx.resume();
+          if (this.runtime !== runtime) return;
+        }
+        this.suspendedByIdle = false;
+        if (Atomics.load(runtime.telemetry, Tel.QuantumUsMax) > 0) {
+          Atomics.store(runtime.telemetry, Tel.QuantumUsMax, 0);
+        }
+        this.scheduleFlush();
+        this.post({ type: "kick" });
+      } catch {
+        // Auto-resume without a user gesture can be rejected; the next `resume()` or command retries.
+      }
+    })().finally(() => {
+      if (this.recovery === task) this.recovery = null;
+    });
+    this.recovery = task;
+    return task;
+  }
+
+  private scheduleHiddenIdleSuspend(): void {
+    if (!this.runtime || !this.isDocumentHidden() || this.suspendedByIdle || this.hiddenIdleTimer !== null) return;
+    this.hiddenIdleTimer = setTimeout(() => {
+      this.hiddenIdleTimer = null;
+      const runtime = this.runtime;
+      if (!runtime || !this.isDocumentHidden() || !this.isIdleForSuspend()) return;
+      if (runtime.ctx.state === "running") void this.suspendForIdle(runtime);
+    }, HIDDEN_IDLE_SUSPEND_MS);
+  }
+
+  private clearHiddenIdleTimer(): void {
+    if (this.hiddenIdleTimer === null) return;
+    clearTimeout(this.hiddenIdleTimer);
+    this.hiddenIdleTimer = null;
+  }
+
+  private ensureActiveForCommand(): void {
+    this.clearHiddenIdleTimer();
+    const runtime = this.runtime;
+    if (!runtime) return;
+    if (
+      !this.suspendedByIdle &&
+      this.suspendInFlight === null &&
+      this.recovery === null &&
+      (runtime.ctx.state as string) !== "interrupted"
+    ) {
+      return;
+    }
+    void this.resume().catch(() => undefined);
   }
 
   // ─── Devices ──────────────────────────────────────────────────────────────
@@ -292,6 +505,7 @@ export class BrowserAudioEngine implements AudioEnginePort {
     const source = ctx.createMediaStreamSource(stream);
     source.connect(node);
     this.input = { stream, source };
+    this.clearHiddenIdleTimer();
   }
 
   closeInputStream(): void {
@@ -300,6 +514,7 @@ export class BrowserAudioEngine implements AudioEnginePort {
     this.input.source.disconnect();
     for (const track of this.input.stream.getTracks()) track.stop();
     this.input = null;
+    this.scheduleHiddenIdleSuspend();
   }
 
   // ─── Assets ───────────────────────────────────────────────────────────────
@@ -379,6 +594,10 @@ export class BrowserAudioEngine implements AudioEnginePort {
   sendCommand(cmd: AudioCommand): void {
     this.requireRuntime();
     switch (cmd.kind) {
+      case "play":
+      case "live_note":
+        this.ensureActiveForCommand();
+        break;
       case "arm_track":
         this.armedTrackId = cmd.trackId;
         break;
@@ -386,6 +605,7 @@ export class BrowserAudioEngine implements AudioEnginePort {
         this.startRecord(cmd);
         return;
       case "start_note_record":
+        this.ensureActiveForCommand();
         this.push(cmd, this.nextId++);
         return;
       case "run_loopback_chirp":
@@ -396,6 +616,7 @@ export class BrowserAudioEngine implements AudioEnginePort {
       case "stop":
       case "stop_record":
         if (this.recording) this.recording.stopped = true;
+        if (cmd.kind === "stop" || cmd.kind === "stop_record") this.scheduleHiddenIdleSuspend();
         break;
     }
     this.push(cmd, 0);
@@ -411,6 +632,7 @@ export class BrowserAudioEngine implements AudioEnginePort {
     if (!this.armedTrackId) return refuse("Arm a track to record");
     if (!this.input) return refuse("No audio input");
 
+    this.ensureActiveForCommand();
     const sessionId = this.nextId++;
     this.recording = { sessionId, stopped: false };
     this.post({ type: "take-track", sessionId, trackId: this.armedTrackId });
@@ -472,7 +694,7 @@ export class BrowserAudioEngine implements AudioEnginePort {
       const result = new Promise<LoopbackResult>((resolve) => {
         this.loopback = resolve;
       });
-      await ctx.resume();
+      await this.resume();
       if (borrowed) await this.openInputStream();
       this.push({ kind: "run_loopback_chirp" }, this.nextId++);
       const timeout = new Promise<LoopbackResult>((resolve) => {
@@ -485,18 +707,23 @@ export class BrowserAudioEngine implements AudioEnginePort {
       clearTimeout(timer);
       this.loopback = null;
       if (borrowed) this.closeInputStream();
+      this.scheduleHiddenIdleSuspend();
     }
   }
 
   listenToTuner(cb: (hz: number | null) => void): () => void {
     this.tunerListeners.add(cb);
+    this.clearHiddenIdleTimer();
     if (this.tunerListeners.size === 1) {
       this.post({ type: "tuner", sampleRateHz: this.requireRuntime().ctx.sampleRate });
     }
     return () => {
       if (!this.tunerListeners.delete(cb) || this.tunerListeners.size > 0) return;
       // The engine may be gone by the time the panel closes.
-      if (this.runtime) this.post({ type: "tuner", sampleRateHz: null });
+      if (this.runtime) {
+        this.post({ type: "tuner", sampleRateHz: null });
+        this.scheduleHiddenIdleSuspend();
+      }
     };
   }
 
@@ -513,10 +740,22 @@ export class BrowserAudioEngine implements AudioEnginePort {
   /** Releases the device, the worker and the context. */
   async dispose(): Promise<void> {
     if (!this.runtime) return;
-    this.closeInputStream();
-    if (this.flushTimer !== null) clearTimeout(this.flushTimer);
+    this.clearHiddenIdleTimer();
+    this.removeVisibilityListener?.();
+    this.removeVisibilityListener = null;
+    if (this.flushTimer !== null) {
+      clearTimeout(this.flushTimer);
+      this.flushTimer = null;
+    }
     const { ctx, node, worker } = this.runtime;
     this.runtime = null;
+    this.suspendedByIdle = false;
+    this.hiddenAtWallMs = null;
+    this.hiddenAtMonoMs = null;
+    this.suspendInFlight = null;
+    this.recovery = null;
+    this.closeInputStream();
+    ctx.onstatechange = null;
     node.disconnect();
     worker.terminate();
     await ctx.close();

@@ -48,6 +48,8 @@ export class StreamScheduler {
   private readonly source: StreamSource;
   private readonly tel: Int32Array;
   private readonly bound: (BoundSlot | null)[] = new Array(MAX_STREAMING_VOICES).fill(null);
+  /** Bitmask of slots whose `Slot.Epoch` is odd and still awaiting quiesce completion. */
+  private pendingQuiesce = 0;
   private readonly left = new Float32Array(FILL_FRAMES);
   private readonly right = new Float32Array(FILL_FRAMES);
   private readonly zeros = new Float32Array(FILL_FRAMES);
@@ -75,6 +77,11 @@ export class StreamScheduler {
   /** Clip bound to each slot, for tests and diagnostics. */
   boundClipIds(): (string | null)[] {
     return this.bound.map((b) => b?.clip.clipId ?? null);
+  }
+
+  /** Whether any slot still has an unfinished odd-epoch quiesce waiting on the AudioWorklet. */
+  hasPendingQuiesce(): boolean {
+    return this.pendingQuiesce !== 0;
   }
 
   /** Runs one scheduling pass. Returns `true` when rings still have room that data could fill. */
@@ -148,31 +155,52 @@ export class StreamScheduler {
     }
 
     unbound.sort((a, b) => a.start - b.start);
+    const claimed = new Array<boolean>(MAX_STREAMING_VOICES).fill(false);
     const next: { slot: number; stream: Stream }[] = [];
     for (const stream of unbound) {
       // Binding before the data is local would only count underruns.
       const from = this.openingClock(stream);
       if (from >= stream.end) continue;
       if (!this.source.prepare(stream.clip.assetHash, this.assetPos(map, stream.clip, from))) continue;
-      const slot = this.claimSlot(kept, stream);
+      const slot = this.claimSlot(kept, claimed, stream);
       if (slot < 0) break;
       kept[slot] = true;
+      claimed[slot] = true;
       next.push({ slot, stream });
     }
 
-    const released = this.bound.flatMap((b, i) => (b !== null && !kept[i] ? [i] : []));
+    const released: number[] = [];
+    for (let i = 0; i < MAX_STREAMING_VOICES; i++) {
+      if (!kept[i] && (this.bound[i] !== null || (this.pendingQuiesce & (1 << i)) !== 0)) {
+        released.push(i);
+      }
+    }
     const changed = [...next.map((n) => n.slot), ...released];
     if (changed.length === 0) return;
-    // From here the slots serve nobody until rebound, even if this pass is cut short.
-    for (const slot of changed) this.bound[slot] = null;
+    // Once quiesce begins, Slot.Epoch is odd until unbound/rebound and marked ready.
+    for (const slot of changed) {
+      this.bound[slot] = null;
+      this.pendingQuiesce |= 1 << slot;
+    }
     if (!this.producer.quiesce(changed)) return;
     for (const slot of released) {
       this.producer.unbind(slot);
       this.producer.ready(slot);
+      this.pendingQuiesce &= ~(1 << slot);
     }
     // The clock moved on while the AudioWorklet acknowledged.
-    if (!this.syncClock() || this.map?.seq !== map.seq) return;
-    for (const { slot, stream } of next) this.bind(map, slot, stream);
+    if (!this.syncClock() || this.map?.seq !== map.seq) {
+      for (const { slot } of next) {
+        this.producer.unbind(slot);
+        this.producer.ready(slot);
+        this.pendingQuiesce &= ~(1 << slot);
+      }
+      return;
+    }
+    for (const { slot, stream } of next) {
+      this.bind(map, slot, stream);
+      this.pendingQuiesce &= ~(1 << slot);
+    }
   }
 
   private openingClock(stream: Stream): number {
@@ -180,13 +208,13 @@ export class StreamScheduler {
     return Atomics.load(this.tel, Tel.PlaybackClock) === 0 ? this.clock : this.clock + LEAD_SAMPLES;
   }
 
-  private claimSlot(kept: readonly boolean[], stream: Stream): number {
+  private claimSlot(kept: readonly boolean[], claimed: readonly boolean[], stream: Stream): number {
     const free = kept.findIndex((k) => !k);
     if (free >= 0) return free;
     // Everything is spoken for: take the slot of the stream that starts last, if later than ours.
     let latest = -1;
     this.bound.forEach((b, i) => {
-      if (b && b.start > stream.start && (latest < 0 || b.start > this.bound[latest]!.start)) latest = i;
+      if (b && !claimed[i] && b.start > stream.start && (latest < 0 || b.start > this.bound[latest]!.start)) latest = i;
     });
     return latest;
   }
@@ -200,11 +228,18 @@ export class StreamScheduler {
     if (loopWraps(map) && (x.startSample !== y.startSample || x.endSample !== y.endSample)) return false;
     if (b.origin > Math.max(s.start, this.clock + LEAD_SAMPLES)) return false;
     if (b.end <= Math.max(s.start, this.clock)) return false;
+    // After a long background throttle the ring can be >1 full capacity behind: rebind cleanly.
+    if (!b.ended && this.clock - (b.origin + b.written) >= SLOT_CAPACITY) return false;
     return !(b.ended && s.end > b.end);
   }
 
   private bind(map: TransportMap, slot: number, stream: Stream): void {
     const origin = this.openingClock(stream);
+    if (origin >= stream.end) {
+      this.producer.unbind(slot);
+      this.producer.ready(slot);
+      return;
+    }
     const { clip } = stream;
     this.producer.bind(slot, {
       originClock: origin,
