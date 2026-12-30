@@ -23,6 +23,7 @@ import {
 } from "../audio/export/exportJob";
 import { ticksPerBar, type DawController, type DawUiSnapshot } from "../state/dawStore";
 import { formatLcdTime } from "./meters";
+import { Select } from "./controls/Select";
 
 export interface ExportPanelProps {
   controller: DawController;
@@ -196,24 +197,21 @@ export const ExportPanel: React.FC<ExportPanelProps> = ({ controller, snapshot }
       <div className="daw-row">
         <span>Range</span>
         <div className="daw-group">
-          <select
-            className="daw-select"
-            aria-label="Export range"
+          <Select<ExportRangeMode>
+            label="Export range"
             value={effectiveRange}
             disabled={isRendering}
-            onChange={(e) => {
-              const next = e.target.value as ExportRangeMode;
+            onChange={(next) => {
               setRangeMode(next);
               setTailEnabled(next === "entire");
               if (next === "bars") setBarEnd(songBars);
             }}
-          >
-            <option value="entire">Entire song</option>
-            <option value="loop" disabled={!hasLoop}>
-              Loop
-            </option>
-            <option value="bars">Custom bars</option>
-          </select>
+            options={[
+              { value: "entire", label: "Entire song" },
+              { value: "loop", label: "Loop", disabled: !hasLoop },
+              { value: "bars", label: "Custom bars" },
+            ]}
+          />
           <span className="daw-mono daw-secondary" data-testid="export-range-readout">
             {rangePreview}
           </span>
@@ -249,19 +247,21 @@ export const ExportPanel: React.FC<ExportPanelProps> = ({ controller, snapshot }
 
       <div className="daw-row">
         <span>Source</span>
-        <select
-          className="daw-select"
-          aria-label="Export source"
+        <Select<ExportSourceMode>
+          label="Export source"
           value={effectiveSource}
           disabled={isRendering}
-          onChange={(e) => setSourceMode(e.target.value as ExportSourceMode)}
-        >
-          <option value="master">Master mix</option>
-          <option value="track" disabled={!canExportTrack}>
-            {selectedTrack && canExportTrack ? `Track: ${selectedTrack.name}` : "Selected track"}
-          </option>
-          <option value="stems">All stems (.zip)</option>
-        </select>
+          onChange={setSourceMode}
+          options={[
+            { value: "master", label: "Master mix" },
+            {
+              value: "track",
+              label: selectedTrack && canExportTrack ? `Track: ${selectedTrack.name}` : "Selected track",
+              disabled: !canExportTrack,
+            },
+            { value: "stems", label: "All stems (.zip)" },
+          ]}
+        />
       </div>
 
       {effectiveSource === "stems" && (
@@ -278,17 +278,17 @@ export const ExportPanel: React.FC<ExportPanelProps> = ({ controller, snapshot }
       <div className="daw-row">
         <span>Format</span>
         <div className="daw-group">
-          <select
-            className="daw-select"
-            aria-label="Export format"
+          <Select<ExportFormat>
+            label="Export format"
             value={format}
             disabled={isRendering}
-            onChange={(e) => setFormat(e.target.value as ExportFormat)}
-          >
-            <option value="wav24">WAV 24-bit</option>
-            <option value="wav16">WAV 16-bit (TPDF)</option>
-            <option value="wavf32">WAV 32-bit float</option>
-          </select>
+            onChange={setFormat}
+            options={[
+              { value: "wav24", label: "WAV 24-bit" },
+              { value: "wav16", label: "WAV 16-bit (TPDF)" },
+              { value: "wavf32", label: "WAV 32-bit float" },
+            ]}
+          />
           <span className="daw-mono daw-secondary">48 kHz</span>
         </div>
       </div>

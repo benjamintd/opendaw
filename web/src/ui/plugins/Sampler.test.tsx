@@ -5,6 +5,7 @@ import { SAMPLE_PACKS } from "../../audio/shared/packs";
 import { TEST_SESSION, createHarness } from "../../state/testHarness";
 import { instrumentUri } from "../../state/notes";
 import { DawApp } from "../DawApp";
+import { chooseOption, optionLabels } from "../controls/testing";
 
 afterEach(cleanup);
 
@@ -37,8 +38,9 @@ it("changes the pack by name, in one undo step", async () => {
   await act(() => h.controller.addTrack("piano"));
   const title = () => document.querySelector(".daw-device-card__title")!;
   const select = screen.getByRole("combobox", { name: "Pack" });
-  expect([...(select as HTMLSelectElement).options].map((o) => o.text)).toEqual(SAMPLE_PACKS.map((p) => p.name));
-  await act(async () => void fireEvent.change(select, { target: { value: "1" } }));
+  expect(optionLabels(select)).toEqual(SAMPLE_PACKS.map((p) => p.name));
+  chooseOption(select, SAMPLE_PACKS[1].name);
+  await act(async () => undefined);
   expect(title()).toHaveTextContent("Electric Piano");
   expect(screen.getByText(SAMPLE_PACKS[1].credit)).toBeVisible();
   // Its own progress, not that of the packs of other tracks.

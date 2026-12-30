@@ -1,6 +1,7 @@
 import React, { useMemo, useSyncExternalStore } from "react";
 import { FACTORY_PRESETS } from "../../contracts";
 import type { DawController } from "../../state/dawStore";
+import { Select, type SelectGroup, type SelectOption } from "../controls/Select";
 
 interface Choice {
   value: string;
@@ -33,31 +34,21 @@ export const PresetSelect: React.FC<{
   }, [uri, user]);
   if (groups.length === 0) return null;
   return (
-    <select
-      className="daw-select daw-preset-select"
-      aria-label="Preset"
+    <Select
+      className="daw-preset-select"
+      size="sm"
+      label="Preset"
+      placeholder="Preset"
       disabled={disabled}
-      value=""
-      onChange={(e) => {
-        const preset = groups.flatMap(([, choices]) => choices).find((p) => p.value === e.target.value);
+      value={null}
+      onChange={(value) => {
+        const preset = groups.flatMap(([, choices]) => choices).find((p) => p.value === value);
         if (preset) void controller.applyPluginPreset(pluginId, preset.name, preset.params);
       }}
-    >
-      <option value="">Preset</option>
-      {groups.map(([label, choices]) => {
-        const options = choices.map(({ value, name }) => (
-          <option key={value} value={value}>
-            {name}
-          </option>
-        ));
-        return label ? (
-          <optgroup key={label} label={label}>
-            {options}
-          </optgroup>
-        ) : (
-          <React.Fragment key={label}>{options}</React.Fragment>
-        );
+      options={groups.flatMap<SelectOption<string> | SelectGroup<string>>(([label, choices]) => {
+        const options = choices.map(({ value, name }) => ({ value, label: name }));
+        return label ? [{ label, options }] : options;
       })}
-    </select>
+    />
   );
 };

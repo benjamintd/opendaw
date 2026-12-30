@@ -24,6 +24,7 @@ import {
 } from "./pianoRollView";
 import { wheelTimeline, type TimelineLink } from "./timelineLink";
 import { isTextInputTarget } from "./shortcuts";
+import { Slider } from "./controls/Slider";
 
 const DRAG_THRESHOLD_PX = 3;
 /** Key prefix under which clicked keys and auditioned notes sound. */
@@ -460,18 +461,18 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ controller, snapshot, trac
         >
           Quantize
         </button>
-        <label className="daw-row" data-tip="Quantize strength">
-          <input
-            type="range"
-            min={0}
-            max={100}
-            step={5}
-            aria-label="Quantize strength"
-            value={snapshot.quantizeStrengthPct}
-            onChange={(e) => noteEditor.setQuantizeStrength(Number(e.target.value))}
-          />
-          <span className="daw-mono daw-readout-percent">{formatPercent(snapshot.quantizeStrengthPct)}</span>
-        </label>
+        <Slider
+          label="Quantize strength"
+          tip="Quantize strength"
+          min={0}
+          max={100}
+          step={5}
+          defaultValue={100}
+          value={snapshot.quantizeStrengthPct}
+          onCommit={(percent) => noteEditor.setQuantizeStrength(percent)}
+          formatValue={formatPercent}
+          showValue
+        />
         <div className="daw-group" role="group" aria-label="Transpose">
           {([[-12, "−12"], [-1, "−1"], [1, "+1"], [12, "+12"]] as const).map(([semitones, label]) => (
             <button

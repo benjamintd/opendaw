@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
-import { agentWorkspace, join, meterIsLit, readHealth, serverSong, trackHeader, uniqueSong, visit, writeSloppyHitsWav, writeToneWav } from "./helpers.ts";
+import { agentWorkspace, chooseOption, join, meterIsLit, readHealth, serverSong, trackHeader, uniqueSong, visit, writeSloppyHitsWav, writeToneWav } from "./helpers.ts";
 
 const CLIP_TABLE = 3;
 const ClipField = { Mute: 3, AssetHash: 5, AssetOffsetSamples: 6, LengthSamples: 7, Deleted: 11 };
@@ -576,7 +576,7 @@ test("plays the sampled piano in the browser and renders it with daw", async ({ 
 
   // The browser's export is the same file, with recordings from its cache or from the server.
   await page.getByRole("button", { name: /^Export/ }).first().click();
-  await page.getByLabel("Export range").selectOption("bars");
+  await chooseOption(page.getByLabel("Export range"), "Custom bars");
   await page.getByLabel("End bar").fill("3");
   await page.getByLabel("+2s tail").uncheck();
   await page.evaluate(() => Reflect.deleteProperty(window, "showSaveFilePicker"));
@@ -607,8 +607,8 @@ test("plays four sample packs at once, and exports the same file as daw", async 
     await page.getByTestId("context-menu").getByText("Add piano").click();
     await expect(trackHeader(page, `Piano ${i + 1}`)).toHaveCount(1);
     const picker = page.getByRole("combobox", { name: "Pack" });
-    await expect(picker).toHaveValue("0");
-    if (i > 0) await picker.selectOption({ label: name });
+    await expect(picker).toHaveText("Grand Piano");
+    if (i > 0) await chooseOption(picker, name);
     await expect(page.locator(".daw-device-card__title")).toHaveText(name);
   }
   // One undo step, and back.
@@ -656,7 +656,7 @@ test("plays four sample packs at once, and exports the same file as daw", async 
   expect((await readHealth(page)).nanFaults).toBe(0);
 
   await page.getByRole("button", { name: /^Export/ }).first().click();
-  await page.getByLabel("Export range").selectOption("bars");
+  await chooseOption(page.getByLabel("Export range"), "Custom bars");
   await page.getByLabel("End bar").fill("3");
   await page.getByLabel("+2s tail").uncheck();
   await page.evaluate(() => Reflect.deleteProperty(window, "showSaveFilePicker"));
@@ -726,7 +726,7 @@ test("drops a sample on a drum pad, which others hear and daw renders like the b
   agent.daw("render", "--bars", "1..2", "--out", info.outputPath("beat.wav"));
 
   await page.getByRole("button", { name: /^Export/ }).first().click();
-  await page.getByLabel("Export range").selectOption("bars");
+  await chooseOption(page.getByLabel("Export range"), "Custom bars");
   await page.getByLabel("End bar").fill("2");
   await page.getByLabel("+2s tail").uncheck();
   await page.evaluate(() => Reflect.deleteProperty(window, "showSaveFilePicker"));
@@ -910,7 +910,7 @@ test("ducks a synth under a muted kick, syncs an echo, and adds the filter and t
 
   const comp = card("Compressor");
   const source = comp.getByRole("combobox", { name: "Sidechain Source" });
-  await source.selectOption({ label: "Drums 1" });
+  await chooseOption(source, "Drums 1");
   await comp.getByRole("button", { name: "Sidechain Pre-fader" }).click();
   await expect(comp.getByRole("button", { name: "Sidechain Pre-fader" })).toHaveAttribute("aria-pressed", "true");
   await card("Stereo Delay").getByRole("radio", { name: "1/8D" }).click();
@@ -918,7 +918,7 @@ test("ducks a synth under a muted kick, syncs an echo, and adds the filter and t
   await card("Chorus / Tremolo").getByRole("radio", { name: "1/8", exact: true }).click();
   await card("Auto-Filter").getByRole("radio", { name: "BP" }).click();
   await expect(card("Auto-Filter").getByRole("radio", { name: "BP" })).toBeChecked();
-  await card("Tape / Lo-Fi").getByRole("combobox", { name: "Preset" }).selectOption({ label: "Broken Deck" });
+  await chooseOption(card("Tape / Lo-Fi").getByRole("combobox", { name: "Preset" }), "Broken Deck");
 
   for (const size of [{ width: 1440, height: 900 }, { width: 800, height: 700 }]) {
     await page.setViewportSize(size);
@@ -966,7 +966,7 @@ test("ducks a synth under a muted kick, syncs an echo, and adds the filter and t
   expect((await readHealth(page)).nanFaults).toBe(0);
 
   await page.getByRole("button", { name: /^Export/ }).first().click();
-  await page.getByLabel("Export range").selectOption("bars");
+  await chooseOption(page.getByLabel("Export range"), "Custom bars");
   await page.getByLabel("End bar").fill("3");
   await page.getByLabel("+2s tail").uncheck();
   await page.evaluate(() => Reflect.deleteProperty(window, "showSaveFilePicker"));
@@ -984,7 +984,7 @@ test("ducks a synth under a muted kick, syncs an echo, and adds the filter and t
   await page.getByTestId("context-menu").getByText("Delete track").click();
   await expect(trackHeader(page, "Drums 1")).toHaveCount(0);
   await trackHeader(page, "Synth 1").click();
-  await expect(source).toHaveValue(/.+/);
+  await expect(source).toHaveText("Deleted track");
   await expect(comp.locator("[data-testid^=plugin-diag-]")).toBeVisible();
   await comp.screenshot({ path: info.outputPath("gone.png") });
 });

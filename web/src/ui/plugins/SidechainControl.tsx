@@ -2,6 +2,7 @@ import React from "react";
 import { sidechainSources } from "../../state/tracks";
 import { formatHz } from "../meters";
 import { Bay, editorControls, type EditorProps } from "./editorKit";
+import { Select } from "../controls/Select";
 
 const formatLowCut = (hz: number) => (hz <= 20 ? "Off" : formatHz(hz));
 const formatHighCut = (hz: number) => (hz >= 20_000 ? "Off" : formatHz(hz));
@@ -19,25 +20,23 @@ export const SidechainControl: React.FC<EditorProps> = (props) => {
   return (
     <Bay title="Sidechain">
       <div className="daw-sidechain__source">
-        <select
-          className="daw-select"
-          aria-label="Sidechain Source"
-          data-tip="What the detector listens to"
+        <Select
+          className="daw-sidechain__select"
+          size="sm"
+          label="Sidechain Source"
+          tip="What the detector listens to"
           disabled={!isEditor}
           value={source ?? ""}
-          onChange={(e) => void controller.setPluginSidechain(pluginId, e.target.value || null)}
-        >
-          <option value="">Int</option>
-          {sources.map((t) => (
-            <option key={t.id} value={t.id}>
-              {t.name}
-            </option>
-          ))}
-          {/* It is still set, though it does nothing: the card says why. */}
-          {source !== null && !sources.some((t) => t.id === source) && (
-            <option value={source}>{track && !track.deleted ? track.name : "Deleted track"}</option>
-          )}
-        </select>
+          onChange={(id) => void controller.setPluginSidechain(pluginId, id || null)}
+          options={[
+            { value: "", label: "Int" },
+            ...sources.map((t) => ({ value: t.id, label: t.name })),
+            // It is still set, though it does nothing: the card says why.
+            ...(source !== null && !sources.some((t) => t.id === source)
+              ? [{ value: source, label: track && !track.deleted ? track.name : "Deleted track" }]
+              : []),
+          ]}
+        />
         <button
           type="button"
           className={`daw-led-toggle ${preFader ? "daw-led-toggle--on" : ""}`}

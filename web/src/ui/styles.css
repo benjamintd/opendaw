@@ -134,18 +134,8 @@
   line-height: var(--lh-xs);
 }
 
-.daw-quantize input {
-  flex: 1 1 0;
-  min-width: 0;
-}
-
 .daw-quantize__label {
   width: 60px;
-}
-
-.daw-quantize__value {
-  width: 36px;
-  text-align: right;
 }
 
 .daw-quantize__status {
@@ -585,12 +575,13 @@
   max-width: 280px;
   max-height: calc(100vh - 8px);
   overflow-y: auto;
-  padding: var(--sp-1);
-  background: var(--bg-3);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--rad-md);
-  font-size: var(--text-sm);
-  line-height: var(--lh-sm);
+  padding: 6px;
+  background: var(--surface-popover);
+  border: 1px solid var(--edge-strong);
+  border-radius: var(--rad-popover);
+  box-shadow: var(--shadow-popover);
+  font-size: var(--type-label);
+  line-height: var(--type-label-lh);
 }
 
 .daw-menu:focus {
@@ -600,13 +591,13 @@
 .daw-menu__item {
   display: flex;
   align-items: center;
-  gap: var(--sp-1);
-  min-height: 24px;
+  gap: var(--sp-2);
+  min-height: 28px;
   flex-shrink: 0;
-  padding: 0 var(--sp-2) 0 var(--sp-1);
+  padding: 0 var(--sp-2);
   background: transparent;
   border: 0;
-  border-radius: var(--rad-xs);
+  border-radius: 6px;
   color: var(--text-primary);
   font: inherit;
   text-align: left;
@@ -615,18 +606,19 @@
 
 .daw-menu__item:hover:not(:disabled),
 .daw-menu__item:focus {
-  background: var(--sem-mute);
-  color: var(--ink-on-accent);
+  background: var(--surface-hover);
   outline: none;
 }
 
 .daw-menu__item:disabled {
-  opacity: var(--alpha-muted);
+  color: var(--ink-disabled);
   cursor: default;
 }
 
 .daw-menu__tick {
+  display: flex;
   width: 12px;
+  color: var(--role-select);
   flex-shrink: 0;
 }
 
@@ -637,16 +629,12 @@
 
 .daw-menu__shortcut {
   margin-left: var(--sp-3);
-  color: var(--text-secondary);
-}
-
-.daw-menu__item:hover:not(:disabled) .daw-menu__shortcut,
-.daw-menu__item:focus .daw-menu__shortcut {
-  color: inherit;
+  color: var(--ink-3);
+  font-size: var(--type-caption);
 }
 
 .daw-menu__heading {
-  padding: var(--sp-0-5) var(--sp-5);
+  padding: var(--sp-0-5) 28px;
   font-size: var(--text-xs);
   color: var(--text-secondary);
 }
@@ -958,6 +946,15 @@
   cursor: pointer;
 }
 
+.daw-fader:focus-visible {
+  outline: none;
+}
+
+.daw-fader:focus-visible .daw-fader__thumb {
+  outline: 2px solid var(--role-select);
+  outline-offset: 2px;
+}
+
 .daw-fader--disabled {
   opacity: var(--alpha-muted);
   cursor: not-allowed;
@@ -966,8 +963,9 @@
 .daw-fader--horizontal {
   flex: 1 1 0;
   min-width: 20px;
-  height: 16px;
-  padding: 0 var(--sp-1);
+  height: 20px;
+  /* The thumb stands out by half at both ends. */
+  padding: 0 6px;
 }
 
 .daw-fader--vertical {
@@ -978,7 +976,7 @@
 
 .daw-fader__track {
   position: relative;
-  background: var(--bg-0);
+  background: var(--edge-strong);
   border-radius: var(--rad-xs);
 }
 
@@ -996,7 +994,7 @@
   position: absolute;
   left: 0;
   bottom: 0;
-  background: var(--border-strong);
+  background: var(--ink-2);
   border-radius: var(--rad-xs);
 }
 
@@ -1019,9 +1017,10 @@
 .daw-fader--horizontal .daw-fader__thumb {
   top: -4px;
   left: var(--fader-pos);
-  width: 6px;
+  width: 12px;
   height: 12px;
-  margin-left: -3px;
+  margin-left: -6px;
+  border-radius: 50%;
 }
 
 .daw-fader--vertical .daw-fader__thumb {
@@ -1141,8 +1140,9 @@
   overflow: hidden;
 }
 
-.daw-notes__tools input[type="range"] {
-  width: 84px;
+.daw-notes__tools .ctl-slider {
+  flex: none;
+  width: 136px;
 }
 
 .daw-notes__canvas {
@@ -1732,7 +1732,7 @@
   background: var(--bg-0);
   border: 1px solid var(--sem-agent);
   border-radius: var(--rad-sm);
-  font-family: var(--font-mono);
+  font-family: var(--font-code);
   font-size: var(--text-xs);
   overflow-wrap: anywhere;
   color: var(--ink-bright);

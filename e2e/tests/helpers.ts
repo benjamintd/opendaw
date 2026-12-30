@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { expect, type Browser, type Page, type TestInfo } from "@playwright/test";
+import { expect, type Browser, type Locator, type Page, type TestInfo } from "@playwright/test";
 import { DAW_BIN, WEB_URL, mintJwt } from "../env.ts";
 
 export const uniqueSong = () => `e2e-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -30,6 +30,12 @@ export async function visit(page: Page, songId: string, name: string): Promise<P
 
 export const trackHeader = (page: Page, name: string) =>
   page.locator("[data-testid^=track-header-]").filter({ has: page.getByText(name, { exact: true }) });
+
+/** Picks from one of the app's own dropdowns, on which `selectOption` does not work. Its text is the choice. */
+export async function chooseOption(select: Locator, label: string): Promise<void> {
+  await select.click();
+  await select.page().getByRole("listbox").getByRole("option", { name: label, exact: true }).click();
+}
 
 export async function readHealth(page: Page): Promise<{ nanFaults: number; dropouts: number }> {
   await page.getByTestId("diagnostics-pill").click();

@@ -12,7 +12,7 @@ Most browser DAWs fail visually for one of two reasons: either they copy SaaS we
 
 Musicians coming from **Logic Pro** and **Ableton Live** expect a **precision dark-studio instrument**:
 1. **Immediate spatial familiarity** (top transport LCD, aligned left track headers, zoomable timeline canvas, bottom dockable Mixer / horizontal Device Chain, right collapsible Activity/Audio drawer).
-2. **High information density without visual noise** (10–12 px typography, `4 px` spatial grid, `tabular-nums` monospace readouts, crisp `1 px` hairlines).
+2. **High information density without visual noise** (11–13 px typography, `4 px` spatial grid, `tabular-nums` readouts, crisp `1 px` hairlines).
 3. **Zero unnecessary copy** — controls communicate through universal DAW glyphs, physical unit readouts, and color/shape states rather than prose paragraphs.
 4. **One canonical token source of truth** (`web/src/ui/tokens.ts`) driving both CSS custom properties and Canvas 2D draw calls with mechanical parity enforcement.
 
@@ -106,27 +106,37 @@ The viewport is locked to `100vw × 100vh; overflow: hidden` on a strict **`4 px
 
 **Single Source of Truth:** `web/src/ui/tokens.ts` is the sole canonical definition. `tokens.css` custom properties MUST match `tokens.ts` bit-for-bit (enforced by a mandatory Chunk 7b Vitest parity test, or injected at boot via `applyTokensToRoot()`).
 
-#### A. Neutral Dark-Studio Surface Ladder (Zero Pure `#000`, Zero Blue-Tint Bias)
-| Token | Hex | Role |
-| :--- | :--- | :--- |
-| `--bg-0` | `#111214` | Recessed troughs: LCD well, meter wells, timeline empty void |
-| `--bg-1` | `#17181B` | Primary timeline lane canvas & mixer channel wells |
-| `--bg-2` | `#1E2024` | Structural chrome: transport bar, track headers, bottom dock, right drawer |
-| `--bg-3` | `#26292E` | Raised controls, plugin device cards, active tab surfaces |
-| `--bg-4` | `#30343B` | Hover states, pressed buttons, selected track/row highlight |
-| `--ink-on-accent` | `#111214` | Foreground text/glyphs on **all** active solid semantic fills (guarantees WCAG AA `4.74:1`–`8.73:1` across all 6 accents!) |
-| `--ink-bright` | `#F4F4F6` | High-contrast ink for clip headers & local playhead |
+#### A. Surfaces, Edges & Text (BEN-94)
 
-#### B. Semantic DAW Accent Tokens (Never Reused for Arbitrary Chrome!)
-| Token | Hex | Ink | Contrast | Exclusive Semantic Meaning |
-| :--- | :--- | :--- | ---: | :--- |
-| `--sem-record` | `#EF4444` | `--ink-on-accent` | `4.74:1` | Record button, `R` arm active, live recording waveform, meter clip (`>= 0 dBFS`), overrun error |
-| `--sem-solo` | `#F59E0B` | `--ink-on-accent` | `8.73:1` | `S` solo active, loop brace active, meter caution (`-6..0 dBFS`), `CompileDiagnostic` / stale warning |
-| `--sem-mute` | `#3B82F6` | `--ink-on-accent` | `5.25:1` | `M` mute active, selected clip/focus ring (`:focus-visible`), primary active tab indicator |
-| `--sem-monitor` | `#F97316` | `--ink-on-accent` | `6.85:1` | `I` input monitor active, `LL` low-latency mode active |
-| `--sem-healthy` | `#22C55E` | `--ink-on-accent` | `8.29:1` | Play active, `Synced` status dot, nominal meter range (`< -6 dBFS`), calibration pass |
-| `--sem-agent` | `#A855F7` | `--ink-on-accent` | `4.92:1` | AI agent peer badge (`[A]`), agent activity rows, agent token indicators |
-| `--sem-playhead` | `#F4F4F6` | — | — | Local playhead hairline & top triangle |
+Name a color by what it does. Panels are told apart by tone first and by lines second.
+
+| Token | Hex | Role | Old name |
+| :--- | :--- | :--- | :--- |
+| `--surface-canvas` | `#0C0D0F` | Timeline void, wells, text on a colored or light fill | `--bg-0`, `--ink-on-accent` |
+| `--surface-lane` | `#101114` | Timeline lanes, mixer wells | `--bg-1` |
+| `--surface-panel` | `#141518` | Top bar, track headers, dock, drawer | `--bg-2` |
+| `--surface-control` | `#1D1F23` | A control at rest, a device card | `--bg-3` |
+| `--surface-hover` | `#26282D` | Hover, the chosen segment, the row that the keys are on | `--bg-4` |
+| `--surface-popover` | `#1F2126` | Popovers, lists and menus | |
+| `--edge-line` | `#24262B` | Lines between parts of a panel | `--border-hairline`, `--border-subtle` |
+| `--edge-strong` | `#33363D` | Around what floats, the empty part of a slider, a pressed control | `--border-strong` |
+| `--ink-1` / `--ink-2` / `--ink-3` | `#EEEFF1` / `#A3A7B0` / `#858A94` | Values and names / labels / shortcuts and ruler. All reach `4.5:1` on every surface up to the popover | `--text-primary`, `--ink-bright` / `--text-secondary` / `--text-muted` |
+| `--ink-disabled` | `#5B5F68` | Disabled text only | |
+
+The old names are aliases and go away with the screens that still use them.
+
+#### B. One Job per Color
+
+| Token | Hex | Exclusive meaning | Old name |
+| :--- | :--- | :--- | :--- |
+| `--role-select` | `#6D9BFF` | Selection, focus, the check on the current choice | `--sem-mute` |
+| `--role-record` | `#F2555A` | Record, `R` armed, live recording, meter clip, errors | `--sem-record` |
+| `--role-solo` | `#F0B429` | `S`, loop brace, meter caution, warnings | `--sem-solo` |
+| `--role-signal` | `#3ECF8E` | Signal in range, `Synced`, a passed calibration | `--sem-healthy` |
+| `--role-agent` | `#B18CFF` | AI agent peers and their activity | `--sem-agent` |
+
+`--sem-monitor` (`#F97316`: input monitor, `LL`) keeps its color and has no role yet. The playhead is `--ink-1`.
+Text on a colored fill is `--surface-canvas`.
 
 #### C. Strict Opacity Scale (Exactly 7 Legal Alpha Tokens — Zero Ad-Hoc `rgba()`!)
 Numeric base tokens (`--alpha-06`..`--alpha-92`) with semantic aliases; every CSS & Canvas alpha MUST reference one of these 7 values (using `rgb24WithAlpha(rgb, alpha)` in `tokens.ts` for runtime `Track.color_rgb`):
@@ -151,13 +161,18 @@ Numeric base tokens (`--alpha-06`..`--alpha-92`) with semantic aliases; every CS
 
 #### E. Spacing, Radii, Typography & Accessibility
 - **Spacing (`4 px` base):** `--sp-0-5: 2px`, `--sp-1: 4px`, `--sp-2: 8px`, `--sp-3: 12px`, `--sp-4: 16px`, `--sp-5: 20px`.
-- **Border Radii:** `--rad-xs: 2px`, `--rad-sm: 3px`, `--rad-md: 5px`.
-- **Typography (strictly 4 sizes):**
-  - `--font-sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif`
-  - `--font-mono: ui-monospace, "SFMono-Regular", "JetBrains Mono", Menlo, monospace`
-  - `--text-xs: 10px / 14px`, `--text-sm: 11px / 16px`, `--text-base: 12px / 16px`, `--text-lcd: 14px / 18px`.
-  - Every dynamic number MUST use `--font-mono` + `font-variant-numeric: tabular-nums`.
-- **Accessibility:** All interactive elements show `2 px solid var(--sem-mute)` on `:focus-visible`; custom faders/knobs expose `role="slider"`, `aria-valuemin`, `aria-valuemax`, `aria-valuenow`, `aria-valuetext`.
+- **Control heights:** `20 px` in a track or device, `24 px` in a panel, `28 px` in the top bar, with radii of `5`, `6` and `7 px`. Nothing in between. Popovers and cards: `10 px`. (`--rad-xs`, `--rad-sm` and `--rad-md` are from before.)
+- **Typography:** Inter for everything, also for numbers, which add `font-variant-numeric: tabular-nums`. The site serves the font itself; it never asks a font service. `--font-mono` is an alias of `--font-sans`; `--font-code` is for tokens and invites.
+  - `--type-position: 17 px`, `--type-title: 13 px`, `--type-label: 12 px`, `--type-caption: 11 px`. (`--text-xs` and `--text-lcd` are from before.)
+- **Accessibility:** All interactive elements show a `2 px` ring of `--role-select` on `:focus-visible`; custom faders/knobs expose `role="slider"`, `aria-valuemin`, `aria-valuemax`, `aria-valuenow`, `aria-valuetext`.
+
+#### F. Shared Controls (`web/src/ui/controls/`)
+
+1. No native `<select>` or `<input type="range">`. Use `Select`, `Slider`, `FaderControl` for a shared parameter, and `PanKnob` for every pan.
+2. One set of states: rest, hover, pressed, focus, on, disabled. **On is a light fill** (or the color with that meaning), never a blue outline: blue outlines are focus.
+3. Things that are used together share one shape: `ButtonGroup`, `SplitButton` (a button and its settings), `SegmentedControl` (one of a few).
+4. The gestures of all sliders are in `useDragValue`: drag, `Shift` for fine, arrows, Page Up/Down, Home/End, double-click to reset. A drag reads the layout once, on the press, and renders nothing through React.
+5. A list closes on a choice, `Escape`, a press elsewhere or a scroll, and its keys never reach the app's shortcuts.
 
 ---
 

@@ -37,7 +37,9 @@ describe("audio quantize panel", () => {
     expect(panel.textContent).toContain("Analyzing");
     await settle();
     expect(within(panel).getByTestId("audio-quantize-status").textContent).toContain("16 slices");
-    fireEvent.change(within(panel).getByLabelText("Threshold"), { target: { value: "60" } });
+    const threshold = within(panel).getByRole("slider", { name: "Threshold" });
+    for (const key of [...Array(4).fill("PageUp"), ...Array(5).fill("ArrowUp")]) fireEvent.keyDown(threshold, { key });
+    fireEvent.keyUp(threshold);
     await settle();
     expect(panel.textContent).toContain("60%");
     expect(within(panel).getByTestId("audio-quantize-status").textContent).toContain("8 slices");

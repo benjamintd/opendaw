@@ -7,6 +7,7 @@ import { isOnLowLatencyPath } from "../../state/tracks";
 import { DawApp } from "../DawApp";
 import { createParamTaper } from "../tapers";
 import { formatParamValue } from "../meters";
+import { chooseOption } from "../controls/testing";
 
 const uri = (name: string) => `daw://builtin/${name}`;
 const descriptor = (name: string) => BUILTIN_PLUGINS.find((d) => d.uri === uri(name))!;
@@ -43,7 +44,7 @@ describe("studio effects", () => {
     await act(() => controller.setPluginParam(id, tone, 900));
     await act(() => controller.setPluginParam(id, paramId("drive", "output_db"), -20));
     const before = sync.appliedBatches.length;
-    fireEvent.change(card.getByRole("combobox", { name: "Preset" }), { target: { value: "Edge of Breakup" } });
+    chooseOption(card.getByRole("combobox", { name: "Preset" }), "Edge of Breakup");
     await waitFor(() => expect(sync.appliedBatches).toHaveLength(before + 1));
     expect(sync.appliedBatches[before]).toMatchObject({ label: "Preset Edge of Breakup" });
     expect([param(id, model), param(id, drive), param(id, tone)]).toEqual([0, 14, 7000]);

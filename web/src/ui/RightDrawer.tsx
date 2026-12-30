@@ -8,6 +8,7 @@ import { formatMs } from "./meters";
 import { INPUT_MODE_LABEL } from "./TrackHeaders";
 import { rateMismatchText } from "./TransportBar";
 import { Tuner } from "./Tuner";
+import { Select } from "./controls/Select";
 
 const RTL_NUDGES_SAMPLES = [-16, -1, 1, 16] as const;
 const INPUT_METER_WIDTH_PX = 246;
@@ -167,15 +168,15 @@ const AgentTokens: React.FC<{ controller: DawController; snapshot: DawUiSnapshot
           value={label}
           onChange={(e) => setLabel(e.target.value)}
         />
-        <select
-          className="daw-select"
-          aria-label="Token role"
+        <Select<Role>
+          label="Token role"
           value={role}
-          onChange={(e) => setRole(e.target.value as Role)}
-        >
-          <option value="editor">editor</option>
-          <option value="viewer">viewer</option>
-        </select>
+          onChange={setRole}
+          options={[
+            { value: "editor", label: "editor" },
+            { value: "viewer", label: "viewer" },
+          ]}
+        />
         <button type="submit" className="daw-btn daw-btn--xs">
           + Token
         </button>
@@ -243,22 +244,18 @@ const AudioSetup: React.FC<RightDrawerProps> = ({ controller, snapshot, meterReg
   const deviceSelect = (label: string, kind: MediaDeviceKind, value: string, onSelect: (id: string) => void) => (
     <label className="daw-row">
       <span>{label}</span>
-      <select
-        className="daw-select daw-device-select"
-        aria-label={`${label} device`}
+      <Select
+        className="daw-device-select"
+        label={`${label} device`}
         value={value}
+        placeholder="Default"
         disabled={locked}
-        onChange={(e) => onSelect(e.target.value)}
-      >
-        <option value="default">Default</option>
-        {devices
-          .filter((d) => d.kind === kind)
-          .map((d) => (
-            <option key={d.deviceId} value={d.deviceId}>
-              {d.label}
-            </option>
-          ))}
-      </select>
+        onChange={onSelect}
+        options={[
+          { value: "default", label: "Default" },
+          ...devices.filter((d) => d.kind === kind).map((d) => ({ value: d.deviceId, label: d.label })),
+        ]}
+      />
     </label>
   );
   return (

@@ -3,6 +3,7 @@
 import React, { useEffect, useRef } from "react";
 import { MAX_TUNER_A4_HZ, MIN_TUNER_A4_HZ, type DawController, type DawUiSnapshot } from "../state/dawStore";
 import { pitchName } from "../state/notes";
+import { Select } from "./controls/Select";
 
 const A4_PITCH = 69;
 const IN_TUNE_CENTS = 3;
@@ -63,18 +64,13 @@ export const Tuner: React.FC<{ controller: DawController; snapshot: DawUiSnapsho
         <span ref={hzRef} className="daw-secondary" data-testid="tuner-hz" />
         <label>
           A4 ={" "}
-          <select
-            className="daw-select daw-mono"
-            aria-label="Tuner A4 reference"
+          <Select
+            label="Tuner A4 reference"
+            size="sm"
             value={a4Hz}
-            onChange={(e) => controller.setTunerA4Hz(Number(e.target.value))}
-          >
-            {A4_CHOICES.map((hz) => (
-              <option key={hz} value={hz}>
-                {hz}
-              </option>
-            ))}
-          </select>
+            onChange={(hz) => controller.setTunerA4Hz(hz)}
+            options={A4_CHOICES.map((hz) => ({ value: hz, label: String(hz) }))}
+          />
         </label>
       </div>
     </div>

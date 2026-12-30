@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { TEST_SESSION, createHarness } from "../state/testHarness";
 import { DawApp } from "./DawApp";
 import { nearestNote } from "./Tuner";
+import { chooseOption } from "./controls/testing";
 
 afterEach(cleanup);
 
@@ -62,7 +63,7 @@ describe("tuner panel", () => {
     const h = await open();
     await act(() => h.controller.toggleArmTrack(h.track("Guitar").id));
     fireEvent.click(button()!);
-    fireEvent.change(screen.getByLabelText("Tuner A4 reference"), { target: { value: "432" } });
+    chooseOption(screen.getByLabelText("Tuner A4 reference"), "432");
     act(() => h.audio.emitTunerPitch(432));
     expect(screen.getByTestId("tuner-cents").textContent).toBe("0¢");
     expect(h.controller.getSnapshot().tunerA4Hz).toBe(432);

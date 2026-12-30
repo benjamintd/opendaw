@@ -5,6 +5,7 @@ import { CANONICAL_SAMPLE_RATE_HZ, type EntityId, type ParamDescriptorDto } from
 import { DRUM_PADS } from "../../audio/shared/drumPads";
 import type { DawController } from "../../state/dawStore";
 import { padSampleKey } from "../../state/padSamples";
+import { Select } from "../controls/Select";
 
 export const DrumPadPanel: React.FC<{
   controller: DawController;
@@ -30,19 +31,15 @@ export const DrumPadPanel: React.FC<{
       <div className="daw-plugin__knob-row">{children}</div>
       <label className="daw-drum-pad-panel__row">
         <span data-tip="A hit stops the other pads of its group">Choke</span>
-        <select
-          className="daw-select daw-enum-select"
-          aria-label={`${name} choke group`}
+        <Select
+          className="daw-enum-select"
+          size="sm"
+          label={`${name} choke group`}
           disabled={!isEditor}
           value={Math.round(choke)}
-          onChange={(e) => void controller.setPluginParam(pluginId, chokeParam.param_id, Number(e.target.value))}
-        >
-          {(chokeParam.enum_labels ?? []).map((label, i) => (
-            <option key={label} value={i}>
-              {label}
-            </option>
-          ))}
-        </select>
+          onChange={(group) => void controller.setPluginParam(pluginId, chokeParam.param_id, group)}
+          options={(chokeParam.enum_labels ?? []).map((label, i) => ({ value: i, label }))}
+        />
       </label>
       <div className="daw-drum-pad-panel__row">
         <button

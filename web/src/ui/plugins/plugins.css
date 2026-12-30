@@ -629,14 +629,16 @@
   opacity: var(--alpha-muted);
 }
 
-.daw-select.daw-preset-select {
-  height: 18px;
+.daw-preset-select {
   max-width: 88px;
 }
 
-.daw-select.daw-enum-select {
+.daw-enum-select {
   flex: 1 1 0;
   min-width: 0;
+}
+
+.daw-select.daw-enum-select {
   height: 18px;
 }
 

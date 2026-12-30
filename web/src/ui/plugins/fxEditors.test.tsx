@@ -11,6 +11,7 @@ import { createTimelineLink } from "../timelineLink";
 import { keyAt, pitchesAt } from "./MiniKeyboard";
 import { hasStudioEditor } from "./PluginEditor";
 import { PACK_PARAM_KEY, SamplerEditor } from "./SamplerEditor";
+import { chooseOption, optionLabels } from "../controls/testing";
 
 const uri = (name: string) => `daw://builtin/${name}`;
 const descriptor = (name: string) => BUILTIN_PLUGINS.find((d) => d.uri === uri(name))!;
@@ -173,13 +174,14 @@ describe("studio editors", () => {
     act(() => controller.selectTrack(own));
     const select = () => within(screen.getByTestId(`device-card-${id}`)).getByRole("combobox", { name: "Sidechain Source" });
     const pre = () => within(screen.getByTestId(`device-card-${id}`)).getByRole("button", { name: "Sidechain Pre-fader" });
-    expect(select()).toHaveDisplayValue("Int");
+    expect(select()).toHaveTextContent("Int");
     expect(pre()).toBeDisabled();
-    const values = Array.from(select().querySelectorAll("option"), (o) => o.value);
-    expect(values).toContain(kick);
-    expect(values).not.toContain(own);
-    expect(values).not.toContain(master);
-    fireEvent.change(select(), { target: { value: kick } });
+    const { tracks } = controller.getSnapshot().song;
+    const labels = optionLabels(select());
+    expect(labels).toContain(tracks[kick].name);
+    expect(labels).not.toContain(tracks[own].name);
+    expect(labels).not.toContain(tracks[master].name);
+    chooseOption(select(), tracks[kick].name);
     await waitFor(() => expect(plugin().sidechain_track_id).toBe(kick));
     fireEvent.click(pre());
     await waitFor(() => expect(plugin().sidechain_pre_fader).toBe(true));
@@ -187,8 +189,8 @@ describe("studio editors", () => {
     // The kick may not listen back.
     expect(sidechainSources(crdt.getSongState(), kick, "other").map((t) => t.id)).not.toContain(own);
     await act(() => controller.deleteTrack(kick));
-    expect(select()).toHaveDisplayValue("Deleted track");
-    fireEvent.change(select(), { target: { value: "" } });
+    expect(select()).toHaveTextContent("Deleted track");
+    chooseOption(select(), "Int");
     await waitFor(() => expect(plugin().sidechain_track_id).toBeNull());
     expect(card.getByRole("slider", { name: "Detector Low Cut" })).toHaveAttribute("aria-valuetext", "Off");
   });
@@ -329,11 +331,11 @@ describe("sampler editor", () => {
     const others = sampler.params.filter((p) => p !== sampler.params.find((q) => q.key === PACK_PARAM_KEY));
     const { controller } = await mountSampler({ packs, descriptor: { ...sampler, params: [...others, pack] } });
     expect(select()).toBeEnabled();
-    expect(select()).toHaveDisplayValue("Electric Piano");
+    expect(select()).toHaveTextContent("Electric Piano");
     expect(screen.getByText("Someone, CC0")).toBeVisible();
     const set: unknown[] = [];
     controller.setPluginParam = async (...args) => void set.push(args);
-    fireEvent.change(select(), { target: { value: "0" } });
+    chooseOption(select(), "Grand Piano");
     expect(set).toEqual([["p", 6, 0]]);
   });
 });

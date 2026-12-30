@@ -7,6 +7,7 @@ import { findBuiltinPlugin } from "../../contracts";
 import { instrumentOf } from "../../state/notes";
 import { TEST_SESSION, createHarness } from "../../state/testHarness";
 import { DawApp } from "../DawApp";
+import { chooseOption } from "../controls/testing";
 
 afterEach(cleanup);
 
@@ -48,8 +49,9 @@ it("shows the settings of the pad that was hit", async () => {
   fireEvent.pointerDown(pad(10), { button: 0, pointerId: 1 });
   fireEvent.pointerUp(pad(10), { pointerId: 1 });
   const choke = screen.getByRole("combobox", { name: "Open hat choke group" });
-  expect(choke).toHaveDisplayValue("A");
-  await act(async () => fireEvent.change(choke, { target: { value: "2" } }));
+  expect(choke).toHaveTextContent("A");
+  chooseOption(choke, "B");
+  await act(async () => undefined);
   const param = findBuiltinPlugin("daw://builtin/drums")!.params.find((p) => p.key === "hat_open_choke")!;
   expect(song().plugin_params[`${plugin}:${param.param_id}`]).toBe(2);
 });

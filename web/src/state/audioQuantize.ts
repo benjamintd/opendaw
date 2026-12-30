@@ -37,7 +37,7 @@ export const QUANTIZE_LIMITS: Readonly<Record<keyof AudioQuantizeSettings, { min
   crossfadeMs: { min: 0, max: 50 },
 };
 
-const DEFAULT_SETTINGS: AudioQuantizeSettings = { thresholdPct: 15, strengthPct: 100, swingPct: 50, crossfadeMs: 10 };
+export const QUANTIZE_DEFAULTS: AudioQuantizeSettings = { thresholdPct: 15, strengthPct: 100, swingPct: 50, crossfadeMs: 10 };
 
 export interface AudioQuantizePreview extends AudioQuantizeSettings {
   clipId: EntityId;
@@ -82,7 +82,7 @@ const audioKeyOf = (clip: AudioClipDto) => `${clip.asset_hash}:${clip.asset_offs
 
 export class AudioQuantizer {
   private session: Session | null = null;
-  private settings = DEFAULT_SETTINGS;
+  private settings = QUANTIZE_DEFAULTS;
 
   constructor(private readonly host: AudioQuantizeHost) {}
 

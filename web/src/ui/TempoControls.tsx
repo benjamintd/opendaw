@@ -6,6 +6,7 @@ import { MAX_TIME_SIG_NUM, TIME_SIG_DENS, type DawController, type DawUiSnapshot
 import { tempoChangeAt } from "../state/tempoChanges";
 import { Popover } from "./controls";
 import { isTempoLaneOpen } from "./tempoLane";
+import { Select } from "./controls/Select";
 
 const TAP_RESET_MS = 2_000;
 const MAX_TAPS = 8;
@@ -171,29 +172,21 @@ export const TimeSignaturePicker: React.FC<TempoControlsProps> = ({ controller, 
         ))}
       </div>
       <div className="daw-group">
-        <select
-          className="daw-select daw-mono"
-          aria-label="Beats per bar"
+        <Select
+          label="Beats per bar"
           value={num}
           disabled={locked}
-          onChange={(e) => void controller.setTimeSignature(Number(e.target.value), den)}
-        >
-          {Array.from({ length: MAX_TIME_SIG_NUM }, (_, i) => (
-            <option key={i}>{i + 1}</option>
-          ))}
-        </select>
+          onChange={(beats) => void controller.setTimeSignature(beats, den)}
+          options={Array.from({ length: MAX_TIME_SIG_NUM }, (_, i) => ({ value: i + 1, label: String(i + 1) }))}
+        />
         <span className="daw-secondary">/</span>
-        <select
-          className="daw-select daw-mono"
-          aria-label="Beat unit"
+        <Select
+          label="Beat unit"
           value={den}
           disabled={locked}
-          onChange={(e) => void controller.setTimeSignature(num, Number(e.target.value))}
-        >
-          {TIME_SIG_DENS.map((d) => (
-            <option key={d}>{d}</option>
-          ))}
-        </select>
+          onChange={(unit) => void controller.setTimeSignature(num, unit)}
+          options={TIME_SIG_DENS.map((d) => ({ value: d, label: String(d) }))}
+        />
       </div>
     </Popover>
   );

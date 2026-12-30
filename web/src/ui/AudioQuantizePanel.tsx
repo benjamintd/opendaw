@@ -1,11 +1,12 @@
 /** Settings of the audio quantize preview, next to its clip. */
 
 import React, { useEffect, useLayoutEffect, useRef } from "react";
-import { QUANTIZE_LIMITS, type AudioQuantizePreview, type AudioQuantizer, type AudioQuantizeSettings } from "../state/audioQuantize";
+import { QUANTIZE_DEFAULTS, QUANTIZE_LIMITS, type AudioQuantizePreview, type AudioQuantizer, type AudioQuantizeSettings } from "../state/audioQuantize";
 import { placeNear } from "./controls";
 import { formatPercent } from "./meters";
 import { isTextInputTarget } from "./shortcuts";
 import type { TimelineLink } from "./timelineLink";
+import { Slider } from "./controls/Slider";
 
 const SLIDERS: ReadonlyArray<{ key: keyof AudioQuantizeSettings; label: string; format(value: number): string }> = [
   { key: "thresholdPct", label: "Threshold", format: formatPercent },
@@ -67,18 +68,19 @@ export const AudioQuantizePanel: React.FC<AudioQuantizePanelProps> = ({ quantize
       data-testid="audio-quantize"
     >
       {SLIDERS.map(({ key, label, format }) => (
-        <label key={key} className="daw-row">
+        <div key={key} className="daw-row">
           <span className="daw-quantize__label">{label}</span>
-          <input
-            type="range"
+          <Slider
+            label={label}
             {...QUANTIZE_LIMITS[key]}
             step={1}
-            aria-label={label}
+            defaultValue={QUANTIZE_DEFAULTS[key]}
             value={preview[key]}
-            onChange={(e) => quantizer.set({ [key]: Number(e.target.value) })}
+            onChange={(value) => quantizer.set({ [key]: value })}
+            formatValue={format}
+            showValue
           />
-          <span className="daw-mono daw-quantize__value">{format(preview[key])}</span>
-        </label>
+        </div>
       ))}
       {problem ? (
         <div className="daw-quantize__problem" role="alert">

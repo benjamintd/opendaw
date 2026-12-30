@@ -2,6 +2,7 @@ import React from "react";
 import { SAMPLE_PACKS, type SamplePack } from "../../audio/shared/packs";
 import { Bay, editorControls, useLiveChoice, type EditorProps } from "./editorKit";
 import { MiniKeyboard } from "./MiniKeyboard";
+import { Select } from "../controls/Select";
 
 /** The parameter that picks a pack, by its place in `SAMPLE_PACKS`. Without it, the first plays. */
 export const PACK_PARAM_KEY = "pack";
@@ -22,21 +23,15 @@ export const SamplerEditor: React.FC<EditorProps & { packs?: readonly SamplePack
     <div className="daw-plugin__bay" data-testid={`sampler-editor-${pluginId}`}>
       <div className="daw-plugin__section" role="group" aria-label="Samples">
         <div className="daw-sampler__head">
-          <select
-            className="daw-select daw-sampler__pack"
-            aria-label="Pack"
+          <Select
+            className="daw-sampler__pack"
+            size="sm"
+            label="Pack"
             disabled={!isEditor || !packParam || packs.length < 2}
             value={packIndex}
-            onChange={(e) =>
-              packParam && void controller.setPluginParam(pluginId, packParam.param_id, Number(e.target.value))
-            }
-          >
-            {packs.map(({ key, name }, i) => (
-              <option key={key} value={i}>
-                {name}
-              </option>
-            ))}
-          </select>
+            onChange={(index) => packParam && void controller.setPluginParam(pluginId, packParam.param_id, index)}
+            options={packs.map(({ name }, i) => ({ value: i, label: name }))}
+          />
           <span className="daw-sampler__credit daw-ellipsis" data-tip={pack.credit}>
             {pack.credit}
           </span>
