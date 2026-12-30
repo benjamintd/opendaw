@@ -242,6 +242,7 @@ export function automationMenuItems(
   pointIds: readonly EntityId[],
   currentCurve: AutomationCurve,
   canDelete: boolean,
+  onSetValue: (() => void) | null = null,
 ): MenuItem[] {
   const disabled = snapshot.role !== "editor" || pointIds.length === 0;
   return [
@@ -251,6 +252,7 @@ export function automationMenuItems(
       disabled,
       onSelect: () => void controller.setAutomationCurve(pointIds, c.curve),
     })),
+    ...(onSetValue ? [SEPARATOR, { label: "Set value…", disabled, onSelect: onSetValue }] : []),
     ...(canDelete
       ? [
           SEPARATOR,

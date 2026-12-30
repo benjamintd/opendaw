@@ -1,6 +1,6 @@
 # PRD 0012: Automation Lanes, Live Write & Curve Editing
 
-- **Status:** Phases 1 & 2a (per-track collapsible sub-lanes + automate any parameter + white-noise riser test) & fixed curve shapes implemented; Phase 2b (live automation write) & Phase 3 remaining proposed
+- **Status:** Phases 1, 2a (per-track collapsible sub-lanes + automate any parameter + white-noise riser test), 2b (live automation write, copy/paste, typed values) & fixed curve shapes implemented; Phase 3 remaining proposed. MIDI controllers reach the 2b recorder with PRD 0021
 - **Date:** 2026-12-30
 - **Builds on:** ADR 0001 (`AutomationPoint`, `AutomationTarget`, `AutomationCurve::Linear | Step | Exponential | Logarithmic | Smooth`), ADR 0002 (5-cell entity completeness & batch caps), ADR 0003 (`CompiledGraph` `MAX_AUTOMATION_LANES = 4_096`, `MAX_AUTOMATION_POINTS = 65_536`), ADR 0008 (Canvas, tokens & `tapers.ts`), ADR 0009 (MIDI instruments & computer keys precedence), PRD 0010 (`Listener`/`viewer` read-only role), PRD 0014 (`rowLayout.ts`), PRD 0021 (MIDI controller mapping & hardware automation recording)
 
@@ -136,7 +136,7 @@ Per-track local session mode (NOT CRDT-replicated), driven identically by **mous
 | :-- | :--- | :--- | :--- |
 | 1 *(Done)* | `A` inline overlay, parameter picker (`Gain`/`Pan`/FX/Sends), track-accent dots, taper-accurate Canvas curves, breakpoint/segment/marquee editing, fixed cubic curve shapes, pure-TS 60 Hz readback (`FaderControl` + `BoolLed`) | Humans see and edit every human and agent automation curve | Agent pushes an EQ sweep via `daw push` -> human sees the exact curve live, edits a point, and `daw pull` round-trips with 0 diff writes |
 | 2a *(Done)* | Per-track show/collapse automation chevron + stacked `+` sub-lanes (`rowLayout.ts`), right-click `"Show/Add Automation"` on any knob/fader/switch/send, `daw://builtin/synth` `Noise` engine (`White Noise` preset) | Automate any parameter in 1 click and show/collapse multiple lanes per track without hiding clips | E2E test builds a 4-bar riser from `White Noise` synth + `EQ4`/`Auto-Filter` stacked lanes, verifies monotonic spectral/RMS rise and clean show/collapse |
-| 2b | Live `Touch` & `Latch` automation recording (mouse + mapped MIDI controllers per PRD 0021) with perceptual-space RDP thinning (<= 1 batch), automation copy/paste, inline exact value | Record fader, EQ, and synth rides live during playback or recording | 8-bar `Touch` ride commits `<= 80` points in 1 undoable batch with punch-in/out anchors and plays back identically |
+| 2b *(Done; controllers wait for PRD 0021)* | Live `Touch` & `Latch` automation recording (mouse + mapped MIDI controllers per PRD 0021) with perceptual-space RDP thinning (<= 1 batch), automation copy/paste, inline exact value | Record fader, EQ, and synth rides live during playback or recording | 8-bar `Touch` ride commits `<= 80` points in 1 undoable batch with punch-in/out anchors and plays back identically |
 | 3 | "Move automation with clips" toggle (+ optional `AutomationField.Tension` if fixed cubic shapes prove insufficient) | Full desktop-DAW mixing ergonomics | Moving/copying clips shifts track automation cleanly in 1 `Cmd+Z` |
 
 **Out of scope:** Per-clip MIDI CC / Pitch Bend lanes (follow-up to ADR 0009), modulation LFOs.

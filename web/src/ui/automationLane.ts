@@ -12,6 +12,7 @@ import {
   type AutomationLaneMeta,
   type CompiledAutomationPoint,
 } from "../state/automation";
+import type { Ride } from "../state/automationRecorder";
 import type { AutomationRow } from "./rowLayout";
 import type { TaperCurve } from "./tapers";
 import { rowY, sampleToX, xToSample, type TimelineView } from "./timelineView";
@@ -195,12 +196,54 @@ export function drawAutomationLanes(
     selectedIds: ReadonlySet<EntityId>;
     draft: AutomationDraft | null;
     hoveredPointId: EntityId | null;
+    /** What is being written, by lane key. */
+    rides?: ReadonlyMap<string, Ride>;
+    playheadX?: number;
   },
 ): void {
-  const { view, index, selectedIds, draft, hoveredPointId } = opts;
+  const { view, index, selectedIds, draft, hoveredPointId, rides, playheadX = 0 } = opts;
   for (const lane of visibleAutomationLanes(view, index, draft)) {
     drawSingleAutomationLane(ctx, view, lane, selectedIds, draft, hoveredPointId);
+    const ride = rides?.get(lane.meta.key);
+    if (ride) drawRide(ctx, view, lane, ride, playheadX);
   }
+}
+
+/** The pass being written, up to the playhead, over the curve that it is going to replace. */
+function drawRide(
+  ctx: CanvasRenderingContext2D,
+  view: TimelineView,
+  { topPx, heightPx, meta }: AutomationLaneLayout,
+  { lane, samples, startTick }: Ride,
+  playheadX: number,
+): void {
+  const xOf = (tick: number) => tick * view.pxPerTick - view.scrollX;
+  const yOf = (value: number) => valueToLaneY(topPx, heightPx, meta.taper, value);
+  const startX = xOf(startTick);
+  // The last value is held. Just after a loop wrap, the playhead is before the samples.
+  const endX = Math.max(playheadX, xOf(samples[samples.length - 1].tick));
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, topPx, view.widthPx, heightPx);
+  ctx.clip();
+  ctx.fillStyle = hexWithAlpha(COLORS.sem.record, ALPHAS.tint);
+  ctx.fillRect(startX, topPx, endX - startX, heightPx);
+
+  ctx.strokeStyle = COLORS.sem.record;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  let y = yOf(samples[0].value);
+  ctx.moveTo(startX, y);
+  for (const { tick, value } of samples) {
+    const x = xOf(tick);
+    if (lane.stepped) ctx.lineTo(x, y);
+    y = yOf(value);
+    ctx.lineTo(x, y);
+  }
+  ctx.lineTo(endX, y);
+  ctx.stroke();
+  ctx.restore();
 }
 
 function drawSingleAutomationLane(

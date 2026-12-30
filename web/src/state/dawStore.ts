@@ -77,6 +77,10 @@ import {
   trackAutomationTargets,
   type AutomationLaneMeta,
 } from "./automation";
+import { copyAutomationPoints, pasteAutomationWrites, type AutomationClipboard } from "./automationClipboard";
+import type { RangeContext } from "./automationRange";
+import type { AutomationMode, Ride } from "./automationRecorder";
+import { LiveAutomation } from "./liveAutomation";
 import {
   addLane,
   automationTrackId,
@@ -199,6 +203,12 @@ export interface DawUiSnapshot {
   revealedAutomationLane: { readonly key: string } | null;
   /** Tracks that show a lane per take. */
   takeLaneTrackIds: ReadonlySet<EntityId>;
+  /** What moving a control does while the song plays; missing defaults to `read`. Not replicated. */
+  automationModeByTrack: Readonly<Record<EntityId, AutomationMode>>;
+  /** While recording a take, controls on `read` tracks write as with `touch`. */
+  automationArmed: boolean;
+  /** Targets that are being written now, by `previewTargetKey`. */
+  automationWritingKeys: ReadonlySet<string>;
   armedTrackId: EntityId | null;
   inputMonitorEnabled: boolean;
   lowLatencyMode: boolean;
@@ -322,6 +332,10 @@ const TRANSPORT_SETTLE_MS = 300;
 const CAPTURE_START_TIMEOUT_MS = 2_000;
 const NOTICE_MS = 5_000;
 const REMOTE_PREVIEW_MS = 2_000;
+/** Held values are sent again before they expire at the peers. */
+const PREVIEW_REFRESH_MS = REMOTE_PREVIEW_MS / 2;
+/** A MIDI controller has no release: a knob that rests this long was let go (PRD 0021 §2.5). */
+const CONTROLLER_REST_MS = 400;
 const UNCALIBRATED_RTL_SAMPLES = -1;
 const MIN_LOOPBACK_SNR_RATIO = 5.0;
 const SNR_TOO_LOW = "Loopback SNR too low — check input";
@@ -363,6 +377,7 @@ export class DawController {
   readonly noteInput: NoteInput;
   readonly noteEditor: NoteEditor;
   readonly audioQuantizer: AudioQuantizer;
+  private readonly liveAutomation: LiveAutomation;
   readonly presetStore: PresetStore;
 
   private readonly checkCrossOriginIsolated: () => boolean;
@@ -387,6 +402,8 @@ export class DawController {
   private historyDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   private noticeTimer: ReturnType<typeof setTimeout> | null = null;
   private peerPresence = new Map<ActorId, { presence: PresenceDto; receivedAtMs: number }>();
+  private controllerTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private lastPreviewSentMs = new Map<string, number>();
   private remotePreviewTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private lastPresenceSentMs = -Infinity;
   private lastCursorSentMs = -Infinity;
@@ -423,6 +440,7 @@ export class DawController {
         kind: "notes";
         items: Array<{ relTick: number; lengthTicks: number; pitch: number; velocity: number }>;
       }
+    | AutomationClipboard
     | null = null;
 
   constructor(opts: DawControllerOptions) {
@@ -448,7 +466,7 @@ export class DawController {
     };
     this.noteEditor = new NoteEditor({
       ...host,
-      commit: (label, writes) => this.commitChunked(label, writes),
+      commit: async (label, writes) => void (await this.commitChunked(label, writes)),
       gridTicks: () => this.gridTicks(),
     });
     this.audioQuantizer = new AudioQuantizer({
@@ -458,6 +476,17 @@ export class DawController {
       gridTicks: () => this.gridTicks(),
     });
     this.subscribe(() => this.audioQuantizer.sync());
+    this.liveAutomation = new LiveAutomation({
+      ...host,
+      getIndex: () => this.automationIndex,
+      heardSampleAt: (timeMs) => this.audio.heardSampleAt(timeMs),
+      transportSample: () => this.transportSample,
+      drags: () => this.activeDrags.values(),
+      onHoldTick: () => this.refreshHeldPreviews(performance.now()),
+      commit: (targets, writes) =>
+        this.commitChunked(`Automate ${targets.map((t) => this.describeLane(t)).join(", ")}`, writes),
+      settle: (target) => this.settleParam(target),
+    });
     const requestMidi =
       opts.requestMidi === undefined ? globalThis.navigator?.requestMIDIAccess?.bind(navigator) : opts.requestMidi;
     this.noteInput = new NoteInput({
@@ -507,6 +536,9 @@ export class DawController {
       focusedAutomationLane: null,
       revealedAutomationLane: null,
       takeLaneTrackIds: new Set(),
+      automationModeByTrack: {},
+      automationArmed: true,
+      automationWritingKeys: new Set<string>(),
       armedTrackId: null,
       inputMonitorEnabled: false,
       lowLatencyMode: false,
@@ -947,7 +979,7 @@ export class DawController {
     }
 
     for (const [key, points] of lanesByKey) {
-      if (this.activeDrags.has(key) || this.remotePreviewTimers.has(key)) continue;
+      if (this.isParamHeld(key) || this.remotePreviewTimers.has(key)) continue;
       const val = evalAutomationAt(points, clampedSample);
       if (val === null) continue;
       const prev = this.lastAutomatedValues.get(key);
@@ -1046,6 +1078,8 @@ export class DawController {
 
   dispose(): void {
     this.bootEpoch += 1;
+    for (const key of [...this.controllerTimers.keys()]) this.clearControllerTimer(key);
+    this.liveAutomation.dispose();
     this.audioQuantizer.close();
     if (this.historyDebounceTimer !== null) clearTimeout(this.historyDebounceTimer);
     this.historyDebounceTimer = null;
@@ -1127,6 +1161,8 @@ export class DawController {
   /** Called from the shared rAF loop. */
   onTelemetrySample(telemetry: TelemetryView): void {
     this.transportSample = telemetry.transportSample;
+    this.liveAutomation.tick(performance.now());
+    this.refreshHeldPreviews(performance.now());
     const { xrunCount, nanGuardFaults } = telemetry;
     if (xrunCount !== this.state.xrunCount || nanGuardFaults !== this.state.nanGuardFaults) {
       this.updateState({ xrunCount, nanGuardFaults });
@@ -1141,6 +1177,8 @@ export class DawController {
       this.state.recordingPhase === "idle" &&
       nowMs - this.lastTransportCommandMs > TRANSPORT_SETTLE_MS
     ) {
+      if (!telemetry.isPlaying) this.liveAutomation.finish();
+      else this.liveAutomation.beforeRelocation(this.transportSample);
       this.updateState({ isPlaying: telemetry.isPlaying });
       this.broadcastPresence();
     } else if (this.state.isPlaying && nowMs - this.lastPresenceSentMs >= PRESENCE_INTERVAL_MS) {
@@ -1212,6 +1250,16 @@ export class DawController {
   }
 
   private sendTransport(cmd: AudioCommand): void {
+    const isTake = cmd.kind === "start_record" || cmd.kind === "start_note_record";
+    this.liveAutomation.beforeRelocation(
+      isTake
+        ? cmd.punchInSample - cmd.countInSamples
+        : cmd.kind === "seek"
+          ? cmd.sample
+          : cmd.kind === "play"
+            ? this.transportSample
+            : null,
+    );
     this.lastTransportCommandMs = performance.now();
     this.audio.sendCommand(cmd);
   }
@@ -1220,65 +1268,153 @@ export class DawController {
 
   beginParamDrag(target: PreviewTarget): boolean {
     if (this.state.role !== "editor") return false;
-    this.activeDrags.set(previewTargetKey(target), { target, value: null });
+    const key = previewTargetKey(target);
+    this.clearControllerTimer(key);
+    this.activeDrags.set(key, { target, value: null });
     return true;
   }
 
-  updateParamDrag(target: PreviewTarget, value: number): void {
+  /** `timeMs` is when the hand moved, on the clock of `Event.timeStamp`. */
+  updateParamDrag(target: PreviewTarget, value: number, timeMs = performance.now()): void {
     const drag = this.activeDrags.get(previewTargetKey(target));
     if (!drag || this.state.role !== "editor") return;
     drag.value = value;
+    this.sendLiveValue(target, value);
+    // Last, because it may commit a pass that a loop wrap ended, and that swaps the graph.
+    this.liveAutomation.move(target, value, timeMs);
+    this.liveAutomation.updateHolding();
+  }
+
+  private sendLiveValue(target: PreviewTarget, value: number): void {
     this.sendParamOverrideCommand(target, value);
-    this.sync.sendLivePreview({ target, value });
+    this.sendPreview(target, value, performance.now());
     this.emitPreview(target, value);
   }
 
-  /** The value a local gesture holds `target` at, or `null` if none has moved it. */
+  /** The value a local gesture or a latch holds `target` at, or `null` if none has moved it. */
   draggedParamValue(target: PreviewTarget): number | null {
-    return this.activeDrags.get(previewTargetKey(target))?.value ?? null;
+    const key = previewTargetKey(target);
+    return this.activeDrags.get(key)?.value ?? this.liveAutomation.rides.get(key)?.value ?? null;
+  }
+
+  /** What `target` is at now: held, automated or static. For switches, which go on from there. */
+  liveParamValue(target: PreviewTarget): number | null {
+    return this.draggedParamValue(target) ?? this.restingValue(target);
+  }
+
+  /**
+   * A value from a source that never lets go, such as a MIDI knob. The gesture ends when it has
+   * been still for `CONTROLLER_REST_MS`. A pointer on the same control wins.
+   */
+  moveParamByController(target: PreviewTarget, value: number, timeMs = performance.now()): void {
+    const key = previewTargetKey(target);
+    const timer = this.controllerTimers.get(key);
+    if (timer === undefined && (this.activeDrags.has(key) || !this.beginParamDrag(target))) return;
+    clearTimeout(timer);
+    this.controllerTimers.set(
+      key,
+      setTimeout(() => void this.endParamDrag(target), CONTROLLER_REST_MS),
+    );
+    this.updateParamDrag(target, value, timeMs);
+  }
+
+  private clearControllerTimer(key: string): void {
+    clearTimeout(this.controllerTimers.get(key));
+    this.controllerTimers.delete(key);
+  }
+
+  private isParamHeld(key: string): boolean {
+    return this.activeDrags.has(key) || this.liveAutomation.rides.has(key);
+  }
+
+  /** Every value that is not in the song yet but heard: under a hand, or latched. */
+  private heldParams(): Array<{ target: PreviewTarget; value: number }> {
+    const held = [...this.liveAutomation.rides.values()]
+      .filter((r) => typeof this.activeDrags.get(r.lane.key)?.value !== "number")
+      .map((r) => ({ target: r.lane.previewTarget, value: r.value }));
+    for (const { target, value } of this.activeDrags.values()) if (value !== null) held.push({ target, value });
+    return held;
+  }
+
+  private sendPreview(target: PreviewTarget, value: number, nowMs: number): void {
+    this.lastPreviewSentMs.set(previewTargetKey(target), nowMs);
+    this.sync.sendLivePreview({ target, value });
+  }
+
+  private refreshHeldPreviews(nowMs: number): void {
+    if (this.activeDrags.size === 0 && this.liveAutomation.rides.size === 0) {
+      if (this.lastPreviewSentMs.size > 0) this.lastPreviewSentMs.clear();
+      return;
+    }
+    for (const { target, value } of this.heldParams()) {
+      const sentMs = this.lastPreviewSentMs.get(previewTargetKey(target)) ?? -Infinity;
+      if (nowMs - sentMs >= PREVIEW_REFRESH_MS) this.sendPreview(target, value, nowMs);
+    }
+  }
+
+  /** The value with nobody's hand on it. */
+  private restingValue(target: PreviewTarget): number | null {
+    const lane = this.automationIndex.lanesByKey.get(previewTargetKey(target));
+    return (lane && evalAutomationAt(lane, Math.max(0, this.transportSample))) ?? this.durableValue(target);
+  }
+
+  /** Gives a parameter back to its curve, or to its static value, unless something holds it again. */
+  private settleParam(target: PreviewTarget): void {
+    const key = previewTargetKey(target);
+    if (this.isParamHeld(key)) return;
+    this.audio.sendCommand({ kind: "clear_param_override", target });
+    this.lastAutomatedValues.delete(key);
+    const value = this.restingValue(target);
+    if (value !== null) this.emitPreview(target, value);
   }
 
   /**
    * Commits once, whichever of pointerup / pointercancel / lostpointercapture comes first.
    * The commit compiles a new graph synchronously, and swapping it in clears the override.
    */
-  async endParamDrag(target: PreviewTarget): Promise<void> {
-    await this.endParamDrags([target]);
+  async endParamDrag(target: PreviewTarget, timeMs?: number): Promise<void> {
+    await this.endParamDrags([target], timeMs);
   }
 
   /** Ends a gesture over several parameters with one batch, so that it is one undo step. */
-  async endParamDrags(targets: readonly PreviewTarget[]): Promise<void> {
+  async endParamDrags(targets: readonly PreviewTarget[], timeMs = performance.now()): Promise<void> {
     const moved: Array<{ target: PreviewTarget; value: number }> = [];
     for (const target of targets) {
       const key = previewTargetKey(target);
       const drag = this.activeDrags.get(key);
+      this.clearControllerTimer(key);
       this.activeDrags.delete(key);
       if (drag && drag.value !== null) moved.push({ target, value: drag.value });
     }
     if (moved.length === 0) return; // already ended, or never moved
-    const label = this.describeEdits(moved);
-    const writes = moved.map(({ target, value }) => this.paramWrite(target, value));
-    if (this.state.role === "editor" && (await this.commit(label, writes))) return;
-    for (const { target } of moved) {
-      if (this.activeDrags.has(previewTargetKey(target))) continue;
-      this.audio.sendCommand({ kind: "clear_param_override", target });
-      const durable = this.durableValue(target);
-      if (durable !== null) this.emitPreview(target, durable);
+    const recorded = this.liveAutomation.release(targets, timeMs);
+    this.liveAutomation.updateHolding();
+    const fixed: typeof moved = [];
+    for (const { target, value } of moved) {
+      if (recorded.has(previewTargetKey(target))) continue;
+      // The static value of an automated parameter is never heard, so there is nothing to commit.
+      if (this.isTargetAutomated(target)) this.settleParam(target);
+      else fixed.push({ target, value });
     }
+    if (fixed.length === 0) return;
+    const label = this.describeEdits(fixed);
+    const writes = fixed.map(({ target, value }) => this.paramWrite(target, value));
+    if (this.state.role === "editor" && (await this.commit(label, writes))) return;
+    for (const { target } of fixed) this.settleParam(target);
   }
 
   /** A peer that vanishes mid-drag never commits, so its preview has to expire. */
   private showRemotePreview(target: PreviewTarget, value: number): void {
     const key = previewTargetKey(target);
-    if (this.activeDrags.has(key)) return;
+    if (this.isParamHeld(key)) return;
     this.emitPreview(target, value);
     clearTimeout(this.remotePreviewTimers.get(key));
     this.remotePreviewTimers.set(
       key,
       setTimeout(() => {
         this.remotePreviewTimers.delete(key);
-        const durable = this.durableValue(target);
-        if (durable !== null && !this.activeDrags.has(key)) this.emitPreview(target, durable);
+        const resting = this.restingValue(target);
+        if (resting !== null && !this.isParamHeld(key)) this.emitPreview(target, resting);
       }, REMOTE_PREVIEW_MS),
     );
   }
@@ -1307,6 +1443,12 @@ export class DawController {
       .getBuiltinPlugins()
       .find((p) => p.uri === uri)
       ?.params.find((p) => p.param_id === target.paramId);
+  }
+
+  /** `Bass · Gain`, as in the labels of `historyLabel`. */
+  private describeLane(target: PreviewTarget): string {
+    const lane = this.automationLaneOf(target);
+    return lane ? `${this.state.song.tracks[lane.trackId].name} · ${lane.label}` : "a parameter";
   }
 
   /** History label for edits that are not committed yet. */
@@ -1821,6 +1963,53 @@ export class DawController {
       this.crdt.getBuiltinPlugins(),
       this.automationIndex.automatedKeys,
     );
+  }
+
+  setAutomationMode(trackId: EntityId, mode: AutomationMode): void {
+    if (this.state.role !== "editor" || (this.state.automationModeByTrack[trackId] ?? "read") === mode) return;
+    this.liveAutomation.finish(trackId);
+    this.updateState({ automationModeByTrack: { ...this.state.automationModeByTrack, [trackId]: mode } });
+  }
+
+  toggleAutomationArm(): void {
+    if (this.state.role !== "editor") return;
+    if (this.state.recordingPhase === "recording") this.liveAutomation.finish();
+    this.updateState({ automationArmed: !this.state.automationArmed });
+  }
+
+  /** Passes in progress, by target key, for drawing. Their samples change in place. */
+  getAutomationRides(): ReadonlyMap<string, Ride> {
+    return this.liveAutomation.rides;
+  }
+
+  isTrackWritingAutomation(trackId: EntityId): boolean {
+    const { song, automationWritingKeys } = this.state;
+    if (automationWritingKeys.size === 0) return false;
+    return [...this.getAutomationRides().values()].some(
+      ({ lane }) => automationTrackId(song, lane.previewTarget) === trackId,
+    );
+  }
+
+  /** Pastes at the playhead, or at `atTick`; a single lane may go `onto` another target. */
+  async pasteAutomation(atTick?: number, onto?: PreviewTarget): Promise<void> {
+    if (this.state.role !== "editor" || this.clipboard?.kind !== "automation") return;
+    const tick = atTick ?? this.crdt.sampleToTick(Math.max(0, Math.round(this.transportSample)));
+    const writes = pasteAutomationWrites(
+      this.clipboard,
+      tick,
+      this.automationRangeContext(),
+      this.crdt.getBuiltinPlugins(),
+      onto,
+    );
+    if (writes.length > 0) await this.commitChunked("Paste automation", writes);
+  }
+
+  private automationRangeContext(): RangeContext {
+    return {
+      song: this.crdt.getSongState(),
+      index: this.automationIndex,
+      tickToSample: (tick) => this.crdt.tickToSample(tick),
+    };
   }
 
   selectAutomationPoint(pointId: EntityId | null, additive = false): void {
@@ -2439,6 +2628,15 @@ export class DawController {
   copySelection(): boolean {
     const snap = this.state;
     const { song } = snap;
+    if (snap.selectedAutomationIds.size > 0) {
+      const copied = copyAutomationPoints(
+        snap.selectedAutomationIds,
+        this.automationRangeContext(),
+        this.crdt.getBuiltinPlugins(),
+      );
+      if (copied) this.clipboard = copied;
+      return copied !== null;
+    }
     if (snap.selectedNoteIds.size > 0 && snap.selectedTrackId) {
       const placed = trackNotes(song, snap.selectedTrackId, this.crdt).notes.filter((p) =>
         snap.selectedNoteIds.has(p.note.id),
@@ -2481,12 +2679,18 @@ export class DawController {
   async cutSelection(): Promise<void> {
     if (this.state.role !== "editor") return;
     if (!this.copySelection()) return;
-    if (this.state.selectedNoteIds.size > 0) await this.noteEditor.delete();
+    if (this.state.selectedAutomationIds.size > 0) await this.deleteAutomationPoints();
+    else if (this.state.selectedNoteIds.size > 0) await this.noteEditor.delete();
     else await this.deleteSelectedClips();
   }
 
   async pasteAtPlayhead(): Promise<void> {
     if (this.state.role !== "editor" || !this.clipboard) return;
+    if (this.clipboard.kind === "automation") {
+      const lanes = [...this.state.automationLanes.values()].flat();
+      const focused = lanes.find((lane) => lane.key === this.state.focusedAutomationLane);
+      return this.pasteAutomation(undefined, focused?.previewTarget);
+    }
     const song = this.crdt.getSongState();
     const playheadSample = Math.max(0, Math.round(this.transportSample));
     const playheadTick = Math.max(0, Math.round(this.crdt.sampleToTick(playheadSample)));
@@ -3280,9 +3484,18 @@ export class DawController {
     ]);
   }
 
-  /** For toggles, which have no drag to preview. */
-  async setPluginParam(pluginId: EntityId, paramId: number, value: number): Promise<void> {
+  /** For toggles, which have no drag to preview. While its track records, the switch stays until Stop, Seek or a wrap. */
+  async setPluginParam(pluginId: EntityId, paramId: number, value: number, timeMs = performance.now()): Promise<void> {
     const target = { kind: "plugin_param" as const, pluginId, paramId };
+    if (this.liveAutomation.move(target, value, timeMs, true)) {
+      this.liveAutomation.release([target], timeMs);
+      this.sendLiveValue(target, value);
+      return;
+    }
+    if (this.isTargetAutomated(target)) {
+      if (this.state.role === "editor") this.notify("info", "Automated — edit its curve");
+      return;
+    }
     await this.commit(this.describeEdits([{ target, value }]), [this.paramWrite(target, value)]);
   }
 
@@ -3372,16 +3585,17 @@ export class DawController {
     }
   }
 
-  private async commitChunked(label: string, writes: CellWriteDto[]): Promise<void> {
+  private async commitChunked(label: string, writes: CellWriteDto[]): Promise<boolean> {
     for (let at = 0; at < writes.length; ) {
       let end = Math.min(at + MAX_WRITES_PER_BATCH, writes.length);
       // The server refuses a new entity whose fields are spread over two batches.
       while (end < writes.length && writes[end][0].entity_id === writes[end - 1][0].entity_id) end -= 1;
       if (end === at) end = Math.min(at + MAX_WRITES_PER_BATCH, writes.length);
       const ok = await this.commit(label, writes.slice(at, end));
-      if (!ok) break;
+      if (!ok) return false;
       at = end;
     }
+    return true;
   }
 
   /**
@@ -3593,10 +3807,8 @@ export class DawController {
     });
     this.graphWriteSeq += 1;
     this.audio.applyCompiledGraph(compiled.binaryGraph, this.graphWriteSeq);
-    // The new graph clears every override, including those of a drag still in progress.
-    for (const { target, value } of this.activeDrags.values()) {
-      if (value !== null) this.sendParamOverrideCommand(target, value);
-    }
+    // The new graph clears every override, including those of a drag still in progress and of a latch.
+    for (const { target, value } of this.heldParams()) this.sendParamOverrideCommand(target, value);
 
     const song = this.crdt.getSongState();
     const prevAutomatedKeys = this.automationIndex.automatedKeys;
@@ -3604,7 +3816,7 @@ export class DawController {
     // Clear cached readback values so removed/updated automation reflects immediately on next frame.
     this.lastAutomatedValues.clear();
     for (const key of prevAutomatedKeys) {
-      if (!this.automationIndex.automatedKeys.has(key) && !this.activeDrags.has(key)) {
+      if (!this.automationIndex.automatedKeys.has(key) && !this.isParamHeld(key)) {
         const prevTarget = this.parsePreviewTargetKey(key);
         if (prevTarget) {
           const durable = this.durableValue(prevTarget);

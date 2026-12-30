@@ -123,6 +123,24 @@ export const TransportBar: React.FC<TransportBarProps> = ({ controller, snapshot
           >
             <Icon name="record" />
           </button>
+          <button
+            type="button"
+            className={`daw-btn daw-btn--sm ${
+              snapshot.automationWritingKeys.size > 0
+                ? "daw-btn--record-active"
+                : snapshot.automationArmed
+                  ? "daw-btn--tab-active"
+                  : ""
+            }`}
+            data-tip="Write Automation While Recording"
+            aria-label="Automation Arm"
+            aria-pressed={snapshot.automationArmed}
+            disabled={snapshot.role !== "editor"}
+            data-testid="transport-automation-arm-btn"
+            onClick={() => controller.toggleAutomationArm()}
+          >
+            Auto
+          </button>
         </div>
 
         <div className="daw-lcd" data-testid="transport-lcd">

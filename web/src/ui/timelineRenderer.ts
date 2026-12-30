@@ -14,6 +14,7 @@ import {
   type TelemetryView,
 } from "../contracts";
 import type { AutomationIndex } from "../state/automation";
+import type { Ride } from "../state/automationRecorder";
 import { notesByClip } from "../state/clips";
 import { ticksPerBar, ticksPerBeat, type DawUiSnapshot } from "../state/dawStore";
 import type { TakenNote } from "../state/notes";
@@ -184,6 +185,8 @@ export interface TimelineScene {
   hoveredTempoTick: number | null;
   hoveredAutomationPointId?: EntityId | null;
   automationIndex?: AutomationIndex;
+  /** Automation being written, by lane key. */
+  automationRides?: ReadonlyMap<string, Ride>;
   nowMs: number;
   dtSec?: number;
   cursorStates?: Map<ActorId, SmoothedCursor>;
@@ -222,6 +225,8 @@ export function drawTimeline(ctx: CanvasRenderingContext2D, scene: TimelineScene
       selectedIds: snap.selectedAutomationIds,
       draft: scene.draft.automation,
       hoveredPointId: scene.hoveredAutomationPointId ?? null,
+      rides: scene.automationRides,
+      playheadX: sampleToX(view, scene.telemetry.transportSample),
     });
   }
   drawPeers(ctx, scene);

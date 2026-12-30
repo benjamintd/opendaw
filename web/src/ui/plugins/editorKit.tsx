@@ -127,7 +127,8 @@ export const SegmentedParam: React.FC<SwitchProps> = ({
   const onContextMenu = useControlMenu(controller, { kind: "plugin_param", pluginId, paramId: param.param_id });
 
   const choose = (index: number) => {
-    if (index !== Math.round(value)) void controller.setPluginParam(pluginId, param.param_id, index);
+    const from = controller.liveParamValue({ kind: "plugin_param", pluginId, paramId: param.param_id }) ?? value;
+    if (index !== Math.round(from)) void controller.setPluginParam(pluginId, param.param_id, index);
   };
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (disabled || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -185,7 +186,12 @@ export const ToggleParam: React.FC<SwitchProps & { label: string }> = ({
   label,
 }) => {
   const on = useLiveChoice(controller, pluginId, param, value) === 1;
-  const onContextMenu = useControlMenu(controller, { kind: "plugin_param", pluginId, paramId: param.param_id });
+  const target = { kind: "plugin_param" as const, pluginId, paramId: param.param_id };
+  const onContextMenu = useControlMenu(controller, target);
+  const flip = () => {
+    const from = controller.liveParamValue(target) ?? value;
+    void controller.setPluginParam(pluginId, param.param_id, from >= 0.5 ? 0 : 1);
+  };
   return (
     <button
       type="button"
@@ -194,7 +200,7 @@ export const ToggleParam: React.FC<SwitchProps & { label: string }> = ({
       aria-pressed={on}
       data-tip={param.name}
       disabled={disabled}
-      onClick={() => void controller.setPluginParam(pluginId, param.param_id, value >= 0.5 ? 0 : 1)}
+      onClick={flip}
       onContextMenu={onContextMenu}
     >
       <span className="daw-led-toggle__led" aria-hidden="true" />

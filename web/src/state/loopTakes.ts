@@ -130,6 +130,12 @@ const passStart = (k: number, loop: TakeLoop) => loop.endTick + (k - 1) * (loop.
 const passOf = (tick: number, loop: TakeLoop) =>
   tick < loop.endTick ? 0 : 1 + Math.floor((tick - loop.endTick) / (loop.endTick - loop.startTick));
 
+/** The pass and the song tick of a tick that counts on, as `heardTick` gives it. */
+export function passPosition(tick: number, loop: TakeLoop | null): { pass: number; tick: number } {
+  const pass = loop ? passOf(tick, loop) : 0;
+  return loop && pass > 0 ? { pass, tick: tick - passStart(pass, loop) + loop.startTick } : { pass: 0, tick };
+}
+
 interface PassNote extends TakenNote {
   pass: number;
 }

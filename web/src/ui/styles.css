@@ -1371,6 +1371,29 @@
   height: 20px;
 }
 
+/* "Read", "Touch" or "Latch", without an arrow */
+.daw-auto-mode {
+  width: 34px;
+  height: var(--layout-toggle-size);
+  padding: 0;
+  background-image: none;
+  color: var(--text-secondary);
+  text-align: center;
+  text-align-last: center;
+  appearance: none;
+}
+
+.daw-auto-mode--on {
+  border-color: var(--sem-record);
+  color: var(--ink-bright);
+}
+
+.daw-auto-mode--writing {
+  background: var(--sem-record);
+  border-color: var(--sem-record);
+  color: var(--ink-on-accent);
+}
+
 .daw-auto-chevron {
   flex-shrink: 0;
   width: 14px;

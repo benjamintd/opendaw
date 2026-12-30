@@ -190,4 +190,16 @@ describe("Keyboard Shortcuts Dispatcher (ADR 0008 §2.5)", () => {
     expect(dispatchDawShortcut(makeKey({ key: "q", target: range }), ctx, handlers)).toBe("quantize");
     expect(dispatchDawShortcut(makeKey({ key: "ArrowLeft", target: range }), ctx, handlers)).toBeNull();
   });
+
+  it("copies and cuts a selection of automation points", () => {
+    const handlers = { ...makeHandlers(), copySelection: vi.fn(), cutSelection: vi.fn() };
+    const none = { ...EDITOR_CTX, hasSelectedClip: false };
+    const points = { ...none, hasSelectedAutomation: true };
+    const press = (key: string, ctx: ShortcutContext) => dispatchDawShortcut(makeKey({ key, metaKey: true }), ctx, handlers);
+    expect([press("c", none), press("x", none)]).toEqual([null, null]);
+    expect([press("c", points), press("x", points)]).toEqual(["copy_selection", "cut_selection"]);
+    expect(press("x", { ...points, role: "viewer" })).toBeNull();
+    expect(handlers.copySelection).toHaveBeenCalledTimes(1);
+    expect(handlers.cutSelection).toHaveBeenCalledTimes(1);
+  });
 });

@@ -514,7 +514,10 @@ export const SynthEditor: React.FC<SynthEditorProps> = ({
               className={`daw-seg__btn ${liveEngine === idx ? "daw-seg__btn--active" : ""}`}
               disabled={!isEditor}
               data-testid={`synth-engine-${pluginId}-${idx}`}
-              onClick={() => void controller.setPluginParam(pluginId, engineParam.param_id, idx)}
+              onClick={() => {
+                const target = { kind: "plugin_param" as const, pluginId, paramId: engineParam.param_id };
+                if (controller.liveParamValue(target) !== idx) void controller.setPluginParam(pluginId, engineParam.param_id, idx);
+              }}
             >
               {label}
             </button>

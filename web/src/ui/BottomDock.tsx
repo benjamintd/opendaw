@@ -36,6 +36,7 @@ import { pluginMenuItems, trackMenuItems } from "./menus";
 import type { MeterRegistry } from "./meterRegistry";
 import { formatDb, formatPan, formatParamValue, parseDb, parseParamValue } from "./meters";
 import { PianoRoll } from "./PianoRoll";
+import { useLiveChoice } from "./plugins/editorKit";
 import { PluginEditor, hasStudioEditor } from "./plugins/PluginEditor";
 import { PresetSelect } from "./plugins/PresetSelect";
 import { SavePreset } from "./plugins/SavePreset";
@@ -916,13 +917,14 @@ const BoolLed: React.FC<ParamProps> = ({ controller, pluginId, param, value, isE
         aria-pressed={on}
         disabled={!isEditor}
         data-testid={`param-led-${pluginId}-${param.key}`}
-        onClick={() => void controller.setPluginParam(pluginId, param.param_id, on ? 0 : 1)}
+        onClick={() => void controller.setPluginParam(pluginId, param.param_id, (controller.liveParamValue(target) ?? value) >= 0.5 ? 0 : 1)}
       />
     </span>
   );
 };
 
 const EnumSelect: React.FC<ParamProps> = ({ controller, pluginId, param, value, isEditor }) => {
+  const live = useLiveChoice(controller, pluginId, param, value);
   const onContextMenu = useControlMenu(controller, { kind: "plugin_param", pluginId, paramId: param.param_id });
   return (
     <select
@@ -930,7 +932,7 @@ const EnumSelect: React.FC<ParamProps> = ({ controller, pluginId, param, value, 
       aria-label={param.name}
       disabled={!isEditor}
       onContextMenu={onContextMenu}
-      value={Math.round(value)}
+      value={live}
       onChange={(e) => void controller.setPluginParam(pluginId, param.param_id, Number(e.target.value))}
     >
       {(param.enum_labels ?? []).map((label, i) => (
