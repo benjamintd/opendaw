@@ -2,6 +2,7 @@
 
 use crate::audio::{self, RangeArg, StemTap, WavFormat};
 use crate::chunks::ChunkStore;
+use crate::duplicate::{DuplicateArgs, duplicate};
 use crate::error::{CliError, Result};
 use crate::import::{ImportArgs, ImportAt, import, truncate_bytes};
 use crate::inspect::{Topic, inspect};
@@ -57,8 +58,14 @@ enum Command {
         #[arg(long)]
         force: bool,
     },
-    /// Show local edits as cell writes
-    Diff,
+    /// Summarize local edits per track, and list the cell writes
+    ///
+    /// The text lists the writes of a small edit; --json always has all of them.
+    Diff {
+        /// List every cell write, also of a big edit
+        #[arg(long)]
+        cells: bool,
+    },
     /// Commit all local edits as one batch
     Push {
         /// History label
@@ -87,6 +94,28 @@ enum Command {
         track: String,
         #[command(flatten)]
         at: AtArgs,
+        #[command(flatten)]
+        push: PushArgs,
+    },
+    /// Copy bars to another place: clips with their notes, and automation
+    ///
+    /// The copy sounds like the original, and the rest of the song stays as it is. Clips that
+    /// cross an edge of the range are cut in the copy. If clips or automation are in the way at
+    /// the destination, nothing changes and the error names them. Tempo changes are not copied.
+    Duplicate {
+        /// Bars to copy, 1-based and end-exclusive, e.g. 33..49 for 16 bars
+        #[arg(long, value_name = "A..B", value_parser = parse_bars)]
+        bars: (u64, u64),
+        /// 1-based bar where the copy starts
+        #[arg(long, value_name = "BAR", value_parser = clap::value_parser!(u64).range(1..))]
+        to: u64,
+        /// Semitones for the notes of the copy, except on drum tracks
+        #[arg(long, value_name = "SEMITONES", default_value_t = 0, allow_negative_numbers = true,
+            value_parser = clap::value_parser!(i32).range(-127..=127))]
+        transpose: i32,
+        /// Only this track (name or id); repeat it for more. All tracks by default
+        #[arg(long, value_name = "TRACK")]
+        track: Vec<String>,
         #[command(flatten)]
         push: PushArgs,
     },
@@ -420,7 +449,7 @@ fn run(cli: &Cli) -> Result<Output> {
                 force: *force,
             },
         ),
-        Command::Diff => sync::show_diff(start),
+        Command::Diff { cells } => sync::show_diff(start, *cells),
         Command::Push { message } => sync::push(start, message),
         Command::History { limit } => sync::history(start, *limit),
         Command::Revert {
@@ -448,6 +477,25 @@ fn run(cli: &Cli) -> Result<Output> {
                     file,
                     track,
                     at,
+                    push: label.as_deref(),
+                },
+            )
+        }
+        Command::Duplicate {
+            bars,
+            to,
+            transpose,
+            track,
+            push,
+        } => {
+            let label = push.label(&format!("Copy bars {}..{} to {to}", bars.0, bars.1));
+            duplicate(
+                start,
+                &DuplicateArgs {
+                    bars: *bars,
+                    to_bar: *to,
+                    transpose: *transpose,
+                    tracks: track,
                     push: label.as_deref(),
                 },
             )
