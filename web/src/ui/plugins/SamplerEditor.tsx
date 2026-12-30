@@ -1,6 +1,6 @@
 import React from "react";
 import { SAMPLE_PACKS, type SamplePack } from "../../audio/shared/packs";
-import { Bay, editorControls, useLiveChoice, type EditorProps } from "./editorKit";
+import { KnobGrid, Section, editorControls, useLiveChoice, type EditorProps } from "./editorKit";
 import { MiniKeyboard } from "./MiniKeyboard";
 import { Select } from "../controls/Select";
 
@@ -20,8 +20,8 @@ export const SamplerEditor: React.FC<EditorProps & { packs?: readonly SamplePack
   const pack = packs[packIndex];
   const progress = packProgress[packIndex];
   return (
-    <div className="daw-plugin__bay" data-testid={`sampler-editor-${pluginId}`}>
-      <div className="daw-plugin__section" role="group" aria-label="Samples">
+    <div className="daw-instrument__sections" data-testid={`sampler-editor-${pluginId}`}>
+      <div className="daw-section" role="group" aria-label="Samples">
         <div className="daw-sampler__head">
           <Select
             className="daw-sampler__pack"
@@ -49,17 +49,17 @@ export const SamplerEditor: React.FC<EditorProps & { packs?: readonly SamplePack
           )}
         </MiniKeyboard>
       </div>
-      <Bay title="Voice">
-        <div className="daw-plugin__knob-grid-2">
-          {knob("tone_hz", "Tone", { size: "md" })}
-          {knob("release_ms", "Release", { size: "md" })}
-          {knob("dynamics_pct", "Dyn", { size: "md" })}
-          {knob("width_pct", "Width", { size: "md" })}
-        </div>
-      </Bay>
-      <Bay title="Out">
-        <div className="daw-fx__knobs">{knob("level_db", "Level", { size: "md" })}</div>
-      </Bay>
+      <Section title="Voice">
+        <KnobGrid columns={2}>
+          {knob("tone_hz", "Tone")}
+          {knob("release_ms", "Release")}
+          {knob("dynamics_pct", "Dynamics")}
+          {knob("width_pct", "Width")}
+        </KnobGrid>
+      </Section>
+      <Section title="Output">
+        <KnobGrid columns={1}>{knob("level_db", "Level")}</KnobGrid>
+      </Section>
     </div>
   );
 };

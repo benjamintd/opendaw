@@ -1,10 +1,7 @@
 /**
- * Bespoke AAA Drum Machine Editor (`daw://builtin/drums`, Ableton Push / MPC / TR-808 inspired).
- *
- * - Playable 4×4 velocity-sensitive pad matrix (`pitches 36..51`, MPC bottom-to-top layout)
- *   that auditions live through `controller.noteInput.noteOn/Off` and focuses its voice strip.
- * - Kit selector, the settings and sample of the selected pad, and the voice strips of the
- *   synthesized drums. A sound file dropped on a pad replaces its sound.
+ * The editor of `daw://builtin/drums`: 4×4 pads to play, the kit, the settings and sample of the
+ * selected pad, and the voices of the synthesized drums. A sound file dropped on a pad replaces
+ * its sound.
  */
 
 import React, { useMemo, useState } from "react";
@@ -15,6 +12,7 @@ import { PAD_NAMES } from "../../state/notes";
 import { padSampleKey } from "../../state/padSamples";
 import { formatPan } from "../meters";
 import { DrumPadPanel } from "./DrumPadPanel";
+import { KnobGrid, KnobRow, Section, SegmentedParam } from "./editorKit";
 import { tracePath } from "./graphSpec";
 import { KnobControl } from "./KnobControl";
 
@@ -26,25 +24,6 @@ const PAD_GRID_INDICES: readonly number[] = [
   8, 9, 10, 11,   // Row 2:          Pedal hat, Tom 3, Open hat, Tom 4
   4, 5, 6, 7,     // Row 3:          Snare 2, Tom 1, Closed hat, Tom 2
   0, 1, 2, 3,     // Row 4 (bottom): Kick, Rim, Snare, Clap
-];
-
-const SHORT_PAD_NAME: readonly string[] = [
-  "Kick",
-  "Rim",
-  "Snare",
-  "Clap",
-  "Snare 2",
-  "Tom 1",
-  "CH Hat",
-  "Tom 2",
-  "Pd Hat",
-  "Tom 3",
-  "OH Hat",
-  "Tom 4",
-  "Tom 5",
-  "Crash",
-  "Tom 6",
-  "Ride",
 ];
 
 function padVoiceGroup(padIndex: number): VoiceGroup {
@@ -70,8 +49,9 @@ export interface DrumEditorProps {
   autoAccent: string | null;
 }
 
-const TRANSIENT_W = 156;
-const TRANSIENT_H = 38;
+const KIT_W = 168;
+const TRANSIENT_W = KIT_W;
+const TRANSIENT_H = 48;
 const TRANSIENT_MID = TRANSIENT_H / 2;
 
 /** Live procedural drum transient preview inspired by Ableton Live's Drum Synth. */
@@ -128,9 +108,6 @@ const DrumTransientScope: React.FC<{
     <svg className="daw-graph" width={TRANSIENT_W} height={TRANSIENT_H} aria-hidden="true">
       <path className="daw-graph__grid" d={`M0 ${TRANSIENT_MID}H${TRANSIENT_W}`} />
       <path className="daw-graph__curve" d={path} />
-      <text className="daw-graph__label" x={TRANSIENT_W - 5} y={10} textAnchor="end">
-        {group.toUpperCase()}
-      </text>
     </svg>
   );
 };
@@ -187,18 +164,19 @@ export const DrumEditor: React.FC<DrumEditorProps> = ({
     });
   };
 
+  const automatedColorOf = (param: ParamDescriptorDto) =>
+    autoAccent && controller.isTargetAutomated({ kind: "plugin_param", pluginId, paramId: param.param_id })
+      ? autoAccent
+      : null;
+
   const knob = (
     key: string,
     shortLabel: string,
-    size: "sm" | "md" = "sm",
     formatValue?: (v: number) => string,
   ) => {
     const param = byKey.get(key);
     if (!param) return null;
-    const auto =
-      autoAccent && controller.isTargetAutomated({ kind: "plugin_param", pluginId, paramId: param.param_id })
-        ? autoAccent
-        : null;
+    const automatedColor = automatedColorOf(param);
     return (
       <KnobControl
         key={param.param_id}
@@ -208,15 +186,14 @@ export const DrumEditor: React.FC<DrumEditorProps> = ({
         value={valueOf(param)}
         disabled={!isEditor}
         shortLabel={shortLabel}
-        size={size}
-        automatedColor={auto}
+        automatedColor={automatedColor}
         formatValue={formatValue}
       />
     );
   };
 
   return (
-    <div className="daw-plugin__bay" data-testid={`drum-editor-${pluginId}`}>
+    <div className="daw-instrument__sections" data-testid={`drum-editor-${pluginId}`}>
       {/* 4x4 Playable Pad Matrix */}
       <div className="daw-drum-grid" role="group" aria-label="Drum Pads">
         {PAD_GRID_INDICES.map((padIndex) => {
@@ -255,34 +232,28 @@ export const DrumEditor: React.FC<DrumEditorProps> = ({
             >
               <span className="daw-drum-pad__idx">{padIndex + 1}</span>
               {hasSample && <span className="daw-drum-pad__sample" aria-label="Own sample" />}
-              <span className="daw-drum-pad__name">{SHORT_PAD_NAME[padIndex]}</span>
+              <span className="daw-drum-pad__name">{PAD_NAMES[padIndex]}</span>
             </button>
           );
         })}
       </div>
 
-      <div className="daw-plugin__section daw-drum-kit">
-        <div className="daw-seg daw-seg--two" role="radiogroup" aria-label="Kit">
-          {(kitParam.enum_labels ?? []).map((label, i) => (
-            <button
-              key={label}
-              type="button"
-              role="radio"
-              aria-checked={(i === ACOUSTIC) === acoustic}
-              className={`daw-seg__btn ${(i === ACOUSTIC) === acoustic ? "daw-seg__btn--active" : ""}`}
-              disabled={!isEditor}
-              onClick={() => void controller.setPluginParam(pluginId, kitParam.param_id, i)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+      <Section title="Kit" width={KIT_W}>
+        <SegmentedParam
+          controller={controller}
+          pluginId={pluginId}
+          param={kitParam}
+          value={values.kit}
+          disabled={!isEditor}
+          automatedColor={automatedColorOf(kitParam)}
+          label="Kit"
+        />
         {!acoustic && <DrumTransientScope group={focusedGroup} values={values} />}
-        <div className="daw-plugin__knob-row">
-          {!acoustic && knob("tom_tune_st", "Toms", "md", formatSemitones)}
-          {knob("level_db", "Level", "md")}
-        </div>
-      </div>
+        <KnobRow>
+          {!acoustic && knob("tom_tune_st", "Tom tune", formatSemitones)}
+          {knob("level_db", "Level")}
+        </KnobRow>
+      </Section>
 
       <DrumPadPanel
         controller={controller}
@@ -293,46 +264,35 @@ export const DrumEditor: React.FC<DrumEditorProps> = ({
         choke={values[`${padKey}_choke`]}
       >
         {knob(`${padKey}_gain_db`, "Gain")}
-        {knob(`${padKey}_pan`, "Pan", "sm", formatPan)}
-        {knob(`${padKey}_tune_st`, "Tune", "sm", formatSemitones)}
+        {knob(`${padKey}_pan`, "Pan", formatPan)}
+        {knob(`${padKey}_tune_st`, "Tune", formatSemitones)}
       </DrumPadPanel>
 
       {/* The knobs of the synthesized drums do nothing on recordings. */}
       {!acoustic && (
-        <div className="daw-drum-voices">
-          <div className={`daw-plugin__section ${focusedGroup === "kick" ? "daw-drum-voice--focused" : ""}`}>
-            <div className="daw-plugin__section-head">
-              <span>Kick</span>
-            </div>
-            <div className="daw-plugin__knob-grid-2">
+        <>
+          <Section title="Kick" active={focusedGroup === "kick"}>
+            <KnobGrid columns={2}>
               {knob("kick_hz", "Pitch")}
               {knob("kick_decay_pct", "Decay")}
               {knob("kick_tone_pct", "Tone")}
-            </div>
-          </div>
-
-          <div className={`daw-plugin__section ${focusedGroup === "snare" ? "daw-drum-voice--focused" : ""}`}>
-            <div className="daw-plugin__section-head">
-              <span>Snare</span>
-            </div>
-            <div className="daw-plugin__knob-grid-2">
+            </KnobGrid>
+          </Section>
+          <Section title="Snare" active={focusedGroup === "snare"}>
+            <KnobGrid columns={2}>
               {knob("snare_hz", "Pitch")}
               {knob("snare_decay_pct", "Decay")}
               {knob("snare_snap_pct", "Snap")}
-            </div>
-          </div>
-
-          <div className={`daw-plugin__section ${focusedGroup === "hat" ? "daw-drum-voice--focused" : ""}`}>
-            <div className="daw-plugin__section-head">
-              <span>Hat</span>
-            </div>
-            <div className="daw-plugin__knob-grid-2">
+            </KnobGrid>
+          </Section>
+          <Section title="Hat" active={focusedGroup === "hat"}>
+            <KnobGrid columns={2}>
               {knob("hat_hz", "Pitch")}
               {knob("hat_decay_pct", "Decay")}
               {knob("hat_tone_pct", "Tone")}
-            </div>
-          </div>
-        </div>
+            </KnobGrid>
+          </Section>
+        </>
       )}
     </div>
   );

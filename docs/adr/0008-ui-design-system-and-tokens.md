@@ -90,7 +90,7 @@ The viewport is locked to `100vw × 100vh; overflow: hidden` on a strict **`4 px
 | Clip Header Bar | `16 px` height | `2 px` solid `trackColor` top accent edge + `38%` fill + clip name; remainder draws min/max waveform. |
 | Bottom Dock (`Mixer` / `Effects` / `Notes`) | `276 px` height, `352 px` for Notes (collapsible to `0 px`) | `40 px` tab row + content (`228 px` device cards, `>= 100 px` mixer fader throw). |
 | Mixer Channel Strip | `84 px` width | Vertical fader (`>= 100 px`), dual `5 px` L/R peak meters with `-18`/`-6`/`0` dB ticks + `4 px` clip LED cap, `2×2` `M/S` + `R/I` (`18×18 px`), pan, compact `Snd` popover, output bus selector; `Master` pinned right. |
-| Device Chain Plugin Card | `208 px` width (bespoke built-in editors: as wide as their controls) × `228 px` height | Built-in effects & instruments render bespoke dark-studio vector graphs, 60 Hz rotary knobs (`KnobControl`), scopes, and playable pads using DSP formulas. Header: power, name, `Preset`, `…`. Others: 2-column compact parameter grid. See §2.3.G. |
+| Device Chain Plugin Card | `208 px` width (bespoke built-in editors: as wide as their controls) × `228 px` height | Built-in effects & instruments render bespoke dark-studio vector graphs, 60 Hz rotary knobs (`KnobControl`), scopes, and playable pads using DSP formulas. Header: power, name, preset, `…`. Others: 2-column compact parameter grid. See §2.3.G. |
 | Left Preset Browser *(PRD 0016)* | `220 px` width (collapsible to `0 px`) | Optional Ableton-style left pane (`Cmd/Ctrl+Opt+B`) housing searchable factory presets, user presets (PRD 0010 §5.7), and sample packs; pushes Track Headers + Timeline cleanly without overlap. |
 | Right Drawer (`Activity` / `Audio` / `Export`) | `280 px` width (collapsible to `0 px`) | Keeping `Audio Setup & Calibration` in the Right Drawer (reconciling ADR 0007 §2.3.1) leaves the live pre-record meter visible during calibration. Includes Input/Output pickers, `Ch1|Ch2|St`, `48 kHz` badge, RTL readout + `±` nudge + `Calibrate`, and `Auto-mute overlapped clips` toggle (default ON). |
 | Track Header Toggle (`M`/`S`/`R`/`I`) | `20 × 20 px` (`2 px` gap) | `Master` hides Delete, `S`, `R`, `I`, `Ch`, Output Bus; `Bus` hides `R`, `I`, `Ch`; `viewer` disables all mutating controls & drags. |
@@ -176,11 +176,12 @@ Numeric base tokens (`--alpha-06`..`--alpha-92`) with semantic aliases; every CS
 
 #### G. Device Cards
 
-1. A card is flat: `--surface-control`, no border and no boxes inside. Its header has power, name, `Preset` and a `…` menu, which holds what is used less (save a preset, bypass, remove) and is the same as the right-click menu. No category tags.
-2. One knob size, `36 px`. Only the dense editors of the instruments use `30 px`, until they are redone.
+1. A card is flat: `--surface-control`, no border and no boxes inside. Its header has power, name, preset and a `…` menu, which holds what is used less (save a preset, bypass, remove) and is the same as the right-click menu. No category tags.
+2. One knob size, `36 px`. An instrument is split in titled parts, told apart by space; under a switch or graph its knobs share equal columns, so that a value that gets wider moves nothing.
 3. The knobs of an effect are in rows from the top, with labels in full words. A group gets a title only where its labels need one (Sidechain).
 4. Curves and nodes are `--role-select`, whatever the color of the track. The track color marks automated controls.
 5. The tile after the last card adds a device.
+6. The preset control names the loaded preset, with "edited" once a value differs from it. The song stores no preset names: each browser remembers what was loaded, and recognizes the rest by its values (`loadedPresets.ts`). Automation is no edit.
 
 ---
 

@@ -31,8 +31,6 @@ export interface KnobControlProps {
   disabled: boolean;
   /** What stands above the knob (defaults to `param.name`). */
   shortLabel?: string;
-  /** One size for all, `md`. Only the dense editors of the instruments use `sm`. */
-  size?: "sm" | "md";
   /** Bipolar arc radiating from center (e.g. EQ Gain, Filter Env, Tom Tune). */
   bipolar?: boolean;
   /** Track-accent dot color when automated. */
@@ -45,7 +43,11 @@ export interface KnobControlProps {
   parseValue?: (text: string) => number | null;
 }
 
-const SIZE_PX = { sm: 30, md: 36 } as const;
+/** One size for all. */
+const SIZE_PX = 36;
+const CENTER_PX = SIZE_PX / 2;
+const TRACK_RADIUS_PX = CENTER_PX - 2.5;
+const TRACK_PATH = arcPath(CENTER_PX, CENTER_PX, TRACK_RADIUS_PX, START_ANGLE_DEG, START_ANGLE_DEG + SWEEP_DEG);
 
 export const KnobControl: React.FC<KnobControlProps> = ({
   controller,
@@ -54,18 +56,12 @@ export const KnobControl: React.FC<KnobControlProps> = ({
   value,
   disabled,
   shortLabel,
-  size = "md",
   bipolar = param.min < 0 && param.max > 0,
   automatedColor = null,
   inlineToggle = null,
   formatValue,
   parseValue,
 }) => {
-  const px = SIZE_PX[size];
-  const cx = px / 2;
-  const cy = px / 2;
-  const trackR = px / 2 - 2.5;
-
   const taper: TaperCurve = useMemo(() => createParamTaper(param), [param]);
   const format = useMemo(
     () => formatValue ?? ((v: number) => formatParamValue(param.unit, v)),
@@ -97,10 +93,6 @@ export const KnobControl: React.FC<KnobControlProps> = ({
   const wheelTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const zeroU = useMemo(() => (bipolar ? taper.valueToU(0) : 0), [bipolar, taper]);
-  const trackBgD = useMemo(
-    () => arcPath(cx, cy, trackR, START_ANGLE_DEG, START_ANGLE_DEG + SWEEP_DEG),
-    [cx, cy, trackR],
-  );
 
   const show = useCallback(
     (val: number, u: number) => {
@@ -108,14 +100,14 @@ export const KnobControl: React.FC<KnobControlProps> = ({
       const clampedU = clamp01(u);
       const angle = START_ANGLE_DEG + clampedU * SWEEP_DEG;
       const originAngle = START_ANGLE_DEG + zeroU * SWEEP_DEG;
-      arcRef.current?.setAttribute("d", arcPath(cx, cy, trackR, originAngle, angle));
-      pointerGroupRef.current?.setAttribute("transform", `rotate(${angle.toFixed(2)} ${cx} ${cy})`);
+      arcRef.current?.setAttribute("d", arcPath(CENTER_PX, CENTER_PX, TRACK_RADIUS_PX, originAngle, angle));
+      pointerGroupRef.current?.setAttribute("transform", `rotate(${angle.toFixed(2)} ${CENTER_PX} ${CENTER_PX})`);
       const text = format(val);
       if (readoutRef.current) readoutRef.current.textContent = text;
       sliderRef.current?.setAttribute("aria-valuenow", String(Number(val.toFixed(3))));
       sliderRef.current?.setAttribute("aria-valuetext", text);
     },
-    [cx, cy, trackR, zeroU, format],
+    [zeroU, format],
   );
 
   const isInteracting = () => dragRef.current !== null || keyDragRef.current || wheelActiveRef.current;
@@ -253,7 +245,7 @@ export const KnobControl: React.FC<KnobControlProps> = ({
 
   return (
     <div
-      className={`daw-knob daw-knob--${size}`}
+      className="daw-knob"
       onClick={(e) => e.stopPropagation()}
       onContextMenu={onContextMenu}
     >
@@ -287,11 +279,11 @@ export const KnobControl: React.FC<KnobControlProps> = ({
         onKeyUp={() => keyDragRef.current && finish()}
         onBlur={() => keyDragRef.current && finish()}
       >
-        <svg width={px} height={px} viewBox={`0 0 ${px} ${px}`} aria-hidden="true">
-          <path className="daw-knob__track" d={trackBgD} />
+        <svg width={SIZE_PX} height={SIZE_PX} viewBox={`0 0 ${SIZE_PX} ${SIZE_PX}`} aria-hidden="true">
+          <path className="daw-knob__track" d={TRACK_PATH} />
           <path ref={arcRef} className="daw-knob__arc" d="" />
           <g ref={pointerGroupRef}>
-            <line className="daw-knob__needle" x1={cx} y1={cy} x2={cx} y2={cy - trackR * 0.6} />
+            <line className="daw-knob__needle" x1={CENTER_PX} y1={CENTER_PX} x2={CENTER_PX} y2={CENTER_PX - TRACK_RADIUS_PX * 0.6} />
           </g>
         </svg>
       </div>

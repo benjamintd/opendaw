@@ -22,7 +22,7 @@ export interface EditorProps {
   timeline: TimelineLink | null;
 }
 
-type KnobOptions = Pick<KnobControlProps, "size" | "bipolar" | "formatValue"> & {
+type KnobOptions = Pick<KnobControlProps, "bipolar" | "formatValue"> & {
   /** Set while something else, such as the tempo, sets this: what it is then. */
   ruledBy?: string | null;
 };
@@ -78,11 +78,23 @@ export const KnobGrid: React.FC<{ columns: number; children: React.ReactNode }> 
   </div>
 );
 
-/** A titled box of the instrument editors. */
-export const Bay: React.FC<{ title: string; children: React.ReactNode }> = ({ title, children }) => (
-  <div className="daw-plugin__section" role="group" aria-label={title}>
-    <div className="daw-plugin__section-head" aria-hidden="true">
-      <span>{title}</span>
+/** Knobs under something as wide as the section: equal columns, so that no value moves its neighbors. */
+export const KnobRow: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+  <div className="daw-knob-row">{children}</div>
+);
+
+/** A titled part of an instrument editor. */
+export const Section: React.FC<{
+  title: string;
+  /** Px. Without it, as wide as what is inside. */
+  width?: number;
+  /** What was hit last is in here. */
+  active?: boolean;
+  children: React.ReactNode;
+}> = ({ title, width, active = false, children }) => (
+  <div className="daw-section" role="group" aria-label={title} style={{ width }}>
+    <div className={`daw-section__title ${active ? "daw-section__title--active" : ""}`} aria-hidden="true">
+      {title}
     </div>
     {children}
   </div>
@@ -121,15 +133,27 @@ const AutoDot: React.FC<{ color: string | null }> = ({ color }) =>
   color && <span className="daw-auto-dot" style={{ backgroundColor: color }} aria-hidden="true" />;
 
 /** A multiple-choice parameter as a row of buttons. Arrow keys move between them. */
-export const SegmentedParam: React.FC<SwitchProps> = ({
+export const SegmentedParam: React.FC<
+  SwitchProps & {
+    /** The accessible name, if not that of the parameter. */
+    label?: string;
+    /** Shorter names of the choices. */
+    choices?: readonly string[];
+    /** Test id of a choice. */
+    testIdOf?: (index: number) => string;
+  }
+> = ({
   controller,
   pluginId,
   param,
   value,
   disabled,
   automatedColor,
+  label = param.name,
+  choices,
+  testIdOf,
 }) => {
-  const labels = param.enum_labels ?? [];
+  const labels = param.enum_labels?.map((full, i) => choices?.[i] ?? full) ?? [];
   const live = useLiveChoice(controller, pluginId, param, value);
   const groupRef = useRef<HTMLDivElement | null>(null);
   const onContextMenu = useControlMenu(controller, { kind: "plugin_param", pluginId, paramId: param.param_id });
@@ -159,23 +183,24 @@ export const SegmentedParam: React.FC<SwitchProps> = ({
         ref={groupRef}
         className="daw-seg"
         role="radiogroup"
-        aria-label={param.name}
+        aria-label={label}
         aria-disabled={disabled}
         style={{ gridTemplateColumns: `repeat(${labels.length}, minmax(0, 1fr))` }}
         onKeyDown={handleKeyDown}
       >
-        {labels.map((label, index) => (
+        {labels.map((choice, index) => (
           <button
-            key={label}
+            key={choice}
             type="button"
             role="radio"
             aria-checked={live === index}
             tabIndex={live === index ? 0 : -1}
             className={`daw-seg__btn ${live === index ? "daw-seg__btn--active" : ""}`}
             disabled={disabled}
+            data-testid={testIdOf?.(index)}
             onClick={() => choose(index)}
           >
-            {label}
+            {choice}
           </button>
         ))}
       </div>

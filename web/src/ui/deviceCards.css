@@ -44,6 +44,8 @@
   display: flex;
   align-items: center;
   gap: 6px;
+  /* The editor sets the width of the card, not the names in here. */
+  contain: inline-size;
   height: 40px;
   padding: 0 var(--sp-2) 0 var(--sp-3);
 }
@@ -81,6 +83,23 @@
 .daw-device-card--bypassed .daw-device-card__title,
 .daw-preset-select .ctl-select__button:not(:disabled):not(:hover) {
   color: var(--ink-2);
+}
+
+/* Gives way before the name of the device does. */
+.daw-preset-select {
+  flex: 0 100 auto;
+  max-width: 220px;
+}
+
+.daw-preset-select__loaded {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+}
+
+.daw-preset-select__edited {
+  flex: none;
+  color: var(--ink-3);
 }
 
 .daw-device-card__more {
@@ -171,22 +190,6 @@
   justify-content: space-between;
 }
 
-.daw-effect .daw-knob {
-  gap: 1px;
-  min-width: 62px;
-}
-
-.daw-effect .daw-knob__label-row {
-  height: 14px;
-}
-
-.daw-effect .daw-knob__label {
-  font-size: var(--type-caption);
-  line-height: 14px;
-  letter-spacing: 0;
-  text-transform: none;
-}
-
 /* The switch of what the knob sets, beside its name. */
 .daw-effect .daw-led-btn {
   width: 10px;
@@ -200,24 +203,58 @@
   background: var(--role-select);
 }
 
-.daw-effect .daw-knob__value {
-  color: var(--ink-1);
-  font-size: var(--type-label);
-  line-height: var(--type-label-lh);
+/* ─── The editor of an instrument: titled parts side by side, told apart by space ── */
+
+.daw-instrument__sections {
+  display: flex;
+  gap: var(--sp-4);
+  min-height: 0;
 }
 
-.daw-effect .daw-knob__input {
-  width: 58px;
+.daw-section {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.daw-section__title {
   height: 16px;
+  color: var(--ink-2);
   font-size: var(--type-label);
-  line-height: 14px;
+  font-weight: 500;
+  line-height: 16px;
 }
 
-.daw-effect .daw-seg__btn {
-  height: var(--control-sm);
-  padding: 0 var(--sp-2);
-  font-size: var(--type-caption);
-  font-weight: 500;
-  letter-spacing: 0;
-  text-transform: none;
+.daw-section__title--active {
+  color: var(--ink-1);
+}
+
+.daw-instrument__graphs {
+  display: flex;
+}
+
+/* At the bottom, so that the knobs of all parts line up. */
+.daw-knob-row {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  margin-top: auto;
+}
+
+/* A long name may use the space of its neighbors, which are shorter. */
+.daw-knob-row .daw-knob {
+  min-width: 0;
+}
+
+.daw-knob-row .daw-knob__label-row {
+  max-width: none;
+}
+
+.daw-knob-row .daw-knob__label {
+  overflow: visible;
+}
+
+.daw-instrument .daw-seg__btn {
+  padding: 0 2px;
 }

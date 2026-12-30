@@ -108,7 +108,7 @@ export const PluginEditor: React.FC<PluginEditorProps> = ({
 
   return (
     <div
-      className={`daw-plugin ${INSTRUMENT_EDITORS.has(descriptor.uri) ? "" : "daw-effect"}`}
+      className={`daw-plugin ${INSTRUMENT_EDITORS.has(descriptor.uri) ? "daw-instrument" : "daw-effect"}`}
       // The card can be dragged by its header. In here that would cut off the drag of a knob.
       draggable
       onDragStart={(e) => {

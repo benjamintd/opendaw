@@ -5,7 +5,11 @@ import { CANONICAL_SAMPLE_RATE_HZ, type EntityId, type ParamDescriptorDto } from
 import { DRUM_PADS } from "../../audio/shared/drumPads";
 import type { DawController } from "../../state/dawStore";
 import { padSampleKey } from "../../state/padSamples";
+import { Button } from "../controls/Button";
 import { Select } from "../controls/Select";
+import { KnobGrid, Section } from "./editorKit";
+
+const PANEL_W = 194;
 
 export const DrumPadPanel: React.FC<{
   controller: DawController;
@@ -24,11 +28,8 @@ export const DrumPadPanel: React.FC<{
   const { name } = DRUM_PADS[pad];
   const length = asset ? `${(asset.total_samples / CANONICAL_SAMPLE_RATE_HZ).toFixed(2)} s` : "Missing";
   return (
-    <div className="daw-plugin__section daw-drum-pad-panel" role="group" aria-label={`${name} pad`}>
-      <div className="daw-plugin__section-head">
-        <span>{name} pad</span>
-      </div>
-      <div className="daw-plugin__knob-row">{children}</div>
+    <Section title={`${name} pad`} width={PANEL_W}>
+      <KnobGrid columns={3}>{children}</KnobGrid>
       <label className="daw-drum-pad-panel__row">
         <span data-tip="A hit stops the other pads of its group">Choke</span>
         <Select
@@ -42,26 +43,25 @@ export const DrumPadPanel: React.FC<{
         />
       </label>
       <div className="daw-drum-pad-panel__row">
-        <button
-          type="button"
-          className="daw-btn daw-btn--xs daw-drum-pad-panel__file"
-          data-tip={hash ? "Replace sample" : "Load a sound of up to 4 s, or drop it on the pad"}
+        <Button
+          size="sm"
+          className="daw-drum-pad-panel__file"
+          tip={hash ? "Replace sample" : "Load a sound of up to 4 s, or drop it on the pad"}
           disabled={!isEditor}
           onClick={() => fileInput.current?.click()}
         >
           {hash ? `Sample ${length}` : "Load sample"}
-        </button>
+        </Button>
         {hash && (
-          <button
-            type="button"
-            className="daw-btn daw-btn--xs"
-            data-tip="Clear sample"
+          <Button
+            size="sm"
+            tip="Clear sample"
             aria-label={`Clear ${name} sample`}
             disabled={!isEditor}
             onClick={() => void controller.clearPadSample(pluginId, pad)}
           >
-            ×
-          </button>
+            Clear
+          </Button>
         )}
         <input
           ref={fileInput}
@@ -76,6 +76,6 @@ export const DrumPadPanel: React.FC<{
           }}
         />
       </div>
-    </div>
+    </Section>
   );
 };
