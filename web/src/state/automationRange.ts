@@ -12,7 +12,6 @@ import {
   type AutomationCurve,
   type AutomationTargetDto,
   type CellWriteDto,
-  type EntityId,
   type PluginDescriptorDto,
   type PreviewTarget,
   type SongStateDto,
@@ -29,6 +28,7 @@ import {
   type AutomationIndex,
   type CompiledAutomationPoint,
 } from "./automation";
+import { automationTrackId } from "./automationLanes";
 import { generateUuidV7 } from "./id";
 import { thinRuns } from "./automationThinning";
 import { cellWrite, newAutomationPointWrites } from "./writes";
@@ -80,18 +80,6 @@ export interface RangeContext {
   tickToSample(tick: number): number;
 }
 
-export function previewTargetTrackId(song: SongStateDto, target: PreviewTarget): EntityId | null {
-  switch (target.kind) {
-    case "track_gain":
-    case "track_pan":
-      return target.trackId;
-    case "route_gain":
-      return song.routes[target.routeId]?.src_track_id ?? null;
-    case "plugin_param":
-      return song.plugins[target.pluginId]?.track_id ?? null;
-  }
-}
-
 /** `null` if the target is gone. */
 export function automationLaneSpec(
   song: SongStateDto,
@@ -100,7 +88,7 @@ export function automationLaneSpec(
 ): AutomationLaneSpec | null {
   const target = previewToAutomationTarget(previewTarget);
   const key = automationTargetKey(target);
-  const trackId = previewTargetTrackId(song, previewTarget);
+  const trackId = automationTrackId(song, previewTarget);
   const bounds = automationTargetBounds(song, target, descriptors);
   const meta = trackId && trackAutomationTargets(song, trackId, descriptors, new Set()).find((t) => t.key === key);
   if (!meta || !bounds) return null;

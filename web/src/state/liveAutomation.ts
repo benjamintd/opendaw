@@ -14,7 +14,8 @@ import {
   type PreviewTarget,
 } from "../contracts";
 import type { AutomationIndex } from "./automation";
-import { automationLaneSpec, previewTargetTrackId, rangeEditWrites } from "./automationRange";
+import { automationTrackId } from "./automationLanes";
+import { automationLaneSpec, rangeEditWrites } from "./automationRange";
 import {
   AutomationRecorder,
   passEdit,
@@ -72,7 +73,7 @@ export class LiveAutomation {
   /** How `target` records right now, or `null` if it does not. */
   modeOf(target: PreviewTarget): Exclude<AutomationMode, "read"> | null {
     const { role, isPlaying, recordingPhase, automationArmed, automationModeByTrack, song } = this.host.getSnapshot();
-    const trackId = previewTargetTrackId(song, target);
+    const trackId = automationTrackId(song, target);
     if (role !== "editor" || !isPlaying || trackId === null) return null;
     const mode = automationModeByTrack[trackId] ?? "read";
     if (mode !== "read") return mode;
@@ -112,7 +113,7 @@ export class LiveAutomation {
     if (this.rides.size === 0) return;
     const { song } = this.host.getSnapshot();
     const keys = [...this.rides.values()]
-      .filter((r) => trackId === undefined || previewTargetTrackId(song, r.lane.previewTarget) === trackId)
+      .filter((r) => trackId === undefined || automationTrackId(song, r.lane.previewTarget) === trackId)
       .map((r) => r.lane.key);
     const at = this.position(timeMs);
     this.commit([...(at ? this.recorder.advance(at) : []), this.recorder.finish(keys, at)]);
