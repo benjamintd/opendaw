@@ -16,11 +16,11 @@ use crate::project::{self, target_track};
 use crate::sync::{check_label, push_locked};
 use crate::workspace::{Workspace, require_root};
 use daw_crdt::{CellKey, CellValue, TableId, automation_field};
+use daw_midi::plays_drums;
 use daw_model::limits::{CANONICAL_SAMPLE_RATE_HZ, MAX_MIDI_VALUE, MAX_SONG_SAMPLES};
-use daw_model::plugins::URI_BUILTIN_DRUMS;
 use daw_model::{
     AutomationCurve, AutomationPoint, AutomationTarget, Clip, ClipKind, EntityId, FiniteF32, Note,
-    PluginCategory, SongState, TempoMap, TimelinePos, find_builtin,
+    SongState, TempoMap, TimelinePos,
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -275,20 +275,6 @@ fn copy_lane(section: &Section, lane: &Lane) -> Vec<AutomationPoint> {
         put(before, target, value, AutomationCurve::Step);
     }
     points.into_values().collect()
-}
-
-/// The first active instrument of the track decides, as in the web app.
-fn plays_drums(v: &SongState, track_id: EntityId) -> bool {
-    let instrument = v
-        .plugins
-        .iter()
-        .filter(|(_, p)| {
-            p.track_id == track_id
-                && find_builtin(&p.plugin_uri)
-                    .is_some_and(|d| d.category == PluginCategory::Instrument)
-        })
-        .min_by_key(|(id, p)| (p.bypass, p.slot_rank.clone(), **id));
-    instrument.is_some_and(|(_, p)| p.plugin_uri == URI_BUILTIN_DRUMS)
 }
 
 fn transposed(note: Note, by: i32, clip: &Clip) -> Result<Note> {

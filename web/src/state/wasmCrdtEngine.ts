@@ -8,6 +8,9 @@ import type {
   CrdtEnginePort,
   DeltaDto,
   EntityId,
+  MidiExportScope,
+  MidiImportPlan,
+  MidiImportRequest,
   PluginDescriptorDto,
   SongStateDto,
 } from "../contracts";
@@ -85,6 +88,14 @@ export class WasmCrdtEngine implements CrdtEnginePort {
 
   planAudioQuantize(request: AudioQuantizeRequest): AudioQuantizePlan {
     return JSON.parse(this.engine.planAudioQuantize(JSON.stringify(request))) as AudioQuantizePlan;
+  }
+
+  planMidiImport(file: Uint8Array, request: MidiImportRequest): MidiImportPlan {
+    return JSON.parse(this.engine.planMidiImport(file, JSON.stringify(request))) as MidiImportPlan;
+  }
+
+  exportMidi(scope: MidiExportScope): Uint8Array {
+    return this.engine.exportMidi(JSON.stringify(scope));
   }
 
   compileGraph({ lowLatencyArmedTrackId: armed }: { lowLatencyArmedTrackId: EntityId | null }): CompiledGraph {

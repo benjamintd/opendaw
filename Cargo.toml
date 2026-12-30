@@ -5,6 +5,7 @@ members = [
     "crates/daw-crdt",
     "crates/daw-graph",
     "crates/daw-analysis",
+    "crates/daw-midi",
     "crates/daw-dsp",
     "crates/daw-wasm/worklet",
     "crates/daw-wasm/client",
@@ -38,6 +39,7 @@ daw-crdt = { path = "crates/daw-crdt" }
 daw-graph = { path = "crates/daw-graph" }
 daw-dsp = { path = "crates/daw-dsp" }
 daw-analysis = { path = "crates/daw-analysis" }
+daw-midi = { path = "crates/daw-midi" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

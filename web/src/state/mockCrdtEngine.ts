@@ -27,6 +27,7 @@ import {
   type EntityId,
   type GrooveModeDto,
   type HlcDto,
+  type MidiImportPlan,
   type PluginDescriptorDto,
   type SongStateDto,
 } from "../contracts";
@@ -446,6 +447,14 @@ export class MockCrdtEngine implements CrdtEnginePort {
 
   planAudioQuantize(request: AudioQuantizeRequest): AudioQuantizePlan {
     return planAudioQuantize(this.getSongState(), this, request);
+  }
+
+  planMidiImport(): MidiImportPlan {
+    throw new Error("MIDI files aren't in the demo");
+  }
+
+  exportMidi(): Uint8Array {
+    throw new Error("MIDI files aren't in the demo");
   }
 
   compileGraph(_opts: { lowLatencyArmedTrackId: EntityId | null }): {

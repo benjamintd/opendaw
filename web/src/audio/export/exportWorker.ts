@@ -7,7 +7,7 @@
  * - Single-file mode spools rendered WAV bytes to OPFS `/export-tmp/<jobId>/output.wav` with O(1) RAM.
  * - Stems mode streams `mix.wav` + every audible stem in ONE pass into a single stored ZIP / ZIP64
  *   archive at OPFS `/export-tmp/<jobId>/output.zip` via `FileSystemSyncAccessHandle`, sweeping stale
- *   `/export-tmp/*` directories on boot and cancelling cleanly within 1 batch.
+ *   `/export-tmp/*` directories on start and cancelling cleanly within 1 batch.
  */
 
 import initExportWasm, {
@@ -46,15 +46,15 @@ function ensureWasm(): Promise<unknown> {
   return wasmReady;
 }
 
-/** Sweeps stale `/export-tmp/*` directories left by previous crashed tabs on worker boot. */
-async function sweepStaleScratch(): Promise<void> {
+/** Sweeps stale `/export-tmp/*` directories left by previous crashed tabs, but no file that may still be saved. */
+async function sweepStaleScratch(liveJobIds: readonly string[]): Promise<void> {
   try {
     const root = await navigator.storage?.getDirectory?.();
     if (!root) return;
     const tmp = await root.getDirectoryHandle(EXPORT_TMP_DIR);
     // @ts-expect-error Async iterable `entries()` is standard on OPFS FileSystemDirectoryHandle in browsers.
     for await (const [name] of tmp.entries()) {
-      await tmp.removeEntry(name, { recursive: true }).catch(() => undefined);
+      if (!liveJobIds.includes(name)) await tmp.removeEntry(name, { recursive: true }).catch(() => undefined);
     }
   } catch {
     // Directory doesn't exist yet or OPFS unavailable
@@ -143,8 +143,6 @@ function post(msg: ExportWorkerResponse): void {
   self.postMessage(msg);
 }
 
-void sweepStaleScratch();
-
 self.onmessage = (ev: MessageEvent<ExportWorkerRequest | { type: "cancel" }>) => {
   const msg = ev.data;
   if (msg.type === "cancel") {
@@ -153,6 +151,7 @@ self.onmessage = (ev: MessageEvent<ExportWorkerRequest | { type: "cancel" }>) =>
   }
   if (msg.type === "start") {
     cancelled = false;
+    void sweepStaleScratch(msg.liveJobIds);
     if (msg.mode === "stems") {
       void runStemsExport(msg);
     } else {

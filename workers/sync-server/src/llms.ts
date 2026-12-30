@@ -23,7 +23,9 @@ const COMMANDS = `- \`daw pull\`: fetch the song and rewrite the files. Run it a
 - \`daw push -m "<label>"\`: send your edits to everyone, as one undoable step
 - \`daw history\` and \`daw revert <batch_id>\`: what was done by whom, and undoing it
 - \`daw import <file.wav> --track <name> --at-bar 5\`: place a WAV or FLAC file on a track
+- \`daw import <file.mid> --at-bar 1\`: a MIDI file, on a new track for each of its tracks; notes only, no controllers
 - \`daw import <file.wav> --track <name> --pad kick\`: put a sound of up to 4 seconds on a pad of the track's drum machine
+- \`daw export-midi --out <file.mid> [--track <name> | --clip <id>]\`: the notes of the song, a track or a clip
 - \`daw detect-onsets\` and \`daw quantize\`: find the hits in an audio clip, and move them onto the grid`;
 
 function getDaw(origin: string, build: BuildInfo, gated: boolean): string {

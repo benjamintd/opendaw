@@ -21,6 +21,7 @@ import {
   type ExportResultHandle,
   type ExportSourceMode,
 } from "../audio/export/exportJob";
+import { saveMidiFile } from "../audio/export/clipExport";
 import { ticksPerBar, type DawController, type DawUiSnapshot } from "../state/dawStore";
 import { formatLcdTime } from "./meters";
 import { Button } from "./controls/Button";
@@ -347,6 +348,18 @@ export const ExportPanel: React.FC<ExportPanelProps> = ({ controller, snapshot }
             </div>
           </>
         )}
+      </PanelSection>
+      <PanelSection title="MIDI">
+        <div className="daw-panel-section__actions">
+          <Button
+            size="lg"
+            testId="export-midi-btn"
+            tip="Notes of all unmuted tracks"
+            onClick={() => void saveMidiFile(controller, { type: "song" })}
+          >
+            Export MIDI
+          </Button>
+        </div>
       </PanelSection>
     </div>
   );

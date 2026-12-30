@@ -182,6 +182,22 @@ fn route_fields(r: &Route) -> Vec<CellValue> {
     ]
 }
 
+/// All cells of a brand-new track.
+pub fn new_track_writes(id: EntityId, track: &Track) -> Vec<Write> {
+    numbered(track_fields)(track)
+        .into_iter()
+        .map(|(field, value)| (CellKey::new(TableId::Track, id, field), value))
+        .collect()
+}
+
+/// All cells of a tempo change, new or not.
+pub fn new_tempo_writes(id: EntityId, event: &TempoEvent) -> Vec<Write> {
+    numbered(tempo_fields)(event)
+        .into_iter()
+        .map(|(field, value)| (CellKey::new(TableId::TempoEvent, id, field), value))
+        .collect()
+}
+
 /// All cells of a brand-new clip.
 pub fn new_clip_writes(id: EntityId, clip: &Clip) -> Vec<Write> {
     clip_fields(clip)

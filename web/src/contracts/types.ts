@@ -702,6 +702,45 @@ export type AudioQuantizePlan =
   | { status: "too_many_slices"; slice_count: number }
   | { status: "no_onsets" };
 
+// ─── MIDI files ──────────────────────────────────────────────────────────────
+
+/** Mirrors `daw_midi::ImportRequest`. */
+export interface MidiImportRequest {
+  /** Gets the notes, if it is an instrument track and the file has only one track with notes. */
+  track_id: EntityId | null;
+  at_tick: number;
+  /** Without its extension. */
+  file_name: string;
+  /** Takes the file's tempo and time signature, if the song has no clips. */
+  take_tempo: boolean;
+}
+
+export type MidiInstrument = "synth" | "piano" | "drums";
+
+export interface MidiImportPart {
+  /** `null` for a new track with `instrument`. */
+  track_id: EntityId | null;
+  instrument: MidiInstrument;
+  name: string;
+  start_tick: number;
+  length_ticks: number;
+  notes: { start_tick: number; length_ticks: number; pitch: number; velocity: number }[];
+}
+
+export interface MidiImportPlan {
+  /** Tick and tempo of every change, in place of those of the song. */
+  tempos: [tick: number, bpmMilli: number][] | null;
+  time_signature: [num: number, den: number] | null;
+  parts: MidiImportPart[];
+  note_count: number;
+  skipped_controllers: boolean;
+  /** Notes for drums that the drum machine does not have. */
+  notes_without_pad: number;
+}
+
+/** Mirrors `daw_midi::ExportScope`. */
+export type MidiExportScope = { type: "song" } | { type: "track" | "clip"; value: EntityId };
+
 // ─── Graph Diagnostics ───────────────────────────────────────────────────────
 
 export type CompileDiagnosticKind =

@@ -1,0 +1,17 @@
+[package]
+name = "daw-midi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+daw-graph.workspace = true
+daw-model.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

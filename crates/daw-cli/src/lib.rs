@@ -13,6 +13,7 @@ pub mod group;
 pub mod http;
 pub mod import;
 pub mod inspect;
+pub mod midi;
 pub mod output;
 pub mod parse;
 pub mod patch;

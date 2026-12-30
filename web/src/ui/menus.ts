@@ -9,6 +9,7 @@ import type {
   PreviewTarget,
   TrackDto,
 } from "../contracts";
+import { saveClip, saveMidiFile } from "../audio/export/clipExport";
 import type { AutomationLaneMeta } from "../state/automation";
 import type { DawController, DawUiSnapshot } from "../state/dawStore";
 import type { MidiMapTarget } from "../state/midiMap";
@@ -108,6 +109,12 @@ export function trackMenuItems(
       onPick: (color) => void controller.setTrackColor(track.id, color),
     });
   }
+  if (track.kind === "midi") {
+    items.push(SEPARATOR, {
+      label: "Export MIDI…",
+      onSelect: () => void saveMidiFile(controller, { type: "track", value: track.id }),
+    });
+  }
   if (track.kind !== "master") {
     items.push(SEPARATOR, {
       label: "Delete track",
@@ -172,6 +179,10 @@ export function clipMenuItems(
     { label: "Duplicate", disabled, onSelect: () => void controller.duplicateSelectedClips() },
     { label: "Mute", checked: clip.mute, disabled, onSelect: () => void controller.toggleSelectedClipsMute() },
     { label: "Loop selection", onSelect: () => controller.loopSelectedClips() },
+    {
+      label: clip.kind === "midi" ? "Export MIDI…" : "Export audio…",
+      onSelect: () => void saveClip(controller, clip),
+    },
     SEPARATOR,
     { label: "Delete", shortcut: "⌫", disabled, onSelect: () => void controller.deleteSelectedClips() },
   ];

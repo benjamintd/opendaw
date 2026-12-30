@@ -6,6 +6,7 @@ use crate::duplicate::{DuplicateArgs, duplicate};
 use crate::error::{CliError, Result};
 use crate::import::{ImportArgs, ImportAt, import, truncate_bytes};
 use crate::inspect::{Topic, inspect};
+use crate::midi::{self, MidiImportArgs};
 use crate::output::{Output, safe};
 use crate::parse::find_track;
 use crate::patch;
@@ -88,12 +89,16 @@ enum Command {
         #[arg(long)]
         force: bool,
     },
-    /// Upload a WAV or FLAC file and place it as a clip
+    /// Place a WAV, FLAC or MIDI file as a clip
+    ///
+    /// The audio is uploaded right away. Without --track, a MIDI file gets a new track for each of
+    /// its tracks that has notes. If the song has no clips yet, it also takes the file's tempo and
+    /// time signature.
     Import {
         file: PathBuf,
-        /// Track name or id
+        /// Track name or id; needed for audio
         #[arg(long)]
-        track: String,
+        track: Option<String>,
         #[command(flatten)]
         at: AtArgs,
         #[command(flatten)]
@@ -140,6 +145,21 @@ enum Command {
     Groove {
         #[command(subcommand)]
         action: GrooveAction,
+    },
+    /// Write the notes of the song, a track or a clip to a MIDI file
+    ///
+    /// The song has what plays: muted clips and tracks are left out.
+    ExportMidi {
+        #[arg(long, value_name = "PATH")]
+        out: PathBuf,
+        /// Only this instrument track (name or id)
+        #[arg(long, conflicts_with = "clip")]
+        track: Option<String>,
+        /// Only this clip (id), from its start
+        #[arg(long, value_name = "ID")]
+        clip: Option<String>,
+        #[command(flatten)]
+        source: SourceArgs,
     },
     /// Render to WAV and print the SHA-256 of the samples
     Render {
@@ -535,6 +555,20 @@ fn run(cli: &Cli) -> Result<Output> {
             };
             let name = file.file_name().unwrap_or_default().to_string_lossy();
             let label = push.label(&format!("Import {name}"));
+            if midi::is_midi(file) {
+                return midi::import(
+                    start,
+                    &MidiImportArgs {
+                        file,
+                        track: track.as_deref(),
+                        at,
+                        push: label.as_deref(),
+                    },
+                );
+            }
+            let track = track
+                .as_deref()
+                .ok_or_else(|| CliError::invalid("usage", "audio needs --track"))?;
             import(
                 start,
                 &ImportArgs {
@@ -621,6 +655,16 @@ fn run(cli: &Cli) -> Result<Output> {
                 groove::commit(start, track, label.as_deref())
             }
         },
+        Command::ExportMidi {
+            out,
+            track,
+            clip,
+            source,
+        } => {
+            let states = States::load(start)?;
+            let (track, clip) = (track.as_deref(), clip.as_deref());
+            midi::export(states.pick(source), track, clip, out, source.name())
+        }
         Command::Render {
             range,
             out,

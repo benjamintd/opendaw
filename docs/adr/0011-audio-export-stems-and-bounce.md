@@ -123,7 +123,9 @@ light-rock-demo-108bpm-stems/
 
 **Panel:** `Source` gets a third choice, `All stems (.zip)`. The line below it reads `6 files · 412 MB`. When done: the LUFS and dBTP of the mix, then `Save`. The range, tail, format and cancel controls stay as they are.
 
-**Not in 2a:** stems without fader or effects (dry), one stem per send, mono files, MIDI files, loudness normalization (2b).
+**Single files (BEN-96):** `Export audio…` on an audio clip saves it as 24-bit WAV with its gain and fades, without the track's effects. MIDI files: ADR 0009 §2.10.
+
+**Not in 2a:** stems without fader or effects (dry), one stem per send, mono files, loudness normalization (2b).
 
 ---
 

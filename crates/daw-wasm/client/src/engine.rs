@@ -327,6 +327,21 @@ impl Engine {
         quantize::plan_json(&derived.song, &derived.tempo, &request)
     }
 
+    // ── MIDI files ───────────────────────────────────────────────────────────
+
+    pub fn plan_midi_import(&mut self, file: &[u8], request_json: &str) -> Result<String, String> {
+        let request = parse_json("request", request_json)?;
+        let plan = daw_midi::parse(file)
+            .and_then(|file| daw_midi::plan_import(&file, &self.derived().song, &request));
+        serde_json::to_string(&plan.map_err(message)?).map_err(message)
+    }
+
+    pub fn export_midi(&mut self, scope_json: &str) -> Result<Vec<u8>, String> {
+        let scope = parse_json("scope", scope_json)?;
+        let file = daw_midi::export(&self.derived().song, scope).map_err(message)?;
+        Ok(file.bytes)
+    }
+
     // ── Graph ────────────────────────────────────────────────────────────────
 
     pub fn compile_graph(&mut self, low_latency_track_id: Option<&str>) -> Result<Vec<u8>, String> {

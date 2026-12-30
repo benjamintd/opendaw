@@ -71,8 +71,8 @@ export function auditionSong(
     meta: { ...from.meta, title: "", master_track_id: masterId },
     tempo_events: { [tempoId]: { id: tempoId, tick: 0, bpm_milli: bpmMilli, curve: "step", deleted: false } },
     tracks: {
-      [masterId]: { ...track, id: masterId, name: "Master", kind: "master", color_rgb: MASTER_TRACK_COLOR_RGB, output_track_id: null },
-      [trackId]: { ...track, id: trackId, name: "Audition", kind: "midi", color_rgb: 0, output_track_id: masterId },
+      [masterId]: { ...track, id: masterId, name: "Master", kind: "master", color_rgb: MASTER_TRACK_COLOR_RGB, output_track_id: null, groove_mode: { type: "none" } },
+      [trackId]: { ...track, id: trackId, name: "Audition", kind: "midi", color_rgb: 0, output_track_id: masterId, groove_mode: { type: "none" } },
     },
     audio_assets: {},
     clips: {
@@ -95,6 +95,7 @@ export function auditionSong(
     routes: {},
     notes: {},
     markers: {},
+    grooves: {},
   };
   const ranks = evenlySpacedRanks(devices.length);
   devices.forEach((device, i) => {

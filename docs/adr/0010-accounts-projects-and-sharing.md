@@ -87,6 +87,7 @@ Ben can edit both songs of the EP. Cleo can hear *Last Train* and doesn't see th
 | See who else is here | ✓ | ✓ | ✓ |
 | Edit, record, undo your own edits | | ✓ | ✓ |
 | Export audio, duplicate the song | | ✓ | ✓ |
+| Export one clip, or MIDI, from the menus | ✓ | ✓ | ✓ |
 | Invite people and agents, up to your own role | | ✓ | ✓ |
 | Change link access | | ✓ | ✓ |
 | Create songs in the project | | ✓ (project editors) | ✓ |

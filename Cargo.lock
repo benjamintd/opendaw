@@ -299,6 +299,7 @@ dependencies = [
  "daw-crdt",
  "daw-dsp",
  "daw-graph",
+ "daw-midi",
  "daw-model",
  "getrandom 0.4.4",
  "hound",
@@ -319,6 +320,7 @@ dependencies = [
  "daw-analysis",
  "daw-crdt",
  "daw-graph",
+ "daw-midi",
  "daw-model",
  "serde",
  "serde_json",
@@ -376,6 +378,17 @@ dependencies = [
  "daw-dsp",
  "daw-graph",
  "daw-model",
+]
+
+[[package]]
+name = "daw-midi"
+version = "0.1.0"
+dependencies = [
+ "daw-graph",
+ "daw-model",
+ "proptest",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

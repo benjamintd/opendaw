@@ -55,6 +55,7 @@ import {
   type HistoryEntryDto,
   type InputChannelMode,
   type LivePeaksPacket,
+  type MidiImportPlan,
   type NoteDto,
   type PeerStateDto,
   type PluginDescriptorDto,
@@ -126,6 +127,7 @@ import {
 } from "./midiMap";
 import { ALL_MIDI_INPUTS, DEFAULT_KEYS_OCTAVE, DEFAULT_KEYS_VELOCITY, NoteInput, type MidiInputInfo, type MidiStatus } from "./noteInput";
 import { DRUMS_URI, SAMPLER_URI, SYNTH_URI, instrumentUri, pitchRangeOf, trackNotes } from "./notes";
+import { MAX_MIDI_FILE_BYTES, isMidiFile, midiImportNotice, midiImportWrites, splitWrites, withoutExtension } from "./midiFiles";
 import { AudioQuantizer, type AudioQuantizePreview } from "./audioQuantize";
 import { MIN_SWIPE_SAMPLES, crossfadeOf, fragmentWrites, planSwipe } from "./comp";
 import { alternativesOf, areAlternatives, isWholeTakes, takeGroups, type TakeGroup } from "./takes";
@@ -3674,19 +3676,89 @@ export class DawController {
     await committed;
   }
 
-  /** Places a dropped file on `trackId`, or on a new track when that is not an audio track. */
-  async importAudioFile(file: File, trackId: EntityId | null, startSample: number): Promise<void> {
+  /**
+   * Imports audio and MIDI files, all at the same place. The first one that fits on `trackId` goes
+   * there, every other one gets its own track. MIDI goes first: an empty song takes its tempo.
+   */
+  async importFiles(files: readonly File[], trackId: EntityId | null, startSample: number): Promise<void> {
     if (this.state.role !== "editor") return;
+    const atTick = this.crdt.sampleToTick(startSample);
+    const kind = trackId ? this.state.song.tracks[trackId]?.kind : undefined;
+    const midi = files.filter(isMidiFile);
+    const audio = files.filter((f) => !isMidiFile(f));
+    const failures: string[] = [];
+    const notices: string[] = [];
+    let at = startSample;
+    for (const [i, file] of midi.entries()) {
+      const result = await this.importMidiFile(file, i === 0 && kind === "midi" ? trackId : null, atTick);
+      if ("error" in result) failures.push(result.error);
+      else notices.push(result.notice);
+      // A new tempo moves the place in time, and the audio has to stay with the notes.
+      if ("notice" in result && result.tookTempo) at = this.crdt.tickToSample(atTick);
+    }
+    for (const [i, file] of audio.entries()) {
+      const error = await this.importAudioFile(file, i === 0 && kind === "audio" ? trackId : null, at);
+      if (error) failures.push(error);
+    }
+    if (files.length > 1 && failures.length > 0) {
+      this.notify("error", `${failures.length} of ${files.length} files failed — ${failures[0]}`);
+    } else if (failures.length > 0) this.notify("error", `Import failed — ${failures[0]}`);
+    else if (notices.length === 1) this.notify("info", notices[0]);
+    else if (notices.length > 1) this.notify("info", `Imported ${files.length} files`);
+  }
+
+  private async importMidiFile(
+    file: File,
+    trackId: EntityId | null,
+    atTick: number,
+  ): Promise<{ notice: string; tookTempo: boolean } | { error: string }> {
+    if (file.size > MAX_MIDI_FILE_BYTES) return { error: "MIDI file is over 4 MB" };
+    let plan: MidiImportPlan;
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      plan = this.crdt.planMidiImport(bytes, {
+        track_id: trackId,
+        at_tick: atTick,
+        file_name: withoutExtension(file.name),
+        take_tempo: this.state.recordingPhase === "idle",
+      });
+    } catch (error) {
+      return { error: error instanceof Error && error.message ? error.message : "unsupported file" };
+    }
+    const { writes, clipIds, trackIds } = midiImportWrites(this.crdt.getSongState(), plan);
+    const batches = splitWrites(writes);
+    // All are applied here at once, and sent even if one fails. History shows them as one entry.
+    const groupId = batches.length > 1 ? generateUuidV7() : undefined;
+    const label = `Import ${truncateUtf8(withoutExtension(file.name), MAX_NAME_BYTES)}`;
+    const commits = batches.map((batch) => this.commit(label, batch, [], groupId));
+    if (this.state.song.clips[clipIds[0]]) {
+      this.updateState({ selectedClipIds: new Set(clipIds), selectedNoteIds: new Set() });
+      this.selectTrack(trackIds[0]);
+    }
+    const accepted = (await Promise.all(commits)).filter(Boolean).length;
+    if (accepted < batches.length) {
+      return { error: accepted > 0 ? "incomplete, undo it and retry" : "edit rejected" };
+    }
+    return {
+      notice: midiImportNotice(plan, batches.length),
+      tookTempo: plan.tempos !== null,
+    };
+  }
+
+  /**
+   * Places a file on `trackId`, or on a new track when that is not an audio track. Resolves to
+   * what went wrong, if anything did.
+   */
+  private async importAudioFile(file: File, trackId: EntityId | null, startSample: number): Promise<string | null> {
     let asset: AudioAssetDto;
     try {
       asset = await this.audio.importAudioFile(file);
     } catch {
-      this.notify("error", "Import failed — unsupported file");
-      return;
+      return "unsupported file";
     }
     const existing = trackId ? this.state.song.tracks[trackId] : undefined;
     const track = existing?.kind === "audio" && !existing.deleted ? null : this.buildTrack("audio");
-    const name = truncateUtf8(file.name.replace(/\.[^.]+$/, ""), 64);
+    const name = truncateUtf8(withoutExtension(file.name), MAX_NAME_BYTES);
     const writes = newClipWrites(generateUuidV7(), {
       trackId: track?.id ?? trackId!,
       name,
@@ -3695,7 +3767,8 @@ export class DawController {
       assetOffsetSamples: 0,
       lengthSamples: asset.total_samples,
     });
-    await this.commit(`Import ${name}`, [...(track?.writes ?? []), ...writes], [asset]);
+    const accepted = await this.commit(`Import ${name}`, [...(track?.writes ?? []), ...writes], [asset]);
+    return accepted ? null : "edit rejected";
   }
 
   /** Puts a sound file on a pad of a drum machine, in place of the kit's sound. */
@@ -4204,14 +4277,8 @@ export class DawController {
   }
 
   private async commitChunked(label: string, writes: CellWriteDto[]): Promise<boolean> {
-    for (let at = 0; at < writes.length; ) {
-      let end = Math.min(at + MAX_WRITES_PER_BATCH, writes.length);
-      // The server refuses a new entity whose fields are spread over two batches.
-      while (end < writes.length && writes[end][0].entity_id === writes[end - 1][0].entity_id) end -= 1;
-      if (end === at) end = Math.min(at + MAX_WRITES_PER_BATCH, writes.length);
-      const ok = await this.commit(label, writes.slice(at, end));
-      if (!ok) return false;
-      at = end;
+    for (const batch of splitWrites(writes)) {
+      if (!(await this.commit(label, batch))) return false;
     }
     return true;
   }
@@ -4220,10 +4287,16 @@ export class DawController {
    * Applies a batch locally before returning, then waits for the server's ack.
    * Resolves to `false`, with a notice, if it was refused.
    */
-  private async commit(label: string, writes: CellWriteDto[], assets: AudioAssetDto[] = []): Promise<boolean> {
+  private async commit(
+    label: string,
+    writes: CellWriteDto[],
+    assets: AudioAssetDto[] = [],
+    groupId?: EntityId,
+  ): Promise<boolean> {
     if (this.state.role !== "editor") return false;
     const batch: ChangeBatchDto = {
       batch_id: generateUuidV7(),
+      ...(groupId && { group_id: groupId }),
       // Placeholder: the sync client owns the clock and stamps every batch itself.
       hlc: { wall_ms: 0, counter: 0, actor_id: this.sync.getAssignedActorId() ?? "" },
       label: truncateUtf8(label, 128),
@@ -4315,7 +4388,8 @@ export class DawController {
     this.updateState({ lastTakeOverrun: false });
   }
 
-  private notify(level: Notice["level"], text: string): void {
+  /** Shows a message for a few seconds, in place of the last one. */
+  notify(level: Notice["level"], text: string): void {
     if (this.noticeTimer !== null) clearTimeout(this.noticeTimer);
     this.updateState({ notice: { level, text } });
     this.noticeTimer = setTimeout(() => {

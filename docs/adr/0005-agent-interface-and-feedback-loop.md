@@ -76,6 +76,7 @@ Making a DAW malleable by coding agents (Claude Code, Codex, Antigravity) requir
 ### 2.3 Audio Import, Lazy Chunk Cache & Speculative Render/Analysis
 
 #### A. Audio Import & Fail-Closed Lazy Chunk Cache (`~/.cache/daw/chunks/<blake3_hex>`)
+- **`daw import <file.mid> (--at-ticks | --at-samples | --at-bar) [--track <name_or_id>]`** and **`daw export-midi --out <path> [--track <name_or_id> | --clip <id>] [--local|--synced]`**: MIDI files (ADR 0009 §2.10).
 - **`daw import <file.wav|flac> --track <name_or_id> (--at-ticks <u64> | --at-samples <u64> | --at-bar <u32>) [--push -m "..."]`**:
   - Decodes via `symphonia`, resamples to `48_000 Hz` via `rubato` (if input rate `!= 48_000 Hz`), slices into fixed `96_000`-sample **planar `AudioCodec::PcmF32Le`** chunks (v0.1 canonical codec per ADR 0003 §2.4 so browser Chunk 7a plays imported clips natively!), builds the `peaks_hash` blob, deduplicates via `POST /api/v1/songs/:song_id/assets/exists`, uploads missing chunks (`PUT .../assets/:hash`) **and** peaks (`PUT .../peaks/:peaks_hash`), and records the `AudioAsset` in `.daw/staged_assets.json` + new `[[clips]]` block (or commits immediately with `--push`).
 - **Lazy, Fail-Closed Chunk Fetch (Covering the PDC Tail!):**

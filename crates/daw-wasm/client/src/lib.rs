@@ -204,6 +204,26 @@ impl CrdtEngine {
         js(self.0.plan_audio_quantize(request_json))
     }
 
+    /// Reads a MIDI file and says what `daw import` would make of it: `MidiImportRequest` JSON
+    /// in, `MidiImportPlan` JSON out. Changes nothing. Its errors are meant for users.
+    #[wasm_bindgen(js_name = planMidiImport)]
+    pub fn plan_midi_import(
+        &mut self,
+        file: &[u8],
+        #[wasm_bindgen(js_name = requestJson)] request_json: &str,
+    ) -> Result<String, JsError> {
+        js(self.0.plan_midi_import(file, request_json))
+    }
+
+    /// The MIDI file of `daw export-midi`, for a `MidiExportScope` as JSON.
+    #[wasm_bindgen(js_name = exportMidi)]
+    pub fn export_midi(
+        &mut self,
+        #[wasm_bindgen(js_name = scopeJson)] scope_json: &str,
+    ) -> Result<Vec<u8>, JsError> {
+        js(self.0.export_midi(scope_json))
+    }
+
     /// Compiles the song and returns the encoded graph for `applyCompiledGraph`.
     #[wasm_bindgen(js_name = compileGraph)]
     pub fn compile_graph(

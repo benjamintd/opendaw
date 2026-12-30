@@ -671,6 +671,8 @@ export interface ExportWorkerRequest {
   apiBaseUrl: string;
   songId: string;
   token: string;
+  /** Jobs whose files must stay, this one included. */
+  liveJobIds: string[];
 }
 
 export type ExportWorkerResponse =
@@ -694,8 +696,12 @@ export interface ExportResultHandle {
   cleanup(): Promise<void>;
 }
 
+/** Jobs of this tab whose file is being written, or may still be saved. */
+const liveJobIds = new Set<string>();
+
 /** Removes an OPFS `/export-tmp/<jobId>` scratch directory cleanly (ignores missing dir). */
 export async function cleanupOpfsExportJob(jobId: string): Promise<void> {
+  liveJobIds.delete(jobId);
   try {
     const root = await navigator.storage?.getDirectory?.();
     if (!root) return;
@@ -719,6 +725,12 @@ async function readOpfsExportFile(jobId: string, fileName: string): Promise<File
   }
 }
 
+const SAVE_TYPES: Record<string, { description: string; accept: Record<string, string[]> }> = {
+  ".zip": { description: "ZIP Archive", accept: { "application/zip": [".zip"] } },
+  ".wav": { description: "WAV Audio", accept: { "audio/wav": [".wav"] } },
+  ".mid": { description: "MIDI File", accept: { "audio/midi": [".mid"] } },
+};
+
 /** Saves an OPFS `File` or `Blob` via `showSaveFilePicker` when supported, else `<a download>`. */
 export async function saveExportBlobOrFile(source: Blob | File, filename: string): Promise<void> {
   const picker = (
@@ -732,12 +744,10 @@ export async function saveExportBlobOrFile(source: Blob | File, filename: string
 
   if (typeof picker === "function") {
     try {
-      const isZip = filename.toLowerCase().endsWith(".zip");
+      const extension = filename.slice(filename.lastIndexOf(".")).toLowerCase();
       const handle = await picker({
         suggestedName: filename,
-        types: isZip
-          ? [{ description: "ZIP Archive", accept: { "application/zip": [".zip"] } }]
-          : [{ description: "WAV Audio", accept: { "audio/wav": [".wav"] } }],
+        types: [SAVE_TYPES[extension] ?? SAVE_TYPES[".wav"]],
       });
       const writable = await handle.createWritable();
       await writable.write(source);
@@ -785,6 +795,7 @@ export function startBrowserExport(opts: {
   onProgress: (percent: number) => void;
 }): ActiveExportJob {
   const jobId = `job-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  liveJobIds.add(jobId);
   const worker = new Worker(new URL("./exportWorker.ts", import.meta.url), { type: "module" });
   let settled = false;
 
@@ -848,6 +859,7 @@ export function startBrowserExport(opts: {
       apiBaseUrl: opts.apiBaseUrl,
       songId: opts.songId,
       token: opts.token,
+      liveJobIds: [...liveJobIds],
     };
     worker.postMessage(req, [graphCopy.buffer]);
   });

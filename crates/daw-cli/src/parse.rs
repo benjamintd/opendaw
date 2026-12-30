@@ -22,7 +22,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr;
 use toml::{Table, Value};
 
-const DEFAULT_TRACK_COLOR_RGB: u32 = 0x4A_90D9;
+pub const DEFAULT_TRACK_COLOR_RGB: u32 = 0x4A_90D9;
 
 /// Result of parsing a workspace.
 #[derive(Clone, Debug)]

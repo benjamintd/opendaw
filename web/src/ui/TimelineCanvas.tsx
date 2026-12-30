@@ -31,6 +31,8 @@ import {
   type AutomationPointDraft,
 } from "./automationLane";
 import { useContextMenu } from "./ContextMenu";
+import { saveMidiFile } from "../audio/export/clipExport";
+import { IMPORT_ACCEPT } from "../state/midiFiles";
 import { RenameInput } from "./InlineRename";
 import { LiveWaveform } from "./liveWaveform";
 import { addTrackItems, automationLaneMenuItems, automationMenuItems, clipMenuItems, markerMenuItems, rulerMenuItems, tempoMenuItems } from "./menus";
@@ -1066,13 +1068,14 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
             ]
           : []),
         {
-          label: "Import audio…",
+          label: "Import audio or MIDI…",
           disabled: snap.role !== "editor",
           onSelect: () => {
             importAtRef.current = { trackId: track?.id ?? null, sample: at };
             fileInputRef.current?.click();
           },
         },
+        { label: "Export song as MIDI…", onSelect: () => void saveMidiFile(controller, { type: "song" }) },
         { kind: "separator" },
         ...addTrackItems(controller, snap),
       ]);
@@ -1215,11 +1218,11 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
 
   const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
-    const file = e.dataTransfer.files[0];
-    if (!file) return;
+    const files = [...e.dataTransfer.files];
+    if (files.length === 0) return;
     const [x, y] = localPoint(e);
     const track = trackAtY(currentView(), y);
-    void controller.importAudioFile(file, track?.id ?? null, sampleAt(x, isSnapBypassed(e)));
+    void controller.importFiles(files, track?.id ?? null, sampleAt(x, isSnapBypassed(e)));
   };
 
   const renamedClip = renaming ? snapshot.song.clips[renaming.clipId] : undefined;
@@ -1310,14 +1313,15 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
       <input
         ref={fileInputRef}
         type="file"
-        accept="audio/*"
+        accept={IMPORT_ACCEPT}
+        multiple
         hidden
-        aria-label="Audio file"
+        aria-label="Audio or MIDI files"
         onChange={(e) => {
-          const file = e.target.files?.[0];
+          const files = [...(e.target.files ?? [])];
           const at = importAtRef.current;
           e.target.value = "";
-          if (file && at) void controller.importAudioFile(file, at.trackId, at.sample);
+          if (files.length > 0 && at) void controller.importFiles(files, at.trackId, at.sample);
         }}
       />
     </div>

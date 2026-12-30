@@ -12,7 +12,7 @@ Plug in a keyboard, arm a track, play, record, fix the notes, and have every col
 
 The browser never sends live audio to other people today, and this does not change it: others see the notes when the take ends, as with audio takes.
 
-**Out of scope:** MIDI files, MIDI out and clock sync, MPE, per-note automation, third-party instruments (ADR 0004 Tier 2), notation view.
+**Out of scope:** MIDI out and clock sync, MPE, per-note automation, third-party instruments (ADR 0004 Tier 2), notation view.
 
 ---
 
@@ -162,6 +162,18 @@ The project is MIT, so only CC0, MIT, Apache-2.0 and similar licenses fit. Licen
 **Rejected:** Surge XT, Dexed and Helm (GPL). Dirt-Samples (no license). Free 808/909 sample packs: we found none with a confirmed CC0 license, and the Plaits models make them unnecessary.
 
 ---
+
+### 2.10 MIDI files
+
+`crates/daw-midi` reads and writes Standard MIDI Files. `daw` and the browser (through WASM) run the same code, so a file becomes the same notes in both.
+
+- **In** (drop, file picker, `daw import`): formats 0 and 1, up to 4 MiB. Each track with notes gets a new track and a clip; format 0 is split by channel. Channel 10 becomes drums. A file with one part goes on the instrument track it is dropped on. Positions stay in beats, rounded to 960 PPQ.
+- **Tempo and time signature** are taken only if the song has no clips, in the same step. Otherwise they are ignored.
+- **Not imported:** controllers, pitch bend, sustain and pressure. The notice says so. SMPTE time and format 2 are refused.
+- **Untrusted input:** the parser refuses a damaged file as a whole, and the plan is checked against the limits of the song before anything is written.
+- **Size:** up to 1,024 writes are one batch and one undo step. A bigger import is several batches with one `group_id`: one entry in Activity, several undo steps.
+- **Out** (menus, Export panel, `daw export-midi`): what plays. Notes outside their clip's window and muted clips, so also takes that are not chosen, are left out; a song also leaves out silenced tracks. A clip or track asked for by itself is always there. Viewers may export from the menus.
+- **Dragging a clip out to the desktop** is not built: it works in Chromium only, and audio would have to be rendered before the drag starts.
 
 ## 3. Phases
 

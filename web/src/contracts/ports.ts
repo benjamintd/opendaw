@@ -22,6 +22,9 @@ import type {
   HistoryEntryDto,
   LivePeaksPacket,
   LivePreviewDto,
+  MidiExportScope,
+  MidiImportPlan,
+  MidiImportRequest,
   OnsetAnalysis,
   PackProgress,
   PeerStateDto,
@@ -120,6 +123,10 @@ export interface CrdtEnginePort {
   canRedo(): boolean;
   /** Plans what `daw quantize --mode slice` would do, and changes nothing. */
   planAudioQuantize(request: AudioQuantizeRequest): AudioQuantizePlan;
+  /** Plans what `daw import` would do with a MIDI file, and changes nothing. Throws an error for users. */
+  planMidiImport(file: Uint8Array, request: MidiImportRequest): MidiImportPlan;
+  /** The file that `daw export-midi` would write. Throws if nothing in the scope plays. */
+  exportMidi(scope: MidiExportScope): Uint8Array;
   compileGraph(opts: { lowLatencyArmedTrackId: EntityId | null }): {
     binaryGraph: Uint8Array;
     trackSlotById: ReadonlyMap<EntityId, number>;
