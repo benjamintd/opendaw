@@ -10,6 +10,8 @@ export interface TaperCurve {
   readonly kind: TaperKind;
   readonly min: number;
   readonly max: number;
+  /** One step of the value, as a part of the whole range. Not set when it moves freely. */
+  readonly stepU?: number;
   uToValue(u: number): number;
   valueToU(v: number): number;
 }
@@ -76,6 +78,26 @@ export function createPanTaper(): TaperCurve {
   };
 }
 
+export function createLinearTaper(min: number, max: number, step: number | null = null): TaperCurve {
+  const span = max - min;
+  const stepped = step !== null && step > 0;
+  return {
+    kind: "linear",
+    min,
+    max,
+    stepU: stepped && span > 0 ? step / span : undefined,
+    uToValue(uRaw: number): number {
+      const raw = min + span * clamp01(uRaw);
+      return stepped ? clampRange(min + Math.round((raw - min) / step) * step, min, max) : raw;
+    },
+    valueToU(vRaw: number): number {
+      if (span <= 0) return 0;
+      const v = clampRange(vRaw, min, max);
+      return clamp01((v - min) / span);
+    },
+  };
+}
+
 export function createParamTaper(param: ParamDescriptorDto): TaperCurve {
   const { unit, min, max } = param;
 
@@ -84,6 +106,7 @@ export function createParamTaper(param: ParamDescriptorDto): TaperCurve {
       kind: "bool",
       min: 0.0,
       max: 1.0,
+      stepU: 1,
       uToValue(uRaw: number): number {
         return clamp01(uRaw) >= 0.5 ? 1.0 : 0.0;
       },
@@ -138,29 +161,7 @@ export function createParamTaper(param: ParamDescriptorDto): TaperCurve {
   }
 
   // Default: Linear (remaining Db, Percent, Linear)
-  const span = max - min;
-  return {
-    kind: "linear",
-    min,
-    max,
-    uToValue(uRaw: number): number {
-      const u = clamp01(uRaw);
-      const raw = min + span * u;
-      if (param.step !== null && param.step > 0) {
-        return clampRange(
-          min + Math.round((raw - min) / param.step) * param.step,
-          min,
-          max,
-        );
-      }
-      return raw;
-    },
-    valueToU(vRaw: number): number {
-      if (span <= 0) return 0;
-      const v = clampRange(vRaw, min, max);
-      return clamp01((v - min) / span);
-    },
-  };
+  return createLinearTaper(min, max, param.step);
 }
 
 /**

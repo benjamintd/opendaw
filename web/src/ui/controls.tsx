@@ -1,9 +1,12 @@
-/** Small shared controls: buttons, tooltips, popovers and icons. */
+/**
+ * Tooltips, icons, and the buttons and popovers from before `controls/`. New code uses
+ * `controls/Button.tsx` and `controls/SplitButton.tsx`.
+ */
 
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
 const TOOLTIP_DELAY_MS = 400;
-const EDGE_GAP_PX = 4;
+export const EDGE_GAP_PX = 4;
 
 /** Shows any `data-tip` after a 400 ms hover (ADR 0008 §2.1.3). Render once. */
 export const TooltipLayer: React.FC = () => {
@@ -52,7 +55,7 @@ export const TooltipLayer: React.FC = () => {
 };
 
 /** Below the anchor, or above it when there is no room; always inside the viewport. */
-export function placeNear(el: HTMLElement, anchor: DOMRect): void {
+export function placeNear(el: HTMLElement, anchor: Pick<DOMRect, "top" | "bottom" | "left">): void {
   const { width, height } = el.getBoundingClientRect();
   const below = anchor.bottom + EDGE_GAP_PX;
   const fitsBelow = below + height <= window.innerHeight - EDGE_GAP_PX;
@@ -160,6 +163,7 @@ const ICON_PATHS = {
   ),
   tuner: <path d="M3.5 1v3.5a2.5 2.5 0 0 0 5 0V1M6 7v4.5" />,
   chevron: <path d="M3.5 5 6 7.5 8.5 5" />,
+  check: <path d="M2.5 6.5 5 9l4.5-6" />,
   start: <path className="daw-icon__solid" d="M2 2.5h1.5v7H2zM10 2.5 4.5 6l5.5 3.5z" />,
   stop: <path className="daw-icon__solid" d="M2.5 2.5h7v7h-7z" />,
   play: <path className="daw-icon__solid" d="M3 2l7 4-7 4z" />,

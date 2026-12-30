@@ -1,0 +1,359 @@
+/* The shared controls (ADR 0008 §2.3.F). One set of states for all of them: on is a light fill, so
+ * that it never looks like focus, which is always the blue ring. */
+
+.ctl {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin: 0;
+  border: 0;
+  background: var(--surface-control);
+  color: var(--ink-2);
+  font-family: var(--font-sans);
+  font-size: var(--type-label);
+  line-height: var(--type-label-lh);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ctl--sm {
+  --ctl-height: var(--control-sm);
+  --ctl-radius: var(--rad-control-sm);
+}
+
+.ctl--md {
+  --ctl-height: var(--control-md);
+  --ctl-radius: var(--rad-control-md);
+}
+
+.ctl--lg {
+  --ctl-height: var(--control-lg);
+  --ctl-radius: var(--rad-control-lg);
+}
+
+.ctl--quiet {
+  background: transparent;
+}
+
+.ctl:hover:not(:disabled),
+.ctl[aria-expanded="true"] {
+  background: var(--surface-hover);
+  color: var(--ink-1);
+}
+
+.ctl:active:not(:disabled) {
+  background: var(--edge-strong);
+  color: var(--ink-1);
+}
+
+.ctl:focus-visible {
+  z-index: 1;
+  color: var(--ink-1);
+  outline: 2px solid var(--role-select);
+  outline-offset: 2px;
+}
+
+.ctl-btn[aria-pressed="true"]:not(:disabled) {
+  background: var(--ink-1);
+  color: var(--surface-canvas);
+}
+
+.ctl:disabled {
+  color: var(--ink-disabled);
+  cursor: not-allowed;
+}
+
+/* ─── Buttons ────────────────────────────────────────────────────────────── */
+
+.ctl-btn {
+  position: relative;
+  flex: none;
+  height: var(--ctl-height);
+  padding: 0 var(--sp-2);
+  border-radius: var(--ctl-radius);
+}
+
+.ctl-btn.ctl--lg {
+  padding: 0 var(--sp-3);
+}
+
+.ctl-btn.ctl--sm {
+  padding: 0 6px;
+  font-size: var(--type-caption);
+}
+
+.ctl-btn.ctl-btn--icon {
+  width: var(--ctl-height);
+  padding: 0;
+}
+
+[data-tone="record"] {
+  --ctl-tone: var(--role-record);
+}
+
+[data-tone="solo"] {
+  --ctl-tone: var(--role-solo);
+}
+
+[data-tone="signal"] {
+  --ctl-tone: var(--role-signal);
+}
+
+[data-tone="agent"] {
+  --ctl-tone: var(--role-agent);
+}
+
+[data-tone="monitor"] {
+  --ctl-tone: var(--sem-monitor);
+}
+
+.ctl-btn[data-toned]:not(:disabled) {
+  color: var(--ctl-tone);
+}
+
+.ctl-btn[data-tone][aria-pressed="true"]:not(:disabled) {
+  background: var(--ctl-tone);
+  color: var(--surface-canvas);
+}
+
+/* ─── Joined controls ────────────────────────────────────────────────────── */
+
+.ctl-group {
+  display: inline-flex;
+  flex: none;
+  gap: 1px;
+  width: fit-content;
+  height: var(--ctl-height);
+  border-radius: var(--ctl-radius);
+  background: var(--surface-control);
+}
+
+.ctl-split > .ctl-btn:first-child {
+  border-radius: var(--ctl-radius) 0 0 var(--ctl-radius);
+}
+
+.ctl-btn.ctl-split__arrow {
+  width: 18px;
+  padding: 0;
+  border-radius: 0 var(--ctl-radius) var(--ctl-radius) 0;
+  color: var(--ink-3);
+}
+
+.ctl-split {
+  background: var(--surface-panel);
+}
+
+.ctl-segments {
+  display: inline-flex;
+  flex: none;
+  gap: 1px;
+  width: fit-content;
+  height: calc(var(--ctl-height) + 4px);
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--surface-canvas);
+}
+
+.ctl-segment {
+  flex: 1 1 auto;
+  min-width: 28px;
+  padding: 0 var(--sp-2);
+  border-radius: 5px;
+  background: transparent;
+}
+
+.ctl-segment[aria-pressed="true"]:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--ink-1);
+}
+
+/* ─── Slider and pan ─────────────────────────────────────────────────────── */
+
+.ctl-slider {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.ctl-slider__value {
+  display: grid;
+  flex: none;
+  min-width: 34px;
+  color: var(--ink-1);
+  font-size: var(--type-label);
+  line-height: var(--type-label-lh);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.ctl-pan {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.ctl-pan__dial {
+  border-radius: 50%;
+  touch-action: none;
+  cursor: pointer;
+}
+
+.ctl-pan__dial:focus-visible {
+  outline: 2px solid var(--role-select);
+  outline-offset: 1px;
+}
+
+.ctl-pan__dial--disabled {
+  opacity: var(--alpha-muted);
+  cursor: not-allowed;
+}
+
+.ctl-pan__dial svg {
+  display: block;
+  fill: none;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+}
+
+.ctl-pan__track {
+  stroke: var(--edge-strong);
+}
+
+.ctl-pan__fill {
+  stroke: var(--ink-1);
+}
+
+.ctl-pan__needle {
+  stroke: var(--ink-1);
+  stroke-width: 2;
+}
+
+.daw-fader__readout.ctl-pan__readout {
+  min-width: 28px;
+  font-size: var(--type-label);
+  line-height: var(--type-label-lh);
+}
+
+/* ─── Popovers, lists and menus ──────────────────────────────────────────── */
+
+.ctl-surface {
+  position: fixed;
+  z-index: 12;
+  padding: 6px;
+  background: var(--surface-popover);
+  border: 1px solid var(--edge-strong);
+  border-radius: var(--rad-popover);
+  box-shadow: var(--shadow-popover);
+  color: var(--ink-1);
+  font-size: var(--type-label);
+  line-height: var(--type-label-lh);
+  cursor: default;
+}
+
+.ctl-popover {
+  display: flex;
+  flex-direction: column;
+  min-width: 168px;
+}
+
+.ctl-popover .daw-row {
+  min-height: 32px;
+  padding: 0 var(--sp-2);
+  color: var(--ink-2);
+}
+
+.ctl-listbox {
+  max-width: 280px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.ctl-option {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  height: 28px;
+  padding: 0 var(--sp-2);
+  border-radius: 6px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.ctl-option[data-active] {
+  background: var(--surface-hover);
+}
+
+.ctl-option[aria-disabled] {
+  color: var(--ink-disabled);
+}
+
+.ctl-option__check {
+  display: flex;
+  flex: none;
+  width: 12px;
+  color: var(--role-select);
+}
+
+.ctl-option__label {
+  flex: 1 1 auto;
+}
+
+.ctl-option__hint {
+  color: var(--ink-3);
+  font-size: var(--type-caption);
+}
+
+.ctl-option__group {
+  padding: var(--sp-1) var(--sp-2);
+  color: var(--ink-3);
+  font-size: var(--type-caption);
+  line-height: var(--type-caption-lh);
+}
+
+/* ─── Select button ──────────────────────────────────────────────────────── */
+
+.ctl-select {
+  display: inline-flex;
+  min-width: 0;
+}
+
+.ctl-btn.ctl-select__button {
+  flex: 1 1 auto;
+  min-width: 0;
+  justify-content: space-between;
+  padding: 0 6px 0 var(--sp-2);
+}
+
+.ctl-select__button:not(:disabled) {
+  color: var(--ink-1);
+}
+
+.ctl-select__button .daw-icon {
+  flex: none;
+  color: var(--ink-3);
+}
+
+.ctl-select__value {
+  display: grid;
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: left;
+}
+
+/* Keeps the width while the text changes. */
+.ctl-slider__value::after,
+.ctl-select__value::after {
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  content: attr(data-widest);
+}

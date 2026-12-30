@@ -1,6 +1,7 @@
 /** Right-click menus. One provider holds the open menu; anything below it can open another. */
 
 import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Icon } from "./controls";
 import { rgb24ToHex } from "./tokens";
 
 export type MenuItem =
@@ -22,7 +23,8 @@ interface Point {
   clientY: number;
 }
 
-type OpenMenu = (at: Point, items: readonly MenuItem[]) => void;
+/** With the button that opens it as `anchor`, a second press of that button closes it. */
+type OpenMenu = (at: Point, items: readonly MenuItem[], anchor?: Element) => void;
 
 const EDGE_GAP_PX = 4;
 const MenuContext = createContext<OpenMenu>(() => undefined);
@@ -30,24 +32,29 @@ const MenuContext = createContext<OpenMenu>(() => undefined);
 export const useContextMenu = (): OpenMenu => useContext(MenuContext);
 
 export const ContextMenuProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [menu, setMenu] = useState<{ at: Point; items: readonly MenuItem[]; key: number } | null>(null);
-  const open = useCallback<OpenMenu>((at, items) => {
-    setMenu((last) => ({
-      at: { clientX: at.clientX, clientY: at.clientY },
-      items,
-      key: (last?.key ?? 0) + 1,
-    }));
+  const [menu, setMenu] = useState<{ at: Point; items: readonly MenuItem[]; anchor?: Element; key: number } | null>(null);
+  const open = useCallback<OpenMenu>((at, items, anchor) => {
+    setMenu((last) =>
+      anchor && last?.anchor === anchor
+        ? null
+        : { at: { clientX: at.clientX, clientY: at.clientY }, items, anchor, key: (last?.key ?? 0) + 1 },
+    );
   }, []);
   const close = useCallback(() => setMenu(null), []);
   return (
     <MenuContext.Provider value={open}>
       {children}
-      {menu && menu.items.length > 0 && <Menu key={menu.key} at={menu.at} items={menu.items} onClose={close} />}
+      {menu && menu.items.length > 0 && <Menu key={menu.key} at={menu.at} items={menu.items} anchor={menu.anchor} onClose={close} />}
     </MenuContext.Provider>
   );
 };
 
-const Menu: React.FC<{ at: Point; items: readonly MenuItem[]; onClose(): void }> = ({ at, items, onClose }) => {
+const Menu: React.FC<{ at: Point; items: readonly MenuItem[]; anchor?: Element; onClose(): void }> = ({
+  at,
+  items,
+  anchor,
+  onClose,
+}) => {
   const ref = useRef<HTMLDivElement | null>(null);
   const returnFocusTo = useMemo(() => document.activeElement, []);
 
@@ -61,7 +68,7 @@ const Menu: React.FC<{ at: Point; items: readonly MenuItem[]; onClose(): void }>
 
   useEffect(() => {
     const onPointerDown = (e: PointerEvent) => {
-      if (e.target instanceof Node && !ref.current?.contains(e.target)) onClose();
+      if (e.target instanceof Node && !ref.current?.contains(e.target) && !anchor?.contains(e.target)) onClose();
     };
     document.addEventListener("pointerdown", onPointerDown, true);
     document.addEventListener("wheel", onClose, { capture: true, passive: true });
@@ -73,7 +80,7 @@ const Menu: React.FC<{ at: Point; items: readonly MenuItem[]; onClose(): void }>
       window.removeEventListener("resize", onClose);
       window.removeEventListener("blur", onClose);
     };
-  }, [onClose]);
+  }, [anchor, onClose]);
 
   const closeAndReturnFocus = () => {
     onClose();
@@ -160,7 +167,7 @@ const Menu: React.FC<{ at: Point; items: readonly MenuItem[]; onClose(): void }>
                 disabled={item.disabled}
                 onClick={run(item.onSelect)}
               >
-                <span className="daw-menu__tick">{item.checked ? "✓" : ""}</span>
+                <span className="daw-menu__tick">{item.checked && <Icon name="check" />}</span>
                 <span className="daw-menu__label daw-ellipsis">{item.label}</span>
                 {item.shortcut && <span className="daw-menu__shortcut">{item.shortcut}</span>}
               </button>

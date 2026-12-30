@@ -1,6 +1,6 @@
 /**
- * Fader, pan and plugin-parameter slider. Moves through DOM refs while dragging and on
- * remote previews, never through React state (ADR 0007 §2.1, §2.2.2).
+ * Fader and plugin-parameter slider, with a value to type into (ADR 0007 §2.1, §2.2.2).
+ * The gestures are in `useDragValue.ts`.
  */
 
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -8,11 +8,8 @@ import type { PreviewTarget } from "../contracts";
 import type { DawController } from "../state/dawStore";
 import { useControlMenu } from "./controlMenu";
 import { formatDb, formatPan, parseDb, parsePan, parseParamValue } from "./meters";
-import { clamp01, stepDragNorm, type TaperCurve } from "./tapers";
-
-const KEY_STEP_NORM = 0.01;
-const KEY_FINE_STEP_NORM = 0.001;
-const FALLBACK_RANGE_PX = 100;
+import type { TaperCurve } from "./tapers";
+import { DRAG_GUARD, useDragValue, useParamSink } from "./useDragValue";
 
 export interface EditableReadoutProps {
   spanRef: React.RefObject<HTMLSpanElement | null>;
@@ -187,13 +184,8 @@ export const FaderControl: React.FC<FaderControlProps> = ({
   testId,
   automatedColor = null,
 }) => {
-  const sliderRef = useRef<HTMLDivElement | null>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);
   const readoutRef = useRef<HTMLSpanElement | null>(null);
-  const latestValueRef = useRef(value);
-  const uRef = useRef(taper.valueToU(value));
-  const pointerRef = useRef<{ id: number; coord: number } | null>(null);
-  const keyDragRef = useRef(false);
   const vertical = orientation === "vertical";
   const onContextMenu = useControlMenu(controller, target);
 
@@ -212,123 +204,26 @@ export const FaderControl: React.FC<FaderControlProps> = ({
     return (text: string) => parseParamValue("linear", text, taper.min);
   }, [parseValue, formatValue, target.kind, taper.kind, taper.min]);
 
-  const show = useCallback(
-    (val: number, u: number) => {
-      latestValueRef.current = val;
-      trackRef.current?.style.setProperty("--fader-pos", `${(u * 100).toFixed(2)}%`);
-      const text = formatValue(val);
-      if (readoutRef.current) readoutRef.current.textContent = text;
-      sliderRef.current?.setAttribute("aria-valuenow", String(Number(val.toFixed(3))));
-      sliderRef.current?.setAttribute("aria-valuetext", text);
-    },
-    [formatValue],
-  );
-
-  const isDragging = () => pointerRef.current !== null || keyDragRef.current;
-
-  useLayoutEffect(() => {
-    if (isDragging()) return;
-    uRef.current = taper.valueToU(value);
-    show(value, uRef.current);
-  }, [value, taper, show]);
-
-  useEffect(
-    () =>
-      controller.subscribePreviewTarget(target, (previewed) => {
-        if (isDragging()) return;
-        uRef.current = taper.valueToU(previewed);
-        show(previewed, uRef.current);
-      }),
-    [controller, target, taper, show],
-  );
-
-  const moveTo = (u: number) => {
-    uRef.current = u;
-    const val = taper.uToValue(u);
-    show(val, u);
-    controller.updateParamDrag(target, val);
-  };
-
-  const commitTypedValue = useCallback(
-    (nextVal: number) => {
-      if (disabled || !controller.beginParamDrag(target)) return;
-      uRef.current = taper.valueToU(nextVal);
-      controller.updateParamDrag(target, nextVal);
-      show(nextVal, uRef.current);
-      void controller.endParamDrag(target);
-    },
-    [disabled, controller, target, taper, show],
-  );
-
-  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (disabled || e.button !== 0 || isDragging()) return;
-    e.stopPropagation();
-    if (!controller.beginParamDrag(target)) return;
-    pointerRef.current = { id: e.pointerId, coord: vertical ? e.clientY : e.clientX };
-    try {
-      e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {
-      // The pointer is already gone.
-    }
-  };
-
-  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    const pointer = pointerRef.current;
-    if (!pointer || pointer.id !== e.pointerId) return;
-    const coord = vertical ? e.clientY : e.clientX;
-    const deltaPx = vertical ? pointer.coord - coord : coord - pointer.coord;
-    pointer.coord = coord;
-    if (deltaPx === 0) return;
-    const rect = trackRef.current?.getBoundingClientRect();
-    const rangePx = (vertical ? rect?.height : rect?.width) || FALLBACK_RANGE_PX;
-    moveTo(stepDragNorm(uRef.current, deltaPx, rangePx, e.shiftKey));
-  };
-
-  const finish = () => {
-    if (!isDragging()) return;
-    pointerRef.current = null;
-    keyDragRef.current = false;
-    void controller.endParamDrag(target);
-  };
-
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (disabled || e.metaKey || e.ctrlKey || e.altKey || pointerRef.current) return;
-    const stepNorm = e.shiftKey ? KEY_FINE_STEP_NORM : KEY_STEP_NORM;
-    const next = {
-      ArrowUp: uRef.current + stepNorm,
-      ArrowRight: uRef.current + stepNorm,
-      ArrowDown: uRef.current - stepNorm,
-      ArrowLeft: uRef.current - stepNorm,
-      Home: 0,
-      End: 1,
-    }[e.key];
-    if (next === undefined) return;
-    e.preventDefault();
-    e.stopPropagation();
-    if (!keyDragRef.current) {
-      if (!controller.beginParamDrag(target)) return;
-      keyDragRef.current = true;
-    }
-    moveTo(clamp01(next));
-  };
-
-  const resetToDefault = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    if (disabled || !controller.beginParamDrag(target)) return;
-    moveTo(taper.valueToU(defaultValue));
-    controller.updateParamDrag(target, defaultValue); // exact, whatever the taper rounds to
-    show(defaultValue, uRef.current);
-    void controller.endParamDrag(target);
-  };
+  const paint = useCallback((u: number, text: string) => {
+    trackRef.current?.style.setProperty("--fader-pos", `${(u * 100).toFixed(2)}%`);
+    if (readoutRef.current) readoutRef.current.textContent = text;
+  }, []);
+  const { sliderRef, latestValueRef, sliderProps, set } = useDragValue({
+    taper,
+    value,
+    defaultValue,
+    formatValue,
+    disabled,
+    axis: vertical ? "y" : "x",
+    range: trackRef,
+    sink: useParamSink(controller, target),
+    paint,
+  });
 
   return (
     <div
       className={`daw-fader-group daw-fader-group--${orientation}`}
-      draggable
-      onDragStart={(e) => {
-        e.preventDefault();
-        e.stopPropagation();
-      }}
+      {...DRAG_GUARD}
       onClick={(e) => e.stopPropagation()}
       onContextMenu={onContextMenu}
     >
@@ -342,26 +237,11 @@ export const FaderControl: React.FC<FaderControlProps> = ({
       )}
       <div
         ref={sliderRef}
-        role="slider"
-        tabIndex={disabled ? -1 : 0}
+        {...sliderProps}
         aria-label={ariaLabel}
         aria-orientation={orientation}
-        aria-valuemin={taper.min}
-        aria-valuemax={taper.max}
-        aria-valuenow={Number(value.toFixed(3))}
-        aria-valuetext={formatValue(value)}
-        aria-disabled={disabled}
         data-testid={testId}
         className={`daw-fader daw-fader--${orientation} ${disabled ? "daw-fader--disabled" : ""}`}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={finish}
-        onPointerCancel={finish}
-        onLostPointerCapture={finish}
-        onDoubleClick={resetToDefault}
-        onKeyDown={handleKeyDown}
-        onKeyUp={() => keyDragRef.current && finish()}
-        onBlur={() => keyDragRef.current && finish()}
       >
         <div ref={trackRef} className="daw-fader__track">
           <div className="daw-fader__fill" />
@@ -383,7 +263,7 @@ export const FaderControl: React.FC<FaderControlProps> = ({
           editableClassName="daw-fader__readout--editable"
           inputClassName="daw-readout-input"
           testId={testId ? `${testId}-readout` : undefined}
-          onCommit={commitTypedValue}
+          onCommit={set}
         />
       )}
     </div>
