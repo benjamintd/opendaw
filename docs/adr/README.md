@@ -31,15 +31,22 @@ We design **TigerStyle**: safety, performance, and developer experience—in tha
 | [0006](./0006-verification-and-dst.md) | Verification, Deterministic Simulation Testing & Parallel Agent Execution Plan | **Accepted (v2)** |
 | [0007](./0007-web-ui-and-overdubbing-ux.md) | Web UI, Live Overdubbing UX & Client State Architecture | **Accepted (v2)** |
 | [0008](./0008-ui-design-system-and-tokens.md) | UI Design System, Spatial Layout, Tokens & Copy Discipline | **Accepted (v2)** |
-| [0009](./0009-midi-input-and-instruments.md) | MIDI Input, Note Clips & Instruments | **Phases 1–4 implemented; Phase 5 proposed** |
+| [0009](./0009-midi-input-and-instruments.md) | MIDI Input, Note Clips & Instruments | **Implemented** (phase 5 as built in PRD 0016 §2.2) |
 | [0010](./0010-accounts-projects-and-sharing.md) | PRD: Accounts, Projects & Sharing | **Proposed** |
 | [0011](./0011-audio-export-stems-and-bounce.md) | PRD: Audio Export, Stems & Bounce-in-Place | **Phase 1 implemented**; 2a (all stems) next, 2b–3 proposed |
-| [0012](./0012-automation-lanes-and-live-write.md) | PRD: Automation Lanes, Live Write & Curve Editing | **Phases 1 and 3 implemented**; phase 2 proposed |
-| [0013](./0013-timeline-and-mixing-ergonomics.md) | PRD: Core Timeline & Mixing Ergonomics (Trim, Clip Gain, Reorder, Copy/Paste & Markers) | **Phases 1 & 3 implemented**; phase 2 proposed |
+| [0012](./0012-automation-lanes-and-live-write.md) | PRD: Automation Lanes, Live Write & Curve Editing | **Phase 1 & fixed curve shapes implemented**; phases 2a (per-track collapsible lanes + automate any param + white noise riser), 2b (live write) & 3 remaining proposed |
+| [0013](./0013-timeline-and-mixing-ergonomics.md) | PRD: Core Timeline & Mixing Ergonomics (Trim, Clip Gain, Reorder, Copy/Paste & Markers) | **Phases 1 & 3 implemented**; phase 2 (Markers) proposed |
 | [0014](./0014-recording-craft-tuner-comping-and-audio-quantize.md) | PRD: Recording Craft — Tuner, Loop-Punch Comping & In-Browser Audio Quantize | **Implemented** |
 | [0015](./0015-collaboration-comments-checkpoints-and-agent-ux.md) | PRD: Collaborative Feedback, Song Checkpoints & First-Class Agent Workflow | **Proposed (v2 — Audited)** |
 | [0016](./0016-sound-palette-fx-instruments-and-plugins.md) | PRD: Sound Palette — Essential Studio FX, Sampled Instruments & Third-Party Plugins | **Phases 1 & 2 implemented**; phases 3–4 proposed |
 | [0017](./0017-agent-ergonomics-and-site-interface.md) | PRD: Agent Ergonomics — the Site Helps Like `daw` Does | **Proposed**; phase 1 implemented |
+| [0018](./0018-drag-and-drop-fx-chain.md) | PRD: Drag-and-Drop Effects & Cross-Track Device Routing | **Proposed** |
+| [0019](./0019-midi-effects-and-arpeggiator.md) | PRD: MIDI Effects & Arpeggiator | **Proposed** |
+| [0020](./0020-grooves-and-midi-timing.md) | PRD: Ableton-Style Grooves & Non-Destructive MIDI Grid Timing | **Proposed** |
+| [0021](./0021-midi-mapping-and-automation-recording.md) | PRD: MIDI Controller Mapping (MIDI Learn) & Hardware Automation Recording | **Proposed** |
+| [0022](./0022-spectrum-analyzer-and-eq-viewer.md) | PRD: Real-Time Spectrum Analyzer — EQ4 Overlay & Standalone `Spectrum` Utility | **Proposed** |
+| [0023](./0023-multiplayer-presence-and-follow.md) | PRD: Multiplayer Presence, Collaborator Cursors & Follow Mode | **Proposed** |
+| [0024](./0024-sound-library-and-instrument-parity.md) | PRD: Sound Library & Instrument Parity (Ableton Live Lite & GarageBand Bar) | **Proposed** |
 
 ---
 

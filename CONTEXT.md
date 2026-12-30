@@ -4,6 +4,10 @@
 
 This is a collaborative, web-based, agent-malleable Digital Audio Workstation (DAW) with **Rust → WebAssembly** core DSP/CRDT, **Cloudflare SQLite Durable Objects + R2** sync/storage, **live overdubbing in v0.1**, and a **stateless agent CLI (`daw`)**.
 
+## Issue Tracking
+
+- **Linear board**: https://linear.app/benjamintd/team/BEN/overview (team `BEN`, project `Garageblood` / `P-BEN-3`) — source of truth for feature tickets, backlog, and ongoing work.
+
 ## Authoritative Specifications
 
 Every architectural contract, hard limit, invariant, wire schema, and chunk boundary is frozen in `docs/adr/`:
