@@ -37,6 +37,11 @@ export async function chooseOption(select: Locator, label: string): Promise<void
   await select.page().getByRole("listbox").getByRole("option", { name: label, exact: true }).click();
 }
 
+/** Moves one of the app's own sliders by whole steps, on which `fill` does not work. */
+export async function nudge(slider: Locator, steps: number): Promise<void> {
+  for (let i = 0; i < Math.abs(steps); i += 1) await slider.press(steps > 0 ? "ArrowUp" : "ArrowDown");
+}
+
 export async function readHealth(page: Page): Promise<{ nanFaults: number; dropouts: number }> {
   await page.getByTestId("diagnostics-pill").click();
   const cells = await page.getByTestId("health-details").locator(":scope > span").allTextContents();

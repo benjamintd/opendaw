@@ -195,7 +195,7 @@ Numeric base tokens (`--alpha-06`..`--alpha-92`) with semantic aliases; every CS
 
 #### 2. Clip Waveform, Fade & Special Canvas States
 - **Clip body:** `trackColor` @ `--alpha-22`, `1 px` border @ `--alpha-18`.
-- **Clip header (`16 px`):** `2 px` solid `trackColor` top accent edge + `trackColor` @ `--alpha-38` over `--bg-1` + `--ink-bright` (`#F4F4F6`) text → guarantees WCAG AA `6.52:1`–`8.86:1` across all 12 palette hues and `>= 4.52:1` even for worst-case arbitrary `0xFFFFFF`.
+- **Clip header (`16 px`):** `2 px` solid `trackColor` top accent edge + `trackColor` @ `--alpha-38` over `--bg-1` + `--ink-1` text → guarantees WCAG AA `7.51:1`–`10.16:1` across all 12 palette hues and `>= 4.60:1` even for worst-case arbitrary `0xFFFFFF`.
 - **Waveform:** Drawn from `peaks_hash` bins (`256` samples/bin) using `mix(trackColor, #F4F4F6, 0.25)` (with minimum luminance floor `>= 0.25` so `0x000000` tracks remain visible) @ `--alpha-92`.
 - **Fade curves:** `6×6 px` draggable top-left/top-right handles over clamped effective `fade_in_samples` / `fade_out_samples` (ADR 0001 §2.5.B.3); draw quarter-sine `sin(t * PI/2)` / `cos(t * PI/2)` (`t in [0, 1]`) with a shaded polygon **above** the curve in `--bg-0` @ `--alpha-38`.
 - **Muted / Solo-dimmed:** `Clip.mute == true` renders at `ctx.globalAlpha = 0.38` (`--alpha-38`); solo-muted tracks dim lanes & mixer strips at `--alpha-38` while keeping `M`/`S` toggles at full opacity so users can click them cleanly.

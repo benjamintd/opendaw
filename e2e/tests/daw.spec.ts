@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
-import { agentWorkspace, chooseOption, join, meterIsLit, readHealth, serverSong, trackHeader, uniqueSong, visit, writeSloppyHitsWav, writeToneWav } from "./helpers.ts";
+import { agentWorkspace, chooseOption, join, meterIsLit, nudge, readHealth, serverSong, trackHeader, uniqueSong, visit, writeSloppyHitsWav, writeToneWav } from "./helpers.ts";
 
 const CLIP_TABLE = 3;
 const ClipField = { Mute: 3, AssetHash: 5, AssetOffsetSamples: 6, LengthSamples: 7, Deleted: 11 };
@@ -1082,8 +1082,10 @@ test("quantizes an audio clip like the CLI does, and undoes it at once", async (
 
   await canvas.click({ button: "right", position: { x: 60, y: 34 } });
   await page.getByTestId("context-menu").getByText("Quantize audio…").click();
-  await panel.getByLabel("Swing").fill("56");
-  await panel.getByLabel("Crossfade").fill("7");
+  await nudge(panel.getByLabel("Swing"), 6);
+  await nudge(panel.getByLabel("Crossfade"), -3);
+  await expect(panel.getByLabel("Swing")).toHaveAttribute("aria-valuetext", "56%");
+  await expect(panel.getByLabel("Crossfade")).toHaveAttribute("aria-valuetext", "7 ms");
   await expect(status).toHaveText("16 slices");
   await panel.getByRole("button", { name: "Apply" }).click();
   await expect(panel).toHaveCount(0);
