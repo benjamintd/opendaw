@@ -1,23 +1,64 @@
 /* Canonical CSS custom property mirror of web/src/ui/tokens.ts (ADR 0008 §2.3).
  * Parity is enforced bit-for-bit by Vitest. */
 
+/* Served from this site: no request to a font service. Other scripts use the system font. */
+@font-face {
+  font-family: "Inter Variable";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("@fontsource-variable/inter/files/inter-latin-wght-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Inter Variable";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("@fontsource-variable/inter/files/inter-latin-ext-wght-normal.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
 :root {
-  --bg-0: #111214;
-  --bg-1: #17181B;
-  --bg-2: #1E2024;
-  --bg-3: #26292E;
-  --bg-4: #30343B;
-  --ink-on-accent: #111214;
-  --ink-bright: #F4F4F6;
-
-  --sem-record: #EF4444;
-  --sem-solo: #F59E0B;
-  --sem-mute: #3B82F6;
+  --surface-canvas: #0C0D0F;
+  --surface-lane: #101114;
+  --surface-panel: #141518;
+  --surface-control: #1D1F23;
+  --surface-hover: #26282D;
+  --surface-popover: #1F2126;
+  --edge-line: #24262B;
+  --edge-strong: #33363D;
+  --ink-1: #EEEFF1;
+  --ink-2: #A3A7B0;
+  --ink-3: #858A94;
+  --ink-disabled: #5B5F68;
+  --role-select: #6D9BFF;
+  --role-record: #F2555A;
+  --role-solo: #F0B429;
+  --role-signal: #3ECF8E;
+  --role-agent: #B18CFF;
+  --shadow-popover: 0 12px 32px rgba(0, 0, 0, 0.38);
+  --bg-0: var(--surface-canvas);
+  --bg-1: var(--surface-lane);
+  --bg-2: var(--surface-panel);
+  --bg-3: var(--surface-control);
+  --bg-4: var(--surface-hover);
+  --ink-on-accent: var(--surface-canvas);
+  --ink-bright: var(--ink-1);
+  --sem-record: var(--role-record);
+  --sem-solo: var(--role-solo);
+  --sem-mute: var(--role-select);
   --sem-monitor: #F97316;
-  --sem-healthy: #22C55E;
-  --sem-agent: #A855F7;
-  --sem-playhead: #F4F4F6;
-
+  --sem-healthy: var(--role-signal);
+  --sem-agent: var(--role-agent);
+  --sem-playhead: var(--ink-1);
+  --text-primary: var(--ink-1);
+  --text-secondary: var(--ink-2);
+  --text-muted: var(--ink-3);
+  --border-hairline: var(--edge-line);
+  --border-subtle: var(--edge-line);
+  --border-strong: var(--edge-strong);
   --alpha-06: 0.06;
   --alpha-10: 0.10;
   --alpha-18: 0.18;
@@ -32,34 +73,41 @@
   --alpha-muted: 0.38;
   --alpha-secondary: 0.64;
   --alpha-primary: 0.92;
-
-  --text-primary: rgba(244, 244, 246, 0.92);
-  --text-secondary: rgba(244, 244, 246, 0.64);
-  --text-muted: rgba(244, 244, 246, 0.38);
-  --border-hairline: rgba(244, 244, 246, 0.06);
-  --border-subtle: rgba(244, 244, 246, 0.10);
-  --border-strong: rgba(244, 244, 246, 0.18);
-  --tint-surface: rgba(244, 244, 246, 0.06);
-  --tint-record: rgba(239, 68, 68, 0.22);
-  --tint-solo: rgba(245, 158, 11, 0.22);
-  --tint-mute: rgba(59, 130, 246, 0.22);
+  --tint-surface: rgba(238, 239, 241, 0.06);
+  --tint-record: rgba(242, 85, 90, 0.22);
+  --tint-solo: rgba(240, 180, 41, 0.22);
+  --tint-mute: rgba(109, 155, 255, 0.22);
   --tint-monitor: rgba(249, 115, 22, 0.22);
-  --tint-healthy: rgba(34, 197, 94, 0.22);
-  --tint-agent: rgba(168, 85, 247, 0.22);
-
+  --tint-healthy: rgba(62, 207, 142, 0.22);
+  --tint-agent: rgba(177, 140, 255, 0.22);
   --sp-0-5: 2px;
   --sp-1: 4px;
   --sp-2: 8px;
   --sp-3: 12px;
   --sp-4: 16px;
   --sp-5: 20px;
-
+  --control-sm: 20px;
+  --control-md: 24px;
+  --control-lg: 28px;
+  --rad-control-sm: 5px;
+  --rad-control-md: 6px;
+  --rad-control-lg: 7px;
+  --rad-popover: 10px;
+  --rad-card: 10px;
   --rad-xs: 2px;
   --rad-sm: 3px;
   --rad-md: 5px;
-
-  --font-sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
-  --font-mono: ui-monospace, "SFMono-Regular", "JetBrains Mono", Menlo, monospace;
+  --font-sans: "Inter Variable", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: var(--font-sans);
+  --font-code: ui-monospace, "SFMono-Regular", "JetBrains Mono", Menlo, monospace;
+  --type-position: 17px;
+  --type-position-lh: 20px;
+  --type-title: 13px;
+  --type-title-lh: 18px;
+  --type-label: 12px;
+  --type-label-lh: 16px;
+  --type-caption: 11px;
+  --type-caption-lh: 16px;
   --text-xs: 10px;
   --lh-xs: 14px;
   --text-sm: 11px;
@@ -68,7 +116,6 @@
   --lh-base: 16px;
   --text-lcd: 14px;
   --lh-lcd: 18px;
-
   --layout-transport-h: 40px;
   --layout-ruler-h: 24px;
   --layout-tempo-lane-h: 32px;

@@ -150,8 +150,9 @@ describe("Design System Tokens SSOT (ADR 0008 §2.3 & §3)", () => {
   it("applies all tokens to root element via applyTokensToRoot()", () => {
     const el = document.createElement("div");
     applyTokensToRoot(el);
-    expect(el.style.getPropertyValue("--bg-0")).toBe("#111214");
-    expect(el.style.getPropertyValue("--sem-record")).toBe("#EF4444");
+    expect(el.style.getPropertyValue("--bg-0")).toBe("var(--surface-canvas)");
+    expect(el.style.getPropertyValue("--surface-canvas")).toBe("#0C0D0F");
+    expect(el.style.getPropertyValue("--role-record")).toBe("#F2555A");
     expect(el.style.getPropertyValue("--alpha-38")).toBe("0.38");
   });
 });

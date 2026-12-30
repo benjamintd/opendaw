@@ -27,24 +27,66 @@ export const ALPHAS = {
   primary: 0.92 as LegalAlpha,
 } as const;
 
+/** Surfaces, darkest first. Panels are told apart by tone first and by lines second. */
+const SURFACE = {
+  canvas: "#0C0D0F",
+  /** Lanes of the timeline and wells of the mixer: just above the canvas. */
+  lane: "#101114",
+  panel: "#141518",
+  control: "#1D1F23",
+  hover: "#26282D",
+  popover: "#1F2126",
+} as const;
+
+const EDGE = {
+  /** Between parts of a panel. */
+  line: "#24262B",
+  /** Around what floats, and the empty part of a slider. */
+  strong: "#33363D",
+} as const;
+
+const TEXT = {
+  primary: "#EEEFF1",
+  secondary: "#A3A7B0",
+  /** Shortcuts and ruler. 4.5:1 or better on every surface up to `popover`. */
+  tertiary: "#858A94",
+  disabled: "#5B5F68",
+} as const;
+
+/** One job for each color. */
+const ROLE = {
+  /** Selection, focus and the current choice of a list. */
+  select: "#6D9BFF",
+  record: "#F2555A",
+  solo: "#F0B429",
+  signal: "#3ECF8E",
+  agent: "#B18CFF",
+} as const;
+
 export const COLORS = {
+  role: ROLE,
+  edge: EDGE,
+  text: TEXT,
+  // `bg0` to `inkBright` and all of `sem` are the names from before the roles. New code uses the roles.
   surface: {
-    bg0: "#111214",
-    bg1: "#17181B",
-    bg2: "#1E2024",
-    bg3: "#26292E",
-    bg4: "#30343B",
-    inkOnAccent: "#111214",
-    inkBright: "#F4F4F6",
+    ...SURFACE,
+    bg0: SURFACE.canvas,
+    bg1: SURFACE.lane,
+    bg2: SURFACE.panel,
+    bg3: SURFACE.control,
+    bg4: SURFACE.hover,
+    inkOnAccent: SURFACE.canvas,
+    inkBright: TEXT.primary,
   },
   sem: {
-    record: "#EF4444",
-    solo: "#F59E0B",
-    mute: "#3B82F6",
+    record: ROLE.record,
+    solo: ROLE.solo,
+    mute: ROLE.select,
+    /** Has no role of its own yet. */
     monitor: "#F97316",
-    healthy: "#22C55E",
-    agent: "#A855F7",
-    playhead: "#F4F4F6",
+    healthy: ROLE.signal,
+    agent: ROLE.agent,
+    playhead: TEXT.primary,
   },
 } as const;
 
@@ -81,15 +123,37 @@ export const SPACING = {
   sp5: 20,
 } as const;
 
+/** The three heights of a control, with the radius of each. Nothing in between. */
+export const CONTROL = {
+  /** In a track header or a device. */
+  sm: { heightPx: 20, radiusPx: 5 },
+  /** In a panel. */
+  md: { heightPx: 24, radiusPx: 6 },
+  /** In the top bar. */
+  lg: { heightPx: 28, radiusPx: 7 },
+} as const;
+
 export const RADII = {
+  popover: 10,
+  card: 10,
+  // From before the control heights.
   xs: 2,
   sm: 3,
   md: 5,
 } as const;
 
+const FONT_SANS = '"Inter Variable", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+
 export const TYPOGRAPHY = {
-  fontSans: '-apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif',
-  fontMono: 'ui-monospace, "SFMono-Regular", "JetBrains Mono", Menlo, monospace',
+  fontSans: FONT_SANS,
+  /** Values: the text font, always with `font-variant-numeric: tabular-nums`. */
+  fontMono: FONT_SANS,
+  fontCode: 'ui-monospace, "SFMono-Regular", "JetBrains Mono", Menlo, monospace',
+  position: { sizePx: 17, lineHeightPx: 20 },
+  title: { sizePx: 13, lineHeightPx: 18 },
+  label: { sizePx: 12, lineHeightPx: 16 },
+  caption: { sizePx: 11, lineHeightPx: 16 },
+  // From before the roles. `textXs` and `textLcd` go away with the screens that use them.
   textXs: { sizePx: 10, lineHeightPx: 14 },
   textSm: { sizePx: 11, lineHeightPx: 16 },
   textBase: { sizePx: 12, lineHeightPx: 16 },
@@ -195,9 +259,10 @@ export function mixRgb24(
         hi = mid;
       }
     }
-    r = r + (tr - r) * hi;
-    g = g + (tg - g) * hi;
-    b = b + (tb - b) * hi;
+    // Up to whole numbers, so that rounding does not fall below the floor.
+    r = Math.ceil(r + (tr - r) * hi);
+    g = Math.ceil(g + (tg - g) * hi);
+    b = Math.ceil(b + (tb - b) * hi);
   }
 
   const ri = Math.round(Math.min(255, Math.max(0, r)));
@@ -222,23 +287,47 @@ export function mixRgb24WithAlpha(
 // ─── Canonical CSS Custom Property Map (Bit-for-Bit Mirror of tokens.css) ────
 
 export const CSS_TOKEN_MAP: Readonly<Record<string, string>> = {
-  // Surface ladder
-  "--bg-0": COLORS.surface.bg0,
-  "--bg-1": COLORS.surface.bg1,
-  "--bg-2": COLORS.surface.bg2,
-  "--bg-3": COLORS.surface.bg3,
-  "--bg-4": COLORS.surface.bg4,
-  "--ink-on-accent": COLORS.surface.inkOnAccent,
-  "--ink-bright": COLORS.surface.inkBright,
+  // Surfaces, edges, text and roles
+  "--surface-canvas": SURFACE.canvas,
+  "--surface-lane": SURFACE.lane,
+  "--surface-panel": SURFACE.panel,
+  "--surface-control": SURFACE.control,
+  "--surface-hover": SURFACE.hover,
+  "--surface-popover": SURFACE.popover,
+  "--edge-line": EDGE.line,
+  "--edge-strong": EDGE.strong,
+  "--ink-1": TEXT.primary,
+  "--ink-2": TEXT.secondary,
+  "--ink-3": TEXT.tertiary,
+  "--ink-disabled": TEXT.disabled,
+  "--role-select": ROLE.select,
+  "--role-record": ROLE.record,
+  "--role-solo": ROLE.solo,
+  "--role-signal": ROLE.signal,
+  "--role-agent": ROLE.agent,
+  "--shadow-popover": "0 12px 32px rgba(0, 0, 0, 0.38)",
 
-  // Semantic accents
-  "--sem-record": COLORS.sem.record,
-  "--sem-solo": COLORS.sem.solo,
-  "--sem-mute": COLORS.sem.mute,
+  // Names from before the roles
+  "--bg-0": "var(--surface-canvas)",
+  "--bg-1": "var(--surface-lane)",
+  "--bg-2": "var(--surface-panel)",
+  "--bg-3": "var(--surface-control)",
+  "--bg-4": "var(--surface-hover)",
+  "--ink-on-accent": "var(--surface-canvas)",
+  "--ink-bright": "var(--ink-1)",
+  "--sem-record": "var(--role-record)",
+  "--sem-solo": "var(--role-solo)",
+  "--sem-mute": "var(--role-select)",
   "--sem-monitor": COLORS.sem.monitor,
-  "--sem-healthy": COLORS.sem.healthy,
-  "--sem-agent": COLORS.sem.agent,
-  "--sem-playhead": COLORS.sem.playhead,
+  "--sem-healthy": "var(--role-signal)",
+  "--sem-agent": "var(--role-agent)",
+  "--sem-playhead": "var(--ink-1)",
+  "--text-primary": "var(--ink-1)",
+  "--text-secondary": "var(--ink-2)",
+  "--text-muted": "var(--ink-3)",
+  "--border-hairline": "var(--edge-line)",
+  "--border-subtle": "var(--edge-line)",
+  "--border-strong": "var(--edge-strong)",
 
   // Strict 7-value opacity scale + semantic aliases
   "--alpha-06": "0.06",
@@ -256,20 +345,14 @@ export const CSS_TOKEN_MAP: Readonly<Record<string, string>> = {
   "--alpha-secondary": "0.64",
   "--alpha-primary": "0.92",
 
-  // Derived ink, border, and tint helpers (strictly using the 7 legal alphas)
-  "--text-primary": "rgba(244, 244, 246, 0.92)",
-  "--text-secondary": "rgba(244, 244, 246, 0.64)",
-  "--text-muted": "rgba(244, 244, 246, 0.38)",
-  "--border-hairline": "rgba(244, 244, 246, 0.06)",
-  "--border-subtle": "rgba(244, 244, 246, 0.10)",
-  "--border-strong": "rgba(244, 244, 246, 0.18)",
-  "--tint-surface": "rgba(244, 244, 246, 0.06)",
-  "--tint-record": "rgba(239, 68, 68, 0.22)",
-  "--tint-solo": "rgba(245, 158, 11, 0.22)",
-  "--tint-mute": "rgba(59, 130, 246, 0.22)",
-  "--tint-monitor": "rgba(249, 115, 22, 0.22)",
-  "--tint-healthy": "rgba(34, 197, 94, 0.22)",
-  "--tint-agent": "rgba(168, 85, 247, 0.22)",
+  // Tints (strictly using the 7 legal alphas)
+  "--tint-surface": hexWithAlpha(TEXT.primary, 0.06),
+  "--tint-record": hexWithAlpha(ROLE.record, 0.22),
+  "--tint-solo": hexWithAlpha(ROLE.solo, 0.22),
+  "--tint-mute": hexWithAlpha(ROLE.select, 0.22),
+  "--tint-monitor": hexWithAlpha(COLORS.sem.monitor, 0.22),
+  "--tint-healthy": hexWithAlpha(ROLE.signal, 0.22),
+  "--tint-agent": hexWithAlpha(ROLE.agent, 0.22),
 
   // Spacing (4 px grid)
   "--sp-0-5": `${SPACING.sp0_5}px`,
@@ -279,14 +362,33 @@ export const CSS_TOKEN_MAP: Readonly<Record<string, string>> = {
   "--sp-4": `${SPACING.sp4}px`,
   "--sp-5": `${SPACING.sp5}px`,
 
+  // Controls
+  "--control-sm": `${CONTROL.sm.heightPx}px`,
+  "--control-md": `${CONTROL.md.heightPx}px`,
+  "--control-lg": `${CONTROL.lg.heightPx}px`,
+  "--rad-control-sm": `${CONTROL.sm.radiusPx}px`,
+  "--rad-control-md": `${CONTROL.md.radiusPx}px`,
+  "--rad-control-lg": `${CONTROL.lg.radiusPx}px`,
+
   // Border radii
+  "--rad-popover": `${RADII.popover}px`,
+  "--rad-card": `${RADII.card}px`,
   "--rad-xs": `${RADII.xs}px`,
   "--rad-sm": `${RADII.sm}px`,
   "--rad-md": `${RADII.md}px`,
 
   // Typography
   "--font-sans": TYPOGRAPHY.fontSans,
-  "--font-mono": TYPOGRAPHY.fontMono,
+  "--font-mono": "var(--font-sans)",
+  "--font-code": TYPOGRAPHY.fontCode,
+  "--type-position": `${TYPOGRAPHY.position.sizePx}px`,
+  "--type-position-lh": `${TYPOGRAPHY.position.lineHeightPx}px`,
+  "--type-title": `${TYPOGRAPHY.title.sizePx}px`,
+  "--type-title-lh": `${TYPOGRAPHY.title.lineHeightPx}px`,
+  "--type-label": `${TYPOGRAPHY.label.sizePx}px`,
+  "--type-label-lh": `${TYPOGRAPHY.label.lineHeightPx}px`,
+  "--type-caption": `${TYPOGRAPHY.caption.sizePx}px`,
+  "--type-caption-lh": `${TYPOGRAPHY.caption.lineHeightPx}px`,
   "--text-xs": `${TYPOGRAPHY.textXs.sizePx}px`,
   "--lh-xs": `${TYPOGRAPHY.textXs.lineHeightPx}px`,
   "--text-sm": `${TYPOGRAPHY.textSm.sizePx}px`,
