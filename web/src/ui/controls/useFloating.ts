@@ -9,6 +9,8 @@ export interface FloatingOptions {
   onClose(): void;
   /** Which edges line up. */
   align?: "start" | "end";
+  /** Above the anchor where there is room, instead of below. */
+  above?: boolean;
   /** For lists: at least as wide as the anchor, no taller than the room beside it, gone on scroll. */
   list?: boolean;
 }
@@ -17,7 +19,7 @@ export interface FloatingOptions {
  * Keeps an open surface next to its anchor and inside the window, and closes it on a press
  * elsewhere. Returns the ref for the surface.
  */
-export function useFloating({ anchorRef, onClose, align = "start", list = false }: FloatingOptions) {
+export function useFloating({ anchorRef, onClose, align = "start", above = false, list = false }: FloatingOptions) {
   const ref = useRef<HTMLDivElement | null>(null);
   const onCloseRef = useRef(onClose);
   useLayoutEffect(() => {
@@ -35,7 +37,7 @@ export function useFloating({ anchorRef, onClose, align = "start", list = false 
         el.style.maxHeight = `${Math.min(roomPx, LIST_MAX_PX)}px`;
       }
       const left = align === "end" ? anchor.right - el.getBoundingClientRect().width : anchor.left;
-      placeNear(el, { top: anchor.top, bottom: anchor.bottom, left });
+      placeNear(el, { top: anchor.top, bottom: anchor.bottom, left }, above);
     };
     place();
     window.addEventListener("resize", place);
@@ -46,7 +48,7 @@ export function useFloating({ anchorRef, onClose, align = "start", list = false 
       window.removeEventListener("resize", place);
       observer?.disconnect();
     };
-  }, [anchorRef, align, list]);
+  }, [anchorRef, align, above, list]);
 
   useEffect(() => {
     const onOutside = (e: Event) => {

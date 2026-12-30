@@ -1,0 +1,212 @@
+/* The strips of the mixer, and the sends (ADR 0008 §2.2). */
+
+.daw-mixer {
+  flex: 1 1 0;
+  display: flex;
+  min-width: 0;
+  background: var(--surface-panel);
+}
+
+.daw-mixer-scroll {
+  flex: 1 1 0;
+  display: flex;
+  gap: var(--sp-2);
+  min-width: 0;
+  padding: 0 var(--sp-2);
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+}
+
+/* `:where` leaves the last word to the marks of a drag, which are in styles.css. */
+:where(.daw-mixer-strip) {
+  position: relative;
+  flex: none;
+  width: var(--layout-mixer-strip-w);
+  height: fit-content;
+  min-height: 212px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: var(--sp-2);
+  padding: 6px var(--sp-2) var(--sp-2);
+  border-radius: var(--rad-card);
+}
+
+:where(.daw-mixer-strip--selected) {
+  background: var(--surface-control);
+}
+
+:where(.daw-mixer-strip--master) {
+  margin: 0 var(--sp-2);
+}
+
+.daw-mixer-strip--master::before {
+  position: absolute;
+  inset: 0 auto 0 calc(-1 * var(--sp-2));
+  width: 1px;
+  background: var(--edge-line);
+  content: "";
+}
+
+.daw-mixer-strip__routing {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+
+.daw-mixer-strip__routing .ctl-popover-root,
+.daw-mixer-strip__routing .ctl-popover-root > .ctl-btn {
+  width: 100%;
+}
+
+.daw-mixer-strip__routing > .daw-output-select {
+  flex: none;
+}
+
+/* The fill of a control at rest is that of the strip here. */
+.daw-mixer-strip--selected .daw-mixer-strip__routing > * > .ctl-btn:not(:active) {
+  background: var(--surface-hover);
+}
+
+.daw-mixer-strip--selected .daw-mixer-strip__routing > * > .ctl-btn:hover:not(:disabled) {
+  background: var(--edge-strong);
+}
+
+.daw-mixer-strip__main,
+.daw-mixer-strip__fader {
+  display: flex;
+  gap: var(--sp-2);
+}
+
+.daw-fader--vertical .daw-fader__thumb {
+  left: -5px;
+  bottom: var(--fader-pos);
+  width: 14px;
+  height: 14px;
+  margin-bottom: -7px;
+  border-radius: 50%;
+}
+
+.daw-mixer-meter {
+  border-radius: var(--rad-xs);
+  background: var(--surface-canvas);
+  cursor: pointer;
+}
+
+.daw-mixer-strip__side {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  min-width: 0;
+}
+
+.daw-mixer-strip__pan .ctl-pan {
+  position: relative;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.daw-mixer-strip__pan .daw-auto-dot {
+  position: absolute;
+  top: 0;
+  left: calc(-1 * var(--sp-1));
+}
+
+.daw-mixer-strip__pan .ctl-pan .daw-fader__readout,
+.daw-mixer-strip__pan .ctl-pan .daw-readout-input {
+  width: 34px;
+  min-width: 34px;
+  font-size: var(--type-caption);
+  line-height: var(--type-caption-lh);
+  text-align: center;
+}
+
+.daw-mixer-toggles {
+  display: grid;
+  grid-template-columns: repeat(2, var(--layout-toggle-size));
+  align-content: start;
+  gap: var(--sp-0-5);
+  min-height: 42px;
+}
+
+.daw-mixer-strip__name {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  height: 18px;
+  /* Room for a name like "Room Bus" beside its level. */
+  margin: 0 calc(-1 * var(--sp-1)) 0 calc(-1 * var(--sp-0-5));
+  font-size: var(--type-label);
+  line-height: var(--type-label-lh);
+}
+
+.daw-mixer-strip__color {
+  flex: none;
+  width: 3px;
+  height: 12px;
+  border-radius: var(--rad-xs);
+}
+
+.daw-mixer-strip__label {
+  flex: 1 1 0;
+  min-width: 0;
+  color: var(--ink-1);
+  font-weight: 500;
+}
+
+.daw-mixer-strip__level .daw-fader__readout {
+  min-width: 0;
+  color: var(--ink-2);
+  font-size: var(--type-label);
+  line-height: var(--type-label-lh);
+}
+
+.daw-mixer-strip__level .daw-readout-input {
+  width: 40px;
+  min-width: 40px;
+}
+
+/* ─── Sends ──────────────────────────────────────────────────────────────── */
+
+.ctl-popover-root > .ctl-btn.daw-sends-btn {
+  justify-content: space-between;
+  padding: 0 6px 0 var(--sp-2);
+}
+
+.daw-sends-btn--used:not(:disabled) {
+  color: var(--ink-1);
+}
+
+.daw-send-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  width: 384px;
+  height: 32px;
+  padding: 0 6px 0 var(--sp-2);
+}
+
+.daw-send-row__name {
+  flex: none;
+  width: 72px;
+}
+
+.daw-send-row .daw-fader__readout {
+  min-width: 54px;
+  color: var(--ink-1);
+  font-size: var(--type-label);
+  line-height: var(--type-label-lh);
+}
+
+.daw-send-add .ctl-btn.ctl-select__button {
+  justify-content: flex-start;
+  gap: var(--sp-2);
+  padding: 0 var(--sp-2);
+}
+
+.daw-send-add .ctl-btn:not(:disabled, :hover, [aria-expanded="true"]) {
+  color: var(--ink-2);
+}

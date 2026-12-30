@@ -73,7 +73,7 @@ The viewport is locked to `100vw × 100vh; overflow: hidden` on a strict **`4 px
 ├────────────────────┴────────────────────────────────────────────────────┴──────────────┤
 │ BOTTOM DOCK (0 px collapsed | 276 px open — [Mixer | Effects | Notes])               │
 │ • Effects: Horizontal Device Chain (208 px cards, graphs wider; 228 px tall)           │
-│ • Mixer Mode: 84 px channel strips (2×2 M/S + R/I, >= 100 px fader; Master pinned R)   │
+│ • Mixer: 112 px channel strips (2×2 M/S + R/I, >= 100 px fader; Master pinned R)       │
 └────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 *(`Tokens` tab hidden when `role === "viewer"`.)*
@@ -89,7 +89,8 @@ The viewport is locked to `100vw × 100vh; overflow: hidden` on a strict **`4 px
 | Time Ruler | `24 px` height | Top `8 px` draggable loop brace; bottom `16 px` bar numbers & beat ticks. Canvas scales by `devicePixelRatio` with `0.5 px` hairline snapping. |
 | Clip Header Bar | `16 px` height | `2 px` solid `trackColor` top accent edge + `38%` fill + clip name; remainder draws min/max waveform. |
 | Bottom Dock (`Mixer` / `Effects` / `Notes`) | `276 px` height, `352 px` for Notes (collapsible to `0 px`) | `40 px` tab row + content (`228 px` device cards, `>= 100 px` mixer fader throw). |
-| Mixer Channel Strip | `84 px` width | Vertical fader (`>= 100 px`), dual `5 px` L/R peak meters with `-18`/`-6`/`0` dB ticks + `4 px` clip LED cap, `2×2` `M/S` + `R/I` (`18×18 px`), pan, compact `Snd` popover, output bus selector; `Master` pinned right. |
+| Mixer Channel Strip | `112 px` width, `8 px` apart | From the top: `Sends` with their count, output bus by its full name; round-capped vertical fader (`>= 100 px`), dual `5 px` L/R peak meters with `-18`/`-6`/`0` dB ticks + `4 px` clip LED cap, `28 px` pan knob over its value, `2×2` `M/S` + `R/I` (`20×20 px`); track color, name and level. The sends open above the strips. `Master` pinned right. |
+| Notes | keys `56 px` wide, velocity lane `54 px` | Quantize, strength and transpose at the left, together with the keys as wide as the track headers. The softer a note, the duller its color; selected notes are `--ink-1` and show their pitch. The keyboard is the one light surface (`PIANO_KEYS`). |
 | Device Chain Plugin Card | `208 px` width (bespoke built-in editors: as wide as their controls) × `228 px` height | Built-in effects & instruments render bespoke dark-studio vector graphs, 60 Hz rotary knobs (`KnobControl`), scopes, and playable pads using DSP formulas. Header: power, name, `Preset`, `…`. Others: 2-column compact parameter grid. See §2.3.G. |
 | Left Preset Browser *(PRD 0016)* | `220 px` width (collapsible to `0 px`) | Optional Ableton-style left pane (`Cmd/Ctrl+Opt+B`) housing searchable factory presets, user presets (PRD 0010 §5.7), and sample packs; pushes Track Headers + Timeline cleanly without overlap. |
 | Right Drawer (`Activity` / `Audio` / `Export`) | `280 px` width (collapsible to `0 px`) | Keeping `Audio Setup & Calibration` in the Right Drawer (reconciling ADR 0007 §2.3.1) leaves the live pre-record meter visible during calibration. Includes Input/Output pickers, `Ch1|Ch2|St`, `48 kHz` badge, RTL readout + `±` nudge + `Calibrate`, and `Auto-mute overlapped clips` toggle (default ON). |

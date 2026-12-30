@@ -23,8 +23,8 @@ export interface PanKnobProps {
   /** From -1, left, to 1, right. */
   value: number;
   label: string;
-  /** Px of the knob: 22 in a track header, 24 elsewhere. */
-  sizePx?: 22 | 24;
+  /** Px of the knob: 22 in a track header, 28 in the mixer, 24 elsewhere. */
+  sizePx?: 22 | 24 | 28;
   disabled?: boolean;
   showReadout?: boolean;
   /** Set when this control has automation points. */

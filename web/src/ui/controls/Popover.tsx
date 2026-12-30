@@ -9,6 +9,7 @@ export interface PopoverProps {
   label: string;
   id?: string;
   align?: "start" | "end";
+  above?: boolean;
   className?: string;
   testId?: string;
   children: React.ReactNode;
@@ -21,11 +22,12 @@ export const Popover: React.FC<PopoverProps> = ({
   label,
   id,
   align,
+  above,
   className = "",
   testId,
   children,
 }) => {
-  const ref = useFloating({ anchorRef, onClose, align });
+  const ref = useFloating({ anchorRef, onClose, align, above });
 
   useEffect(() => {
     // On the document, since a click leaves the focus outside. A list that is open inside takes its own Escape.

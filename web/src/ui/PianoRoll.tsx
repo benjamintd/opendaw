@@ -24,7 +24,10 @@ import {
 } from "./pianoRollView";
 import { wheelTimeline, type TimelineLink } from "./timelineLink";
 import { isTextInputTarget } from "./shortcuts";
+import { Button } from "./controls/Button";
+import { ButtonGroup } from "./controls/ButtonGroup";
 import { Slider } from "./controls/Slider";
+import "./notes.css";
 
 const DRAG_THRESHOLD_PX = 3;
 /** Key prefix under which clicked keys and auditioned notes sound. */
@@ -35,6 +38,8 @@ const MAX_AUDITION_VOICES = 12;
 /** Notes starting within this window of an anchor onset count as part of the same chord. */
 const CHORD_TOLERANCE_TICKS = PPQ / 16;
 const DEFAULT_CENTER_PITCH = 62;
+/** What quantize uses while snap is off. */
+const DEFAULT_GRID_LABEL = "1/16";
 
 interface AuditionVoice {
   pitch: number;
@@ -452,41 +457,49 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ controller, snapshot, trac
   return (
     <div className="daw-notes">
       <div className="daw-notes__tools" style={{ width: snapshot.headerWidthPx - KEYS_W_PX }}>
-        <button
-          type="button"
-          className="daw-btn"
-          data-tip="Quantize (Q)"
-          disabled={!canChange}
-          onClick={() => void noteEditor.quantize()}
-        >
-          Quantize
-        </button>
-        <Slider
-          label="Quantize strength"
-          tip="Quantize strength"
-          min={0}
-          max={100}
-          step={5}
-          defaultValue={100}
-          value={snapshot.quantizeStrengthPct}
-          onCommit={(percent) => noteEditor.setQuantizeStrength(percent)}
-          formatValue={formatPercent}
-          showValue
-        />
-        <div className="daw-group" role="group" aria-label="Transpose">
-          {([[-12, "−12"], [-1, "−1"], [1, "+1"], [12, "+12"]] as const).map(([semitones, label]) => (
-            <button
-              key={semitones}
-              type="button"
-              className="daw-btn daw-btn--sm daw-mono"
-              data-tip={`Transpose ${label}`}
-              aria-label={`Transpose ${label}`}
-              disabled={!canChange}
-              onClick={(e) => transposeAndAudition(semitones, e.timeStamp)}
-            >
-              {label}
-            </button>
-          ))}
+        <div className="daw-notes__tool">
+          <span>{`Quantize to ${snapshot.snapGrid === "off" ? DEFAULT_GRID_LABEL : snapshot.snapGrid}`}</span>
+          <Button
+            size="lg"
+            className="daw-notes__quantize"
+            tip="Quantize (Q)"
+            aria-label="Quantize"
+            disabled={!canChange}
+            onClick={() => void noteEditor.quantize()}
+          >
+            Quantize <kbd>Q</kbd>
+          </Button>
+        </div>
+        <div className="daw-notes__tool">
+          <span>Strength</span>
+          <Slider
+            label="Quantize strength"
+            min={0}
+            max={100}
+            step={5}
+            defaultValue={100}
+            value={snapshot.quantizeStrengthPct}
+            onCommit={(percent) => noteEditor.setQuantizeStrength(percent)}
+            formatValue={formatPercent}
+            showValue
+          />
+        </div>
+        <div className="daw-notes__tool">
+          <span>Transpose</span>
+          <ButtonGroup label="Transpose" size="lg" className="daw-notes__transpose">
+            {([[-12, "−12"], [-1, "−1"], [1, "+1"], [12, "+12"]] as const).map(([semitones, label]) => (
+              <Button
+                key={semitones}
+                size="lg"
+                tip={`Transpose ${label}`}
+                aria-label={`Transpose ${label}`}
+                disabled={!canChange}
+                onClick={(e) => transposeAndAudition(semitones, e.timeStamp)}
+              >
+                {label}
+              </Button>
+            ))}
+          </ButtonGroup>
         </div>
       </div>
       <canvas

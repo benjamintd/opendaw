@@ -128,35 +128,6 @@
   cursor: default;
 }
 
-.daw-quantize {
-  width: 248px;
-  font-size: var(--text-xs);
-  line-height: var(--lh-xs);
-}
-
-.daw-quantize__label {
-  width: 60px;
-}
-
-.daw-quantize__status {
-  color: var(--text-secondary);
-}
-
-.daw-quantize__problem {
-  color: var(--sem-record);
-}
-
-.daw-send-row {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-1);
-  width: 264px;
-}
-
-.daw-send-row__name {
-  width: 64px;
-}
-
 .daw-health {
   display: grid;
   grid-template-columns: auto minmax(0, 160px);
@@ -846,14 +817,6 @@
   border-radius: 50%;
 }
 
-.daw-fader--vertical .daw-fader__thumb {
-  left: -6px;
-  bottom: var(--fader-pos);
-  width: 16px;
-  height: 8px;
-  margin-bottom: -4px;
-}
-
 .daw-fader__readout {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
@@ -893,13 +856,11 @@
   outline: none;
 }
 
-.daw-header-pan .daw-fader__readout,
-.daw-mixer-strip__pan .daw-fader__readout {
+.daw-header-pan .daw-fader__readout {
   min-width: 24px;
 }
 
-.daw-header-pan .daw-readout-input,
-.daw-mixer-strip__pan .daw-readout-input {
+.daw-header-pan .daw-readout-input {
   width: 28px;
   min-width: 28px;
 }
@@ -937,131 +898,9 @@
   background: var(--bg-1);
 }
 
-/* Notes: tools as wide as the track headers, so that the bars line up with the timeline. */
-
 .daw-dock--notes {
   height: var(--layout-dock-notes-h);
   min-height: var(--layout-dock-notes-h);
-}
-
-.daw-notes {
-  flex: 1 1 0;
-  min-width: 0;
-  display: flex;
-}
-
-.daw-notes__tools {
-  flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--sp-2);
-  padding: var(--sp-2);
-  overflow: hidden;
-}
-
-.daw-notes__tools .ctl-slider {
-  flex: none;
-  width: 136px;
-}
-
-.daw-notes__canvas {
-  flex: 1 1 0;
-  min-width: 0;
-  height: 100%;
-  display: block;
-  touch-action: none;
-}
-
-.daw-notes__empty {
-  margin: auto;
-  color: var(--text-secondary);
-}
-
-/* Mixer Channel Strips (84 px, Master pinned right) */
-
-.daw-mixer-scroll {
-  flex: 1 1 0;
-  display: flex;
-  overflow-x: auto;
-  overflow-y: hidden;
-}
-
-.daw-mixer-strip {
-  position: relative;
-  width: var(--layout-mixer-strip-w);
-  min-width: var(--layout-mixer-strip-w);
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: space-between;
-  padding: var(--sp-1);
-  background: var(--bg-1);
-  border-right: 1px solid var(--border-subtle);
-}
-
-.daw-mixer-strip--selected {
-  background: var(--bg-3);
-}
-
-.daw-mixer-strip--master {
-  border-right: none;
-  border-left: 1px solid var(--border-strong);
-  background: var(--bg-2);
-  flex-shrink: 0;
-}
-
-.daw-mixer-strip__routing {
-  display: flex;
-  gap: var(--sp-0-5);
-  width: 100%;
-  height: 20px;
-}
-
-.daw-mixer-strip__routing .daw-select {
-  height: 20px;
-  padding: 0;
-}
-
-.daw-mixer-strip__pan {
-  width: 100%;
-}
-
-.daw-mixer-strip__main,
-.daw-mixer-strip__fader {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-0-5);
-}
-
-.daw-mixer-meter {
-  cursor: pointer;
-}
-
-.daw-mixer-toggles {
-  display: grid;
-  grid-template-columns: repeat(2, 18px);
-  gap: var(--sp-0-5);
-}
-
-.daw-mixer-toggles .daw-toggle-btn {
-  width: 18px;
-  height: 18px;
-}
-
-.daw-mixer-strip__name {
-  width: 100%;
-  text-align: center;
-  font-size: var(--text-xs);
-  line-height: var(--lh-xs);
-  border-top: 2px solid transparent;
-}
-
-.daw-mixer-strip__label {
-  display: block;
-  width: 100%;
-  text-align: center;
 }
 
 .daw-param-cell {

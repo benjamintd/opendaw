@@ -8,11 +8,21 @@ export interface PopoverButtonProps extends Omit<ButtonProps, "onClick" | "on" |
   /** What the button shows. */
   display: React.ReactNode;
   align?: "start" | "end";
+  /** Opens above the button where there is room. */
+  above?: boolean;
   children: React.ReactNode;
 }
 
 /** A button that opens settings or details next to it, such as a value that can be edited. */
-export const PopoverButton: React.FC<PopoverButtonProps> = ({ label, display, align, tip = label, children, ...button }) => {
+export const PopoverButton: React.FC<PopoverButtonProps> = ({
+  label,
+  display,
+  align,
+  above,
+  tip = label,
+  children,
+  ...button
+}) => {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const popoverId = useId();
@@ -31,7 +41,7 @@ export const PopoverButton: React.FC<PopoverButtonProps> = ({ label, display, al
         {display}
       </Button>
       {open && (
-        <Popover anchorRef={rootRef} onClose={close} label={label} id={popoverId} align={align}>
+        <Popover anchorRef={rootRef} onClose={close} label={label} id={popoverId} align={align} above={above}>
           {children}
         </Popover>
       )}

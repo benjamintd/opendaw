@@ -3,9 +3,9 @@
 import type { EntityId } from "../contracts";
 import type { PitchRange, PlacedNote, TrackNotes } from "../state/notes";
 
-export const KEYS_W_PX = 72;
-export const VELOCITY_LANE_H_PX = 48;
-const VELOCITY_PAD_PX = 5;
+export const KEYS_W_PX = 56;
+export const VELOCITY_LANE_H_PX = 54;
+const VELOCITY_PAD_PX = 6;
 const MIN_ROW_H_PX = 11;
 const MAX_ROW_H_PX = 18;
 const END_GRAB_PX = 5;

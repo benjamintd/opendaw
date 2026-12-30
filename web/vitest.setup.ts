@@ -14,7 +14,7 @@ export interface RecordedCall {
 
 const METHODS = [
   "arc", "beginPath", "clearRect", "clip", "closePath", "fill", "fillRect", "fillText",
-  "lineTo", "moveTo", "rect", "scale", "setLineDash", "setTransform", "stroke", "strokeRect", "translate",
+  "lineTo", "moveTo", "rect", "roundRect", "scale", "setLineDash", "setTransform", "stroke", "strokeRect", "translate",
 ] as const;
 
 const recorded = new WeakMap<HTMLCanvasElement, RecordedCall[]>();

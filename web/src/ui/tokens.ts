@@ -90,6 +90,13 @@ export const COLORS = {
   },
 } as const;
 
+/** The keyboard at the left of the notes, the one light surface of the app. */
+export const PIANO_KEYS = {
+  white: "#C9CBD1",
+  gap: "#7D8088",
+  black: SURFACE.control,
+} as const;
+
 export interface TrackColorEntry {
   readonly name: string;
   readonly hex: string;
@@ -176,7 +183,7 @@ export const LAYOUT = {
   bottomDockHeight: 276,
   bottomDockNotesHeight: 352,
   bottomDockTabHeight: 40,
-  mixerStripWidth: 84,
+  mixerStripWidth: 112,
   deviceCardWidth: 208,
   deviceCardHeight: 228,
   rightDrawerWidth: 280,

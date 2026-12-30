@@ -6,7 +6,11 @@ import type { AutomationMode } from "../state/automationRecorder";
 import type { DawController, DawUiSnapshot } from "../state/dawStore";
 import { ALL_MIDI_INPUTS } from "../state/noteInput";
 import { routeTargets } from "../state/tracks";
-import { Popover, Toggle } from "./controls";
+import { Icon, Popover, Toggle } from "./controls";
+import { Button, IconButton, type ControlSize } from "./controls/Button";
+import { PopoverButton } from "./controls/PopoverButton";
+import { SegmentedControl, type Segment } from "./controls/SegmentedControl";
+import { Select } from "./controls/Select";
 import { FaderControl } from "./FaderControl";
 import { formatDb } from "./meters";
 import { createFaderTaper, createPanTaper } from "./tapers";
@@ -16,9 +20,11 @@ export const TRACK_FADER_TAPER = createFaderTaper("track");
 export const ROUTE_FADER_TAPER = createFaderTaper("route");
 export const PAN_TAPER = createPanTaper();
 
-export function trackLabel(track: TrackDto): string {
-  return track.kind === "master" ? "Mst" : track.name;
-}
+const NO_OUTPUT = "";
+const SEND_TAPS: readonly Segment<"pre" | "post">[] = [
+  { value: "pre", label: "Pre", tip: "Before the fader" },
+  { value: "post", label: "Post", tip: "After the fader" },
+];
 
 export interface TrackControlProps {
   controller: DawController;
@@ -173,26 +179,29 @@ export const NoteInputPopover: React.FC<{ controller: DawController; snapshot: D
   );
 };
 
-export const OutputSelect: React.FC<TrackControlProps> = ({ controller, snapshot, track, labelPrefix = "" }) => (
-  <select
-    className="daw-select daw-output-select"
-    aria-label={`${labelPrefix}${track.name} Output`}
-    data-tip="Output"
+export const OutputSelect: React.FC<TrackControlProps & { size?: ControlSize }> = ({
+  controller,
+  snapshot,
+  track,
+  labelPrefix = "",
+  size = "sm",
+}) => (
+  <Select
+    className="daw-output-select"
+    size={size}
+    label={`${labelPrefix}${track.name} Output`}
+    tip="Output"
     disabled={snapshot.role !== "editor"}
-    value={track.output_track_id ?? ""}
-    onClick={(e) => e.stopPropagation()}
-    onChange={(e) => void controller.setTrackOutput(track.id, e.target.value || null)}
-  >
-    <option value="">None</option>
-    {routeTargets(snapshot.song, track.id).map((target) => (
-      <option key={target.id} value={target.id}>
-        {trackLabel(target)}
-      </option>
-    ))}
-  </select>
+    value={track.output_track_id ?? NO_OUTPUT}
+    options={[
+      { value: NO_OUTPUT, label: "None" },
+      ...routeTargets(snapshot.song, track.id).map(({ id, name }) => ({ value: id, label: name })),
+    ]}
+    onChange={(id) => void controller.setTrackOutput(track.id, id || null)}
+  />
 );
 
-/** `Snd` popover: gain, pre/post, mute and remove for every send, and a way to add one. */
+/** The sends of a track: level, pre or post fader, mute and remove for each, and a way to add one. */
 export const SendsPopover: React.FC<TrackControlProps> = ({ controller, snapshot, track, labelPrefix = "" }) => {
   const { routes, tracks } = snapshot.song;
   const isEditor = snapshot.role === "editor";
@@ -203,15 +212,25 @@ export const SendsPopover: React.FC<TrackControlProps> = ({ controller, snapshot
         .sort((a, b) => (a.id < b.id ? -1 : 1)),
     [routes, track.id],
   );
+  const targets = routeTargets(snapshot.song, track.id).filter((t) => !sends.some((r) => r.dst_track_id === t.id));
   const autoAccent = useMemo(
     () => mixRgb24(track.color_rgb, COLORS.surface.inkBright, 0.25),
     [track.color_rgb],
   );
   return (
-    <Popover
-      label={sends.length > 0 ? `Snd ${sends.length}` : "Snd"}
-      tip={`${labelPrefix}${track.name} Sends`}
+    <PopoverButton
+      size="sm"
+      // Above, so that the strips of the mixer stay in view.
+      above
+      label={`${labelPrefix}${track.name} Sends`}
+      className={`daw-sends-btn daw-dimmable ${sends.length > 0 ? "daw-sends-btn--used" : ""}`}
       testId={`${labelPrefix ? "mixer" : "header"}-sends-${track.id}`}
+      display={
+        <>
+          <span>Sends</span>
+          {sends.length > 0 ? <span>{sends.length}</span> : <Icon name="plus" />}
+        </>
+      }
     >
       {sends.map((route) => (
         <SendRow
@@ -223,23 +242,20 @@ export const SendsPopover: React.FC<TrackControlProps> = ({ controller, snapshot
           autoAccent={autoAccent}
         />
       ))}
-      <select
-        className="daw-select"
-        aria-label={`${labelPrefix}${track.name} Add Send`}
-        disabled={!isEditor}
-        value=""
-        onChange={(e) => e.target.value && void controller.addRoute(track.id, e.target.value)}
-      >
-        <option value="">+ Send</option>
-        {routeTargets(snapshot.song, track.id)
-          .filter((t) => !sends.some((r) => r.dst_track_id === t.id))
-          .map((t) => (
-            <option key={t.id} value={t.id}>
-              {trackLabel(t)}
-            </option>
-          ))}
-      </select>
-    </Popover>
+      <Select
+        className="daw-send-add"
+        size="lg"
+        quiet
+        arrow={false}
+        icon={<Icon name="plus" />}
+        label={`${labelPrefix}${track.name} Add Send`}
+        placeholder="Add send"
+        disabled={!isEditor || targets.length === 0}
+        value={null}
+        options={targets.map(({ id, name }) => ({ value: id, label: name }))}
+        onChange={(id) => void controller.addRoute(track.id, id)}
+      />
+    </PopoverButton>
   );
 };
 
@@ -252,6 +268,7 @@ const SendRow: React.FC<{
 }> = ({ controller, route, name, isEditor, autoAccent }) => {
   const target = useMemo(() => ({ kind: "route_gain" as const, routeId: route.id as EntityId }), [route.id]);
   const automatedColor = controller.isTargetAutomated(target) ? autoAccent : null;
+  const tap = route.pre_fader ? "pre" : "post";
   return (
     <div className="daw-send-row" data-testid={`send-${route.id}`}>
       <span className="daw-ellipsis daw-send-row__name">{name}</span>
@@ -266,34 +283,36 @@ const SendRow: React.FC<{
         disabled={!isEditor}
         automatedColor={automatedColor}
       />
-      <Toggle
-        label="Pre"
-        tip="Pre-fader"
-        ariaLabel={`${name} Send Pre-fader`}
-        tone="neutral"
-        active={route.pre_fader}
+      <SegmentedControl
+        size="sm"
+        label={`${name} Send Tap`}
+        segments={SEND_TAPS}
+        value={tap}
         disabled={!isEditor}
-        onToggle={() => void controller.editRoute(route.id, "pre_fader")}
+        onChange={(next) => next !== tap && void controller.editRoute(route.id, "pre_fader")}
       />
-      <Toggle
-        label="M"
+      <Button
+        size="sm"
+        quiet
+        className="ctl-btn--icon"
         tip="Mute"
-        ariaLabel={`${name} Send Mute`}
-        tone="mute"
-        active={route.mute}
+        aria-label={`${name} Send Mute`}
+        on={route.mute}
         disabled={!isEditor}
-        onToggle={() => void controller.editRoute(route.id, "mute")}
-      />
-      <button
-        type="button"
-        className="daw-btn daw-btn--xs"
-        data-tip="Remove send"
-        aria-label={`Remove ${name} Send`}
+        onClick={() => void controller.editRoute(route.id, "mute")}
+      >
+        M
+      </Button>
+      <IconButton
+        size="sm"
+        quiet
+        tip="Remove send"
+        label={`Remove ${name} Send`}
         disabled={!isEditor}
         onClick={() => void controller.editRoute(route.id, "delete")}
       >
-        ×
-      </button>
+        <Icon name="close" />
+      </IconButton>
     </div>
   );
 };

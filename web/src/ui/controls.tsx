@@ -54,12 +54,14 @@ export const TooltipLayer: React.FC = () => {
   ) : null;
 };
 
-/** Below the anchor, or above it when there is no room; always inside the viewport. */
-export function placeNear(el: HTMLElement, anchor: Pick<DOMRect, "top" | "bottom" | "left">): void {
+/** Below the anchor, or above it when there is no room or `above` is set; always inside the viewport. */
+export function placeNear(el: HTMLElement, anchor: Pick<DOMRect, "top" | "bottom" | "left">, above = false): void {
   const { width, height } = el.getBoundingClientRect();
   const below = anchor.bottom + EDGE_GAP_PX;
   const fitsBelow = below + height <= window.innerHeight - EDGE_GAP_PX;
-  const top = fitsBelow ? below : Math.max(EDGE_GAP_PX, anchor.top - height - EDGE_GAP_PX);
+  const overAnchor = anchor.top - height - EDGE_GAP_PX;
+  const isBelow = above ? overAnchor < EDGE_GAP_PX : fitsBelow;
+  const top = isBelow ? below : Math.max(EDGE_GAP_PX, overAnchor);
   const left = Math.max(EDGE_GAP_PX, Math.min(anchor.left, window.innerWidth - width - EDGE_GAP_PX));
   el.style.top = `${top}px`;
   el.style.left = `${left}px`;
@@ -172,6 +174,7 @@ const ICON_PATHS = {
   browser: <path d="M1.5 2h9v8h-9zM4.5 2v8M2.7 4.2h.6M2.7 6h.6" />,
   power: <path d="M6 1.5V6M3.5 3.3a3.8 3.8 0 1 0 5 0" />,
   plus: <path d="M6 2v8M2 6h8" />,
+  close: <path d="M3 3l6 6M9 3l-6 6" />,
   more: <path className="daw-icon__solid" d="M1.5 5h2v2h-2zM5 5h2v2H5zM8.500 5h2v2h-2z" />,
   export: <path d="M6 2v6M3.5 4.5 6 2l2.5 2.5M2 9.5h8" />,
 } as const;

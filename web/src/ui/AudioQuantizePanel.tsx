@@ -6,7 +6,9 @@ import { placeNear } from "./controls";
 import { formatPercent } from "./meters";
 import { isTextInputTarget } from "./shortcuts";
 import type { TimelineLink } from "./timelineLink";
+import { Button } from "./controls/Button";
 import { Slider } from "./controls/Slider";
+import "./notes.css";
 
 const SLIDERS: ReadonlyArray<{ key: keyof AudioQuantizeSettings; label: string; format(value: number): string }> = [
   { key: "thresholdPct", label: "Threshold", format: formatPercent },
@@ -62,7 +64,7 @@ export const AudioQuantizePanel: React.FC<AudioQuantizePanelProps> = ({ quantize
   return (
     <div
       ref={panelRef}
-      className="daw-popover__panel daw-quantize"
+      className="ctl-surface daw-quantize"
       role="dialog"
       aria-label="Quantize Audio"
       data-testid="audio-quantize"
@@ -87,27 +89,20 @@ export const AudioQuantizePanel: React.FC<AudioQuantizePanelProps> = ({ quantize
           {problem}
         </div>
       ) : (
-        <div className="daw-mono daw-quantize__status" data-testid="audio-quantize-status">
+        <div className="daw-quantize__status" data-testid="audio-quantize-status">
           {onsets ? `${cuts.size} ${cuts.size === 1 ? "slice" : "slices"}` : `Analyzing ${formatPercent(percent)}`}
         </div>
       )}
-      <div className="daw-row">
-        <button type="button" className="daw-btn daw-btn--xs" onClick={() => quantizer.close()}>
+      <div className="daw-quantize__actions">
+        <Button quiet onClick={() => quantizer.close()}>
           Cancel
-        </button>
+        </Button>
         {failed ? (
-          <button type="button" className="daw-btn daw-btn--xs" onClick={() => quantizer.retry()}>
-            Retry
-          </button>
+          <Button onClick={() => quantizer.retry()}>Retry</Button>
         ) : (
-          <button
-            type="button"
-            className="daw-btn daw-btn--xs"
-            disabled={!onsets || problem !== null}
-            onClick={() => void quantizer.apply()}
-          >
+          <Button disabled={!onsets || problem !== null} onClick={() => void quantizer.apply()}>
             Apply
-          </button>
+          </Button>
         )}
       </div>
     </div>

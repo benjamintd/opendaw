@@ -61,7 +61,7 @@ describe("DawApp (ADR 0007 & ADR 0008)", () => {
     const text = mixer.getAttribute("aria-valuetext")!;
     expect(text).not.toBe("-2.5 dB");
     expect(screen.getByTestId(`header-gain-${id}`)).toHaveAttribute("aria-valuetext", text);
-    expect(within(screen.getByTestId(`mixer-strip-${id}`)).getByText(text)).toBeInTheDocument();
+    expect(screen.getByTestId(`mixer-gain-${id}-readout`)).toHaveTextContent(text.replace(" dB", ""));
   });
 
   it("resets on double-click and steps with the arrow keys, one batch each", async () => {

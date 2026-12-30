@@ -13,10 +13,18 @@ import {
   type NoteShape,
   type RollView,
 } from "./pianoRollView";
-import { ALPHAS, COLORS, TYPOGRAPHY, hexWithAlpha, mixRgb24WithAlpha, rgb24ToHex } from "./tokens";
+import { ALPHAS, COLORS, PIANO_KEYS, TYPOGRAPHY, hexWithAlpha, mixRgb24, rgb24WithAlpha } from "./tokens";
 
-const FONT = `${TYPOGRAPHY.textXs.sizePx}px ${TYPOGRAPHY.fontSans}`;
+const FONT = `500 ${TYPOGRAPHY.textXs.sizePx}px ${TYPOGRAPHY.fontSans}`;
+const LANE_FONT = `${TYPOGRAPHY.caption.sizePx}px ${TYPOGRAPHY.fontSans}`;
 const MIN_LABEL_W_PX = 26;
+const NOTE_RADIUS_PX = 2;
+/** How much of its color the softest note loses. */
+const SOFTEST_FADE = 0.5;
+const VELOCITY_HEAD_RADIUS_PX = 3;
+/** The black keys reach from the left edge to here. */
+const BLACK_KEY_W_PX = 34;
+const KEY_LABEL_PAD_PX = 3;
 
 /** Uncommitted edits shown while a pointer is down. */
 export interface RollDraft {
@@ -54,26 +62,26 @@ export interface RollScene {
 export function drawPianoRoll(ctx: CanvasRenderingContext2D, scene: RollScene): void {
   const { view, content, selected, draft } = scene;
   const { widthPx: w, heightPx: h, notesH } = view;
-  ctx.fillStyle = COLORS.surface.bg0;
+  ctx.fillStyle = COLORS.surface.panel;
   ctx.fillRect(0, 0, w, h);
 
   ctx.save();
   ctx.beginPath();
   ctx.rect(KEYS_W_PX, 0, w - KEYS_W_PX, h);
   ctx.clip();
+  drawRows(ctx, scene);
   // Only the clips are lit: notes elsewhere need a new clip.
+  ctx.fillStyle = rgb24WithAlpha(scene.colorRgb, ALPHAS.hairline);
   for (const clip of content.clips) {
     const x = tickToX(view, clip.startTick);
-    ctx.fillStyle = COLORS.surface.bg2;
     ctx.fillRect(x, 0, tickToX(view, clip.endTick) - x, h);
   }
-  drawRows(ctx, scene);
   for (const { tick, alpha } of gridLines(scene.song, view)) {
     ctx.fillStyle = hexWithAlpha(COLORS.surface.inkBright, alpha);
     ctx.fillRect(Math.floor(tickToX(view, tick)), 0, 1, h);
   }
+  ctx.fillStyle = rgb24WithAlpha(scene.colorRgb, ALPHAS.secondary);
   for (const clip of content.clips) {
-    ctx.fillStyle = rgb24ToHex(scene.colorRgb);
     ctx.fillRect(Math.floor(tickToX(view, clip.startTick)), 0, 1, h);
     ctx.fillRect(Math.floor(tickToX(view, clip.endTick)) - 1, 0, 1, h);
   }
@@ -91,31 +99,35 @@ export function drawPianoRoll(ctx: CanvasRenderingContext2D, scene: RollScene): 
   ctx.beginPath();
   ctx.rect(0, 0, w, notesH);
   ctx.clip();
-  const color = mixRgb24WithAlpha(scene.colorRgb, COLORS.surface.inkBright, 0.1, ALPHAS.primary);
+  const color = mixRgb24(scene.colorRgb, COLORS.text.primary, ALPHAS.border);
   for (const { shape, isSelected } of shapes) {
-    drawNote(ctx, scene, shape, isSelected ? COLORS.surface.inkBright : color);
+    const softness = 1 - shape.velocity / 127;
+    const fill = mixRgb24(scene.colorRgb, COLORS.surface.panel, softness * SOFTEST_FADE, 0);
+    drawNote(ctx, scene, shape, isSelected ? COLORS.text.primary : fill, isSelected);
   }
   for (const note of scene.live) {
-    drawNote(ctx, scene, { ...note, endTick: note.startTick + note.lengthTicks }, COLORS.sem.record);
+    drawNote(ctx, scene, { ...note, endTick: note.startTick + note.lengthTicks }, COLORS.role.record, false);
   }
   ctx.restore();
 
-  ctx.fillStyle = hexWithAlpha(COLORS.surface.inkBright, ALPHAS.borderStrong);
+  ctx.fillStyle = COLORS.edge.strong;
   ctx.fillRect(0, Math.floor(notesH), w, 1);
   for (const { shape, isSelected } of shapes) {
     const x = Math.floor(tickToX(view, shape.startTick));
     const y = velocityToY(view, shape.velocity);
-    ctx.fillStyle = isSelected ? COLORS.surface.inkBright : color;
-    ctx.fillRect(x, y, 1, h - y);
-    ctx.fillRect(x - 2, y - 2, 5, 5);
+    ctx.fillStyle = isSelected ? COLORS.text.primary : color;
+    ctx.fillRect(x, y, 2, h - y);
+    ctx.beginPath();
+    ctx.arc(x + 1, y, VELOCITY_HEAD_RADIUS_PX, 0, 2 * Math.PI);
+    ctx.fill();
   }
 
   if (draft.marquee) {
     const { x1, y1, x2, y2 } = draft.marquee;
     const box = [Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1)] as const;
-    ctx.fillStyle = hexWithAlpha(COLORS.sem.mute, ALPHAS.tint);
+    ctx.fillStyle = hexWithAlpha(COLORS.role.select, ALPHAS.tint);
     ctx.fillRect(...box);
-    ctx.strokeStyle = COLORS.sem.mute;
+    ctx.strokeStyle = COLORS.role.select;
     ctx.lineWidth = 1;
     ctx.strokeRect(...box);
   }
@@ -183,7 +195,7 @@ function drawRows(ctx: CanvasRenderingContext2D, { view, isDrums }: RollScene): 
     const y = pitchToY(view, pitch);
     const height = Math.min(view.rowH, view.notesH - y);
     if (isDrums ? pitch % 2 === 0 : isBlackKey(pitch)) {
-      ctx.fillStyle = hexWithAlpha(COLORS.surface.bg0, ALPHAS.muted);
+      ctx.fillStyle = COLORS.surface.canvas;
       ctx.fillRect(KEYS_W_PX, y, view.widthPx - KEYS_W_PX, height);
     }
     if (!isDrums && pitch % 12 === 0) {
@@ -193,56 +205,86 @@ function drawRows(ctx: CanvasRenderingContext2D, { view, isDrums }: RollScene): 
   }
 }
 
-function drawNote(ctx: CanvasRenderingContext2D, scene: RollScene, shape: NoteShape, fill: string): void {
+function drawNote(ctx: CanvasRenderingContext2D, scene: RollScene, shape: NoteShape, fill: string, isSelected: boolean): void {
   const { x, y, w, h } = noteBox(scene.view, shape);
   if (x + w < KEYS_W_PX || x > scene.view.widthPx) return;
   ctx.fillStyle = fill;
-  ctx.fillRect(x, y, w, h);
-  if (w < MIN_LABEL_W_PX || scene.isDrums) return;
-  ctx.fillStyle = COLORS.surface.inkOnAccent;
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, NOTE_RADIUS_PX);
+  ctx.fill();
+  if (!isSelected || w < MIN_LABEL_W_PX || scene.isDrums) return;
+  ctx.fillStyle = COLORS.surface.canvas;
   ctx.font = FONT;
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
   ctx.fillText(pitchName(shape.pitch), x + 3, y + h / 2 + 0.5);
 }
 
-function drawKeys(ctx: CanvasRenderingContext2D, { view, isDrums, heldPitches }: RollScene): void {
-  const w = KEYS_W_PX;
+function drawKeys(ctx: CanvasRenderingContext2D, scene: RollScene): void {
+  const { view } = scene;
   ctx.save();
   ctx.beginPath();
-  ctx.rect(0, 0, w, view.notesH);
+  ctx.rect(0, 0, KEYS_W_PX, view.notesH);
   ctx.clip();
-  ctx.fillStyle = COLORS.surface.bg3;
-  ctx.fillRect(0, 0, w, view.notesH);
   ctx.font = FONT;
+  ctx.textBaseline = "middle";
+  if (scene.isDrums) drawPadNames(ctx, scene);
+  else drawPiano(ctx, scene);
+  ctx.restore();
+
+  ctx.fillStyle = COLORS.surface.panel;
+  ctx.fillRect(0, view.notesH, KEYS_W_PX, view.heightPx - view.notesH);
+  ctx.fillStyle = COLORS.text.secondary;
+  ctx.font = LANE_FONT;
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
+  ctx.fillText("Velocity", 0, view.notesH + (view.heightPx - view.notesH) / 2);
+}
+
+function drawPadNames(ctx: CanvasRenderingContext2D, { view, heldPitches }: RollScene): void {
+  ctx.fillStyle = COLORS.surface.control;
+  ctx.fillRect(0, 0, KEYS_W_PX, view.notesH);
+  ctx.textAlign = "left";
   for (const pitch of visiblePitches(view)) {
     const y = pitchToY(view, pitch);
-    if (!isDrums && isBlackKey(pitch)) {
-      ctx.fillStyle = COLORS.surface.bg0;
-      ctx.fillRect(w * 0.45, y, w * 0.55, view.rowH);
+    const isHeld = heldPitches.has(pitch);
+    if (isHeld) {
+      ctx.fillStyle = COLORS.role.signal;
+      ctx.fillRect(0, y, KEYS_W_PX, view.rowH - 1);
     }
-    if (heldPitches.has(pitch)) {
-      ctx.fillStyle = COLORS.sem.healthy;
-      ctx.fillRect(0, y, w, view.rowH - 1);
-    }
-    const label = isDrums ? PAD_NAMES[pitch - FIRST_PAD_PITCH] : pitch % 12 === 0 ? pitchName(pitch) : null;
-    if (label) {
-      ctx.fillStyle = heldPitches.has(pitch) ? COLORS.surface.inkOnAccent : COLORS.surface.inkBright;
-      ctx.fillText(label, 6, y + view.rowH / 2 + 0.5);
-    }
-    ctx.fillStyle = hexWithAlpha(COLORS.surface.inkBright, ALPHAS.border);
-    ctx.fillRect(0, Math.floor(y + view.rowH) - 1, w, 1);
+    ctx.fillStyle = isHeld ? COLORS.surface.canvas : COLORS.text.primary;
+    ctx.fillText(PAD_NAMES[pitch - FIRST_PAD_PITCH], KEY_LABEL_PAD_PX, y + view.rowH / 2 + 0.5);
+    ctx.fillStyle = COLORS.surface.panel;
+    ctx.fillRect(0, Math.floor(y + view.rowH) - 1, KEYS_W_PX, 1);
   }
-  ctx.restore();
-  ctx.fillStyle = COLORS.surface.bg1;
-  ctx.fillRect(0, view.notesH, w, view.heightPx - view.notesH);
-  ctx.fillStyle = hexWithAlpha(COLORS.surface.inkBright, ALPHAS.secondary);
-  ctx.font = FONT;
-  ctx.textAlign = "left";
-  ctx.textBaseline = "middle";
-  ctx.fillText("Velocity", 6, view.notesH + (view.heightPx - view.notesH) / 2);
-  ctx.fillStyle = hexWithAlpha(COLORS.surface.inkBright, ALPHAS.borderStrong);
-  ctx.fillRect(w - 1, 0, 1, view.heightPx);
+}
+
+function drawPiano(ctx: CanvasRenderingContext2D, { view, heldPitches }: RollScene): void {
+  ctx.fillStyle = PIANO_KEYS.white;
+  ctx.fillRect(0, 0, KEYS_W_PX, view.notesH);
+  ctx.textAlign = "right";
+  for (const pitch of visiblePitches(view)) {
+    const y = pitchToY(view, pitch);
+    const isHeld = heldPitches.has(pitch);
+    if (isBlackKey(pitch)) {
+      // Behind a black key, two white ones meet.
+      ctx.fillStyle = PIANO_KEYS.gap;
+      ctx.fillRect(BLACK_KEY_W_PX, Math.floor(y + view.rowH / 2), KEYS_W_PX - BLACK_KEY_W_PX, 1);
+      ctx.fillStyle = isHeld ? COLORS.role.signal : PIANO_KEYS.black;
+      ctx.fillRect(0, y, BLACK_KEY_W_PX, view.rowH);
+      continue;
+    }
+    if (isHeld) {
+      ctx.fillStyle = COLORS.role.signal;
+      ctx.fillRect(0, y, KEYS_W_PX, view.rowH);
+    }
+    if (pitch > 0 && !isBlackKey(pitch - 1)) {
+      ctx.fillStyle = PIANO_KEYS.gap;
+      ctx.fillRect(0, Math.floor(y + view.rowH) - 1, KEYS_W_PX, 1);
+    }
+    if (pitch % 12 === 0) {
+      ctx.fillStyle = COLORS.surface.canvas;
+      ctx.fillText(pitchName(pitch), KEYS_W_PX - KEY_LABEL_PAD_PX, y + view.rowH / 2 + 0.5);
+    }
+  }
 }

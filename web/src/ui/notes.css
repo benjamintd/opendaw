@@ -1,0 +1,122 @@
+/* The Notes view, and the quantize panel of audio clips, which has the same settings (ADR 0009 §2.6). */
+
+.daw-notes {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  background: var(--surface-panel);
+}
+
+/* With the keys as wide as the track headers, so that the bars line up with the timeline. */
+.daw-notes__tools {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: var(--sp-1) var(--sp-3) 0 var(--sp-2);
+  overflow: hidden;
+}
+
+.daw-notes__tool {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--ink-2);
+  font-size: var(--type-caption);
+  line-height: var(--type-caption-lh);
+}
+
+.daw-notes__tool .ctl-slider {
+  flex: none;
+  /* The slider leaves room for its thumb, which would not line up with the buttons. */
+  margin-left: -6px;
+}
+
+.daw-notes__quantize:not(:disabled) {
+  color: var(--ink-1);
+}
+
+.daw-notes__quantize kbd {
+  font: inherit;
+  font-size: var(--type-caption);
+}
+
+.daw-notes__quantize:not(:disabled) kbd {
+  color: var(--ink-3);
+}
+
+.daw-notes__tool .daw-notes__transpose {
+  width: 100%;
+  overflow: hidden;
+  background: var(--surface-panel);
+}
+
+.daw-notes__transpose > .ctl-btn.ctl--lg {
+  flex: 1 1 0;
+  padding: 0;
+  border-radius: 0;
+}
+
+.daw-notes__transpose .ctl-btn:not(:disabled) {
+  color: var(--ink-1);
+}
+
+.daw-notes__transpose .ctl-btn:focus-visible {
+  outline-offset: -2px;
+}
+
+.daw-notes__canvas {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+  display: block;
+  touch-action: none;
+}
+
+.daw-notes__empty {
+  margin: auto;
+  color: var(--ink-2);
+}
+
+/* ─── Quantize panel of an audio clip ────────────────────────────────────── */
+
+.ctl-surface.daw-quantize {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  width: 264px;
+  padding: var(--sp-2) var(--sp-3);
+}
+
+.daw-quantize__label {
+  flex: none;
+  width: 64px;
+  color: var(--ink-2);
+}
+
+.daw-quantize__status,
+.daw-quantize__problem {
+  min-height: var(--type-label-lh);
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.daw-quantize__problem {
+  color: var(--role-record);
+}
+
+.daw-quantize__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--sp-1);
+  padding-top: var(--sp-1);
+}
+
+/* The fill of a control at rest does not show on a popover. */
+.daw-quantize__actions .ctl:not(.ctl--quiet) {
+  background: var(--surface-hover);
+}
+
+.daw-quantize__actions .ctl:not(.ctl--quiet):hover:not(:disabled) {
+  background: var(--edge-strong);
+}
