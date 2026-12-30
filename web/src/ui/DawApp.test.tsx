@@ -96,7 +96,7 @@ describe("DawApp (ADR 0007 & ADR 0008)", () => {
     for (const label of ["Mute Drums", "Solo Drums", "Record Arm Drums", "Delete Drums", "Drums Output", "Record"]) {
       expect(screen.getByLabelText(label), label).toBeDisabled();
     }
-    expect(screen.getByText("+ Track")).toBeDisabled();
+    expect(screen.getByTestId("add-track")).toBeDisabled();
     expect(screen.getByTestId(`mixer-gain-${track("Drums").id}`)).toHaveAttribute("aria-disabled", "true");
     fireEvent.click(screen.getByLabelText("Right panel"));
     expect(screen.queryByTestId("agent-tokens-tab")).toBeNull();
@@ -104,8 +104,10 @@ describe("DawApp (ADR 0007 & ADR 0008)", () => {
 
   it("shows new tracks and survives closing and opening the dock", async () => {
     await mount();
-    fireEvent.click(screen.getByText("+ Track"));
-    fireEvent.click(screen.getByText("+ Bus"));
+    for (const item of ["Add audio track", "Add bus"]) {
+      fireEvent.click(screen.getByTestId("add-track"));
+      fireEvent.click(screen.getByRole("menuitem", { name: item }));
+    }
     expect(await screen.findByLabelText("Mute Track 4")).toBeInTheDocument();
     expect(await screen.findByLabelText("Mute Bus 2")).toBeInTheDocument();
     fireEvent.keyDown(window, { key: "1" });

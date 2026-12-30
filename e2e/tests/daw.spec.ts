@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
-import { agentWorkspace, chooseOption, join, meterIsLit, nudge, readHealth, serverSong, trackHeader, uniqueSong, visit, writeSloppyHitsWav, writeToneWav } from "./helpers.ts";
+import { addTrack, agentWorkspace, chooseOption, join, meterIsLit, nudge, readHealth, serverSong, trackHeader, uniqueSong, visit, writeSloppyHitsWav, writeToneWav } from "./helpers.ts";
 
 const CLIP_TABLE = 3;
 const ClipField = { Mute: 3, AssetHash: 5, AssetOffsetSamples: 6, LengthSamples: 7, Deleted: 11 };
@@ -12,7 +12,7 @@ test("records a take from the microphone, uploads it, and plays it back", async 
   const page = await join(browser, song, "Alice");
   expect(await page.evaluate(() => crossOriginIsolated)).toBe(true);
 
-  await page.locator('[data-tip="Add Audio Track"]').click();
+  await addTrack(page, "audio track");
   const header = page.locator("[data-testid^=track-header-]").first();
   await header.getByRole("button", { name: /arm/i }).click();
   const lcd = page.getByTestId("lcd-time");
@@ -43,7 +43,7 @@ test("two tabs see each other's edits live, and undo only their own", async ({ b
   const song = uniqueSong();
   const alice = await join(browser, song, "Alice");
   const bob = await join(browser, song, "Bob");
-  await alice.locator('[data-tip="Add Audio Track"]').click();
+  await addTrack(alice, "audio track");
   const [mine, theirs] = [alice, bob].map((p) => p.locator("[data-testid^=track-header-]").first());
   await expect(bob.locator("[data-testid^=track-header-]")).toHaveCount(2); // with Master
 
@@ -68,7 +68,7 @@ test("two tabs see each other's edits live, and undo only their own", async ({ b
 test("a daw push shows up live, with audio, and can be reverted from the browser", async ({ browser }, info) => {
   const song = uniqueSong();
   const page = await join(browser, song, "Alice");
-  await page.locator('[data-tip="Add Audio Track"]').click();
+  await addTrack(page, "audio track");
   const header = page.locator("[data-testid^=track-header-]").first();
   const name = (await header.locator(".daw-track-header__name").textContent())!;
   await expect.poll(async () => (await serverSong(song)).cells.some((c) => c.value.value === name)).toBe(true);
@@ -99,7 +99,7 @@ test("records two takes, picks one, and shares tempo, signature and names", asyn
   const song = uniqueSong();
   const alice = await join(browser, song, "Alice");
   const bob = await join(browser, song, "Bob");
-  await alice.locator('[data-tip="Add Audio Track"]').click();
+  await addTrack(alice, "audio track");
   const header = alice.locator("[data-testid^=track-header-]").first();
 
   await header.locator(".daw-track-header__name").click();
@@ -160,7 +160,7 @@ test("records two takes, picks one, and shares tempo, signature and names", asyn
 test("records a take on every pass of the loop, and undoes them together", async ({ browser }, info) => {
   const song = uniqueSong();
   const page = await join(browser, song, "Alice");
-  await page.locator('[data-tip="Add Audio Track"]').click();
+  await addTrack(page, "audio track");
   await page.locator("[data-testid^=track-header-]").first().getByRole("button", { name: /arm/i }).click();
 
   // Shorten the loop from four bars to one, which is 2 s, and turn it on.
@@ -209,8 +209,8 @@ test("comps two takes with a swipe, and undoes it in one step", async ({ browser
   const song = uniqueSong();
   const alice = await join(browser, song, "Alice");
   const bob = await join(browser, song, "Bob");
-  await alice.locator('[data-tip="Add Audio Track"]').click();
-  await alice.locator('[data-tip="Add Audio Track"]').click();
+  await addTrack(alice, "audio track");
+  await addTrack(alice, "audio track");
   const header = alice.locator("[data-testid^=track-header-]").first();
   const below = alice.locator("[data-testid^=track-header-]").nth(1);
   await header.getByRole("button", { name: /arm/i }).click();
@@ -352,8 +352,7 @@ test("plays, records and edits instruments with the laptop's keys", async ({ bro
   const alice = await join(browser, song, "Alice");
   const bob = await join(browser, song, "Bob");
   const addInstrument = async (name: string) => {
-    await alice.getByRole("button", { name: "+ Inst" }).click();
-    await alice.getByTestId("context-menu").getByText(`Add ${name}`).click();
+    await addTrack(alice, name);
   };
   const notes = async () =>
     (await serverSong(song)).cells
@@ -424,13 +423,13 @@ test("plays a MIDI keyboard that the browser knows about", async ({ browser }, i
     Object.assign(window, { testKeys: input });
     navigator.requestMIDIAccess = async () => access as unknown as MIDIAccess;
   });
-  await page.getByRole("button", { name: "+ Inst" }).click();
-  await page.getByTestId("context-menu").getByText("Add synth").click();
+  await addTrack(page, "synth");
   await trackHeader(page, "Synth 1").getByRole("button", { name: /arm/i }).click();
   await page.getByTestId("note-input").click();
   const connect = page.getByRole("button", { name: "Connect MIDI" });
   if (await connect.isVisible()) await connect.click();
-  await expect(page.getByLabel("MIDI input")).toContainText("Test Keys");
+  await page.getByRole("combobox", { name: "MIDI input" }).click();
+  await expect(page.getByRole("option", { name: "Test Keys" })).toBeVisible();
   await page.screenshot({ path: info.outputPath("midi-input.png") });
   const send = (...data: number[]) =>
     page.evaluate((bytes) => {
@@ -503,7 +502,7 @@ test("tunes a five-string bass", async ({ browser }, info) => {
       return out.stream;
     };
   });
-  await page.locator('[data-tip="Add Audio Track"]').click();
+  await addTrack(page, "audio track");
   const button = page.getByRole("button", { name: "Tuner", exact: true });
   await expect(button).toHaveCount(0);
   await page.locator("[data-testid^=track-header-]").first().getByRole("button", { name: /arm/i }).click();
@@ -526,8 +525,7 @@ test("plays the sampled piano in the browser and renders it with daw", async ({ 
   );
   const song = uniqueSong();
   const page = await join(browser, song, "Alice");
-  await page.getByRole("button", { name: "+ Inst" }).click();
-  await page.getByTestId("context-menu").getByText("Add piano").click();
+  await addTrack(page, "piano");
   await expect(trackHeader(page, "Piano 1")).toHaveCount(1);
   await page.keyboard.press("2");
   await expect(page.getByText("Grand Piano").first()).toBeVisible();
@@ -603,8 +601,7 @@ test("plays four sample packs at once, and exports the same file as daw", async 
   await page.keyboard.press("2");
   const packs = ["Grand Piano", "Electric Piano", "Fingered Bass", "Acoustic Guitar"];
   for (const [i, name] of packs.entries()) {
-    await page.getByRole("button", { name: "+ Inst" }).click();
-    await page.getByTestId("context-menu").getByText("Add piano").click();
+    await addTrack(page, "piano");
     await expect(trackHeader(page, `Piano ${i + 1}`)).toHaveCount(1);
     const picker = page.getByRole("combobox", { name: "Pack" });
     await expect(picker).toHaveText("Grand Piano");
@@ -672,8 +669,7 @@ test("plays four sample packs at once, and exports the same file as daw", async 
 test("drops a sample on a drum pad, which others hear and daw renders like the browser", async ({ browser }, info) => {
   const song = uniqueSong();
   const page = await join(browser, song, "Alice");
-  await page.getByRole("button", { name: "+ Inst" }).click();
-  await page.getByTestId("context-menu").getByText("Add drums").click();
+  await addTrack(page, "drums");
   await expect(trackHeader(page, "Drums 1")).toHaveCount(1);
   await page.keyboard.press("2");
   const pad = (p: typeof page, name: string) => p.getByRole("button", { name: new RegExp(`^Pad \\d+ ${name}$`) });
@@ -745,8 +741,7 @@ test("drops a sample on a drum pad, which others hear and daw renders like the b
 test("adds the studio effects, picks a mode, and plays through them", async ({ browser }, info) => {
   const song = uniqueSong();
   const page = await join(browser, song, "Alice");
-  await page.getByRole("button", { name: "+ Inst" }).click();
-  await page.getByTestId("context-menu").getByText("Add synth").click();
+  await addTrack(page, "synth");
   await expect(trackHeader(page, "Synth 1")).toHaveCount(1);
 
   // Two gain points, and a shape for the stretch between them.
@@ -808,8 +803,7 @@ test("works the sampler's keys and the studio editors by hand", async ({ browser
     window.fetch = (input, init) =>
       String(input instanceof Request ? input.url : input).includes("/packs/") ? new Promise(() => {}) : fetch(input, init);
   });
-  await page.getByRole("button", { name: "+ Inst" }).click();
-  await page.getByTestId("context-menu").getByText("Add piano").click();
+  await addTrack(page, "piano");
   await page.keyboard.press("2");
   const chain = page.getByTestId("fx-device-chain");
   const sampler = chain.locator("article").first();
@@ -892,9 +886,8 @@ test("ducks a synth under a muted kick, syncs an echo, and adds the filter and t
   test.setTimeout(120_000); // Takes about 50 s on a CI machine, and more on a slow one.
   const song = uniqueSong();
   const page = await join(browser, song, "Alice");
-  for (const name of ["Add drums", "Add synth"]) {
-    await page.getByRole("button", { name: "+ Inst" }).click();
-    await page.getByTestId("context-menu").getByText(name).click();
+  for (const kind of ["drums", "synth"]) {
+    await addTrack(page, kind);
   }
   await trackHeader(page, "Synth 1").click();
   await page.keyboard.press("2");
@@ -1039,7 +1032,7 @@ test("makes a track from a preset, steps through others, and keeps a preset of o
 test("quantizes an audio clip like the CLI does, and undoes it at once", async ({ browser }, info) => {
   const song = uniqueSong();
   const page = await join(browser, song, "Alice");
-  await page.locator('[data-tip="Add Audio Track"]').click();
+  await addTrack(page, "audio track");
   const name = (await page.locator("[data-testid^=track-header-] .daw-track-header__name").first().textContent())!;
   await expect.poll(async () => (await serverSong(song)).cells.some((c) => c.value.value === name)).toBe(true);
   const agent = await agentWorkspace(song, info);

@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { pluginParamKey } from "../contracts";
 import { orderedTracks } from "../state/tracks";
 import { TEST_SESSION, createHarness, type HarnessOptions } from "../state/testHarness";
+import { chooseOption, optionLabels } from "./controls/testing";
 import { DawApp } from "./DawApp";
 import { FaderControl } from "./FaderControl";
 import { formatDb } from "./meters";
@@ -122,12 +123,12 @@ describe("BEN-78: Click-to-type inline editing on numeric readouts", () => {
     fireEvent.click(screen.getByTestId(`header-gain-${drumsId}-readout`));
     const gainInput = screen.getByTestId(`header-gain-${drumsId}-readout-input`) as HTMLInputElement;
     expect(gainInput).toHaveFocus();
-    expect(gainInput.value).toBe("-2.5 dB");
+    expect(gainInput.value).toBe("-2.5");
     fireEvent.change(gainInput, { target: { value: "-6.5 dB" } });
     fireEvent.keyDown(gainInput, { key: "Enter" });
     await waitFor(() => expect(sync.appliedBatches).toHaveLength(1));
     expect(track("Drums").gain_db).toBe(-6.5);
-    expect(screen.getByTestId(`header-gain-${drumsId}-readout`)).toHaveTextContent("-6.5 dB");
+    expect(screen.getByTestId(`header-gain-${drumsId}-readout`)).toHaveTextContent("-6.5");
 
     // Gain clamping: "+25" clamps to +12 dB, "-inf" maps to -96 dB
     fireEvent.click(screen.getByTestId(`header-gain-${drumsId}-readout`));
@@ -143,10 +144,12 @@ describe("BEN-78: Click-to-type inline editing on numeric readouts", () => {
     fireEvent.keyDown(infInput, { key: "Enter" });
     await waitFor(() => expect(sync.appliedBatches).toHaveLength(3));
     expect(track("Drums").gain_db).toBe(-96);
-    expect(screen.getByTestId(`header-gain-${drumsId}-readout`)).toHaveTextContent("-∞ dB");
+    expect(screen.getByTestId(`header-gain-${drumsId}-readout`)).toHaveTextContent("-∞");
 
     // Pan readout: "25L" -> -0.25 ("L25"), "50R" -> +0.5 ("R50"), "C" -> 0 ("C")
-    fireEvent.click(screen.getByTestId(`header-pan-${drumsId}-readout`));
+    // The value only floats over the knob, so the menu opens the field.
+    fireEvent.contextMenu(screen.getByTestId(`header-pan-${drumsId}`));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Set value…" }));
     const panInput1 = screen.getByTestId(`header-pan-${drumsId}-readout-input`) as HTMLInputElement;
     fireEvent.change(panInput1, { target: { value: "25L" } });
     fireEvent.keyDown(panInput1, { key: "Enter" });
@@ -172,7 +175,7 @@ describe("BEN-78: Click-to-type inline editing on numeric readouts", () => {
   });
 
   it("edits mixer strip ParamReadout and automation lane ParamReadout (disabling non-numeric lanes)", async () => {
-    const { sync, track } = await mount();
+    const { controller, sync, track } = await mount();
     const drumsId = track("Drums").id;
 
     // Mixer gain ParamReadout
@@ -182,7 +185,7 @@ describe("BEN-78: Click-to-type inline editing on numeric readouts", () => {
     fireEvent.keyDown(mixerInput, { key: "Enter" });
     await waitFor(() => expect(sync.appliedBatches).toHaveLength(1));
     expect(track("Drums").gain_db).toBe(-3);
-    expect(screen.getByTestId(`header-gain-${drumsId}-readout`)).toHaveTextContent("-3.0 dB");
+    expect(screen.getByTestId(`header-gain-${drumsId}-readout`)).toHaveTextContent("-3.0");
 
     // Automation lane ParamReadout (Gain lane)
     fireEvent.click(screen.getByTestId("toggle-automation"));
@@ -195,11 +198,10 @@ describe("BEN-78: Click-to-type inline editing on numeric readouts", () => {
     expect(track("Drums").gain_db).toBe(-4.5);
 
     // Switch automation lane to a bool parameter (EQ4 HPF On) -> clicking readout does NOT open an input
-    const select = screen.getByTestId(`auto-lane-select-track_gain:${drumsId}`) as HTMLSelectElement;
-    const hpfOption = [...select.options].find((o) => o.textContent?.includes("High-Pass On"));
-    expect(hpfOption).toBeDefined();
-    fireEvent.change(select, { target: { value: hpfOption!.value } });
-    const readoutId = `auto-lane-readout-${hpfOption!.value}`;
+    const select = screen.getByTestId(`auto-lane-select-track_gain:${drumsId}`);
+    chooseOption(select, optionLabels(select).find((label) => label.includes("High-Pass On"))!);
+    const [{ key }] = controller.getSnapshot().automationLanes.get(drumsId)!;
+    const readoutId = `auto-lane-readout-${key}`;
     fireEvent.click(screen.getByTestId(readoutId));
     expect(screen.queryByTestId(`${readoutId}-input`)).toBeNull();
   });

@@ -286,18 +286,6 @@
   text-align: center;
 }
 
-.daw-peer-armed {
-  width: 14px;
-  height: 14px;
-  border: 1px solid transparent;
-  border-radius: var(--rad-xs);
-  color: var(--sem-record);
-  font-size: var(--text-xs);
-  line-height: 12px;
-  text-align: center;
-  flex-shrink: 0;
-}
-
 .daw-peer-badge {
   display: inline-flex;
   align-items: center;
@@ -342,24 +330,6 @@
   border-radius: 50%;
   background: var(--follow-color);
   flex-shrink: 0;
-}
-
-.daw-peer-focus-dots {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-0-5);
-  flex-shrink: 0;
-}
-
-.daw-peer-focus-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-
-.daw-track-header--peer-focused {
-  box-shadow: inset 0 0 0 1px var(--peer-focus-color);
 }
 
 .daw-device-card--peer-focused {
@@ -513,28 +483,6 @@
   overflow: hidden;
 }
 
-.daw-tracks-column {
-  position: relative;
-  min-width: var(--layout-header-min-w);
-  max-width: var(--layout-header-max-w);
-  display: flex;
-  flex-direction: column;
-  background: var(--bg-2);
-  border-right: 1px solid var(--border-subtle);
-  flex-shrink: 0;
-}
-
-.daw-column-resizer {
-  position: absolute;
-  top: 0;
-  right: -3px;
-  bottom: 0;
-  width: 5px;
-  z-index: 1;
-  cursor: ew-resize;
-  touch-action: none;
-}
-
 .daw-timeline-area {
   position: relative;
   flex: 1 1 0;
@@ -542,119 +490,9 @@
   display: flex;
 }
 
-.daw-header-spacer {
-  height: var(--layout-ruler-h);
-  min-height: var(--layout-ruler-h);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 var(--sp-2);
-  background: var(--bg-2);
-  border-bottom: 1px solid var(--border-subtle);
-}
-
-.daw-tempo-header {
-  height: var(--layout-tempo-lane-h);
-  min-height: var(--layout-tempo-lane-h);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 var(--sp-2);
-  background: var(--bg-1);
-  border-bottom: 1px solid var(--border-subtle);
-  color: var(--text-secondary);
-}
-
-.daw-track-headers-scroll {
-  flex: 1 1 0;
-  overflow-y: auto;
-  overflow-x: hidden;
-  scrollbar-width: none;
-}
-
-.daw-track-header {
-  position: relative;
-  display: flex;
-  align-items: stretch;
-  border-bottom: 1px solid var(--border-subtle);
-  background: var(--bg-2);
-  cursor: pointer;
-}
-
-.daw-take-header {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  padding-right: var(--sp-2);
-  border-bottom: 1px solid var(--border-subtle);
-  background: var(--bg-1);
-  color: var(--text-secondary);
-  font-size: var(--text-sm);
-}
-
-.daw-take-header .daw-track-header__color {
-  align-self: stretch;
-}
-
-.daw-take-header__number {
-  font-family: var(--font-mono);
-}
-
-.daw-take-header__name {
-  flex: 1 1 0;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.daw-track-header--selected {
-  background: var(--bg-4);
-}
-
-.daw-track-header__color {
-  width: 3px;
-  flex-shrink: 0;
-}
-
-.daw-track-header__body {
-  flex: 1 1 0;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: var(--sp-1);
-  padding: var(--sp-1) var(--sp-2);
-}
-
-.daw-track-header__row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-1);
-  min-width: 0;
-}
-
-.daw-track-header__name {
-  flex: 1 1 0;
-  font-weight: 500;
-}
-
-.daw-header-pan {
-  width: 58px;
-  flex-shrink: 0;
-}
-
 .daw-output-select {
   flex: 1 1 0;
   min-width: 0;
-}
-
-.daw-track-header__toggles {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-0-5);
-  flex-shrink: 0;
 }
 
 .daw-toggle-btn {
@@ -711,22 +549,6 @@
   background: var(--sem-monitor);
   border-color: var(--sem-monitor);
   color: var(--ink-on-accent);
-}
-
-.daw-mini-meter {
-  margin: var(--sp-1) var(--sp-1) var(--sp-1) 0;
-  flex-shrink: 0;
-  cursor: pointer;
-}
-
-.daw-ch-badge {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  padding: 0 var(--sp-1);
-  border-radius: var(--rad-xs);
-  background: var(--bg-0);
-  border: 1px solid var(--sem-record);
-  color: var(--ink-bright);
 }
 
 /* ─── Timeline Column (Canvas 2D) ────────────────────────────────────────── */
@@ -893,12 +715,10 @@
   outline: none;
 }
 
-.daw-header-pan .daw-fader__readout,
 .daw-mixer-strip__pan .daw-fader__readout {
   min-width: 24px;
 }
 
-.daw-header-pan .daw-readout-input,
 .daw-mixer-strip__pan .daw-readout-input {
   width: 28px;
   min-width: 28px;
@@ -1115,100 +935,6 @@
   height: 4px;
   border-radius: 50%;
   flex-shrink: 0;
-}
-
-.daw-auto-toggle {
-  width: var(--layout-toggle-size);
-  padding: 0;
-}
-
-.daw-auto-select {
-  flex: 1 1 0;
-  min-width: 0;
-  height: 20px;
-}
-
-/* "Read", "Touch" or "Latch", without an arrow */
-.daw-auto-mode {
-  width: 34px;
-  height: var(--layout-toggle-size);
-  padding: 0;
-  background-image: none;
-  color: var(--text-secondary);
-  text-align: center;
-  text-align-last: center;
-  appearance: none;
-}
-
-.daw-auto-mode--on {
-  border-color: var(--sem-record);
-  color: var(--ink-bright);
-}
-
-.daw-auto-mode--writing {
-  background: var(--sem-record);
-  border-color: var(--sem-record);
-  color: var(--ink-on-accent);
-}
-
-.daw-auto-chevron {
-  flex-shrink: 0;
-  width: 14px;
-  height: 20px;
-  margin-left: calc(-1 * var(--sp-1));
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--text-secondary);
-  font-size: var(--text-lcd);
-  cursor: pointer;
-}
-
-.daw-auto-chevron:hover {
-  color: var(--text-primary);
-}
-
-.daw-auto-header {
-  display: flex;
-  gap: var(--sp-2);
-  padding-right: var(--sp-2);
-  border-bottom: 1px solid var(--border-subtle);
-  background: var(--bg-1);
-}
-
-.daw-auto-header--focused {
-  background: var(--bg-3);
-}
-
-.daw-auto-header__body {
-  display: flex;
-  flex: 1 1 0;
-  flex-direction: column;
-  justify-content: center;
-  gap: var(--sp-1);
-  min-width: 0;
-}
-
-.daw-auto-header__row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-1);
-}
-
-.daw-auto-header .daw-fader__readout {
-  text-align: left;
-}
-
-/* The menu of a plain "+" */
-.daw-auto-add {
-  width: 20px;
-  height: 20px;
-  padding: 0;
-  background-image: none;
-  text-align: center;
-  text-align-last: center;
-  appearance: none;
 }
 
 /* Reorder drop indicators (PRD 0013 §2.2) */

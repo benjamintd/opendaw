@@ -1,16 +1,20 @@
 /** Per-track controls that the track headers and the mixer have in common. */
 
 import React, { useMemo } from "react";
-import type { EntityId, RouteDto, TrackDto } from "../contracts";
+import type { EntityId, InputChannelMode, RouteDto, TrackDto } from "../contracts";
 import type { AutomationMode } from "../state/automationRecorder";
 import type { DawController, DawUiSnapshot } from "../state/dawStore";
 import { ALL_MIDI_INPUTS } from "../state/noteInput";
 import { routeTargets } from "../state/tracks";
-import { Popover, Toggle } from "./controls";
+import { Icon, Popover, Toggle } from "./controls";
+import { Button, IconButton } from "./controls/Button";
+import { PopoverButton } from "./controls/PopoverButton";
+import { Select, type SelectOption } from "./controls/Select";
 import { FaderControl } from "./FaderControl";
 import { formatDb } from "./meters";
 import { createFaderTaper, createPanTaper } from "./tapers";
 import { COLORS, mixRgb24 } from "./tokens";
+import { TransportIcon } from "./TransportIcons";
 
 export const TRACK_FADER_TAPER = createFaderTaper("track");
 export const ROUTE_FADER_TAPER = createFaderTaper("route");
@@ -28,93 +32,124 @@ export interface TrackControlProps {
   labelPrefix?: string;
 }
 
-/** `M S R I`, minus what the track kind does not have. */
+export const INPUT_MODE_LABEL: Record<InputChannelMode, string> = {
+  mono_ch0: "Ch1",
+  mono_ch1: "Ch2",
+  stereo: "St",
+};
+
+/** Mute, solo, record arm and input monitor, minus what the track kind does not have. */
 export const TrackToggles: React.FC<TrackControlProps> = ({ controller, snapshot, track, labelPrefix = "" }) => {
   const isEditor = snapshot.role === "editor";
   const isArmed = snapshot.armedTrackId === track.id;
   const armLocked = !isEditor || snapshot.recordingPhase !== "idle";
-  const name = (action: string) => `${labelPrefix}${action} ${track.name}`;
+  const shared = (action: string, onToggle: () => void) => ({
+    size: "sm" as const,
+    quiet: true,
+    className: "daw-track-toggle",
+    label: `${labelPrefix}${action} ${track.name}`,
+    onClick: (e: React.MouseEvent) => {
+      e.stopPropagation(); // The track under it must not be selected.
+      onToggle();
+    },
+  });
   return (
     <>
-      <Toggle
-        label="M"
+      <IconButton
+        {...shared("Mute", () => void controller.toggleTrackMute(track.id))}
         tip="Mute (M)"
-        ariaLabel={name("Mute")}
-        tone="mute"
-        active={track.mute}
+        on={track.mute}
         disabled={!isEditor}
-        onToggle={() => void controller.toggleTrackMute(track.id)}
-      />
+      >
+        M
+      </IconButton>
       {track.kind !== "master" && (
-        <Toggle
-          label="S"
+        <IconButton
+          {...shared("Solo", () => void controller.toggleTrackSolo(track.id))}
           tip="Solo (S)"
-          ariaLabel={name("Solo")}
           tone="solo"
-          active={track.solo}
+          on={track.solo}
           disabled={!isEditor}
-          onToggle={() => void controller.toggleTrackSolo(track.id)}
-        />
+        >
+          S
+        </IconButton>
       )}
       {(track.kind === "audio" || track.kind === "midi") && (
-        <Toggle
-          label="R"
-          tip="Record Arm (Shift+R)"
-          ariaLabel={name("Record Arm")}
+        <IconButton
+          {...shared("Record Arm", () => void controller.toggleArmTrack(track.id))}
+          tip={
+            isArmed && track.kind === "audio"
+              ? `Record Arm (Shift+R), input ${INPUT_MODE_LABEL[snapshot.inputChannelMode]}`
+              : "Record Arm (Shift+R)"
+          }
           tone="record"
-          active={isArmed}
+          on={isArmed}
           disabled={armLocked}
-          onToggle={() => void controller.toggleArmTrack(track.id)}
-        />
+        >
+          <TransportIcon name="record" sizePx={12} />
+        </IconButton>
       )}
       {track.kind === "audio" && (
-        <Toggle
-          label="I"
+        <IconButton
+          {...shared("Input Monitor", () => void controller.toggleInputMonitor(track.id))}
           tip="Input Monitor"
-          ariaLabel={name("Input Monitor")}
           tone="monitor"
-          active={isArmed && snapshot.inputMonitorEnabled}
+          on={isArmed && snapshot.inputMonitorEnabled}
           disabled={!isEditor || (snapshot.recordingPhase !== "idle" && !isArmed)}
-          onToggle={() => void controller.toggleInputMonitor(track.id)}
-        />
+        >
+          <TransportIcon name="microphone" sizePx={12} />
+        </IconButton>
       )}
     </>
   );
 };
 
-const AUTOMATION_MODES: readonly (readonly [AutomationMode, string])[] = [
-  ["read", "Read"],
-  ["touch", "Touch"],
-  ["latch", "Latch"],
+const AUTOMATION_MODES: readonly SelectOption<AutomationMode>[] = [
+  { value: "read", label: "Read", hint: "Plays the curve" },
+  { value: "touch", label: "Touch", hint: "Writes while held" },
+  { value: "latch", label: "Latch", hint: "Writes until stop" },
 ];
 
-/** Whether moving this track's controls during playback writes automation. Red while it does. */
+/** Whether moving this track's controls during playback writes automation, joined with the arrow for its lanes. */
 export const AutomationModeSelect: React.FC<TrackControlProps> = ({ controller, snapshot, track }) => {
   const mode = snapshot.automationModeByTrack[track.id] ?? "read";
   const writing = controller.isTrackWritingAutomation(track.id);
-  const look = writing ? "daw-auto-mode--writing" : mode === "read" ? "" : "daw-auto-mode--on";
+  const lanesOpen = snapshot.automationLanes.has(track.id);
   return (
-    <select
-      className={`daw-select daw-auto-mode ${look}`}
-      aria-label={`${track.name} automation mode`}
-      data-tip={writing ? "Writing Automation" : "Automation Mode"}
-      data-testid={`auto-mode-${track.id}`}
-      disabled={snapshot.role !== "editor"}
-      value={mode}
-      onClick={(e) => e.stopPropagation()}
-      onChange={(e) => {
-        controller.setAutomationMode(track.id, e.target.value as AutomationMode);
-        e.target.blur(); // The next thing is to press Space, which would open the menu again.
-      }}
-    >
-      {AUTOMATION_MODES.map(([value, label]) => (
-        <option key={value} value={value}>
-          {label}
-        </option>
-      ))}
-    </select>
+    <div className="ctl-group ctl--sm daw-auto-mode" data-state={writing ? "writing" : mode === "read" ? "read" : "on"}>
+      <Select
+        size="sm"
+        arrow={false}
+        label={`${track.name} automation mode`}
+        tip={writing ? "Writing Automation" : "Automation Mode"}
+        testId={`auto-mode-${track.id}`}
+        disabled={snapshot.role !== "editor"}
+        options={AUTOMATION_MODES}
+        value={mode}
+        onChange={(next) => controller.setAutomationMode(track.id, next)}
+      />
+      <Button
+        size="sm"
+        className="daw-auto-mode__arrow"
+        tip={lanesOpen ? "Hide Automation" : "Show Automation"}
+        aria-label={`${track.name} automation lanes`}
+        aria-expanded={lanesOpen}
+        testId={`toggle-auto-lanes-${track.id}`}
+        onClick={(e) => {
+          e.stopPropagation();
+          controller.toggleAutomationLanes(track.id);
+        }}
+      >
+        <Icon name="chevron" />
+      </Button>
+    </div>
   );
 };
+
+const MIDI_CHANNELS: readonly SelectOption<number>[] = Array.from({ length: 17 }, (_, channel) => ({
+  value: channel,
+  label: channel === 0 ? "All channels" : `Channel ${channel}`,
+}));
 
 /** `In` popover of the armed instrument track: which MIDI device and channel, and overdub. */
 export const NoteInputPopover: React.FC<{ controller: DawController; snapshot: DawUiSnapshot }> = ({
@@ -126,50 +161,41 @@ export const NoteInputPopover: React.FC<{ controller: DawController; snapshot: D
   // The chosen device may be unplugged.
   const chosen = midiInputs.some((i) => i.id === midiInputId) ? midiInputId : ALL_MIDI_INPUTS;
   return (
-    <Popover label="In" tip="Note Input" testId="note-input">
+    <PopoverButton size="sm" quiet className="ctl-btn--icon" label="Note Input" display="In" testId="note-input">
       {midiStatus === "ready" ? (
         <>
-          <select
-            className="daw-select"
-            aria-label="MIDI input"
-            value={chosen}
-            onChange={(e) => noteInput.setMidiInput(e.target.value)}
-          >
-            <option value={ALL_MIDI_INPUTS}>{midiInputs.length > 0 ? "All inputs" : "No MIDI devices"}</option>
-            {midiInputs.map((input) => (
-              <option key={input.id} value={input.id}>
-                {input.name}
-              </option>
-            ))}
-          </select>
-          <select
-            className="daw-select"
-            aria-label="MIDI channel"
-            value={midiChannel}
-            onChange={(e) => noteInput.setMidiChannel(Number(e.target.value))}
-          >
-            {Array.from({ length: 17 }, (_, channel) => (
-              <option key={channel} value={channel}>
-                {channel === 0 ? "All channels" : `Channel ${channel}`}
-              </option>
-            ))}
-          </select>
+          <div className="daw-row">
+            <span>Input</span>
+            <Select
+              label="MIDI input"
+              value={chosen}
+              options={[
+                { value: ALL_MIDI_INPUTS, label: midiInputs.length > 0 ? "All inputs" : "No MIDI devices" },
+                ...midiInputs.map(({ id, name }) => ({ value: id, label: name })),
+              ]}
+              onChange={(id) => noteInput.setMidiInput(id)}
+            />
+          </div>
+          <div className="daw-row">
+            <span>Channel</span>
+            <Select
+              label="MIDI channel"
+              value={midiChannel}
+              options={MIDI_CHANNELS}
+              onChange={(channel) => noteInput.setMidiChannel(channel)}
+            />
+          </div>
         </>
       ) : (
-        <button
-          type="button"
-          className="daw-btn"
-          disabled={midiStatus === "unsupported"}
-          onClick={() => void noteInput.connectMidi()}
-        >
+        <Button disabled={midiStatus === "unsupported"} onClick={() => void noteInput.connectMidi()}>
           {midiStatus === "unsupported" ? "No MIDI in this browser" : "Connect MIDI"}
-        </button>
+        </Button>
       )}
       <label className="daw-row">
         <span>Overdub into clip</span>
         <input type="checkbox" checked={overdub} onChange={() => controller.toggleOverdub()} />
       </label>
-    </Popover>
+    </PopoverButton>
   );
 };
 

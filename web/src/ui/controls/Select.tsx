@@ -175,6 +175,8 @@ export function Select<T extends string | number>({
         role="option"
         aria-selected={at === current}
         aria-disabled={option.disabled || undefined}
+        aria-label={option.hint && option.label}
+        aria-description={option.hint}
         data-active={at === active || undefined}
         className="ctl-option"
         onPointerMove={() => at !== active && !option.disabled && setActive(at)}

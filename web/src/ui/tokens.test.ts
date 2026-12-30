@@ -14,6 +14,7 @@ import {
   relativeLuminance,
   rgb24WithAlpha,
 } from "./tokens";
+import { CLIP_NAME_INK_MIX } from "./timelineRenderer";
 
 const UI_DIR = path.resolve(process.cwd(), "src/ui");
 
@@ -145,6 +146,18 @@ describe("Design System Tokens SSOT (ADR 0008 §2.3 & §3)", () => {
 
     const [r, g, b] = parseHexToRgb(COLORS.surface.inkBright);
     expect(relativeLuminance(r, g, b)).toBeGreaterThan(0.8);
+  });
+
+  it("keeps the name of a clip readable on the tint of any track", () => {
+    const luminance = (rgb: readonly number[]) => relativeLuminance(rgb[0], rgb[1], rgb[2]);
+    const lane = parseHexToRgb(COLORS.surface.bg1);
+    for (const rgb24 of [...TRACK_PALETTE.map((c) => c.rgb24), 0x000000, 0xffffff]) {
+      const track = [(rgb24 >> 16) & 0xff, (rgb24 >> 8) & 0xff, rgb24 & 0xff];
+      const tint = track.map((c, i) => c * ALPHAS.tint + lane[i] * (1 - ALPHAS.tint));
+      const ink = mixRgb24(rgb24, COLORS.surface.inkBright, CLIP_NAME_INK_MIX).match(/\d+/g)!.map(Number);
+      const contrast = (luminance(ink) + 0.05) / (luminance(tint) + 0.05);
+      expect(contrast, `track ${rgb24.toString(16)}`).toBeGreaterThanOrEqual(4.5);
+    }
   });
 
   it("applies all tokens to root element via applyTokensToRoot()", () => {

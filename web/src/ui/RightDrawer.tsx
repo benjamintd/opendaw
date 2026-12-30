@@ -5,7 +5,7 @@ import { Icon } from "./controls";
 import { ExportPanel } from "./ExportPanel";
 import type { MeterRegistry } from "./meterRegistry";
 import { formatMs } from "./meters";
-import { INPUT_MODE_LABEL } from "./TrackHeaders";
+import { INPUT_MODE_LABEL } from "./trackControls";
 import { rateMismatchText } from "./TransportBar";
 import { Tuner } from "./Tuner";
 import { Select } from "./controls/Select";

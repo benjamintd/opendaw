@@ -51,6 +51,7 @@ import {
   TYPOGRAPHY,
   hexWithAlpha,
   mixRgb24WithAlpha,
+  mixRgb24,
   rgb24ToHex,
   rgb24WithAlpha,
   type LegalAlpha,
@@ -60,7 +61,9 @@ const SAMPLES_PER_BIN = 256;
 const HATCH_SPACING_PX = 8;
 const MIN_GRID_SPACING_PX = 8;
 const MIN_BAR_LABEL_SPACING_PX = 36;
-const FONT_NAME = `${TYPOGRAPHY.textXs.sizePx}px ${TYPOGRAPHY.fontSans}`;
+const FONT_NAME = `500 ${TYPOGRAPHY.caption.sizePx}px ${TYPOGRAPHY.fontSans}`;
+/** How far the name of a clip goes from the track color to white, for `4.5:1` on the tint of any track. */
+export const CLIP_NAME_INK_MIX = 0.4;
 const FONT_RULER = `${TYPOGRAPHY.textXs.sizePx}px ${TYPOGRAPHY.fontMono}`;
 const FONT_COUNT_IN = `${TYPOGRAPHY.textLcd.sizePx}px ${TYPOGRAPHY.fontMono}`;
 
@@ -332,12 +335,9 @@ function drawClip(
   ctx.rect(x, y, w, h);
   ctx.clip();
 
+  // One flat tint. The pixel left free at the end keeps two clips in a row apart.
   ctx.fillStyle = rgb24WithAlpha(track.color_rgb, ALPHAS.tint);
-  ctx.fillRect(x, y, w, h);
-  ctx.fillStyle = rgb24WithAlpha(track.color_rgb, ALPHAS.muted);
-  ctx.fillRect(x, y, w, bodyY - y);
-  ctx.fillStyle = rgb24ToHex(track.color_rgb);
-  ctx.fillRect(x, y, w, 2);
+  ctx.fillRect(x, y, Math.max(1, w - 1), h);
 
   const asset = clip.kind === "audio" ? snap.song.audio_assets[clip.asset_hash] : undefined;
   const peaks = asset && scene.peaksByHash.get(asset.peaks_hash);
@@ -393,14 +393,14 @@ function drawClip(
   if (clip.kind === "audio" && snap.unhydratedAssets.has(clip.asset_hash)) drawHatch(ctx, box);
 
   // Keep the name readable while the start of a long clip is scrolled out of view.
-  const nameX = Math.max(x, 0) + 4;
+  const nameX = Math.max(x, 0) + 6;
   const hasOverrun = snap.overrunClipIds.has(clip.id);
   const badgesX = x + w - (hasTakeBadge(box) ? TAKE_BADGE_W_PX : 0);
   ctx.save();
   ctx.beginPath();
   ctx.rect(x, y, Math.max(0, badgesX - x - (hasOverrun ? 18 : 4)), bodyY - y);
   ctx.clip();
-  ctx.fillStyle = COLORS.surface.inkBright;
+  ctx.fillStyle = mixRgb24(track.color_rgb, COLORS.surface.inkBright, CLIP_NAME_INK_MIX);
   ctx.font = FONT_NAME;
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
@@ -437,11 +437,11 @@ function drawClip(
 
   if (snap.audioQuantize?.clipId === clip.id && bodyH > 4) drawQuantizeMarkers(ctx, scene.view, box, snap.audioQuantize);
 
-  ctx.lineWidth = 1;
-  ctx.strokeStyle = isSelected
-    ? COLORS.sem.mute
-    : hexWithAlpha(COLORS.surface.inkBright, ALPHAS.borderStrong);
-  ctx.strokeRect(Math.floor(x) + 0.5, Math.floor(y) + 0.5, Math.max(1, Math.floor(w) - 1), h - 1);
+  if (isSelected) {
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = COLORS.sem.mute;
+    ctx.strokeRect(Math.floor(x) + 0.5, Math.floor(y) + 0.5, Math.max(1, Math.floor(w) - 1), h - 1);
+  }
   ctx.restore();
 }
 

@@ -26,7 +26,8 @@ export interface PanKnobProps {
   /** Px of the knob: 22 in a track header, 24 elsewhere. */
   sizePx?: 22 | 24;
   disabled?: boolean;
-  showReadout?: boolean;
+  /** `hover`: floats over the knob while that is pointed at, turned or in focus; the menu has "Set value…". */
+  showReadout?: boolean | "hover";
   /** Set when this control has automation points. */
   automatedColor?: string | null;
   testId?: string;
@@ -47,7 +48,13 @@ export const PanKnob: React.FC<PanKnobProps> = ({
   const fillRef = useRef<SVGPathElement | null>(null);
   const needleRef = useRef<SVGLineElement | null>(null);
   const readoutRef = useRef<HTMLSpanElement | null>(null);
-  const onContextMenu = useControlMenu(controller, target);
+  const startEditingRef = useRef<(() => void) | null>(null);
+  const floats = showReadout === "hover";
+  const onContextMenu = useControlMenu(
+    controller,
+    target,
+    floats && !disabled ? () => startEditingRef.current?.() : undefined,
+  );
 
   const paint = useCallback((u: number, text: string) => {
     const angleDeg = (u - 0.5) * SWEEP_DEG;
@@ -101,9 +108,10 @@ export const PanKnob: React.FC<PanKnobProps> = ({
           max={PAN_TAPER.max}
           disabled={disabled}
           ariaLabel={`${label} value`}
-          className="daw-fader__readout ctl-pan__readout"
+          className={`daw-fader__readout ctl-pan__readout ${floats ? "ctl-pan__readout--floating" : ""}`}
           editableClassName="daw-fader__readout--editable"
-          inputClassName="daw-readout-input"
+          inputClassName={`daw-readout-input ${floats ? "ctl-pan__readout--floating" : ""}`}
+          startEditingRef={startEditingRef}
           testId={testId ? `${testId}-readout` : undefined}
           onCommit={set}
         />

@@ -82,19 +82,20 @@ The viewport is locked to `100vw × 100vh; overflow: hidden` on a strict **`4 px
 | Region / Control | Dimension | Notes |
 | :--- | :--- | :--- |
 | Top Transport Bar | `44 px` height | Single row of `28 px` controls: how to play in the middle, what is on screen at the right. One toggle per panel; the tabs are in the panels. `…` holds what is seldom changed (low latency, cursors, audio setup). A mode that changes the sound, such as `LL`, still shows in the bar while it is on. `[Title]` truncates with ellipsis (`min-width: 0`) so bar never wraps at `1024 px`. |
-| Top-Left Header Spacer | `24 px` height | Matches Time Ruler height (`24 px`) pixel-for-pixel; houses `+ Track` and lane-height toggle `S/M/L` (`44/72/120 px`). |
+| Top-Left Header Spacer | `24 px` height | Matches Time Ruler height (`24 px`) pixel-for-pixel; houses the `Add track` menu, the automation toggle and the track height menu (`44/72/120 px`). |
 | Track Header Column | `240 px` default (`200–320 px` resizable) | Left `3 px` track-color strip; synchronized vertical `scrollTop` read inside single `rAF` loop (zero frame shear). |
 | Track Lane Height | `72 px` default (`44 px` compact / `120 px` expanded) | `44 px` = 1 row (Name + `M/S/R/I` + mini meter); `72 px` = 2 rows (Row 1: Name + `M/S/R/I`; Row 2: Fader + dB + Pan + `Ch1` badge if `R`-armed); `120 px` adds Output Bus & Sends. |
 | Take Lane *(PRD 0014)* | `40 px` height | Under its track, one per take, while the take lanes are open. Header: `3 px` track-color strip + number + name. Canvas: heard parts tinted, the rest at `38%`. |
 | Time Ruler | `24 px` height | Top `8 px` draggable loop brace; bottom `16 px` bar numbers & beat ticks. Canvas scales by `devicePixelRatio` with `0.5 px` hairline snapping. |
-| Clip Header Bar | `16 px` height | `2 px` solid `trackColor` top accent edge + `38%` fill + clip name; remainder draws min/max waveform. |
+| Clip Header Bar | `16 px` height | Clip name on the clip's one flat tint; remainder draws min/max waveform. |
 | Bottom Dock (`Mixer` / `Effects` / `Notes`) | `276 px` height, `352 px` for Notes (collapsible to `0 px`) | `40 px` tab row + content (`228 px` device cards, `>= 100 px` mixer fader throw). |
 | Mixer Channel Strip | `84 px` width | Vertical fader (`>= 100 px`), dual `5 px` L/R peak meters with `-18`/`-6`/`0` dB ticks + `4 px` clip LED cap, `2×2` `M/S` + `R/I` (`18×18 px`), pan, compact `Snd` popover, output bus selector; `Master` pinned right. |
 | Device Chain Plugin Card | `208 px` width (bespoke built-in editors: as wide as their controls) × `228 px` height | Built-in effects & instruments render bespoke dark-studio vector graphs, 60 Hz rotary knobs (`KnobControl`), scopes, and playable pads using DSP formulas. Header: power, name, `Preset`, `…`. Others: 2-column compact parameter grid. See §2.3.G. |
 | Left Preset Browser *(PRD 0016)* | `220 px` width (collapsible to `0 px`) | Optional Ableton-style left pane (`Cmd/Ctrl+Opt+B`) housing searchable factory presets, user presets (PRD 0010 §5.7), and sample packs; pushes Track Headers + Timeline cleanly without overlap. |
 | Right Drawer (`Activity` / `Audio` / `Export`) | `280 px` width (collapsible to `0 px`) | Keeping `Audio Setup & Calibration` in the Right Drawer (reconciling ADR 0007 §2.3.1) leaves the live pre-record meter visible during calibration. Includes Input/Output pickers, `Ch1|Ch2|St`, `48 kHz` badge, RTL readout + `±` nudge + `Calibrate`, and `Auto-mute overlapped clips` toggle (default ON). |
-| Track Header Toggle (`M`/`S`/`R`/`I`) | `20 × 20 px` (`2 px` gap) | `Master` hides Delete, `S`, `R`, `I`, `Ch`, Output Bus; `Bus` hides `R`, `I`, `Ch`; `viewer` disables all mutating controls & drags. |
-| Mini Track Meter (Header) | `4 px` × 2 channels (`1 px` gap) | Right-aligned inside track header; driven by shared 60 Hz `rAF` loop. |
+| Track Header Toggle (`M`, `S`, record arm, input monitor) | `20 × 20 px` (`1 px` gap) | Quiet until on. `Master` hides Delete, `S`, `R`, `I`, `Ch`, Output Bus; `Bus` hides `R`, `I`, `Ch`; `viewer` disables all mutating controls & drags. |
+| Track Header Rows | name + toggles; volume, value, pan, automation mode | Pan has no text: its value floats over the knob on hover, focus and drag, and `Set value…` in its menu types one. The mode is joined with the arrow of the lanes, and moves up to the first row at `44 px`. |
+| Mini Track Meter (Header) | `3 px` × 2 channels (`1 px` gap) | Right-aligned inside track header; driven by shared 60 Hz `rAF` loop. |
 
 **Transport LCD & Count-In Formatting:**
 - Displays `B.b.ttt` without zeros in front (`PPQ = 960`, ticks `000..959`, bars/beats adaptive to `SongMeta.time_sig_num / time_sig_den`).
@@ -147,7 +148,7 @@ Numeric base tokens (`--alpha-06`..`--alpha-92`) with semantic aliases; every CS
 | `--alpha-10` | `--alpha-border` | `0.10` | Panel 1 px dividers, beat gridlines, inactive meter ticks |
 | `--alpha-18` | `--alpha-border-strong` | `0.18` | Bar gridlines, control borders, unhydrated clip hatch |
 | `--alpha-22` | `--alpha-tint` | `0.22` | Clip body fill, marquee selection fill, live recording fill |
-| `--alpha-38` | `--alpha-muted` | `0.38` | Clip header fill (WCAG AA!), fade-out shade overlay, disabled/muted/solo-dimmed alpha |
+| `--alpha-38` | `--alpha-muted` | `0.38` | Fade-out shade overlay, disabled/muted/solo-dimmed alpha |
 | `--alpha-64` | `--alpha-secondary` | `0.64` | Secondary icons, unit suffixes, remote peer playheads & dashed recording border |
 | `--alpha-92` | `--alpha-primary` | `0.92` | Primary text (`rgba(244, 244, 246, 0.92)`), clip waveform strokes |
 
@@ -202,8 +203,8 @@ Numeric base tokens (`--alpha-06`..`--alpha-92`) with semantic aliases; every CS
   - **Clip latch:** Triggered strictly on integer **`peakFixed >= 1_000_000`** (`>= 0.0 dBFS`), lighting the detached `4 px` top clip LED cap (click to clear). Scale marks drawn at `-18`, `-6`, `0` dB for colorblind readability.
 
 #### 2. Clip Waveform, Fade & Special Canvas States
-- **Clip body:** `trackColor` @ `--alpha-22`, `1 px` border @ `--alpha-18`.
-- **Clip header (`16 px`):** `2 px` solid `trackColor` top accent edge + `trackColor` @ `--alpha-38` over `--bg-1` + `--ink-1` text → guarantees WCAG AA `7.51:1`–`10.16:1` across all 12 palette hues and `>= 4.60:1` even for worst-case arbitrary `0xFFFFFF`.
+- **Clip body:** `trackColor` @ `--alpha-22`, `1 px` short of its end so that clips in a row stay apart. A border only when selected.
+- **Clip header (`16 px`):** the name in `mix(trackColor, --ink-1, 0.4)` on the same tint, at `4.5:1` or more for every track color.
 - **Waveform:** Drawn from `peaks_hash` bins (`256` samples/bin) using `mix(trackColor, #F4F4F6, 0.25)` (with minimum luminance floor `>= 0.25` so `0x000000` tracks remain visible) @ `--alpha-92`.
 - **Fade curves:** `6×6 px` draggable top-left/top-right handles over clamped effective `fade_in_samples` / `fade_out_samples` (ADR 0001 §2.5.B.3); draw quarter-sine `sin(t * PI/2)` / `cos(t * PI/2)` (`t in [0, 1]`) with a shaded polygon **above** the curve in `--bg-0` @ `--alpha-38`.
 - **Muted / Solo-dimmed:** `Clip.mute == true` renders at `ctx.globalAlpha = 0.38` (`--alpha-38`); solo-muted tracks dim lanes & mixer strips at `--alpha-38` while keeping `M`/`S` toggles at full opacity so users can click them cleanly.

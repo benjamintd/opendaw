@@ -6,6 +6,7 @@ import { BUILTIN_PLUGINS, PPQ, type PreviewTarget } from "../contracts";
 import type { Ride } from "../state/automationRecorder";
 import { TEST_SESSION, createHarness } from "../state/testHarness";
 import { drawAutomationLanes, valueToLaneY, visibleAutomationLanes } from "./automationLane";
+import { chooseOption } from "./controls/testing";
 import { DawApp } from "./DawApp";
 import { createView } from "./timelineView";
 import { COLORS } from "./tokens";
@@ -31,11 +32,17 @@ describe("automation recording in the UI (PRD 0012 §3.5)", () => {
   it("sets the mode in the track header, and shows what is being written", async () => {
     const m = await mount();
     const key = `track_gain:${m.drums}`;
-    const mode = screen.getByRole<HTMLSelectElement>("combobox", { name: "Drums automation mode" });
+    const mode = screen.getByRole("combobox", { name: "Drums automation mode" });
     const other = screen.getByRole("combobox", { name: "Guitar automation mode" });
     const arm = screen.getByRole("button", { name: "Automation Arm" });
-    expect(mode.value).toBe("read");
-    fireEvent.change(mode, { target: { value: "touch" } });
+    const look = (select: HTMLElement) => select.closest("[data-state]")!.getAttribute("data-state");
+    expect(mode).toHaveTextContent("Read");
+    const selected = m.controller.getSnapshot().selectedTrackId;
+    chooseOption(mode, "Touch");
+    chooseOption(other, "Latch");
+    chooseOption(other, "Read");
+    expect(m.controller.getSnapshot().selectedTrackId).toBe(selected);
+    expect([look(mode), look(other)]).toEqual(["on", "read"]);
     expect(m.controller.getSnapshot().automationModeByTrack[m.drums]).toBe("touch");
 
     act(() => {
@@ -45,13 +52,12 @@ describe("automation recording in the UI (PRD 0012 §3.5)", () => {
       m.controller.updateParamDrag(m.gain, -12);
     });
     expect(screen.getByTestId(`auto-lane-writing-${key}`)).toBeInTheDocument();
-    expect(mode).toHaveClass("daw-auto-mode--writing");
-    expect(other).not.toHaveClass("daw-auto-mode--writing");
+    expect([look(mode), look(other)]).toEqual(["writing", "read"]);
     expect(arm).toHaveAttribute("data-tone", "record");
 
     await act(() => m.controller.endParamDrag(m.gain));
     expect(screen.queryByTestId(`auto-lane-writing-${key}`)).toBeNull();
-    expect(mode).toHaveClass("daw-auto-mode--on");
+    expect(look(mode)).toBe("on");
     expect(arm).not.toHaveAttribute("data-tone");
     expect(m.points().length).toBeGreaterThan(0);
   });
