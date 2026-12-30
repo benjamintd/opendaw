@@ -140,6 +140,7 @@ export const PluginEditor: React.FC<PluginEditorProps> = ({
           valueOf={valueOf}
           isEditor={isEditor}
           autoAccent={autoAccent}
+          timeline={timeline}
         />
       ) : descriptor.uri === "daw://builtin/drums" ? (
         <DrumEditor

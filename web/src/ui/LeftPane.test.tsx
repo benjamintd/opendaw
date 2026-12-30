@@ -39,7 +39,7 @@ describe("preset data", () => {
   it("groups every factory preset, and shows plugins that only the data knows", () => {
     const rows = presetRows(buildPresetTree(BUILTIN_PLUGINS, []), new Set(), "");
     expect(rows.map((r) => r.kind === "folder" && [r.label, r.count])).toEqual([
-      ["Synth", 24],
+      ["Synth", FACTORY_PRESETS.filter((p) => p.plugin_uri === SYNTH).length],
       ["Drums", 5],
       ["Sampler", FACTORY_PRESETS.filter((p) => p.plugin_uri === "daw://builtin/sampler").length],
       ["Effects", FACTORY_PRESETS.filter((p) => plugin(p.plugin_uri).category !== "instrument").length],

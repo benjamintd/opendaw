@@ -1,6 +1,6 @@
 # PRD 0024: Sound Library & Instrument Parity (Ableton Live Lite & GarageBand Bar)
 
-- **Status:** Proposed
+- **Status:** In Progress (Phase 2 shipped)
 - **Date:** 2026-12-30
 - **Builds on:** ADR 0003 (`<= 100 MiB` WASM RAM, `SharedArrayBuffer` sample packs), ADR 0004 (`PluginDescriptor`), ADR 0009 (MIDI instruments & open-source licensing rules), PRD 0014 (`daw-analysis` onset detector & YIN pitch tracker), PRD 0016 (Built-in FX, `LeftPane` browser, `daw://builtin/sampler`, `tools/packs/`), PRD 0018 (DnD FX), PRD 0019 (MIDI FX), PRD 0022 (Spectrum)
 
@@ -56,7 +56,7 @@ Verified permissive upstream sources for `tools/packs/recipes.py`:
    - `Boom-Bap / Lo-Fi Kit` (CC0/curated dusty acoustic hits)
    - `Latin & World Percussion` (conga, bongo, shaker, tambourine, clave, cowbell, rim, cabasa — VCSL CC0)
 
-### Phase 2 — `daw://builtin/synth` v2 (Modern Basses, Leads, Pads & Risers) + 100+ Factory Presets
+### Phase 2 — `daw://builtin/synth` v2 (Modern Basses, Leads, Pads & Risers) + 100+ Factory Presets *(Built — BEN-85)*
 
 Upgrade `daw://builtin/synth` with additive, backward-compatible parameters (defaults preserve every existing song bit-for-bit):
 - **New engines:**

@@ -1,26 +1,36 @@
 /**
- * Bespoke AAA Synth Editor (`daw://builtin/synth`, Vital / Plaits / Ableton Wavetable inspired).
+ * Bespoke AAA Synth Editor (`daw://builtin/synth` v2, Vital / Drift / JP-8000 inspired).
  *
  * Modules:
- *  1. Oscillator: 4-mode Engine segmented switch (`ANALOG | FM | WAVE | STRINGS`) + 60 Hz live
- *     procedural waveform oscilloscope + Harmonics / Timbre / Morph rotary knobs.
+ *  1. Oscillator: 6-mode Engine segmented switch (`Analog | FM | Wave | Strings | Noise | Super`)
+ *     + 60 Hz live procedural waveform oscilloscope + Harmonics / Timbre / Morph / Sub knobs.
  *  2. Filter + ADSR: Interactive draggable Filter response graph & interactive draggable ADSR
  *     envelope graph, paired with precision rotary knobs.
- *  3. Output: Spread & Level master strip.
+ *  3. Mod · Pitch: Tempo-synced LFO (`Free | 1/4 | 1/8 | 1/8D | 1/16`, Rate, Cutoff, Vibrato)
+ *     and Pitch Envelope (`Pitch Env` ±24 st, `Pitch Decay`).
+ *  4. Voice · Out: `Voice Mode` (`Poly | Mono | Legato`), Glide, Spread & Level strip.
  */
 
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ParamDescriptorDto, PluginDescriptorDto, PreviewTarget } from "../../contracts";
 import type { DawController } from "../../state/dawStore";
+import { tempoMapOf } from "../../state/tempoChanges";
 import { createParamTaper } from "../tapers";
+import type { TimelineLink } from "../timelineLink";
 import { ALPHAS } from "../tokens";
+import { SegmentedParam, useLiveChoice } from "./editorKit";
+import { syncedRateHz } from "./fxDsp";
 import { defineGraph, tracePath } from "./graphSpec";
 import { KnobControl } from "./KnobControl";
 import { PluginGraph } from "./PluginGraph";
 
-const ENGINE_LABELS = ["Analog", "FM", "Wave", "Strings"] as const;
+const ENGINE_LABELS = ["Analog", "FM", "Wave", "Strings", "Noise", "Super"] as const;
 
-// ─── Interactive Filter Graph (148 x 72 px) ──────────────────────────────────
+const formatRate = (hz: number) => `${hz.toFixed(2)} Hz`;
+const formatCents = (ct: number) => `${Math.round(ct)} ct`;
+const formatSemitones = (st: number) => `${st > 0 ? "+" : ""}${st.toFixed(1)} st`;
+
+// ─── Interactive Filter Graph (148 x 66 px) ──────────────────────────────────
 
 const FLT_W = 148;
 const FLT_H = 66;
@@ -99,7 +109,7 @@ const SYNTH_FILTER_GRAPH = defineGraph({
   },
 });
 
-// ─── Interactive ADSR Envelope Graph (148 x 72 px) ───────────────────────────
+// ─── Interactive ADSR Envelope Graph (148 x 66 px) ───────────────────────────
 
 const ENV_W = 148;
 const ENV_H = 66;
@@ -191,47 +201,98 @@ const SYNTH_ENV_GRAPH = defineGraph({
   },
 });
 
-// ─── Procedural 60 Hz Live Oscillator Waveform Scope (184 x 72 px) ───────────
+// ─── Procedural 60 Hz Live Oscillator Waveform Scope (224 x 66 px) ───────────
 
-const WAVE_W = 184;
+const WAVE_W = 224;
 const WAVE_H = 66;
 const WAVE_MID = 39;
 const WAVE_AMP = 18;
 
-function synthWaveSample(phase: number, engine: number, harm: number, timbre: number, morph: number): number {
+const SUPERSAW_OFFSETS = [-0.11, -0.063, -0.02, 0.0, 0.02, 0.062, 0.107];
+const SUPERSAW_PHASES = [0.0, 0.17, 0.37, 0.53, 0.71, 0.83, 0.91];
+
+function deterministicHash(n: number): number {
+  let x = (n | 0) ^ 0x9e3779b9;
+  x = Math.imul(x ^ (x >>> 16), 0x85ebca6b);
+  x = Math.imul(x ^ (x >>> 13), 0xc2b2ae35);
+  return ((x ^ (x >>> 16)) >>> 0) / 0x80000000 - 1;
+}
+
+function synthWaveSample(
+  phase: number,
+  engine: number,
+  harm: number,
+  timbre: number,
+  morph: number,
+  sub: number,
+): number {
   const p = phase - Math.floor(phase);
   const w = p * Math.PI * 2;
   const eng = Math.round(engine);
+  let y = 0;
+
   if (eng === 0) {
-    // Analog: saw-to-pulse morph with detuned sub-oscillator harmonics & brightness fold
+    // Analog: saw-to-pulse morph with detuned harmonics
     const saw = 2 * p - 1;
     const pw = 0.12 + 0.76 * morph;
     const pulse = p < pw ? 1 : -1;
     const base = saw * (1 - timbre) + pulse * timbre;
-    const sub = Math.sin(w * (1 + Math.round(harm * 2))) * (0.25 + 0.4 * harm);
-    return Math.tanh((base + sub) * (1 + timbre * 0.9)) * 0.92;
-  }
-  if (eng === 1) {
+    const det = Math.sin(w * (1 + Math.round(harm * 2))) * (0.25 + 0.4 * harm);
+    y = Math.tanh((base + det) * (1 + timbre * 0.9)) * 0.92;
+  } else if (eng === 1) {
     // FM: carrier modulated by harmonic ratio modulator
     const ratio = 1 + Math.round(harm * 6);
     const index = 0.2 + timbre * 5.2;
     const mod = Math.sin(w * ratio + morph * Math.PI);
-    return Math.sin(w + index * mod) * 0.95;
-  }
-  if (eng === 2) {
+    y = Math.sin(w + index * mod) * 0.95;
+  } else if (eng === 2) {
     // Waveshaper: multi-fold sine + asymmetric bias
     const drive = 1 + timbre * 5.5;
     const raw = (Math.sin(w) + harm * 0.5 * Math.sin(w * 2)) * drive + (morph - 0.5) * 1.2;
-    return Math.sin(raw * Math.PI * 0.5) * 0.92;
+    y = Math.sin(raw * Math.PI * 0.5) * 0.92;
+  } else if (eng === 3) {
+    // Strings: harmonic series comb with brightness tilt
+    let acc = 0;
+    const partials = 2 + Math.round(timbre * 7);
+    for (let k = 1; k <= partials; k += 1) {
+      const detune = 1 + (harm - 0.5) * 0.06 * k;
+      acc += Math.sin(w * k * detune + morph * k * 0.5) / Math.pow(k, 1.15 - timbre * 0.5);
+    }
+    y = Math.tanh(acc * 0.9) * 0.92;
+  } else if (eng === 4) {
+    // Noise: deterministic stepped white -> pink/brown smoothed noise + S&H clock grit
+    const steps = Math.max(8, Math.round(96 - timbre * 80));
+    const idx = Math.floor(phase * steps);
+    const raw = deterministicHash(idx + 17);
+    const prev = deterministicHash(idx + 16);
+    const prev2 = deterministicHash(idx + 15);
+    const smooth = (raw + prev * 0.75 + prev2 * 0.5) / 2.25;
+    y = (raw * (1 - harm) + smooth * harm) * 0.9;
+  } else {
+    // Supersaw: 7-voice JP-8000 detuned saw stack
+    const detuneAmt = harm * harm * 0.75 + harm * 0.08;
+    const centerG = 1 - 0.55 * timbre;
+    const sideG = 0.38 * timbre;
+    let acc = 0;
+    for (let k = 0; k < 7; k += 1) {
+      const ph = phase * (1 + SUPERSAW_OFFSETS[k] * detuneAmt) + SUPERSAW_PHASES[k];
+      const frac = ph - Math.floor(ph);
+      acc += (2 * frac - 1) * (k === 3 ? centerG : sideG);
+    }
+    if (morph < 0.5) {
+      acc += Math.sin(w * 0.5) * (0.5 - morph) * 0.8;
+    } else if (morph > 0.5) {
+      const hi = phase * 2 - Math.floor(phase * 2);
+      acc += (2 * hi - 1) * (morph - 0.5) * 0.6;
+    }
+    y = Math.tanh(acc * 0.85) * 0.92;
   }
-  // Strings: harmonic series comb with brightness tilt
-  let acc = 0;
-  const partials = 2 + Math.round(timbre * 7);
-  for (let k = 1; k <= partials; k += 1) {
-    const detune = 1 + (harm - 0.5) * 0.06 * k;
-    acc += (Math.sin(w * k * detune + morph * k * 0.5) / Math.pow(k, 1.15 - timbre * 0.5));
+
+  if (sub > 0.01) {
+    const subSine = Math.sin(phase * Math.PI);
+    y = Math.tanh(y + subSine * sub * 0.65) * 0.95;
   }
-  return Math.tanh(acc * 0.9) * 0.92;
+  return y;
 }
 
 const SynthWaveScope: React.FC<{
@@ -249,22 +310,24 @@ const SynthWaveScope: React.FC<{
     harmonics_pct: values.harmonics_pct ?? 50,
     timbre_pct: values.timbre_pct ?? 50,
     morph_pct: values.morph_pct ?? 50,
+    sub_level_pct: values.sub_level_pct ?? 0,
   });
 
   const redraw = () => {
-    const { engine, harmonics_pct, timbre_pct, morph_pct } = liveRef.current;
+    const { engine, harmonics_pct, timbre_pct, morph_pct, sub_level_pct } = liveRef.current;
     const harm = harmonics_pct / 100;
     const timbre = timbre_pct / 100;
     const morph = morph_pct / 100;
+    const sub = sub_level_pct / 100;
     const cycles = 2;
     const d = tracePath(0, WAVE_W, (x) => {
       const ph = (x / WAVE_W) * cycles;
-      return WAVE_MID - synthWaveSample(ph, engine, harm, timbre, morph) * WAVE_AMP;
+      return WAVE_MID - synthWaveSample(ph, engine, harm, timbre, morph, sub) * WAVE_AMP;
     });
     curveRef.current?.setAttribute("d", d);
     glowRef.current?.setAttribute("d", d);
     fillRef.current?.setAttribute("d", `${d}V${WAVE_MID}H0Z`);
-    const engIdx = Math.min(3, Math.max(0, Math.round(engine)));
+    const engIdx = Math.min(ENGINE_LABELS.length - 1, Math.max(0, Math.round(engine)));
     if (badgeRef.current) badgeRef.current.textContent = ENGINE_LABELS[engIdx].toUpperCase();
   };
 
@@ -274,12 +337,13 @@ const SynthWaveScope: React.FC<{
       harmonics_pct: values.harmonics_pct ?? 50,
       timbre_pct: values.timbre_pct ?? 50,
       morph_pct: values.morph_pct ?? 50,
+      sub_level_pct: values.sub_level_pct ?? 0,
     };
     redraw();
-  }, [values.engine, values.harmonics_pct, values.timbre_pct, values.morph_pct]);
+  }, [values.engine, values.harmonics_pct, values.timbre_pct, values.morph_pct, values.sub_level_pct]);
 
   useEffect(() => {
-    const keys = ["engine", "harmonics_pct", "timbre_pct", "morph_pct"] as const;
+    const keys = ["engine", "harmonics_pct", "timbre_pct", "morph_pct", "sub_level_pct"] as const;
     const unsubs = keys.flatMap((key) => {
       const p = descriptor.params.find((d) => d.key === key);
       if (!p) return [];
@@ -324,6 +388,7 @@ export interface SynthEditorProps {
   valueOf: (param: ParamDescriptorDto) => number;
   isEditor: boolean;
   autoAccent: string | null;
+  timeline?: TimelineLink | null;
 }
 
 export const SynthEditor: React.FC<SynthEditorProps> = ({
@@ -333,6 +398,7 @@ export const SynthEditor: React.FC<SynthEditorProps> = ({
   valueOf,
   isEditor,
   autoAccent,
+  timeline = null,
 }) => {
   const byKey = useMemo(
     () => new Map(descriptor.params.map((p) => [p.key, p])),
@@ -344,24 +410,55 @@ export const SynthEditor: React.FC<SynthEditorProps> = ({
   );
 
   const engineParam = byKey.get("engine")!;
-  const [liveEngine, setLiveEngine] = useState(() => Math.round(values.engine ?? 0));
-  useEffect(() => setLiveEngine(Math.round(values.engine ?? 0)), [values.engine]);
-  useEffect(
-    () =>
-      controller.subscribePreviewTarget(
-        { kind: "plugin_param", pluginId, paramId: engineParam.param_id },
-        (v) => setLiveEngine(Math.round(v)),
-      ),
-    [controller, pluginId, engineParam.param_id],
-  );
+  const liveEngine = useLiveChoice(controller, pluginId, engineParam, values.engine ?? 0);
 
-  const knob = (key: string, shortLabel: string, size: "sm" | "md" = "sm") => {
+  const lfoSyncParam = byKey.get("lfo_sync");
+  const liveLfoSync = useLiveChoice(controller, pluginId, lfoSyncParam, values.lfo_sync ?? 0);
+
+  const [bpm, setBpm] = useState(
+    () => tempoMapOf(controller.getSnapshot().song).getBpmMilliAtTick(controller.getSnapshot().tempoTick) / 1000,
+  );
+  useEffect(() => {
+    const updateFromSong = () => {
+      const snap = controller.getSnapshot();
+      setBpm(tempoMapOf(snap.song).getBpmMilliAtTick(snap.tempoTick) / 1000);
+    };
+    updateFromSong();
+    const unsub = controller.subscribe(updateFromSong);
+    if (!timeline) return unsub;
+    const onFrame = ({ transportSample }: { transportSample: number }) => {
+      const map = tempoMapOf(controller.getSnapshot().song);
+      const next = map.getBpmMilliAtTick(map.sampleToTick(transportSample)) / 1000;
+      setBpm((prev) => (prev === next ? prev : next));
+    };
+    timeline.frameListeners.add(onFrame);
+    return () => {
+      unsub();
+      timeline.frameListeners.delete(onFrame);
+    };
+  }, [controller, timeline]);
+
+  const syncedLfoHz = syncedRateHz(liveLfoSync, bpm);
+
+  const autoColorOf = (param: ParamDescriptorDto) =>
+    autoAccent && controller.isTargetAutomated({ kind: "plugin_param", pluginId, paramId: param.param_id })
+      ? autoAccent
+      : null;
+
+  const knob = (
+    key: string,
+    shortLabel: string,
+    options: {
+      size?: "sm" | "md";
+      bipolar?: boolean;
+      formatValue?: (v: number) => string;
+      ruledBy?: string | null;
+    } = {},
+  ) => {
     const param = byKey.get(key);
     if (!param) return null;
-    const auto =
-      autoAccent && controller.isTargetAutomated({ kind: "plugin_param", pluginId, paramId: param.param_id })
-        ? autoAccent
-        : null;
+    const { ruledBy, ...rest } = options;
+    const ruled = ruledBy != null ? { disabled: true, formatValue: () => ruledBy } : {};
     return (
       <KnobControl
         key={param.param_id}
@@ -371,18 +468,44 @@ export const SynthEditor: React.FC<SynthEditorProps> = ({
         value={values[key]}
         disabled={!isEditor}
         shortLabel={shortLabel}
-        size={size}
-        automatedColor={auto}
+        size={rest.size ?? "sm"}
+        bipolar={rest.bipolar}
+        formatValue={rest.formatValue}
+        automatedColor={autoColorOf(param)}
+        {...ruled}
       />
     );
   };
+
+  const segments = (key: string) => {
+    const param = byKey.get(key);
+    if (!param) return null;
+    return (
+      <SegmentedParam
+        key={param.param_id}
+        controller={controller}
+        pluginId={pluginId}
+        param={param}
+        value={values[key]}
+        disabled={!isEditor}
+        automatedColor={autoColorOf(param)}
+      />
+    );
+  };
+
+  const engineLabels = engineParam.enum_labels?.length ? ENGINE_LABELS.slice(0, engineParam.enum_labels.length) : ENGINE_LABELS;
 
   return (
     <div className="daw-plugin__bay" data-testid={`synth-editor-${pluginId}`}>
       {/* Oscillator Module */}
       <div className="daw-plugin__section">
-        <div className="daw-seg" role="radiogroup" aria-label="Synth Engine">
-          {ENGINE_LABELS.map((label, idx) => (
+        <div
+          className="daw-seg daw-synth__engine-seg"
+          role="radiogroup"
+          aria-label="Synth Engine"
+          style={{ gridTemplateColumns: `repeat(${engineLabels.length}, minmax(0, 1fr))` }}
+        >
+          {engineLabels.map((label, idx) => (
             <button
               key={label}
               type="button"
@@ -402,6 +525,7 @@ export const SynthEditor: React.FC<SynthEditorProps> = ({
           {knob("harmonics_pct", "Harm")}
           {knob("timbre_pct", "Timbre")}
           {knob("morph_pct", "Morph")}
+          {knob("sub_level_pct", "Sub")}
         </div>
       </div>
 
@@ -436,13 +560,37 @@ export const SynthEditor: React.FC<SynthEditorProps> = ({
         </div>
       </div>
 
-      {/* Output Strip */}
-      <div className="daw-plugin__section">
-        <div className="daw-plugin__section-head">
-          <span>Out</span>
+      {/* Modulation LFO & Pitch Env Bay */}
+      {byKey.has("lfo_rate_hz") && (
+        <div className="daw-plugin__section daw-synth__mod-bay" role="group" aria-label="Modulation & Pitch">
+          <div className="daw-plugin__section-head">
+            <span>LFO · Pitch</span>
+          </div>
+          {segments("lfo_sync")}
+          <div className="daw-plugin__knob-grid-3">
+            {knob("lfo_rate_hz", "Rate", {
+              formatValue: formatRate,
+              ruledBy: syncedLfoHz === null ? null : formatRate(syncedLfoHz),
+            })}
+            {knob("lfo_to_cutoff_pct", "L→Cut")}
+            {knob("lfo_to_pitch_cents", "Vib", { formatValue: formatCents })}
+            {knob("pitch_env_st", "P.Env", { bipolar: true, formatValue: formatSemitones })}
+            {knob("pitch_env_ms", "P.Dec")}
+          </div>
         </div>
-        {knob("spread_pct", "Spread", "md")}
-        {knob("level_db", "Level", "md")}
+      )}
+
+      {/* Voice Mode & Output Strip */}
+      <div className="daw-plugin__section daw-synth__out-bay" role="group" aria-label="Voice & Output">
+        <div className="daw-plugin__section-head">
+          <span>Voice · Out</span>
+        </div>
+        {segments("voice_mode")}
+        <div className="daw-plugin__knob-row">
+          {knob("glide_ms", "Glide")}
+          {knob("spread_pct", "Spread")}
+          {knob("level_db", "Level")}
+        </div>
       </div>
     </div>
   );

@@ -198,6 +198,15 @@ pub mod synth_params {
     pub const FILTER_ENV_PCT: u32 = 11;
     pub const SPREAD_PCT: u32 = 12;
     pub const LEVEL_DB: u32 = 13;
+    pub const SUB_LEVEL_PCT: u32 = 14;
+    pub const VOICE_MODE: u32 = 15;
+    pub const GLIDE_MS: u32 = 16;
+    pub const LFO_RATE_HZ: u32 = 17;
+    pub const LFO_SYNC: u32 = 18;
+    pub const LFO_TO_CUTOFF_PCT: u32 = 19;
+    pub const LFO_TO_PITCH_CENTS: u32 = 20;
+    pub const PITCH_ENV_ST: u32 = 21;
+    pub const PITCH_ENV_MS: u32 = 22;
 }
 
 /// Values of `synth_params::ENGINE`.
@@ -206,6 +215,15 @@ pub mod synth_engine {
     pub const FM: u32 = 1;
     pub const WAVESHAPER: u32 = 2;
     pub const STRINGS: u32 = 3;
+    pub const NOISE: u32 = 4;
+    pub const SUPERSAW: u32 = 5;
+}
+
+/// Values of `synth_params::VOICE_MODE`.
+pub mod synth_voice_mode {
+    pub const POLY: u32 = 0;
+    pub const MONO: u32 = 1;
+    pub const LEGATO: u32 = 2;
 }
 
 pub mod drum_params {
@@ -710,6 +728,8 @@ const SYNTH_PARAMS: &[ParamDescriptor] = &[
             Cow::Borrowed("FM"),
             Cow::Borrowed("Waveshaper"),
             Cow::Borrowed("Strings"),
+            Cow::Borrowed("Noise"),
+            Cow::Borrowed("Supersaw"),
         ],
         synth_engine::ANALOG,
     ),
@@ -831,6 +851,94 @@ const SYNTH_PARAMS: &[ParamDescriptor] = &[
         -48.0,
         12.0,
         0.0,
+        None,
+    ),
+    param(
+        synth_params::SUB_LEVEL_PCT,
+        "sub_level_pct",
+        "Sub Level",
+        ParamUnit::Percent,
+        0.0,
+        100.0,
+        0.0,
+        None,
+    ),
+    enum_param(
+        synth_params::VOICE_MODE,
+        "voice_mode",
+        "Voice Mode",
+        &[
+            Cow::Borrowed("Poly"),
+            Cow::Borrowed("Mono"),
+            Cow::Borrowed("Legato"),
+        ],
+        synth_voice_mode::POLY,
+    ),
+    param(
+        synth_params::GLIDE_MS,
+        "glide_ms",
+        "Glide",
+        ParamUnit::Ms,
+        0.0,
+        1000.0,
+        0.0,
+        None,
+    ),
+    param(
+        synth_params::LFO_RATE_HZ,
+        "lfo_rate_hz",
+        "LFO Rate",
+        ParamUnit::Hz,
+        0.05,
+        20.0,
+        2.0,
+        None,
+    ),
+    enum_param(
+        synth_params::LFO_SYNC,
+        "lfo_sync",
+        "LFO Sync",
+        SYNC_LABELS,
+        sync_note::FREE,
+    ),
+    param(
+        synth_params::LFO_TO_CUTOFF_PCT,
+        "lfo_to_cutoff_pct",
+        "LFO Cutoff",
+        ParamUnit::Percent,
+        0.0,
+        100.0,
+        0.0,
+        None,
+    ),
+    param(
+        synth_params::LFO_TO_PITCH_CENTS,
+        "lfo_to_pitch_cents",
+        "LFO Pitch",
+        ParamUnit::Linear,
+        0.0,
+        100.0,
+        0.0,
+        None,
+    ),
+    param(
+        synth_params::PITCH_ENV_ST,
+        "pitch_env_st",
+        "Pitch Env",
+        ParamUnit::Linear,
+        -24.0,
+        24.0,
+        0.0,
+        None,
+    ),
+    param(
+        synth_params::PITCH_ENV_MS,
+        "pitch_env_ms",
+        "Pitch Decay",
+        ParamUnit::Ms,
+        5.0,
+        500.0,
+        60.0,
         None,
     ),
 ];

@@ -886,7 +886,7 @@ fn factory_presets_are_valid_and_match_the_web_registry() {
     let synths = presets
         .iter()
         .filter(|p| p.plugin_uri == daw_model::plugins::URI_BUILTIN_SYNTH);
-    assert_eq!(synths.count(), 24);
+    assert!(synths.count() >= 100);
     assert!(presets.iter().any(|p| p.name == SAMPLE_PACKS[0].name));
 
     let rendered = format!("{}\n", serde_json::to_string_pretty(&presets).unwrap());

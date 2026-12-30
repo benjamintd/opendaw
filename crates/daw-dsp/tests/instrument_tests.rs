@@ -5,7 +5,10 @@ use daw_graph::{CompileOptions, CompiledGraph, compile_into};
 use daw_model::limits::{
     CANONICAL_SAMPLE_RATE_HZ, MAX_INSTRUMENT_VOICES, RENDER_QUANTUM_SAMPLES as Q,
 };
-use daw_model::plugins::{URI_BUILTIN_DRUMS, URI_BUILTIN_SYNTH, drum_pad, synth_params};
+use daw_model::plugins::{
+    URI_BUILTIN_DRUMS, URI_BUILTIN_SYNTH, drum_pad, sync_note, synth_engine, synth_params,
+    synth_voice_mode,
+};
 use daw_model::{
     Clip, ClipKind, EntityId, FiniteF32, Note, PluginInstance, Rank, SongMeta, SongState,
     TimelinePos, Track, TrackKind,
@@ -490,7 +493,10 @@ fn no_note_ever_hangs() {
         ]);
         for i in [0, 2] {
             set(&mut s, i, synth_params::RELEASE_MS, 100.0);
-            set(&mut s, i, synth_params::ENGINE, random(4) as f32);
+            set(&mut s, i, synth_params::ENGINE, random(6) as f32);
+            set(&mut s, i, synth_params::VOICE_MODE, random(3) as f32);
+            set(&mut s, i, synth_params::GLIDE_MS, (random(3) * 60) as f32);
+            set(&mut s, i, synth_params::SUB_LEVEL_PCT, (random(2) * 50) as f32);
         }
         for i in 0..200 {
             let (clip, at) = (random(4), random(8000));
@@ -558,6 +564,216 @@ fn no_note_ever_hangs() {
         player.left.clear();
         assert_eq!(peak(&player.play(10).left), 0.0, "seed {seed}");
     }
+}
+
+/// Synth v2 features: Noise, Supersaw, Sub-Osc, Mono/Legato+Glide, LFO (free & synced), Pitch Env.
+#[test]
+fn synth_v2_noise_and_supersaw_engines() {
+    // 1. Supersaw plays in tune across octaves and spreads stereo width.
+    for pitch in [45u8, 69, 93] {
+        let hz = 440.0 * 2f32.powf((f32::from(pitch) - 69.0) / 12.0);
+        let mut s = song(&[URI_BUILTIN_SYNTH]);
+        set(&mut s, 0, synth_params::ENGINE, synth_engine::SUPERSAW as f32);
+        set(&mut s, 0, synth_params::HARMONICS_PCT, 20.0);
+        set(&mut s, 0, synth_params::TIMBRE_PCT, 60.0);
+        set(&mut s, 0, synth_params::MORPH_PCT, 50.0);
+        set(&mut s, 0, synth_params::CUTOFF_HZ, 18_000.0);
+        set(&mut s, 0, synth_params::SUSTAIN_PCT, 100.0);
+        set(&mut s, 0, synth_params::SPREAD_PCT, 0.0);
+        note(&mut s, 0, 0, 0, 3840, pitch);
+        let mut player = Player::new(&s);
+        player.play(300);
+        let left = &player.left[4800..];
+        let right = &player.right[4800..];
+        let level = peak(left);
+        assert!((0.03..1.0).contains(&level), "supersaw {pitch}: {level}");
+        let on = energy_at(left, hz);
+        for cents in [-120.0f32, 120.0] {
+            let off = energy_at(left, hz * 2f32.powf(cents / 1200.0));
+            assert!(on > 2.5 * off, "supersaw {pitch}: {on} vs {off}");
+        }
+        // Stereo detuned stack produces distinct L/R channels even with spread = 0.
+        let diff: f32 = left
+            .iter()
+            .zip(right)
+            .map(|(l, r)| (l - r).abs())
+            .fold(0.0, f32::max);
+        assert!(diff > 0.01, "supersaw should be stereo: {diff}");
+    }
+
+    // 2. Noise is deterministic, tilts spectrum with Harmonics, and decorrelates stereo with Morph.
+    let render_noise = |harm: f32, timbre: f32, morph: f32| {
+        let mut s = song(&[URI_BUILTIN_SYNTH]);
+        set(&mut s, 0, synth_params::ENGINE, synth_engine::NOISE as f32);
+        set(&mut s, 0, synth_params::HARMONICS_PCT, harm);
+        set(&mut s, 0, synth_params::TIMBRE_PCT, timbre);
+        set(&mut s, 0, synth_params::MORPH_PCT, morph);
+        set(&mut s, 0, synth_params::CUTOFF_HZ, 18_000.0);
+        set(&mut s, 0, synth_params::SUSTAIN_PCT, 100.0);
+        set(&mut s, 0, synth_params::SPREAD_PCT, 0.0);
+        note(&mut s, 0, 0, 0, 1920, 60);
+        let mut p = Player::new(&s);
+        p.play(200);
+        (p.left, p.right)
+    };
+    let (wl1, wr1) = render_noise(0.0, 0.0, 0.0);
+    let (wl2, wr2) = render_noise(0.0, 0.0, 0.0);
+    assert_eq!(wl1, wl2, "noise must be bit-exact deterministic");
+    assert_eq!(wr1, wr2);
+    // Morph = 0% is mono (L == R).
+    let mono_diff: f32 = wl1
+        .iter()
+        .zip(&wr1)
+        .map(|(l, r)| (l - r).abs())
+        .fold(0.0, f32::max);
+    assert!(mono_diff < 1e-6, "morph 0% should be mono: {mono_diff}");
+
+    // Morph = 100% is wide stereo (L != R).
+    let (sl, sr) = render_noise(0.0, 0.0, 100.0);
+    let stereo_diff: f32 = sl
+        .iter()
+        .zip(&sr)
+        .map(|(l, r)| (l - r).abs())
+        .fold(0.0, f32::max);
+    assert!(stereo_diff > 0.05, "morph 100% should be wide stereo: {stereo_diff}");
+
+    // Harmonics = 0% (white) has far more high-frequency slope than Harmonics = 100% (brown).
+    let (bl, _) = render_noise(100.0, 0.0, 0.0);
+    let hf_ratio = |xs: &[f32]| -> f64 {
+        let e: f64 = xs.iter().map(|x| f64::from(*x) * f64::from(*x)).sum();
+        let d: f64 = xs
+            .windows(2)
+            .map(|w| {
+                let diff = f64::from(w[1] - w[0]);
+                diff * diff
+            })
+            .sum();
+        d / e.max(1e-12)
+    };
+    assert!(
+        hf_ratio(&wl1[2000..]) > 4.0 * hf_ratio(&bl[2000..]),
+        "white noise must be brighter than brown tilt"
+    );
+}
+
+#[test]
+fn synth_v2_sub_osc_mono_legato_glide_lfo_and_pitch_env() {
+    // 1. Sub-Oscillator adds strong -1 octave energy.
+    let render_sub = |sub_pct: f32| {
+        let mut s = song(&[URI_BUILTIN_SYNTH]);
+        set(&mut s, 0, synth_params::ENGINE, synth_engine::FM as f32);
+        set(&mut s, 0, synth_params::TIMBRE_PCT, 0.0);
+        set(&mut s, 0, synth_params::CUTOFF_HZ, 18_000.0);
+        set(&mut s, 0, synth_params::SUSTAIN_PCT, 100.0);
+        set(&mut s, 0, synth_params::SUB_LEVEL_PCT, sub_pct);
+        note(&mut s, 0, 0, 0, 1920, 69); // A4 = 440 Hz, sub = 220 Hz
+        let mut p = Player::new(&s);
+        p.play(200);
+        energy_at(&p.left[4800..], 220.0)
+    };
+    assert!(render_sub(100.0) > 50.0 * render_sub(0.0).max(1e-9));
+
+    // 2. Mono & Legato single-voice stack + last-note priority + glide.
+    let mut s = song(&[URI_BUILTIN_SYNTH]);
+    set(&mut s, 0, synth_params::ENGINE, synth_engine::FM as f32);
+    set(&mut s, 0, synth_params::TIMBRE_PCT, 0.0);
+    set(&mut s, 0, synth_params::ATTACK_MS, 50.0);
+    set(&mut s, 0, synth_params::SUSTAIN_PCT, 100.0);
+    set(&mut s, 0, synth_params::RELEASE_MS, 20.0);
+    set(
+        &mut s,
+        0,
+        synth_params::VOICE_MODE,
+        synth_voice_mode::LEGATO as f32,
+    );
+    set(&mut s, 0, synth_params::GLIDE_MS, 150.0);
+    // Hold A3 (57, 220 Hz) for 2 beats, overlap A4 (69, 440 Hz) in the middle.
+    note(&mut s, 0, 0, 0, 1920, 57);
+    note(&mut s, 1, 0, 480, 720, 69);
+    let mut p = Player::new(&s);
+    for _ in 0..450 {
+        p.play(1);
+        assert!(
+            p.engine.active_instrument_voices() <= 1,
+            "legato mode must stay monophonic"
+        );
+    }
+    // After note 1 ends (tick 1200 = 30,000 samples) and glides back to A3 (57 = 220 Hz),
+    // around sample 42,000..47,000 the still-held note 0 must be sounding strongly at 220 Hz!
+    let back_to_low = energy_at(&p.left[40_000..46_000], 220.0);
+    let still_high = energy_at(&p.left[40_000..46_000], 440.0);
+    assert!(
+        back_to_low > 4.0 * still_high,
+        "releasing higher overlapping note must glide back to held lower note: {back_to_low} vs {still_high}"
+    );
+    // Once note 0 ends too, voice releases to silence.
+    p.play(200);
+    assert_eq!(p.engine.active_instrument_voices(), 0);
+
+    // 3. LFO to cutoff modulates amplitude/brightness periodically, and LFO sync follows tempo.
+    let render_lfo = |sync: u32, cutoff_mod: f32| {
+        let mut s = song(&[URI_BUILTIN_SYNTH]);
+        set(&mut s, 0, synth_params::ENGINE, synth_engine::ANALOG as f32);
+        set(&mut s, 0, synth_params::CUTOFF_HZ, 500.0);
+        set(&mut s, 0, synth_params::FILTER_ENV_PCT, 0.0);
+        set(&mut s, 0, synth_params::SUSTAIN_PCT, 100.0);
+        set(&mut s, 0, synth_params::LFO_RATE_HZ, 4.0);
+        set(&mut s, 0, synth_params::LFO_SYNC, sync as f32);
+        set(&mut s, 0, synth_params::LFO_TO_CUTOFF_PCT, cutoff_mod);
+        note(&mut s, 0, 0, 0, 3840, 48);
+        let mut p = Player::new(&s);
+        p.play(350);
+        p.left
+    };
+    let static_l = render_lfo(sync_note::FREE, 0.0);
+    let mod_l = render_lfo(sync_note::EIGHTH, 80.0);
+    let hf_chunks = |xs: &[f32]| -> (f32, f32) {
+        let mut lo = f32::MAX;
+        let mut hi = 0.0f32;
+        for c in xs[4800..36_000].chunks(2400) {
+            let r = (c
+                .windows(2)
+                .map(|w| {
+                    let d = w[1] - w[0];
+                    d * d
+                })
+                .sum::<f32>()
+                / c.len() as f32)
+                .sqrt();
+            lo = lo.min(r);
+            hi = hi.max(r);
+        }
+        (lo, hi)
+    };
+    let (s_lo, s_hi) = hf_chunks(&static_l);
+    let (m_lo, m_hi) = hf_chunks(&mod_l);
+    assert!(
+        (m_hi / m_lo.max(1e-6)) > 4.0 * (s_hi / s_lo.max(1e-6)),
+        "LFO cutoff modulation should create large brightness swing: static ({s_lo}..{s_hi}) vs mod ({m_lo}..{m_hi})"
+    );
+
+    // 4. Pitch Envelope starts higher and decays onto target pitch.
+    let mut s = song(&[URI_BUILTIN_SYNTH]);
+    set(&mut s, 0, synth_params::ENGINE, synth_engine::FM as f32);
+    set(&mut s, 0, synth_params::TIMBRE_PCT, 0.0);
+    set(&mut s, 0, synth_params::ATTACK_MS, 1.0);
+    set(&mut s, 0, synth_params::SUSTAIN_PCT, 100.0);
+    set(&mut s, 0, synth_params::PITCH_ENV_ST, 12.0);
+    set(&mut s, 0, synth_params::PITCH_ENV_MS, 60.0);
+    note(&mut s, 0, 0, 0, 1920, 57); // A3 = 220 Hz, starts at A4 = 440 Hz
+    let mut p = Player::new(&s);
+    p.play(250);
+    // Settled tail is strictly at 220 Hz, while initial 25 ms has much less 220 Hz fundamental
+    // than a non-pitch-enveloped note.
+    let tail_220 = energy_at(&p.left[12_000..24_000], 220.0);
+    let tail_440 = energy_at(&p.left[12_000..24_000], 440.0);
+    assert!(tail_220 > 10.0 * tail_440, "pitch env must settle on target pitch");
+    let head_higher = energy_at(&p.left[0..1200], 350.0) + energy_at(&p.left[0..1200], 400.0);
+    let tail_higher = energy_at(&p.left[12_000..13_200], 350.0) + energy_at(&p.left[12_000..13_200], 400.0);
+    assert!(
+        head_higher > 5.0 * tail_higher,
+        "pitch env attack should sweep down from higher pitch: {head_higher} vs {tail_higher}"
+    );
 }
 
 /// Cost of the worst case: 64 voices. Run with `--release -- --ignored --nocapture`.

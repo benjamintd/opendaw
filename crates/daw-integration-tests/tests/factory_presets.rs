@@ -64,7 +64,12 @@ fn phrase(preset: &FactoryPreset) -> Vec<(u32, u32, u8, u8)> {
         ("Lead", _) => line(&[69, 72, 76, 74], PPQ, PPQ * 9 / 10),
         ("Pluck", _) => line(&[57, 64, 69, 72, 76, 72, 69, 64], EIGHTH, EIGHTH * 3 / 4),
         ("Pad & Strings", _) => chords(BAR, BAR),
-        (_, "Laser Riser") => vec![(0, 2 * BAR, 48, 100)],
+        (
+            _,
+            "Laser Riser" | "White Noise" | "Pink Noise Bed" | "Brown Rumble" | "Noise Riser"
+            | "Downlifter Sweep" | "Sub Drop 808" | "Sci-Fi Siren" | "Bitcrushed Radio"
+            | "Rhythmic Chopper",
+        ) => vec![(0, 2 * BAR, 48, 100)],
         ("Brass & FX", _) => chords(2 * PPQ, PPQ),
         (category, _) => panic!("no phrase for the category {category:?}"),
     }

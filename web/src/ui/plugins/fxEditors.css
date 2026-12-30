@@ -195,3 +195,17 @@
 .daw-keys__octaves > span {
   position: absolute;
 }
+
+/* ─── Synth v2 Bays ─────────────────────────────────────────────────────── */
+
+.daw-synth__engine-seg .daw-seg__btn {
+  padding: 0 var(--sp-0-5);
+}
+
+.daw-synth__mod-bay {
+  min-width: 152px;
+}
+
+.daw-synth__out-bay {
+  min-width: 146px;
+}

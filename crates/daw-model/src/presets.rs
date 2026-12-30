@@ -96,6 +96,18 @@ const ANALOG: f32 = 0.0;
 const FM: f32 = 1.0;
 const WAVESHAPER: f32 = 2.0;
 const STRINGS: f32 = 3.0;
+const NOISE: f32 = 4.0;
+const SUPERSAW: f32 = 5.0;
+
+// Values of the synth's `voice_mode`.
+const MONO: f32 = 1.0;
+const LEGATO: f32 = 2.0;
+
+// Values of `lfo_sync`.
+const SYNC_1_4: f32 = 1.0;
+const SYNC_1_8: f32 = 2.0;
+const SYNC_1_8D: f32 = 3.0;
+const SYNC_1_16: f32 = 4.0;
 
 // FM's `harmonics_pct` is the ratio of the operators. These are the ones in tune.
 const RATIO_1: f32 = 23.4;
@@ -136,6 +148,102 @@ pub const FACTORY_PRESETS: &[FactoryPreset] = &[
         ("attack_ms", 3.0), ("decay_ms", 700.0), ("sustain_pct", 75.0), ("release_ms", 140.0),
         ("cutoff_hz", 420.0), ("resonance_pct", 12.0), ("filter_env_pct", 45.0), ("spread_pct", 0.0), ("level_db", 5.0),
     ]),
+    preset(URI_BUILTIN_SYNTH, "Bass", "808 Glide Sub", &[
+        ("engine", FM), ("harmonics_pct", RATIO_1), ("timbre_pct", 5.0), ("morph_pct", NO_FEEDBACK),
+        ("attack_ms", 2.0), ("decay_ms", 1400.0), ("sustain_pct", 45.0), ("release_ms", 380.0),
+        ("cutoff_hz", 320.0), ("resonance_pct", 5.0), ("filter_env_pct", 10.0), ("spread_pct", 0.0), ("level_db", 4.5),
+        ("sub_level_pct", 45.0), ("voice_mode", LEGATO), ("glide_ms", 140.0), ("pitch_env_st", 14.0), ("pitch_env_ms", 28.0),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Bass", "808 Distorted Slide", &[
+        ("engine", WAVESHAPER), ("harmonics_pct", 76.0), ("timbre_pct", 88.0), ("morph_pct", 55.0),
+        ("attack_ms", 1.0), ("decay_ms", 1400.0), ("sustain_pct", 82.0), ("release_ms", 480.0),
+        ("cutoff_hz", 2400.0), ("resonance_pct", 18.0), ("filter_env_pct", 20.0), ("spread_pct", 0.0), ("level_db", 1.3),
+        ("sub_level_pct", 90.0), ("voice_mode", LEGATO), ("glide_ms", 180.0), ("pitch_env_st", 18.0), ("pitch_env_ms", 22.0),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Bass", "Acid 303 Squelch", &[
+        ("engine", ANALOG), ("harmonics_pct", UNISON), ("timbre_pct", 10.0), ("morph_pct", 48.0),
+        ("attack_ms", 1.0), ("decay_ms", 340.0), ("sustain_pct", 38.0), ("release_ms", 85.0),
+        ("cutoff_hz", 320.0), ("resonance_pct", 82.0), ("filter_env_pct", 92.0), ("spread_pct", 0.0), ("level_db", 10.5),
+        ("voice_mode", MONO), ("glide_ms", 55.0),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Bass", "Moog Punch Bass", &[
+        ("engine", ANALOG), ("harmonics_pct", 50.8), ("timbre_pct", 35.0), ("morph_pct", 45.0),
+        ("attack_ms", 1.0), ("decay_ms", 155.0), ("sustain_pct", 22.0), ("release_ms", 45.0),
+        ("cutoff_hz", 210.0), ("resonance_pct", 32.0), ("filter_env_pct", 85.0), ("spread_pct", 0.0), ("level_db", 11.5),
+        ("sub_level_pct", 95.0), ("voice_mode", MONO), ("pitch_env_st", 8.0), ("pitch_env_ms", 18.0),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Bass", "UKG Organ Bass", &[
+        ("engine", FM), ("harmonics_pct", RATIO_2), ("timbre_pct", 42.0), ("morph_pct", NO_FEEDBACK),
+        ("attack_ms", 1.0), ("decay_ms", 220.0), ("sustain_pct", 22.0), ("release_ms", 70.0),
+        ("cutoff_hz", 1800.0), ("resonance_pct", 10.0), ("filter_env_pct", 30.0), ("spread_pct", 0.0), ("level_db", 11.5),
+        ("sub_level_pct", 30.0), ("voice_mode", MONO),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Bass", "Wobble Sub", &[
+        ("engine", ANALOG), ("harmonics_pct", 52.0), ("timbre_pct", 55.0), ("morph_pct", 50.0),
+        ("attack_ms", 5.0), ("decay_ms", 800.0), ("sustain_pct", 100.0), ("release_ms", 140.0),
+        ("cutoff_hz", 220.0), ("resonance_pct", 55.0), ("filter_env_pct", 0.0), ("spread_pct", 0.0), ("level_db", 0.9),
+        ("sub_level_pct", 90.0), ("voice_mode", MONO), ("lfo_sync", SYNC_1_8), ("lfo_to_cutoff_pct", 95.0),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Bass", "Dubstep Growl", &[
+        ("engine", WAVESHAPER), ("harmonics_pct", 82.0), ("timbre_pct", 90.0), ("morph_pct", 70.0),
+        ("attack_ms", 4.0), ("decay_ms", 900.0), ("sustain_pct", 85.0), ("release_ms", 120.0),
+        ("cutoff_hz", 420.0), ("resonance_pct", 62.0), ("filter_env_pct", 15.0), ("spread_pct", 0.0), ("level_db", -0.5),
+        ("sub_level_pct", 50.0), ("voice_mode", MONO), ("lfo_sync", SYNC_1_8D), ("lfo_to_cutoff_pct", 95.0),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Bass", "Funk Mono Bass", &[
+        ("engine", ANALOG), ("harmonics_pct", 37.8), ("timbre_pct", 88.0), ("morph_pct", 92.0),
+        ("attack_ms", 1.0), ("decay_ms", 160.0), ("sustain_pct", 55.0), ("release_ms", 65.0),
+        ("cutoff_hz", 1800.0), ("resonance_pct", 45.0), ("filter_env_pct", 60.0), ("spread_pct", 0.0), ("level_db", 8.6),
+        ("voice_mode", MONO), ("glide_ms", 35.0),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Bass", "Deep House Pluck", &[
+        ("engine", FM), ("harmonics_pct", RATIO_3), ("timbre_pct", 26.0), ("morph_pct", NO_FEEDBACK),
+        ("attack_ms", 1.0), ("decay_ms", 340.0), ("sustain_pct", 28.0), ("release_ms", 110.0),
+        ("cutoff_hz", 850.0), ("resonance_pct", 10.0), ("filter_env_pct", 45.0), ("spread_pct", 0.0), ("level_db", 8.5),
+        ("sub_level_pct", 65.0), ("voice_mode", MONO),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Bass", "Supersaw Bass", &[
+        ("engine", SUPERSAW), ("harmonics_pct", 72.0), ("timbre_pct", 85.0), ("morph_pct", 15.0),
+        ("attack_ms", 4.0), ("decay_ms", 600.0), ("sustain_pct", 82.0), ("release_ms", 130.0),
+        ("cutoff_hz", 2000.0), ("resonance_pct", 15.0), ("filter_env_pct", 20.0), ("spread_pct", 0.0), ("level_db", 5.5),
+        ("sub_level_pct", 95.0), ("voice_mode", MONO),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Bass", "Rubber Pitch Bass", &[
+        ("engine", WAVESHAPER), ("harmonics_pct", 30.0), ("timbre_pct", 45.0), ("morph_pct", 22.0),
+        ("attack_ms", 2.0), ("decay_ms", 240.0), ("sustain_pct", 25.0), ("release_ms", 90.0),
+        ("cutoff_hz", 850.0), ("resonance_pct", 28.0), ("filter_env_pct", 35.0), ("spread_pct", 0.0), ("level_db", 11.3),
+        ("voice_mode", MONO), ("pitch_env_st", -12.0), ("pitch_env_ms", 45.0),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Bass", "Lately FM Bass", &[
+        ("engine", FM), ("harmonics_pct", RATIO_1), ("timbre_pct", 66.0), ("morph_pct", 84.0),
+        ("attack_ms", 1.0), ("decay_ms", 320.0), ("sustain_pct", 22.0), ("release_ms", 95.0),
+        ("cutoff_hz", 2600.0), ("resonance_pct", 0.0), ("filter_env_pct", 35.0), ("spread_pct", 0.0), ("level_db", 10.0),
+        ("voice_mode", MONO),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Bass", "Neuro Reese", &[
+        ("engine", SUPERSAW), ("harmonics_pct", 84.0), ("timbre_pct", 95.0), ("morph_pct", 50.0),
+        ("attack_ms", 18.0), ("decay_ms", 1200.0), ("sustain_pct", 90.0), ("release_ms", 220.0),
+        ("cutoff_hz", 1400.0), ("resonance_pct", 68.0), ("filter_env_pct", 0.0), ("spread_pct", 0.0), ("level_db", 3.5),
+        ("sub_level_pct", 20.0), ("voice_mode", LEGATO), ("glide_ms", 90.0), ("lfo_rate_hz", 1.2), ("lfo_to_cutoff_pct", 72.0),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Bass", "Synthwave Octave", &[
+        ("engine", ANALOG), ("harmonics_pct", 75.0), ("timbre_pct", 42.0), ("morph_pct", 48.0),
+        ("attack_ms", 2.0), ("decay_ms", 340.0), ("sustain_pct", 60.0), ("release_ms", 110.0),
+        ("cutoff_hz", 1600.0), ("resonance_pct", 18.0), ("filter_env_pct", 40.0), ("spread_pct", 0.0), ("level_db", 7.2),
+        ("voice_mode", MONO),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Bass", "Taurus Sub Drone", &[
+        ("engine", STRINGS), ("harmonics_pct", 42.0), ("timbre_pct", 20.0), ("morph_pct", 15.0),
+        ("attack_ms", 45.0), ("decay_ms", 1500.0), ("sustain_pct", 92.0), ("release_ms", 600.0),
+        ("cutoff_hz", 380.0), ("resonance_pct", 12.0), ("filter_env_pct", 0.0), ("spread_pct", 15.0), ("level_db", 5.2),
+        ("sub_level_pct", 95.0),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Bass", "Sub Pluck 808", &[
+        ("engine", FM), ("harmonics_pct", RATIO_1), ("timbre_pct", 0.0), ("morph_pct", NO_FEEDBACK),
+        ("attack_ms", 1.0), ("decay_ms", 340.0), ("sustain_pct", 25.0), ("release_ms", 120.0),
+        ("cutoff_hz", 180.0), ("resonance_pct", 0.0), ("filter_env_pct", 15.0), ("spread_pct", 0.0), ("level_db", 9.0),
+        ("sub_level_pct", 100.0), ("voice_mode", MONO), ("pitch_env_st", 22.0), ("pitch_env_ms", 18.0),
+    ]),
     preset(URI_BUILTIN_SYNTH, "Keys & Bells", "FM E-Piano", &[
         ("engine", FM), ("harmonics_pct", RATIO_1), ("timbre_pct", 42.0), ("morph_pct", NO_FEEDBACK),
         ("attack_ms", 1.0), ("decay_ms", 1800.0), ("sustain_pct", 8.0), ("release_ms", 260.0),
@@ -162,6 +270,61 @@ pub const FACTORY_PRESETS: &[FactoryPreset] = &[
         ("attack_ms", 1.0), ("decay_ms", 900.0), ("sustain_pct", 0.0), ("release_ms", 700.0),
         ("cutoff_hz", 6000.0), ("resonance_pct", 0.0), ("filter_env_pct", 20.0), ("spread_pct", 60.0), ("level_db", 5.0),
     ]),
+    preset(URI_BUILTIN_SYNTH, "Keys & Bells", "Drawbar Organ", &[
+        ("engine", STRINGS), ("harmonics_pct", 20.0), ("timbre_pct", 75.0), ("morph_pct", 82.0),
+        ("attack_ms", 3.0), ("decay_ms", 500.0), ("sustain_pct", 100.0), ("release_ms", 45.0),
+        ("cutoff_hz", 4200.0), ("resonance_pct", 0.0), ("filter_env_pct", 0.0), ("spread_pct", 25.0), ("level_db", 1.0),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Keys & Bells", "Jazz Organ", &[
+        ("engine", FM), ("harmonics_pct", RATIO_2), ("timbre_pct", 34.0), ("morph_pct", NO_FEEDBACK),
+        ("attack_ms", 2.0), ("decay_ms", 600.0), ("sustain_pct", 82.0), ("release_ms", 55.0),
+        ("cutoff_hz", 1600.0), ("resonance_pct", 8.0), ("filter_env_pct", 18.0), ("spread_pct", 30.0), ("level_db", -3.0),
+        ("lfo_rate_hz", 6.2), ("lfo_to_pitch_cents", 14.0), ("pitch_env_st", 12.0), ("pitch_env_ms", 8.0),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Keys & Bells", "Clavinet Bite", &[
+        ("engine", WAVESHAPER), ("harmonics_pct", 88.0), ("timbre_pct", 76.0), ("morph_pct", 78.0),
+        ("attack_ms", 1.0), ("decay_ms", 310.0), ("sustain_pct", 0.0), ("release_ms", 65.0),
+        ("cutoff_hz", 2400.0), ("resonance_pct", 32.0), ("filter_env_pct", 55.0), ("spread_pct", 30.0), ("level_db", 8.0),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Keys & Bells", "Warm Rhodes FM", &[
+        ("engine", FM), ("harmonics_pct", RATIO_1), ("timbre_pct", 18.0), ("morph_pct", NO_FEEDBACK),
+        ("attack_ms", 2.0), ("decay_ms", 2200.0), ("sustain_pct", 25.0), ("release_ms", 420.0),
+        ("cutoff_hz", 1200.0), ("resonance_pct", 0.0), ("filter_env_pct", 25.0), ("spread_pct", 55.0), ("level_db", 2.5),
+        ("lfo_rate_hz", 4.4), ("lfo_to_cutoff_pct", 28.0),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Keys & Bells", "Music Box", &[
+        ("engine", FM), ("harmonics_pct", RATIO_4), ("timbre_pct", 14.0), ("morph_pct", NO_FEEDBACK),
+        ("attack_ms", 1.0), ("decay_ms", 1400.0), ("sustain_pct", 0.0), ("release_ms", 1100.0),
+        ("cutoff_hz", 9500.0), ("resonance_pct", 0.0), ("filter_env_pct", 10.0), ("spread_pct", 65.0), ("level_db", 4.5),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Keys & Bells", "Synth Harpsichord", &[
+        ("engine", ANALOG), ("harmonics_pct", UNISON), ("timbre_pct", 82.0), ("morph_pct", 18.0),
+        ("attack_ms", 1.0), ("decay_ms", 520.0), ("sustain_pct", 0.0), ("release_ms", 90.0),
+        ("cutoff_hz", 5200.0), ("resonance_pct", 15.0), ("filter_env_pct", 30.0), ("spread_pct", 40.0), ("level_db", 9.4),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Keys & Bells", "Supersaw Keys", &[
+        ("engine", SUPERSAW), ("harmonics_pct", 32.0), ("timbre_pct", 65.0), ("morph_pct", 45.0),
+        ("attack_ms", 4.0), ("decay_ms", 700.0), ("sustain_pct", 32.0), ("release_ms", 320.0),
+        ("cutoff_hz", 1100.0), ("resonance_pct", 14.0), ("filter_env_pct", 55.0), ("spread_pct", 45.0), ("level_db", 8.0),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Keys & Bells", "Vibe Tremolo", &[
+        ("engine", FM), ("harmonics_pct", RATIO_3), ("timbre_pct", 16.0), ("morph_pct", NO_FEEDBACK),
+        ("attack_ms", 2.0), ("decay_ms", 1900.0), ("sustain_pct", 0.0), ("release_ms", 950.0),
+        ("cutoff_hz", 1800.0), ("resonance_pct", 5.0), ("filter_env_pct", 20.0), ("spread_pct", 65.0), ("level_db", 3.8),
+        ("lfo_rate_hz", 5.8), ("lfo_to_cutoff_pct", 52.0),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Keys & Bells", "Lo-Fi Toy Piano", &[
+        ("engine", WAVESHAPER), ("harmonics_pct", 25.0), ("timbre_pct", 55.0), ("morph_pct", 88.0),
+        ("attack_ms", 4.0), ("decay_ms", 540.0), ("sustain_pct", 26.0), ("release_ms", 260.0),
+        ("cutoff_hz", 1800.0), ("resonance_pct", 14.0), ("filter_env_pct", 35.0), ("spread_pct", 40.0), ("level_db", 8.9),
+        ("lfo_rate_hz", 2.4), ("lfo_to_pitch_cents", 22.0),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Keys & Bells", "Church Pipe Organ", &[
+        ("engine", STRINGS), ("harmonics_pct", 35.0), ("timbre_pct", 96.0), ("morph_pct", 45.0),
+        ("attack_ms", 25.0), ("decay_ms", 1000.0), ("sustain_pct", 100.0), ("release_ms", 550.0),
+        ("cutoff_hz", 8500.0), ("resonance_pct", 0.0), ("filter_env_pct", 0.0), ("spread_pct", 55.0), ("level_db", -0.8),
+        ("sub_level_pct", 65.0),
+    ]),
     preset(URI_BUILTIN_SYNTH, "Lead", "Sync Screamer", &[
         ("engine", ANALOG), ("harmonics_pct", UNISON), ("timbre_pct", 84.0), ("morph_pct", 94.0),
         ("attack_ms", 4.0), ("decay_ms", 500.0), ("sustain_pct", 85.0), ("release_ms", 180.0),
@@ -183,6 +346,99 @@ pub const FACTORY_PRESETS: &[FactoryPreset] = &[
         ("attack_ms", 3.0), ("decay_ms", 700.0), ("sustain_pct", 70.0), ("release_ms", 220.0),
         ("cutoff_hz", 7000.0), ("resonance_pct", 10.0), ("filter_env_pct", 15.0), ("spread_pct", 20.0), ("level_db", -1.0),
     ]),
+    preset(URI_BUILTIN_SYNTH, "Lead", "Supersaw Anthem", &[
+        ("engine", SUPERSAW), ("harmonics_pct", 78.0), ("timbre_pct", 95.0), ("morph_pct", 96.0),
+        ("attack_ms", 4.0), ("decay_ms", 500.0), ("sustain_pct", 92.0), ("release_ms", 260.0),
+        ("cutoff_hz", 16000.0), ("resonance_pct", 5.0), ("filter_env_pct", 0.0), ("spread_pct", 40.0), ("level_db", 2.5),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Lead", "Portamento Sine", &[
+        ("engine", FM), ("harmonics_pct", RATIO_1), ("timbre_pct", 6.0), ("morph_pct", NO_FEEDBACK),
+        ("attack_ms", 14.0), ("decay_ms", 400.0), ("sustain_pct", 92.0), ("release_ms", 240.0),
+        ("cutoff_hz", 4000.0), ("resonance_pct", 0.0), ("filter_env_pct", 0.0), ("spread_pct", 0.0), ("level_db", 1.0),
+        ("voice_mode", LEGATO), ("glide_ms", 125.0), ("lfo_rate_hz", 5.4), ("lfo_to_pitch_cents", 22.0),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Lead", "Retro Brass Lead", &[
+        ("engine", ANALOG), ("harmonics_pct", 51.8), ("timbre_pct", 24.0), ("morph_pct", 46.0),
+        ("attack_ms", 95.0), ("decay_ms", 450.0), ("sustain_pct", 78.0), ("release_ms", 380.0),
+        ("cutoff_hz", 780.0), ("resonance_pct", 16.0), ("filter_env_pct", 75.0), ("spread_pct", 20.0), ("level_db", 5.0),
+        ("sub_level_pct", 35.0), ("voice_mode", MONO), ("glide_ms", 40.0), ("lfo_rate_hz", 5.0), ("lfo_to_pitch_cents", 16.0),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Lead", "Synthwave Saw", &[
+        ("engine", SUPERSAW), ("harmonics_pct", 36.0), ("timbre_pct", 65.0), ("morph_pct", 35.0),
+        ("attack_ms", 8.0), ("decay_ms", 550.0), ("sustain_pct", 75.0), ("release_ms", 280.0),
+        ("cutoff_hz", 2400.0), ("resonance_pct", 22.0), ("filter_env_pct", 35.0), ("spread_pct", 25.0), ("level_db", 4.3),
+        ("voice_mode", LEGATO), ("glide_ms", 50.0), ("lfo_rate_hz", 4.8), ("lfo_to_pitch_cents", 14.0),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Lead", "Fluty Mono", &[
+        ("engine", ANALOG), ("harmonics_pct", UNISON), ("timbre_pct", 0.0), ("morph_pct", 8.0),
+        ("attack_ms", 55.0), ("decay_ms", 500.0), ("sustain_pct", 85.0), ("release_ms", 280.0),
+        ("cutoff_hz", 2200.0), ("resonance_pct", 5.0), ("filter_env_pct", 0.0), ("spread_pct", 10.0), ("level_db", 8.9),
+        ("voice_mode", LEGATO), ("glide_ms", 65.0), ("lfo_rate_hz", 5.2), ("lfo_to_pitch_cents", 28.0),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Lead", "Detuned Pluck Lead", &[
+        ("engine", SUPERSAW), ("harmonics_pct", 54.0), ("timbre_pct", 82.0), ("morph_pct", 55.0),
+        ("attack_ms", 1.0), ("decay_ms", 260.0), ("sustain_pct", 25.0), ("release_ms", 160.0),
+        ("cutoff_hz", 1100.0), ("resonance_pct", 18.0), ("filter_env_pct", 78.0), ("spread_pct", 30.0), ("level_db", 12.0),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Lead", "Chiptune Square", &[
+        ("engine", ANALOG), ("harmonics_pct", UNISON), ("timbre_pct", 18.0), ("morph_pct", 96.0),
+        ("attack_ms", 1.0), ("decay_ms", 120.0), ("sustain_pct", 88.0), ("release_ms", 25.0),
+        ("cutoff_hz", 12000.0), ("resonance_pct", 0.0), ("filter_env_pct", 0.0), ("spread_pct", 0.0), ("level_db", 6.5),
+        ("voice_mode", MONO),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Lead", "Trance Gate Lead", &[
+        ("engine", SUPERSAW), ("harmonics_pct", 72.0), ("timbre_pct", 95.0), ("morph_pct", 60.0),
+        ("attack_ms", 3.0), ("decay_ms", 400.0), ("sustain_pct", 95.0), ("release_ms", 180.0),
+        ("cutoff_hz", 1400.0), ("resonance_pct", 30.0), ("filter_env_pct", 0.0), ("spread_pct", 40.0), ("level_db", 2.8),
+        ("lfo_sync", SYNC_1_16), ("lfo_to_cutoff_pct", 92.0),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Lead", "Acid Lead", &[
+        ("engine", ANALOG), ("harmonics_pct", UNISON), ("timbre_pct", 22.0), ("morph_pct", 50.0),
+        ("attack_ms", 2.0), ("decay_ms", 300.0), ("sustain_pct", 55.0), ("release_ms", 100.0),
+        ("cutoff_hz", 850.0), ("resonance_pct", 78.0), ("filter_env_pct", 65.0), ("spread_pct", 0.0), ("level_db", 0.0),
+        ("voice_mode", LEGATO), ("glide_ms", 75.0),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Lead", "Laser Zap Lead", &[
+        ("engine", WAVESHAPER), ("harmonics_pct", 60.0), ("timbre_pct", 65.0), ("morph_pct", 30.0),
+        ("attack_ms", 1.0), ("decay_ms", 180.0), ("sustain_pct", 30.0), ("release_ms", 90.0),
+        ("cutoff_hz", 3800.0), ("resonance_pct", 35.0), ("filter_env_pct", 40.0), ("spread_pct", 10.0), ("level_db", 8.7),
+        ("voice_mode", MONO), ("pitch_env_st", 24.0), ("pitch_env_ms", 35.0),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Lead", "Bowed FM Solo", &[
+        ("engine", FM), ("harmonics_pct", RATIO_2), ("timbre_pct", 32.0), ("morph_pct", 62.0),
+        ("attack_ms", 180.0), ("decay_ms", 900.0), ("sustain_pct", 80.0), ("release_ms", 420.0),
+        ("cutoff_hz", 3000.0), ("resonance_pct", 10.0), ("filter_env_pct", 20.0), ("spread_pct", 20.0), ("level_db", 0.1),
+        ("voice_mode", LEGATO), ("glide_ms", 95.0), ("lfo_rate_hz", 5.5), ("lfo_to_pitch_cents", 35.0),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Lead", "Octave Supersaw", &[
+        ("engine", SUPERSAW), ("harmonics_pct", 42.0), ("timbre_pct", 72.0), ("morph_pct", 5.0),
+        ("attack_ms", 4.0), ("decay_ms", 600.0), ("sustain_pct", 88.0), ("release_ms", 350.0),
+        ("cutoff_hz", 2800.0), ("resonance_pct", 10.0), ("filter_env_pct", 0.0), ("spread_pct", 40.0), ("level_db", 0.0),
+        ("sub_level_pct", 85.0), ("voice_mode", LEGATO), ("glide_ms", 65.0), ("lfo_rate_hz", 5.0), ("lfo_to_pitch_cents", 18.0),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Lead", "Nasal Reed Lead", &[
+        ("engine", ANALOG), ("harmonics_pct", UNISON), ("timbre_pct", 34.0), ("morph_pct", 90.0),
+        ("attack_ms", 12.0), ("decay_ms", 400.0), ("sustain_pct", 82.0), ("release_ms", 120.0),
+        ("cutoff_hz", 1400.0), ("resonance_pct", 58.0), ("filter_env_pct", 10.0), ("spread_pct", 0.0), ("level_db", -2.3),
+        ("voice_mode", MONO), ("glide_ms", 25.0),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Lead", "Lo-Fi Warble Lead", &[
+        ("engine", ANALOG), ("harmonics_pct", 51.2), ("timbre_pct", 30.0), ("morph_pct", 35.0),
+        ("attack_ms", 18.0), ("decay_ms", 700.0), ("sustain_pct", 68.0), ("release_ms", 320.0),
+        ("cutoff_hz", 1500.0), ("resonance_pct", 24.0), ("filter_env_pct", 15.0), ("spread_pct", 15.0), ("level_db", 4.0),
+        ("voice_mode", LEGATO), ("glide_ms", 85.0), ("lfo_rate_hz", 3.2), ("lfo_to_pitch_cents", 32.0),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Lead", "Bell Harmonics Lead", &[
+        ("engine", FM), ("harmonics_pct", RATIO_4), ("timbre_pct", 44.0), ("morph_pct", NO_FEEDBACK),
+        ("attack_ms", 2.0), ("decay_ms", 550.0), ("sustain_pct", 38.0), ("release_ms", 650.0),
+        ("cutoff_hz", 8000.0), ("resonance_pct", 0.0), ("filter_env_pct", 20.0), ("spread_pct", 40.0), ("level_db", 3.0),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Lead", "Gritty Fold Solo", &[
+        ("engine", WAVESHAPER), ("harmonics_pct", 92.0), ("timbre_pct", 88.0), ("morph_pct", 65.0),
+        ("attack_ms", 3.0), ("decay_ms", 450.0), ("sustain_pct", 80.0), ("release_ms", 140.0),
+        ("cutoff_hz", 2600.0), ("resonance_pct", 25.0), ("filter_env_pct", 25.0), ("spread_pct", 0.0), ("level_db", -0.6),
+        ("sub_level_pct", 55.0), ("voice_mode", MONO), ("glide_ms", 70.0), ("pitch_env_st", 7.0), ("pitch_env_ms", 18.0),
+    ]),
     preset(URI_BUILTIN_SYNTH, "Pluck", "Koto String", &[
         ("engine", WAVESHAPER), ("harmonics_pct", 20.0), ("timbre_pct", 55.0), ("morph_pct", 75.0),
         ("attack_ms", 1.0), ("decay_ms", 700.0), ("sustain_pct", 0.0), ("release_ms", 350.0),
@@ -202,6 +458,56 @@ pub const FACTORY_PRESETS: &[FactoryPreset] = &[
         ("engine", ANALOG), ("harmonics_pct", UNISON), ("timbre_pct", 22.0), ("morph_pct", 58.0),
         ("attack_ms", 1.0), ("decay_ms", 300.0), ("sustain_pct", 4.0), ("release_ms", 80.0),
         ("cutoff_hz", 900.0), ("resonance_pct", 20.0), ("filter_env_pct", 35.0), ("spread_pct", 25.0), ("level_db", 11.0),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Pluck", "Harp Pluck", &[
+        ("engine", FM), ("harmonics_pct", RATIO_2), ("timbre_pct", 24.0), ("morph_pct", NO_FEEDBACK),
+        ("attack_ms", 2.0), ("decay_ms", 1050.0), ("sustain_pct", 0.0), ("release_ms", 750.0),
+        ("cutoff_hz", 2200.0), ("resonance_pct", 0.0), ("filter_env_pct", 45.0), ("spread_pct", 65.0), ("level_db", 3.3),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Pluck", "Marimba Wood", &[
+        ("engine", FM), ("harmonics_pct", RATIO_4), ("timbre_pct", 22.0), ("morph_pct", NO_FEEDBACK),
+        ("attack_ms", 1.0), ("decay_ms", 180.0), ("sustain_pct", 0.0), ("release_ms", 95.0),
+        ("cutoff_hz", 650.0), ("resonance_pct", 10.0), ("filter_env_pct", 45.0), ("spread_pct", 45.0), ("level_db", 12.0),
+        ("pitch_env_st", 4.0), ("pitch_env_ms", 10.0),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Pluck", "Pizzicato Synth", &[
+        ("engine", STRINGS), ("harmonics_pct", 25.0), ("timbre_pct", 20.0), ("morph_pct", 5.0),
+        ("attack_ms", 1.0), ("decay_ms", 240.0), ("sustain_pct", 28.0), ("release_ms", 120.0),
+        ("cutoff_hz", 1100.0), ("resonance_pct", 12.0), ("filter_env_pct", 35.0), ("spread_pct", 40.0), ("level_db", 11.2),
+        ("sub_level_pct", 55.0),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Pluck", "Tropical Pluck", &[
+        ("engine", ANALOG), ("harmonics_pct", 75.0), ("timbre_pct", 8.0), ("morph_pct", 5.0),
+        ("attack_ms", 1.0), ("decay_ms", 460.0), ("sustain_pct", 24.0), ("release_ms", 340.0),
+        ("cutoff_hz", 2400.0), ("resonance_pct", 25.0), ("filter_env_pct", 45.0), ("spread_pct", 55.0), ("level_db", 12.0),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Pluck", "Steel Drum FM", &[
+        ("engine", FM), ("harmonics_pct", RATIO_3), ("timbre_pct", 50.0), ("morph_pct", 56.0),
+        ("attack_ms", 1.0), ("decay_ms", 360.0), ("sustain_pct", 0.0), ("release_ms", 210.0),
+        ("cutoff_hz", 3600.0), ("resonance_pct", 12.0), ("filter_env_pct", 30.0), ("spread_pct", 50.0), ("level_db", 6.1),
+        ("pitch_env_st", 2.5), ("pitch_env_ms", 16.0),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Pluck", "Trance Supersaw Pluck", &[
+        ("engine", SUPERSAW), ("harmonics_pct", 88.0), ("timbre_pct", 100.0), ("morph_pct", 98.0),
+        ("attack_ms", 1.0), ("decay_ms", 280.0), ("sustain_pct", 42.0), ("release_ms", 160.0),
+        ("cutoff_hz", 5500.0), ("resonance_pct", 24.0), ("filter_env_pct", 60.0), ("spread_pct", 60.0), ("level_db", 8.6),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Pluck", "Sitar Twang", &[
+        ("engine", WAVESHAPER), ("harmonics_pct", 86.0), ("timbre_pct", 78.0), ("morph_pct", 82.0),
+        ("attack_ms", 2.0), ("decay_ms", 550.0), ("sustain_pct", 0.0), ("release_ms", 260.0),
+        ("cutoff_hz", 2400.0), ("resonance_pct", 52.0), ("filter_env_pct", 25.0), ("spread_pct", 35.0), ("level_db", 4.3),
+        ("pitch_env_st", -3.0), ("pitch_env_ms", 50.0),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Pluck", "Bubble Pluck", &[
+        ("engine", ANALOG), ("harmonics_pct", UNISON), ("timbre_pct", 10.0), ("morph_pct", 25.0),
+        ("attack_ms", 4.0), ("decay_ms", 340.0), ("sustain_pct", 38.0), ("release_ms", 140.0),
+        ("cutoff_hz", 620.0), ("resonance_pct", 68.0), ("filter_env_pct", 65.0), ("spread_pct", 45.0), ("level_db", 9.5),
+        ("pitch_env_st", 12.0), ("pitch_env_ms", 24.0),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Pluck", "Lo-Fi Noise Pluck", &[
+        ("engine", NOISE), ("harmonics_pct", 25.0), ("timbre_pct", 95.0), ("morph_pct", 65.0),
+        ("attack_ms", 4.0), ("decay_ms", 280.0), ("sustain_pct", 12.0), ("release_ms", 140.0),
+        ("cutoff_hz", 2600.0), ("resonance_pct", 32.0), ("filter_env_pct", 35.0), ("spread_pct", 40.0), ("level_db", 8.5),
     ]),
     preset(URI_BUILTIN_SYNTH, "Pad & Strings", "Solina Ensemble", &[
         ("engine", STRINGS), ("harmonics_pct", 45.0), ("timbre_pct", 60.0), ("morph_pct", 5.0),
@@ -224,6 +530,96 @@ pub const FACTORY_PRESETS: &[FactoryPreset] = &[
         ("attack_ms", 1200.0), ("decay_ms", 3000.0), ("sustain_pct", 90.0), ("release_ms", 2500.0),
         ("cutoff_hz", 350.0), ("resonance_pct", 35.0), ("filter_env_pct", 25.0), ("spread_pct", 40.0), ("level_db", 3.5),
     ]),
+    preset(URI_BUILTIN_SYNTH, "Pad & Strings", "Lush Supersaw Pad", &[
+        ("engine", SUPERSAW), ("harmonics_pct", 68.0), ("timbre_pct", 85.0), ("morph_pct", 10.0),
+        ("attack_ms", 900.0), ("decay_ms", 1800.0), ("sustain_pct", 88.0), ("release_ms", 2400.0),
+        ("cutoff_hz", 900.0), ("resonance_pct", 10.0), ("filter_env_pct", 15.0), ("spread_pct", 60.0), ("level_db", -1.3),
+        ("sub_level_pct", 45.0), ("lfo_rate_hz", 0.35), ("lfo_to_cutoff_pct", 32.0),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Pad & Strings", "Lo-Fi Tape Pad", &[
+        ("engine", ANALOG), ("harmonics_pct", 51.4), ("timbre_pct", 32.0), ("morph_pct", 40.0),
+        ("attack_ms", 420.0), ("decay_ms", 1600.0), ("sustain_pct", 76.0), ("release_ms", 1200.0),
+        ("cutoff_hz", 950.0), ("resonance_pct", 18.0), ("filter_env_pct", 10.0), ("spread_pct", 45.0), ("level_db", 1.8),
+        ("lfo_rate_hz", 1.8), ("lfo_to_pitch_cents", 26.0),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Pad & Strings", "Warm Shimmer", &[
+        ("engine", SUPERSAW), ("harmonics_pct", 50.0), ("timbre_pct", 75.0), ("morph_pct", 92.0),
+        ("attack_ms", 1400.0), ("decay_ms", 2400.0), ("sustain_pct", 92.0), ("release_ms", 2200.0),
+        ("cutoff_hz", 7500.0), ("resonance_pct", 0.0), ("filter_env_pct", 0.0), ("spread_pct", 75.0), ("level_db", 0.0),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Pad & Strings", "Dark Cinema Drone", &[
+        ("engine", ANALOG), ("harmonics_pct", 38.0), ("timbre_pct", 45.0), ("morph_pct", 50.0),
+        ("attack_ms", 2400.0), ("decay_ms", 3000.0), ("sustain_pct", 95.0), ("release_ms", 2800.0),
+        ("cutoff_hz", 220.0), ("resonance_pct", 24.0), ("filter_env_pct", 10.0), ("spread_pct", 50.0), ("level_db", -0.6),
+        ("sub_level_pct", 100.0),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Pad & Strings", "Choir Synth", &[
+        ("engine", STRINGS), ("harmonics_pct", 55.0), ("timbre_pct", 70.0), ("morph_pct", 85.0),
+        ("attack_ms", 320.0), ("decay_ms", 1400.0), ("sustain_pct", 88.0), ("release_ms", 1300.0),
+        ("cutoff_hz", 1850.0), ("resonance_pct", 68.0), ("filter_env_pct", 0.0), ("spread_pct", 65.0), ("level_db", -5.5),
+        ("lfo_rate_hz", 4.8), ("lfo_to_pitch_cents", 18.0),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Pad & Strings", "Pulse Sweep Pad", &[
+        ("engine", SUPERSAW), ("harmonics_pct", 58.0), ("timbre_pct", 80.0), ("morph_pct", 50.0),
+        ("attack_ms", 120.0), ("decay_ms", 1000.0), ("sustain_pct", 92.0), ("release_ms", 650.0),
+        ("cutoff_hz", 900.0), ("resonance_pct", 32.0), ("filter_env_pct", 0.0), ("spread_pct", 60.0), ("level_db", -2.2),
+        ("lfo_sync", SYNC_1_4), ("lfo_to_cutoff_pct", 78.0),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Pad & Strings", "Glass FM Pad", &[
+        ("engine", FM), ("harmonics_pct", RATIO_2), ("timbre_pct", 38.0), ("morph_pct", NO_FEEDBACK),
+        ("attack_ms", 900.0), ("decay_ms", 2000.0), ("sustain_pct", 72.0), ("release_ms", 1900.0),
+        ("cutoff_hz", 4800.0), ("resonance_pct", 0.0), ("filter_env_pct", 15.0), ("spread_pct", 70.0), ("level_db", -2.0),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Pad & Strings", "Airy Noise Pad", &[
+        ("engine", NOISE), ("harmonics_pct", 45.0), ("timbre_pct", 0.0), ("morph_pct", 100.0),
+        ("attack_ms", 800.0), ("decay_ms", 1600.0), ("sustain_pct", 85.0), ("release_ms", 1500.0),
+        ("cutoff_hz", 2400.0), ("resonance_pct", 40.0), ("filter_env_pct", 15.0), ("spread_pct", 50.0), ("level_db", 0.5),
+        ("lfo_rate_hz", 0.25), ("lfo_to_cutoff_pct", 35.0),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Pad & Strings", "Eighties Strings", &[
+        ("engine", STRINGS), ("harmonics_pct", 78.0), ("timbre_pct", 100.0), ("morph_pct", 0.0),
+        ("attack_ms", 35.0), ("decay_ms", 800.0), ("sustain_pct", 96.0), ("release_ms", 1800.0),
+        ("cutoff_hz", 16000.0), ("resonance_pct", 0.0), ("filter_env_pct", 0.0), ("spread_pct", 60.0), ("level_db", -0.5),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Pad & Strings", "Submerged Pad", &[
+        ("engine", WAVESHAPER), ("harmonics_pct", 40.0), ("timbre_pct", 42.0), ("morph_pct", 25.0),
+        ("attack_ms", 300.0), ("decay_ms", 2600.0), ("sustain_pct", 85.0), ("release_ms", 1800.0),
+        ("cutoff_hz", 420.0), ("resonance_pct", 55.0), ("filter_env_pct", 10.0), ("spread_pct", 40.0), ("level_db", -4.5),
+        ("lfo_sync", SYNC_1_4), ("lfo_to_cutoff_pct", 55.0),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Pad & Strings", "Tremolo Swell", &[
+        ("engine", ANALOG), ("harmonics_pct", 52.0), ("timbre_pct", 40.0), ("morph_pct", 50.0),
+        ("attack_ms", 260.0), ("decay_ms", 1200.0), ("sustain_pct", 88.0), ("release_ms", 800.0),
+        ("cutoff_hz", 650.0), ("resonance_pct", 26.0), ("filter_env_pct", 0.0), ("spread_pct", 55.0), ("level_db", 0.8),
+        ("lfo_sync", SYNC_1_8), ("lfo_to_cutoff_pct", 85.0),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Pad & Strings", "Hyper Saw Chord", &[
+        ("engine", SUPERSAW), ("harmonics_pct", 76.0), ("timbre_pct", 96.0), ("morph_pct", 62.0),
+        ("attack_ms", 10.0), ("decay_ms", 450.0), ("sustain_pct", 62.0), ("release_ms", 280.0),
+        ("cutoff_hz", 3400.0), ("resonance_pct", 12.0), ("filter_env_pct", 70.0), ("spread_pct", 50.0), ("level_db", 1.5),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Pad & Strings", "Octave Drift Pad", &[
+        ("engine", ANALOG), ("harmonics_pct", 75.5), ("timbre_pct", 28.0), ("morph_pct", 35.0),
+        ("attack_ms", 480.0), ("decay_ms", 1600.0), ("sustain_pct", 84.0), ("release_ms", 1400.0),
+        ("cutoff_hz", 2200.0), ("resonance_pct", 15.0), ("filter_env_pct", 15.0), ("spread_pct", 65.0), ("level_db", 0.9),
+        ("lfo_rate_hz", 0.6), ("lfo_to_cutoff_pct", 25.0), ("lfo_to_pitch_cents", 14.0),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Pad & Strings", "Pitched Wind Pad", &[
+        ("engine", NOISE), ("harmonics_pct", 68.0), ("timbre_pct", 88.0), ("morph_pct", 95.0),
+        ("attack_ms", 950.0), ("decay_ms", 2000.0), ("sustain_pct", 82.0), ("release_ms", 1600.0),
+        ("cutoff_hz", 950.0), ("resonance_pct", 52.0), ("filter_env_pct", 15.0), ("spread_pct", 50.0), ("level_db", -4.5),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Pad & Strings", "Velvet Sub Pad", &[
+        ("engine", FM), ("harmonics_pct", RATIO_1), ("timbre_pct", 10.0), ("morph_pct", NO_FEEDBACK),
+        ("attack_ms", 360.0), ("decay_ms", 1500.0), ("sustain_pct", 90.0), ("release_ms", 1200.0),
+        ("cutoff_hz", 620.0), ("resonance_pct", 0.0), ("filter_env_pct", 0.0), ("spread_pct", 45.0), ("level_db", -3.9),
+        ("sub_level_pct", 75.0),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Pad & Strings", "Bell Swell Pad", &[
+        ("engine", FM), ("harmonics_pct", 70.5), ("timbre_pct", 42.0), ("morph_pct", NO_FEEDBACK),
+        ("attack_ms", 1200.0), ("decay_ms", 2400.0), ("sustain_pct", 65.0), ("release_ms", 2200.0),
+        ("cutoff_hz", 3800.0), ("resonance_pct", 0.0), ("filter_env_pct", 20.0), ("spread_pct", 75.0), ("level_db", -2.5),
+    ]),
     preset(URI_BUILTIN_SYNTH, "Brass & FX", "Polysynth Brass", &[
         ("engine", ANALOG), ("harmonics_pct", 52.2), ("timbre_pct", 18.0), ("morph_pct", 50.0),
         ("attack_ms", 55.0), ("decay_ms", 700.0), ("sustain_pct", 75.0), ("release_ms", 220.0),
@@ -234,6 +630,75 @@ pub const FACTORY_PRESETS: &[FactoryPreset] = &[
         ("engine", ANALOG), ("harmonics_pct", 52.0), ("timbre_pct", 75.0), ("morph_pct", 50.0),
         ("attack_ms", 3500.0), ("decay_ms", 400.0), ("sustain_pct", 100.0), ("release_ms", 600.0),
         ("cutoff_hz", 200.0), ("resonance_pct", 70.0), ("filter_env_pct", 100.0), ("spread_pct", 40.0), ("level_db", 4.5),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Brass & FX", "White Noise", &[
+        ("engine", NOISE), ("harmonics_pct", 0.0), ("timbre_pct", 0.0), ("morph_pct", 80.0),
+        ("attack_ms", 5.0), ("decay_ms", 300.0), ("sustain_pct", 100.0), ("release_ms", 120.0),
+        ("cutoff_hz", 18000.0), ("resonance_pct", 0.0), ("filter_env_pct", 0.0), ("spread_pct", 0.0), ("level_db", -1.2),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Brass & FX", "Pink Noise Bed", &[
+        ("engine", NOISE), ("harmonics_pct", 50.0), ("timbre_pct", 0.0), ("morph_pct", 95.0),
+        ("attack_ms", 300.0), ("decay_ms", 500.0), ("sustain_pct", 100.0), ("release_ms", 600.0),
+        ("cutoff_hz", 8500.0), ("resonance_pct", 0.0), ("filter_env_pct", 0.0), ("spread_pct", 0.0), ("level_db", 4.5),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Brass & FX", "Brown Rumble", &[
+        ("engine", NOISE), ("harmonics_pct", 100.0), ("timbre_pct", 0.0), ("morph_pct", 60.0),
+        ("attack_ms", 200.0), ("decay_ms", 800.0), ("sustain_pct", 100.0), ("release_ms", 700.0),
+        ("cutoff_hz", 420.0), ("resonance_pct", 12.0), ("filter_env_pct", 0.0), ("spread_pct", 0.0), ("level_db", 7.8),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Brass & FX", "Noise Riser", &[
+        ("engine", NOISE), ("harmonics_pct", 15.0), ("timbre_pct", 0.0), ("morph_pct", 100.0),
+        ("attack_ms", 3600.0), ("decay_ms", 300.0), ("sustain_pct", 100.0), ("release_ms", 500.0),
+        ("cutoff_hz", 160.0), ("resonance_pct", 55.0), ("filter_env_pct", 100.0), ("spread_pct", 0.0), ("level_db", 1.5),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Brass & FX", "Downlifter Sweep", &[
+        ("engine", NOISE), ("harmonics_pct", 20.0), ("timbre_pct", 0.0), ("morph_pct", 100.0),
+        ("attack_ms", 5.0), ("decay_ms", 3400.0), ("sustain_pct", 8.0), ("release_ms", 800.0),
+        ("cutoff_hz", 180.0), ("resonance_pct", 48.0), ("filter_env_pct", 100.0), ("spread_pct", 0.0), ("level_db", 11.0),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Brass & FX", "Sub Drop 808", &[
+        ("engine", FM), ("harmonics_pct", RATIO_1), ("timbre_pct", 4.0), ("morph_pct", NO_FEEDBACK),
+        ("attack_ms", 2.0), ("decay_ms", 2800.0), ("sustain_pct", 0.0), ("release_ms", 600.0),
+        ("cutoff_hz", 360.0), ("resonance_pct", 0.0), ("filter_env_pct", 0.0), ("spread_pct", 0.0), ("level_db", 9.0),
+        ("sub_level_pct", 80.0), ("voice_mode", MONO), ("pitch_env_st", 24.0), ("pitch_env_ms", 500.0),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Brass & FX", "Juno Brass", &[
+        ("engine", ANALOG), ("harmonics_pct", 51.6), ("timbre_pct", 38.0), ("morph_pct", 48.0),
+        ("attack_ms", 26.0), ("decay_ms", 520.0), ("sustain_pct", 62.0), ("release_ms", 180.0),
+        ("cutoff_hz", 720.0), ("resonance_pct", 18.0), ("filter_env_pct", 76.0), ("spread_pct", 40.0), ("level_db", 2.8),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Brass & FX", "Synthwave Stab", &[
+        ("engine", SUPERSAW), ("harmonics_pct", 55.0), ("timbre_pct", 88.0), ("morph_pct", 58.0),
+        ("attack_ms", 4.0), ("decay_ms", 320.0), ("sustain_pct", 24.0), ("release_ms", 180.0),
+        ("cutoff_hz", 1100.0), ("resonance_pct", 16.0), ("filter_env_pct", 74.0), ("spread_pct", 50.0), ("level_db", 10.5),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Brass & FX", "Orchestral Horns", &[
+        ("engine", STRINGS), ("harmonics_pct", 38.0), ("timbre_pct", 42.0), ("morph_pct", 12.0),
+        ("attack_ms", 140.0), ("decay_ms", 800.0), ("sustain_pct", 85.0), ("release_ms", 340.0),
+        ("cutoff_hz", 1100.0), ("resonance_pct", 8.0), ("filter_env_pct", 48.0), ("spread_pct", 45.0), ("level_db", 2.6),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Brass & FX", "Rave Hoover", &[
+        ("engine", SUPERSAW), ("harmonics_pct", 92.0), ("timbre_pct", 95.0), ("morph_pct", 30.0),
+        ("attack_ms", 8.0), ("decay_ms", 500.0), ("sustain_pct", 80.0), ("release_ms", 220.0),
+        ("cutoff_hz", 3600.0), ("resonance_pct", 24.0), ("filter_env_pct", 25.0), ("spread_pct", 40.0), ("level_db", 1.2),
+        ("pitch_env_st", -12.0), ("pitch_env_ms", 180.0), ("lfo_rate_hz", 4.5), ("lfo_to_pitch_cents", 38.0),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Brass & FX", "Sci-Fi Siren", &[
+        ("engine", FM), ("harmonics_pct", RATIO_2), ("timbre_pct", 46.0), ("morph_pct", 68.0),
+        ("attack_ms", 12.0), ("decay_ms", 400.0), ("sustain_pct", 100.0), ("release_ms", 240.0),
+        ("cutoff_hz", 4500.0), ("resonance_pct", 22.0), ("filter_env_pct", 0.0), ("spread_pct", 30.0), ("level_db", 1.8),
+        ("voice_mode", MONO), ("lfo_rate_hz", 6.5), ("lfo_to_pitch_cents", 100.0),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Brass & FX", "Bitcrushed Radio", &[
+        ("engine", NOISE), ("harmonics_pct", 5.0), ("timbre_pct", 92.0), ("morph_pct", 70.0),
+        ("attack_ms", 5.0), ("decay_ms", 400.0), ("sustain_pct", 100.0), ("release_ms", 180.0),
+        ("cutoff_hz", 6500.0), ("resonance_pct", 65.0), ("filter_env_pct", 0.0), ("spread_pct", 0.0), ("level_db", -0.4),
+    ]),
+    preset(URI_BUILTIN_SYNTH, "Brass & FX", "Rhythmic Chopper", &[
+        ("engine", NOISE), ("harmonics_pct", 5.0), ("timbre_pct", 0.0), ("morph_pct", 90.0),
+        ("attack_ms", 5.0), ("decay_ms", 400.0), ("sustain_pct", 100.0), ("release_ms", 120.0),
+        ("cutoff_hz", 320.0), ("resonance_pct", 25.0), ("filter_env_pct", 0.0), ("spread_pct", 0.0), ("level_db", 10.4),
+        ("lfo_sync", SYNC_1_8), ("lfo_to_cutoff_pct", 100.0),
     ]),
 
     // ── Drums ──

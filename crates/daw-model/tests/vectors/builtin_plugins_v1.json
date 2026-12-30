@@ -330,14 +330,16 @@
         "name": "Engine",
         "unit": "enum",
         "min": 0.0,
-        "max": 3.0,
+        "max": 5.0,
         "default": 0.0,
         "step": 1.0,
         "enum_labels": [
           "Analog",
           "FM",
           "Waveshaper",
-          "Strings"
+          "Strings",
+          "Noise",
+          "Supersaw"
         ]
       },
       {
@@ -458,6 +460,108 @@
         "min": -48.0,
         "max": 12.0,
         "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 14,
+        "key": "sub_level_pct",
+        "name": "Sub Level",
+        "unit": "percent",
+        "min": 0.0,
+        "max": 100.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 15,
+        "key": "voice_mode",
+        "name": "Voice Mode",
+        "unit": "enum",
+        "min": 0.0,
+        "max": 2.0,
+        "default": 0.0,
+        "step": 1.0,
+        "enum_labels": [
+          "Poly",
+          "Mono",
+          "Legato"
+        ]
+      },
+      {
+        "param_id": 16,
+        "key": "glide_ms",
+        "name": "Glide",
+        "unit": "ms",
+        "min": 0.0,
+        "max": 1000.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 17,
+        "key": "lfo_rate_hz",
+        "name": "LFO Rate",
+        "unit": "hz",
+        "min": 0.05,
+        "max": 20.0,
+        "default": 2.0,
+        "step": null
+      },
+      {
+        "param_id": 18,
+        "key": "lfo_sync",
+        "name": "LFO Sync",
+        "unit": "enum",
+        "min": 0.0,
+        "max": 4.0,
+        "default": 0.0,
+        "step": 1.0,
+        "enum_labels": [
+          "Free",
+          "1/4",
+          "1/8",
+          "1/8D",
+          "1/16"
+        ]
+      },
+      {
+        "param_id": 19,
+        "key": "lfo_to_cutoff_pct",
+        "name": "LFO Cutoff",
+        "unit": "percent",
+        "min": 0.0,
+        "max": 100.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 20,
+        "key": "lfo_to_pitch_cents",
+        "name": "LFO Pitch",
+        "unit": "linear",
+        "min": 0.0,
+        "max": 100.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 21,
+        "key": "pitch_env_st",
+        "name": "Pitch Env",
+        "unit": "linear",
+        "min": -24.0,
+        "max": 24.0,
+        "default": 0.0,
+        "step": null
+      },
+      {
+        "param_id": 22,
+        "key": "pitch_env_ms",
+        "name": "Pitch Decay",
+        "unit": "ms",
+        "min": 5.0,
+        "max": 500.0,
+        "default": 60.0,
         "step": null
       }
     ]

@@ -69,9 +69,9 @@ describe("studio effects", () => {
     expect(curve()).not.toBe(crunch);
 
     const engine = descriptor("synth").params.find((p) => p.key === "engine")!;
-    expect(engine.enum_labels).toEqual(["Analog", "FM", "Waveshaper", "Strings"]);
+    expect(engine.enum_labels).toEqual(["Analog", "FM", "Waveshaper", "Strings", "Noise", "Supersaw"]);
     expect(formatParamValue(engine.unit, 2, engine.enum_labels)).toBe("Waveshaper");
-    expect([0, 0.3, 0.5, 1].map(createParamTaper(engine).uToValue)).toEqual([0, 1, 2, 3]);
+    expect([0, 0.2, 0.4, 0.6, 0.8, 1].map(createParamTaper(engine).uToValue)).toEqual([0, 1, 2, 3, 4, 5]);
   });
 
   it.each(["limiter", "gate", "drive", "mod", "utility", "comp", "delay", "filter", "tape"])("draws %s at the ends of every range", async (name) => {

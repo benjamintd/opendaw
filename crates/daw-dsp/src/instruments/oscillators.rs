@@ -6,7 +6,8 @@
 //! Frequencies are in cycles per sample. Controls are `0..=1` and glide over each call.
 
 use super::tables::{FM_RATIO, FOLD, WAVESHAPES};
-use super::{Glide, one_pole, pitch_to_frequency, semitones_to_ratio};
+use super::{Glide, Noise, one_pole, pitch_to_frequency, semitones_to_ratio};
+use crate::math::flush_denormal;
 
 const MAX_FREQUENCY: f32 = 0.25;
 const NOTCH_DEPTH: f32 = 0.2;
@@ -315,26 +316,50 @@ pub(super) enum Source {
     Fm(Fm),
     Shaper(Shaper),
     Strings(Strings),
+    Noise(NoiseSource),
+    Supersaw(Supersaw),
 }
 
 impl Source {
-    pub fn new(engine: u32, pitch: f32, tone: Tone) -> Self {
+    pub fn new(engine: u32, pitch: f32, tone: Tone, note_id: u32) -> Self {
         use daw_model::plugins::synth_engine;
         match engine {
             synth_engine::FM => Self::Fm(Fm::new(pitch, tone)),
             synth_engine::WAVESHAPER => Self::Shaper(Shaper::new(pitch, tone)),
             synth_engine::STRINGS => Self::Strings(Strings::new(pitch, tone)),
+            synth_engine::NOISE => Self::Noise(NoiseSource::new(pitch, tone, note_id)),
+            synth_engine::SUPERSAW => Self::Supersaw(Supersaw::new(pitch, tone)),
             _ => Self::Analog(Analog::new(pitch, tone)),
         }
     }
 
-    /// Adds the sound to `out`.
+    pub fn is_stereo(&self) -> bool {
+        matches!(self, Self::Noise(_) | Self::Supersaw(_))
+    }
+
+    /// Adds the mono sound to `out`.
     pub fn render_add(&mut self, pitch: f32, tone: Tone, out: &mut [f32]) {
         match self {
             Self::Analog(s) => s.render_add(pitch, tone, out),
             Self::Fm(s) => s.render_add(pitch, tone, out),
             Self::Shaper(s) => s.render_add(pitch, tone, out),
             Self::Strings(s) => s.render_add(pitch, tone, out),
+            Self::Noise(_) | Self::Supersaw(_) => {}
+        }
+    }
+
+    /// Adds the stereo sound to `out_l` and `out_r`.
+    pub fn render_add_stereo(
+        &mut self,
+        pitch: f32,
+        tone: Tone,
+        out_l: &mut [f32],
+        out_r: &mut [f32],
+    ) {
+        match self {
+            Self::Noise(s) => s.render_add_stereo(pitch, tone, out_l, out_r),
+            Self::Supersaw(s) => s.render_add_stereo(pitch, tone, out_l, out_r),
+            _ => {}
         }
     }
 }
@@ -785,6 +810,264 @@ impl DivideDown {
     }
 }
 
+/// Deterministic stereo noise generator with spectral tilt (white -> pink -> brown),
+/// clocked sample-and-hold grit tracking MIDI pitch, and stereo decorrelation width.
+#[derive(Copy, Clone, Debug)]
+pub(super) struct NoiseSource {
+    rng_l: Noise,
+    rng_r: Noise,
+    /// Paul Kellet 3-stage pinking filter + 1-pole brown state, per channel.
+    pink_l: [f32; 3],
+    pink_r: [f32; 3],
+    brown_l: f32,
+    brown_r: f32,
+    sh_phase: f32,
+    held_l: f32,
+    held_r: f32,
+    clock_rate: Glide,
+    tilt: Glide,
+    width: Glide,
+}
+
+impl NoiseSource {
+    fn clock_target(pitch: f32, timbre: f32) -> f32 {
+        if timbre <= 0.0 {
+            return 1.0;
+        }
+        let target = (pitch_to_frequency(pitch) * 8.0).clamp(0.002, 0.5);
+        libm::powf(target, timbre)
+    }
+
+    fn new(pitch: f32, tone: Tone, note_id: u32) -> Self {
+        let seed_l = (note_id
+            .wrapping_mul(747_796_405)
+            .wrapping_add(2_891_336_453))
+            ^ ((pitch as u32).wrapping_mul(277_803_737))
+            | 1;
+        let seed_r = seed_l
+            .wrapping_mul(2_246_822_519)
+            .wrapping_add(326_648_991)
+            | 1;
+        let mut rng_l = Noise(seed_l);
+        let mut rng_r = Noise(seed_r);
+        let held_l = 2.0 * rng_l.next() - 1.0;
+        let held_r = 2.0 * rng_r.next() - 1.0;
+        Self {
+            rng_l,
+            rng_r,
+            pink_l: [0.0; 3],
+            pink_r: [0.0; 3],
+            brown_l: 0.0,
+            brown_r: 0.0,
+            sh_phase: 0.0,
+            held_l,
+            held_r,
+            clock_rate: Glide(Self::clock_target(pitch, tone.timbre)),
+            tilt: Glide(tone.harmonics),
+            width: Glide(tone.morph),
+        }
+    }
+
+    #[inline]
+    fn shape_channel(white: f32, tilt: f32, pink: &mut [f32; 3], brown: &mut f32) -> f32 {
+        pink[0] = flush_denormal(0.997_65 * pink[0] + white * 0.099_046_0);
+        pink[1] = flush_denormal(0.963_00 * pink[1] + white * 0.296_516_4);
+        pink[2] = flush_denormal(0.570_00 * pink[2] + white * 1.052_691_3);
+        let p = libm::tanhf((pink[0] + pink[1] + pink[2] + white * 0.184_8) * 0.22) * 1.1;
+        *brown = flush_denormal(*brown + 0.025 * (white - *brown));
+        let b = libm::tanhf(*brown * 4.5) * 1.1;
+        let w = white * 0.85;
+        if tilt <= 0.5 {
+            let t = tilt * 2.0;
+            w + (p - w) * t
+        } else {
+            let t = (tilt - 0.5) * 2.0;
+            p + (b - p) * t
+        }
+    }
+
+    fn render_add_stereo(
+        &mut self,
+        pitch: f32,
+        tone: Tone,
+        out_l: &mut [f32],
+        out_r: &mut [f32],
+    ) {
+        let n = out_l.len();
+        let (mut rate, rate_step) = self
+            .clock_rate
+            .to(Self::clock_target(pitch, tone.timbre), n);
+        let (mut tilt, tilt_step) = self.tilt.to(tone.harmonics, n);
+        let (mut width, width_step) = self.width.to(tone.morph, n);
+
+        for (l, r) in out_l.iter_mut().zip(out_r.iter_mut()) {
+            rate += rate_step;
+            tilt += tilt_step;
+            width += width_step;
+
+            self.sh_phase += rate;
+            if self.sh_phase >= 1.0 {
+                self.sh_phase -= libm::floorf(self.sh_phase);
+                self.held_l = 2.0 * self.rng_l.next() - 1.0;
+                self.held_r = 2.0 * self.rng_r.next() - 1.0;
+            }
+
+            let sig_l = Self::shape_channel(self.held_l, tilt, &mut self.pink_l, &mut self.brown_l);
+            let sig_r = Self::shape_channel(self.held_r, tilt, &mut self.pink_r, &mut self.brown_r);
+            let inv = 1.0 - width;
+            let norm = 1.0 / libm::sqrtf(inv * inv + width * width);
+            *l += sig_l;
+            *r += (sig_l * inv + sig_r * width) * norm;
+        }
+    }
+}
+
+/// 2-point polynomial BLEP correction for a sawtooth step of height 2.
+#[inline]
+fn polyblep(t: f32, dt: f32) -> f32 {
+    if t < dt {
+        let x = t / dt;
+        x + x - x * x - 1.0
+    } else if t > 1.0 - dt {
+        let x = (t - 1.0) / dt;
+        x * x + x + x + 1.0
+    } else {
+        0.0
+    }
+}
+
+/// 7-voice stereo-detuned JP-8000-style supersaw stack.
+/// `harmonics` = detune spread, `timbre` = side-oscillator mix, `morph` = sub/octave + HPF warmth.
+#[derive(Copy, Clone, Debug)]
+pub(super) struct Supersaw {
+    phases: [f32; 7],
+    oct_phase: f32,
+    hpf_l: f32,
+    hpf_r: f32,
+    frequency: Glide,
+    detune: Glide,
+    mix: Glide,
+    morph: Glide,
+}
+
+impl Supersaw {
+    /// Classic JP-8000 asymmetric 7-saw detune offsets.
+    const OFFSETS: [f32; 7] = [
+        -0.110_023_13,
+        -0.062_884_39,
+        -0.019_523_56,
+        0.0,
+        0.019_912_21,
+        0.062_165_38,
+        0.107_452_42,
+    ];
+    /// Deterministic staggered starting phases so all 7 saws don't sum to a spike on sample 0.
+    const INIT_PHASES: [f32; 7] = [0.0, 0.17, 0.37, 0.53, 0.71, 0.83, 0.91];
+    /// Symmetric stereo pan weights `[L, R]` per voice.
+    const PAN: [[f32; 2]; 7] = [
+        [0.92, 0.39],
+        [0.45, 0.89],
+        [0.83, 0.56],
+        [0.707_106_77, 0.707_106_77],
+        [0.56, 0.83],
+        [0.89, 0.45],
+        [0.39, 0.92],
+    ];
+
+    fn detune_amount(harmonics: f32) -> f32 {
+        harmonics * harmonics * 0.75 + harmonics * 0.08
+    }
+
+    fn new(pitch: f32, tone: Tone) -> Self {
+        Self {
+            phases: Self::INIT_PHASES,
+            oct_phase: 0.25,
+            hpf_l: 0.0,
+            hpf_r: 0.0,
+            frequency: Glide(pitch_to_frequency(pitch).min(0.45)),
+            detune: Glide(Self::detune_amount(tone.harmonics)),
+            mix: Glide(tone.timbre),
+            morph: Glide(tone.morph),
+        }
+    }
+
+    fn render_add_stereo(
+        &mut self,
+        pitch: f32,
+        tone: Tone,
+        out_l: &mut [f32],
+        out_r: &mut [f32],
+    ) {
+        let n = out_l.len();
+        let (mut base_f, f_step) = self.frequency.to(pitch_to_frequency(pitch).min(0.45), n);
+        let (mut detune, detune_step) = self.detune.to(Self::detune_amount(tone.harmonics), n);
+        let (mut mix, mix_step) = self.mix.to(tone.timbre, n);
+        let (mut morph, morph_step) = self.morph.to(tone.morph, n);
+
+        for (l, r) in out_l.iter_mut().zip(out_r.iter_mut()) {
+            base_f += f_step;
+            detune += detune_step;
+            mix += mix_step;
+            morph += morph_step;
+
+            let center_g = 1.0 - 0.55 * mix;
+            let side_g = 0.38 * mix;
+            let norm = 1.05 / libm::sqrtf(center_g * center_g + 6.0 * side_g * side_g);
+
+            let mut acc_l = 0.0;
+            let mut acc_r = 0.0;
+            for k in 0..7 {
+                let dt = (base_f * (1.0 + Self::OFFSETS[k] * detune)).clamp(1e-6, 0.48);
+                let mut ph = self.phases[k] + dt;
+                if ph >= 1.0 {
+                    ph -= 1.0;
+                }
+                self.phases[k] = ph;
+                let saw = (2.0 * ph - 1.0) - polyblep(ph, dt);
+                let g = if k == 3 { center_g } else { side_g } * norm;
+                acc_l += saw * g * Self::PAN[k][0];
+                acc_r += saw * g * Self::PAN[k][1];
+            }
+
+            // Morph < 0.5 blends warm -1 octave undertone; Morph > 0.5 blends +1 octave shimmer
+            // and tightens low end with a JP-8000-style tracking high-pass.
+            if morph < 0.5 {
+                let sub_amt = (0.5 - morph) * 0.7;
+                let dt = (base_f * 0.5).clamp(1e-6, 0.48);
+                self.oct_phase += dt;
+                if self.oct_phase >= 1.0 {
+                    self.oct_phase -= 1.0;
+                }
+                let tri = 1.0 - 4.0 * (self.oct_phase - 0.5).abs();
+                let add = tri * sub_amt * 0.5;
+                acc_l += add;
+                acc_r += add;
+            } else if morph > 0.5 {
+                let hi_amt = (morph - 0.5) * 2.0;
+                let dt = (base_f * 2.0).clamp(1e-6, 0.48);
+                self.oct_phase += dt;
+                if self.oct_phase >= 1.0 {
+                    self.oct_phase -= 1.0;
+                }
+                let hi_saw = (2.0 * self.oct_phase - 1.0) - polyblep(self.oct_phase, dt);
+                let add = hi_saw * hi_amt * 0.22;
+                acc_l += add;
+                acc_r += add;
+
+                // Gentle tracking high-pass to clear low-mid mud on bright supersaw stacks.
+                let hpf_c = (base_f * 3.5).clamp(0.002, 0.35);
+                self.hpf_l = flush_denormal(self.hpf_l + hpf_c * (acc_l - self.hpf_l));
+                self.hpf_r = flush_denormal(self.hpf_r + hpf_c * (acc_r - self.hpf_r));
+                acc_l -= self.hpf_l * hi_amt * 0.55;
+                acc_r -= self.hpf_r * hi_amt * 0.55;
+            }
+
+            *l += acc_l;
+            *r += acc_r;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -806,7 +1089,7 @@ mod tests {
     #[test]
     fn sources_stay_finite_and_bounded_for_all_controls_and_pitches() {
         let steps = [0.0, 0.3, 0.5, 0.77, 1.0];
-        for engine in 0..4 {
+        for engine in 0..6 {
             for pitch in [0.0, 21.0, 60.0, 96.0, 127.0] {
                 for harmonics in steps {
                     for timbre in steps {
@@ -816,14 +1099,23 @@ mod tests {
                                 timbre,
                                 morph,
                             };
-                            let mut source = Source::new(engine, pitch, tone);
-                            let mut out = [0.0f32; 512];
-                            for block in out.chunks_mut(128) {
-                                source.render_add(pitch, tone, block);
+                            let mut source = Source::new(engine, pitch, tone, 42);
+                            let mut out_l = [0.0f32; 512];
+                            let mut out_r = [0.0f32; 512];
+                            for (bl, br) in out_l.chunks_mut(128).zip(out_r.chunks_mut(128)) {
+                                if source.is_stereo() {
+                                    source.render_add_stereo(pitch, tone, bl, br);
+                                } else {
+                                    source.render_add(pitch, tone, bl);
+                                }
                             }
-                            let peak = out.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+                            let peak = out_l
+                                .iter()
+                                .chain(out_r.iter())
+                                .fold(0.0f32, |m, x| m.max(x.abs()));
                             assert!(
-                                out.iter().all(|x| x.is_finite()) && peak < 1.6,
+                                out_l.iter().chain(out_r.iter()).all(|x| x.is_finite())
+                                    && peak < 1.6,
                                 "engine {engine} pitch {pitch} {tone:?}: {peak}"
                             );
                         }
