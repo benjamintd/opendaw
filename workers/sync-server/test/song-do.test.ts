@@ -102,6 +102,7 @@ describe("ApplyBatch over HTTP", () => {
       applied_count: 10,
       superseded_cells: [],
       skipped_conflicts: 0,
+      warnings: [],
     });
     expect(await pushBatch(songId, token, batch)).toEqual(ack);
     expect((await sync(songId, token)).head_seq).toBe(2);

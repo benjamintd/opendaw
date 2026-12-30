@@ -119,6 +119,7 @@ impl Song {
     pub fn collaborator_edit(&mut self, writes: Vec<(CellKey, CellValue)>, ahead_ms: u64) {
         let who = actor(0xC0);
         let batch = ChangeBatch {
+            group_id: None,
             batch_id: eid(0x9000 + self.head as u32),
             hlc: Hlc::new(self.now_ms() + ahead_ms, 0, who),
             label: "Collaborator edit".into(),
@@ -162,6 +163,7 @@ impl Song {
             });
         }
         BatchAck {
+            warnings: vec![],
             batch_id,
             server_seq: self.head,
             applied_count,
@@ -173,6 +175,7 @@ impl Song {
     fn cached_ack(&self, id: EntityId) -> Option<BatchAck> {
         let e = self.history.iter().find(|e| e.batch.batch_id == id)?;
         Some(BatchAck {
+            warnings: vec![],
             batch_id: id,
             server_seq: e.seq,
             applied_count: e.applied_count,

@@ -268,6 +268,12 @@
       "input_json": "{\"batch_id\":\"01900000-0000-7000-8000-0000000000ff\",\"hlc\":{\"wall_ms\":1735468800000,\"counter\":0,\"actor_id\":\"01900000-0000-7000-8000-0000000000aa\"},\"label\":\"Pad samples\",\"assets\":[],\"writes\":[[{\"table\":12,\"entity_id\":\"01900000-0000-7000-8000-000000000030\",\"field_id\":0},{\"type\":\"finite_f32\",\"value\":0.0}]]}",
       "expect_ok": false,
       "expected_error_code": "invalid_batch"
+    },
+    {
+      "name": "valid_group_id",
+      "input_json": "{\"batch_id\":\"01900000-0000-7000-8000-0000000000ff\",\"group_id\":\"01900000-0000-7000-8000-000000000070\",\"hlc\":{\"wall_ms\":1735468800000,\"counter\":0,\"actor_id\":\"01900000-0000-7000-8000-0000000000aa\"},\"label\":\"Pad samples\",\"assets\":[],\"writes\":[[{\"table\":12,\"entity_id\":\"01900000-0000-7000-8000-000000000030\",\"field_id\":1},{\"type\":\"unset\"}]]}",
+      "expect_ok": true,
+      "expected_canonical_json": "{\"batch_id\":\"01900000-0000-7000-8000-0000000000ff\",\"group_id\":\"01900000-0000-7000-8000-000000000070\",\"hlc\":{\"wall_ms\":1735468800000,\"counter\":0,\"actor_id\":\"01900000-0000-7000-8000-0000000000aa\"},\"label\":\"Pad samples\",\"assets\":[],\"writes\":[[{\"table\":12,\"entity_id\":\"01900000-0000-7000-8000-000000000030\",\"field_id\":1},{\"type\":\"unset\"}]]}"
     }
   ]
 }

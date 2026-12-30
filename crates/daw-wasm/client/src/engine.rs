@@ -485,6 +485,7 @@ mod tests {
                         vec![]
                     };
                     let batch = ChangeBatch {
+                        group_id: None,
                         batch_id,
                         hlc: engine.tick(now).unwrap(),
                         label: "Edit".into(),
@@ -576,6 +577,7 @@ mod tests {
         .unwrap();
         for n in 0..=MAX_UNCONFIRMED_BATCHES as u64 {
             let batch = ChangeBatch {
+                group_id: None,
                 batch_id: id(5, n),
                 hlc: engine.tick(NOW).unwrap(),
                 label: String::new(),
