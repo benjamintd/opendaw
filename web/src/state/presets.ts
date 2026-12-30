@@ -28,6 +28,32 @@ export interface PresetFolder {
   items: PresetItem[];
 }
 
+const factoryKey = (uri: string, name: string) => `${uri}#${name}`;
+export const userPresetKey = (id: string) => `user#${id}`;
+
+/** The presets of one plugin: those that ship with it by category, then the user's own. */
+export function presetsOf(uri: string, userPresets: readonly UserPreset[]): Array<PresetItem & { category: string }> {
+  return [
+    ...FACTORY_PRESETS.filter((p) => p.plugin_uri === uri).map(({ category, name, params }) => ({
+      key: factoryKey(uri, name),
+      pluginUri: uri,
+      name,
+      params,
+      category,
+    })),
+    ...userPresets
+      .filter((p) => p.plugin_uri === uri)
+      .map(({ id, name, params }) => ({
+        key: userPresetKey(id),
+        pluginUri: uri,
+        name,
+        params,
+        userId: id,
+        category: "User Presets",
+      })),
+  ];
+}
+
 export const USER_FOLDER_KEY = "user";
 const INSTRUMENT_LABELS: Readonly<Record<string, string>> = {
   [SYNTH_URI]: "Synth",
@@ -62,7 +88,7 @@ export function buildPresetTree(
       (isInstrument && INSTRUMENT_LABELS[uri]) || plugin.name,
     );
     const folder = category ? childFolder(home, `${uri}/${category}`, category) : home;
-    folder.items.push({ key: `${uri}#${name}`, pluginUri: uri, name, params });
+    folder.items.push({ key: factoryKey(uri, name), pluginUri: uri, name, params });
   }
   instruments.sort((a, b) => order(a.key) - order(b.key));
 
@@ -71,7 +97,7 @@ export function buildPresetTree(
     const plugin = byUri.get(uri);
     if (!plugin) continue;
     childFolder(user, `user/${uri}`, INSTRUMENT_LABELS[uri] ?? plugin.name).items.push({
-      key: `user#${id}`,
+      key: userPresetKey(id),
       pluginUri: uri,
       name,
       params,

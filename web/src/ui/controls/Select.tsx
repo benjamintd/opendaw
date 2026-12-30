@@ -32,8 +32,10 @@ export interface SelectProps<T extends string | number> {
   options: readonly (SelectOption<T> | SelectGroup<T>)[];
   /** Null when there is no current choice, for a list that adds or applies something. */
   value: T | null;
-  /** Not called for the current choice. */
+  /** Not called for the current choice, unless `canRepeat`. */
   onChange(value: T): void;
+  /** Choosing the current option again does something, such as loading it afresh. */
+  canRepeat?: boolean;
   /** Shown while `value` is none of the options. */
   placeholder?: string;
   /** Before the value. */
@@ -60,6 +62,7 @@ export function Select<T extends string | number>({
   options,
   value,
   onChange,
+  canRepeat = false,
   placeholder = "",
   icon,
   display,
@@ -99,7 +102,7 @@ export function Select<T extends string | number>({
     const option = flat[index];
     if (!option || option.disabled) return;
     closeAfterPointer();
-    if (index !== current) onChange(option.value);
+    if (index !== current || canRepeat) onChange(option.value);
   };
 
   /** The nearest option from `index` on that can be chosen; the other way when there is none. */

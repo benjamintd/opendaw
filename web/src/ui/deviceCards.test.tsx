@@ -50,6 +50,28 @@ describe("device cards", () => {
     expect(optionLabels(addList())).toEqual(expect.arrayContaining(["Synth", "Utility"]));
   });
 
+  it("shows the loaded preset, marks it as edited, and loads it afresh on a second choice", async () => {
+    const { addList, card, controller } = await mount();
+    chooseOption(addList(), "Amp & Drive");
+    const preset = await waitFor(() => card().getByRole("combobox", { name: "Preset" }));
+    const name = optionLabels(preset)[1];
+    chooseOption(preset, name);
+    await waitFor(() => expect(preset).toHaveTextContent(new RegExp(`^${name}$`)));
+
+    const drive = card().getByRole("slider", { name: "Drive" });
+    fireEvent.keyDown(drive, { key: "ArrowUp" });
+    await act(async () => void fireEvent.keyUp(drive, { key: "ArrowUp" }));
+    expect(preset).toHaveTextContent(`${name}edited`);
+    fireEvent.click(preset);
+    expect(within(screen.getByRole("listbox", { name: "Preset" })).getByRole("option", { selected: true })).toHaveTextContent(name);
+    fireEvent.click(preset);
+
+    chooseOption(preset, name);
+    await waitFor(() => expect(preset).not.toHaveTextContent("edited"));
+    await act(() => controller.undo());
+    expect(preset).toHaveTextContent("edited");
+  });
+
   it("keeps the less used actions in its menu", async () => {
     const { addList, card } = await mount();
     chooseOption(addList(), "Utility");

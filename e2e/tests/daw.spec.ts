@@ -1005,6 +1005,10 @@ test("makes a track from a preset, steps through others, and keeps a preset of o
   await page.screenshot({ path: info.outputPath("presets.png") });
   await page.getByRole("button", { name: "Undo" }).click();
   await expect(row("FM Donk Bass")).toHaveAttribute("aria-current", "true");
+  const preset = card.first().getByRole("combobox", { name: "Preset" });
+  await expect(preset).toHaveText("FM Donk Bass");
+  await card.getByRole("slider", { name: "Cutoff", exact: true }).press("ArrowUp");
+  await expect(preset).toContainText("edited");
 
   await card.getByRole("button", { name: / menu$/ }).click();
   await page.getByRole("menuitem", { name: "Save preset…" }).click();
@@ -1012,6 +1016,7 @@ test("makes a track from a preset, steps through others, and keeps a preset of o
   await page.screenshot({ path: info.outputPath("save.png") });
   await page.keyboard.press("Enter");
   await expect(page.getByLabel("Preset name")).toHaveCount(0);
+  await expect(preset).toHaveText("My Donk");
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.getByRole("button", { name: "Right panel" }).click();
   await pane.getByRole("searchbox").fill("drive");
@@ -1032,6 +1037,9 @@ test("makes a track from a preset, steps through others, and keeps a preset of o
   agent.daw("preset", "apply", "Koto String", "--track", "Synth 1", "--push");
   await pane.getByRole("searchbox").fill("koto");
   await expect(row("Koto String")).toHaveAttribute("aria-current", "true");
+  await trackHeader(page, "Synth 1").click();
+  await page.keyboard.press("2");
+  await expect(preset).toHaveText("Koto String");
 
   expect((await readHealth(page)).nanFaults).toBe(0);
 });
