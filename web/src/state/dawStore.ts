@@ -190,7 +190,6 @@ export interface DawUiSnapshot {
   selectedTrackId: EntityId | null;
   selectedClipIds: ReadonlySet<EntityId>;
   selectedAutomationIds: ReadonlySet<EntityId>;
-  automationViewOpen: boolean;
   /** Automation lanes under each track that shows them, from the top; other tracks have no entry. */
   automationLanes: OpenLanes;
   /** Key of the open lane that was last used. */
@@ -199,8 +198,6 @@ export interface DawUiSnapshot {
   revealedAutomationLane: { readonly key: string } | null;
   /** Tracks that show a lane per take. */
   takeLaneTrackIds: ReadonlySet<EntityId>;
-  /** Per-track selected automation target key (`previewTargetKey`); missing defaults to Gain. */
-  automationLaneByTrack: Readonly<Record<EntityId, string>>;
   armedTrackId: EntityId | null;
   inputMonitorEnabled: boolean;
   lowLatencyMode: boolean;
@@ -505,12 +502,10 @@ export class DawController {
       selectedTrackId: orderedTracks(song)[0]?.id ?? null,
       selectedClipIds: new Set<EntityId>(),
       selectedAutomationIds: new Set<EntityId>(),
-      automationViewOpen: false,
       automationLanes: new Map(),
       focusedAutomationLane: null,
       revealedAutomationLane: null,
       takeLaneTrackIds: new Set(),
-      automationLaneByTrack: {},
       armedTrackId: null,
       inputMonitorEnabled: false,
       lowLatencyMode: false,
@@ -1728,26 +1723,6 @@ export class DawController {
     if (trackId === this.state.selectedTrackId) return;
     this.updateState({ selectedTrackId: trackId, selectedNoteIds: new Set() });
     if (this.state.booted) this.broadcastPresence();
-  }
-
-  toggleAutomationView(): void {
-    this.setAutomationView(!this.state.automationViewOpen);
-  }
-
-  setAutomationView(open: boolean): void {
-    if (this.state.automationViewOpen === open) return;
-    this.updateState({
-      automationViewOpen: open,
-      selectedAutomationIds: open ? this.state.selectedAutomationIds : new Set(),
-    });
-  }
-
-  setTrackAutomationLane(trackId: EntityId, targetKey: string): void {
-    if (this.state.automationLaneByTrack[trackId] === targetKey) return;
-    this.updateState({
-      automationLaneByTrack: { ...this.state.automationLaneByTrack, [trackId]: targetKey },
-      selectedAutomationIds: new Set(),
-    });
   }
 
   /** Shows or hides the automation lanes of one track. */

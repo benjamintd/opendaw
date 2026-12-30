@@ -14,8 +14,8 @@ import {
   hitTestAutomation,
   laneVerticalSpan,
   laneYToValue,
-  resolveVisibleAutomationLanes,
   valueToLaneY,
+  visibleAutomationLanes,
   type AutomationDraft,
   type AutomationHit,
   type AutomationLaneLayout,
@@ -25,9 +25,9 @@ import { AudioQuantizePanel } from "./AudioQuantizePanel";
 import { useContextMenu } from "./ContextMenu";
 import { RenameInput } from "./InlineRename";
 import { LiveWaveform } from "./liveWaveform";
-import { addTrackItems, automationMenuItems, clipMenuItems, rulerMenuItems, tempoMenuItems } from "./menus";
+import { addTrackItems, automationLaneMenuItems, automationMenuItems, clipMenuItems, rulerMenuItems, tempoMenuItems } from "./menus";
 import type { MeterRegistry } from "./meterRegistry";
-import { takesInRow, type SubRow } from "./rowLayout";
+import { takesInRow, type TakeRow } from "./rowLayout";
 import { formatAudioLoad, formatLcdTime } from "./meters";
 import { tempoChangeAt, tempoMapOf } from "../state/tempoChanges";
 import { stepDragNorm } from "./tapers";
@@ -62,6 +62,8 @@ export interface TimelineCanvasProps {
   audioLoadRef: React.RefObject<HTMLSpanElement | null>;
   timeline: TimelineLink;
 }
+
+type CanvasHit = Exclude<TimelineHit, { kind: "automation-lane" }> | AutomationHit;
 
 interface Drag {
   pointerId: number;
@@ -233,7 +235,6 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
         hoveredTempoTick: hoveredTempoTickRef.current,
         hoveredAutomationPointId: hoveredAutoPointIdRef.current,
         automationIndex: controller.getAutomationIndex(),
-        pluginDescriptors: controller.crdt.getBuiltinPlugins(),
         nowMs: performance.now(),
         dtSec,
         cursorStates: peerCursorStatesRef.current,
@@ -257,20 +258,10 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
     return () => canvas.removeEventListener("wheel", onWheel);
   }, [controller, trackHeadersScrollRef, timeline]);
 
-  const hitAt = (view: TimelineView, x: number, y: number): TimelineHit | AutomationHit => {
-    const { song, loopStartSample, loopEndSample, automationViewOpen, automationLaneByTrack } = snapshotRef.current;
-    const base = hitTest(view, song, { startSample: loopStartSample, endSample: loopEndSample }, x, y);
-    if (!automationViewOpen || base.kind === "take-lane") return base;
-    if (base.kind === "loop" || base.kind === "ruler" || base.kind === "tempo") return base;
-    return hitTestAutomation(
-      view,
-      song,
-      automationLaneByTrack,
-      controller.crdt.getBuiltinPlugins(),
-      controller.getAutomationIndex(),
-      x,
-      y,
-    );
+  const hitAt = (view: TimelineView, x: number, y: number): CanvasHit => {
+    const { song, loopStartSample, loopEndSample } = snapshotRef.current;
+    const hit = hitTest(view, song, { startSample: loopStartSample, endSample: loopEndSample }, x, y);
+    return hit.kind === "automation-lane" ? hitTestAutomation(view, hit.row, controller.getAutomationIndex(), x, y) : hit;
   };
 
   const setDraft = (partial: Partial<TimelineDraft>) => {
@@ -564,7 +555,7 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
   };
 
   /** Chooses the part of a take that the pointer goes over. A click only selects. */
-  const beginSwipe = (row: SubRow, piece: TakePiece | null, startX: number, rawTick: boolean) => {
+  const beginSwipe = (row: TakeRow, piece: TakePiece | null, startX: number, rawTick: boolean) => {
     controller.selectTrack(row.track.id);
     const { role } = snapshotRef.current;
     const sampleAt = (x: number, raw: boolean) => (raw ? xToSample(currentView(), x) : snapSample(x));
@@ -596,6 +587,11 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
     return { move, end };
   };
 
+  const focusLane = ({ track, meta }: AutomationLaneLayout) => {
+    controller.selectTrack(track.id);
+    controller.focusAutomationLane(meta.key);
+  };
+
   const beginAutoPointDrag = (
     lane: AutomationLaneLayout,
     point: { id: EntityId; tick: number; value: number },
@@ -603,7 +599,6 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
     startY: number,
     shiftKey: boolean,
   ) => {
-    controller.selectTrack(lane.track.id);
     const wasSelected = snapshotRef.current.selectedAutomationIds.has(point.id);
     if (!wasSelected || shiftKey) controller.selectAutomationPoint(point.id, shiftKey);
     const { role, selectedAutomationIds } = controller.getSnapshot();
@@ -671,7 +666,6 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
     startY: number,
     rawTickAtDown: boolean,
   ) => {
-    controller.selectTrack(lane.track.id);
     const { role } = controller.getSnapshot();
     const { span } = laneVerticalSpan(lane.topPx, lane.heightPx);
     const uLeft0 = lane.meta.taper.valueToU(left.value);
@@ -731,7 +725,6 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
   };
 
   const beginAutoBaselineClick = (lane: AutomationLaneLayout, startX: number, startY: number, rawTickAtDown: boolean) => {
-    controller.selectTrack(lane.track.id);
     const { role } = controller.getSnapshot();
     const end = (moved: boolean) => {
       if (moved || role !== "editor") return;
@@ -756,15 +749,7 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
       const [left, right] = [Math.min(startX, x), Math.max(startX, x)];
       const [top, bottom] = [Math.min(startY, y), Math.max(startY, y)];
       const view = currentView();
-      const snap = snapshotRef.current;
-      const lanes = resolveVisibleAutomationLanes(
-        view,
-        snap.song,
-        snap.automationLaneByTrack,
-        controller.crdt.getBuiltinPlugins(),
-        controller.getAutomationIndex(),
-        null,
-      );
+      const lanes = visibleAutomationLanes(view, controller.getAutomationIndex(), null);
       const inside: EntityId[] = [];
       for (const lane of lanes) {
         for (const pt of lane.points) {
@@ -817,6 +802,8 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
       return;
     }
     if (hit.kind === "auto-baseline" || hit.kind === "auto-lane") {
+      focusLane(hit.lane);
+      openMenu(e, automationLaneMenuItems(controller, hit.lane.meta));
       return;
     }
     if (hit.kind === "take-lane") {
@@ -861,13 +848,14 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
   };
 
   const beginDrag = (
-    hit: TimelineHit | AutomationHit,
+    hit: CanvasHit,
     x: number,
     y: number,
     shiftKey: boolean,
     rawTick: boolean,
     altKey: boolean,
   ): { move(x: number, y: number, mods: { shiftKey: boolean; rawTick: boolean }): void; end(moved: boolean): void } => {
+    if ("lane" in hit) focusLane(hit.lane);
     switch (hit.kind) {
       case "loop":
         return beginLoopDrag(hit.part, x);
@@ -883,7 +871,6 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
       case "auto-baseline":
         return beginAutoBaselineClick(hit.lane, x, y, rawTick);
       case "auto-lane":
-        if (hit.lane) controller.selectTrack(hit.lane.track.id);
         return beginAutoMarquee(x, y, shiftKey);
       case "fade":
         if (snapshotRef.current.role === "editor") return beginFadeDrag(hit.box, hit.edge);
@@ -1065,7 +1052,7 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
   );
 };
 
-function cursorFor(hit: TimelineHit | AutomationHit, isEditor: boolean): string {
+function cursorFor(hit: CanvasHit, isEditor: boolean): string {
   if (hit.kind === "loop") return hit.part === "start" || hit.part === "end" ? "ew-resize" : "pointer";
   if (hit.kind === "takes") return "pointer";
   if (hit.kind === "take-lane") return isEditor ? "crosshair" : "default";

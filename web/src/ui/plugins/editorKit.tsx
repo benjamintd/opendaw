@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import type { EntityId, PackProgress, ParamDescriptorDto, PluginDescriptorDto } from "../../contracts";
 import type { DawController } from "../../state/dawStore";
+import { useControlMenu } from "../controlMenu";
 import type { TimelineLink } from "../timelineLink";
 import { KnobControl, type KnobControlProps } from "./KnobControl";
 import { PluginGraph } from "./PluginGraph";
@@ -15,8 +16,8 @@ export interface EditorProps {
   descriptor: PluginDescriptorDto;
   valueOf: (param: ParamDescriptorDto) => number;
   isEditor: boolean;
-  /** Color of the dot on automated parameters, `null` while the lanes show them. */
-  autoAccent: string | null;
+  /** Color of the dot on automated parameters. */
+  autoAccent: string;
   packProgress: Readonly<Record<number, PackProgress>>;
   timeline: TimelineLink | null;
 }
@@ -37,7 +38,7 @@ export function editorControls(props: EditorProps) {
     value: valueOf(param),
     disabled: !isEditor,
     automatedColor:
-      autoAccent && controller.isTargetAutomated({ kind: "plugin_param", pluginId, paramId: param.param_id })
+      controller.isTargetAutomated({ kind: "plugin_param", pluginId, paramId: param.param_id })
         ? autoAccent
         : null,
   });
@@ -123,6 +124,7 @@ export const SegmentedParam: React.FC<SwitchProps> = ({
   const labels = param.enum_labels ?? [];
   const live = useLiveChoice(controller, pluginId, param, value);
   const groupRef = useRef<HTMLDivElement | null>(null);
+  const onContextMenu = useControlMenu(controller, { kind: "plugin_param", pluginId, paramId: param.param_id });
 
   const choose = (index: number) => {
     if (index !== Math.round(value)) void controller.setPluginParam(pluginId, param.param_id, index);
@@ -142,7 +144,7 @@ export const SegmentedParam: React.FC<SwitchProps> = ({
   };
 
   return (
-    <div className="daw-seg-wrap">
+    <div className="daw-seg-wrap" onContextMenu={onContextMenu}>
       <AutoDot color={automatedColor} />
       <div
         ref={groupRef}
@@ -183,6 +185,7 @@ export const ToggleParam: React.FC<SwitchProps & { label: string }> = ({
   label,
 }) => {
   const on = useLiveChoice(controller, pluginId, param, value) === 1;
+  const onContextMenu = useControlMenu(controller, { kind: "plugin_param", pluginId, paramId: param.param_id });
   return (
     <button
       type="button"
@@ -192,6 +195,7 @@ export const ToggleParam: React.FC<SwitchProps & { label: string }> = ({
       data-tip={param.name}
       disabled={disabled}
       onClick={() => void controller.setPluginParam(pluginId, param.param_id, value >= 0.5 ? 0 : 1)}
+      onContextMenu={onContextMenu}
     >
       <span className="daw-led-toggle__led" aria-hidden="true" />
       <span aria-hidden="true">{label}</span>

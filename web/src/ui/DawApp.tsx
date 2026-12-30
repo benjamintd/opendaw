@@ -52,7 +52,7 @@ export const DawApp: React.FC<DawAppProps> = ({ controller, session }) => {
       toggleMetronome: () => controller.toggleMetronome(),
       toggleMute: onSelectedTrack((id) => controller.toggleTrackMute(id)),
       toggleSolo: onSelectedTrack((id) => controller.toggleTrackSolo(id)),
-      toggleAutomation: () => controller.toggleAutomationView(),
+      toggleAutomation: () => controller.toggleAllAutomationLanes(),
       undo: () => void controller.undo(),
       redo: () => void controller.redo(),
       copySelection: () => void controller.copySelection(),

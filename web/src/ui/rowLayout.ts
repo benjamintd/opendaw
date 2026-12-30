@@ -4,22 +4,34 @@
  */
 
 import type { EntityId, SongStateDto, TrackDto } from "../contracts";
+import type { AutomationLaneMeta } from "../state/automation";
+import type { OpenLanes } from "../state/automationLanes";
 import type { ClipTempo } from "../state/clips";
 import { takeStacks, type TakeLane, type TakeStack } from "../state/takes";
 import { orderedTracks } from "../state/tracks";
 import { LAYOUT } from "./tokens";
 
-/** A row under a track's own. Later kinds, such as automation, go here. */
-export interface SubRow {
-  readonly kind: "take";
+interface SubRowBase {
   /** Stable among the rows of a track. */
   readonly key: string;
   readonly track: TrackDto;
-  /** 1-based number of the take. */
-  readonly takeNumber: number;
   readonly topPx: number;
   readonly heightPx: number;
 }
+
+export interface TakeRow extends SubRowBase {
+  readonly kind: "take";
+  /** 1-based number of the take. */
+  readonly takeNumber: number;
+}
+
+export interface AutomationRow extends SubRowBase {
+  readonly kind: "automation";
+  readonly lane: AutomationLaneMeta;
+}
+
+/** A row under a track's own. */
+export type SubRow = TakeRow | AutomationRow;
 
 /** Positions are from the top of the first track, unscrolled. */
 export interface TrackRow {
@@ -41,7 +53,7 @@ export interface RowLayout {
 export function layoutRows(
   song: SongStateDto,
   tempo: ClipTempo,
-  opts: { laneHeightPx: number; takeLaneTrackIds: ReadonlySet<EntityId> },
+  opts: { laneHeightPx: number; takeLaneTrackIds: ReadonlySet<EntityId>; automationLanes: OpenLanes },
 ): RowLayout {
   let y = 0;
   const tracks = orderedTracks(song).map((track, index): TrackRow => {
@@ -50,11 +62,15 @@ export function layoutRows(
     const takes = opts.takeLaneTrackIds.has(track.id)
       ? Math.max(0, ...takeStacks(song, tempo, track.id).map((s) => s.lanes.length))
       : 0;
-    const subRows = Array.from({ length: takes }, (_, i): SubRow => {
+    const subRows: SubRow[] = Array.from({ length: takes }, (_, i) => {
       const row = { kind: "take", key: `take-${i + 1}`, track, takeNumber: i + 1, topPx: y, heightPx: LAYOUT.takeLaneHeight } as const;
       y += row.heightPx;
       return row;
     });
+    for (const lane of opts.automationLanes.get(track.id) ?? []) {
+      subRows.push({ kind: "automation", key: lane.key, track, lane, topPx: y, heightPx: LAYOUT.automationLaneHeight });
+      y += LAYOUT.automationLaneHeight;
+    }
     return { track, index, topPx, heightPx: opts.laneHeightPx, subRows, bottomPx: y };
   });
   return { tracks, heightPx: y };
@@ -72,7 +88,7 @@ export function rowAt(rows: RowLayout, y: number): { row: TrackRow; subRow: SubR
 export function takesInRow(
   song: SongStateDto,
   tempo: ClipTempo,
-  row: SubRow,
+  row: TakeRow,
 ): { stack: TakeStack; lane: TakeLane }[] {
   return takeStacks(song, tempo, row.track.id).flatMap((stack) => {
     const lane = stack.lanes[row.takeNumber - 1];

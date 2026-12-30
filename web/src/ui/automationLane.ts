@@ -1,18 +1,18 @@
 /**
- * Inline automation lane geometry, hit-testing, and taper-accurate Canvas 2D rendering (PRD 0012).
+ * Automation lane geometry, hit-testing, and taper-accurate Canvas 2D rendering (PRD 0012).
  * Pure: no React, no side effects, strictly legal ADR 0008 tokens.
  */
 
-import type { EntityId, PluginDescriptorDto, SongStateDto, TrackDto } from "../contracts";
+import type { EntityId, TrackDto } from "../contracts";
 import { curveShape } from "../state/curves";
 import {
   evalAutomationAt,
-  resolveTrackAutomationLane,
   sanitizeAutomationValue,
   type AutomationIndex,
   type AutomationLaneMeta,
   type CompiledAutomationPoint,
 } from "../state/automation";
+import type { AutomationRow } from "./rowLayout";
 import type { TaperCurve } from "./tapers";
 import { rowY, sampleToX, xToSample, type TimelineView } from "./timelineView";
 import { ALPHAS, COLORS, TYPOGRAPHY, hexWithAlpha, mixRgb24, mixRgb24WithAlpha } from "./tokens";
@@ -41,7 +41,6 @@ export interface AutomationDraft {
 
 export interface AutomationLaneLayout {
   readonly track: TrackDto;
-  readonly laneIndex: number;
   readonly topPx: number;
   readonly heightPx: number;
   readonly meta: AutomationLaneMeta;
@@ -99,46 +98,45 @@ export function effectiveLanePoints(
   return merged;
 }
 
-export function resolveVisibleAutomationLanes(
+function layoutAutomationRow(
   view: TimelineView,
-  song: SongStateDto,
-  laneByTrack: Readonly<Record<EntityId, string>>,
-  descriptors: readonly PluginDescriptorDto[],
+  row: AutomationRow,
+  index: AutomationIndex,
+  draft: AutomationDraft | null,
+): AutomationLaneLayout {
+  const { track, lane: meta, heightPx } = row;
+  const points = effectiveLanePoints(index.lanesByKey.get(meta.key) ?? [], draft, meta.key, view);
+  return { track, topPx: rowY(view, row.topPx), heightPx, meta, points };
+}
+
+export function visibleAutomationLanes(
+  view: TimelineView,
   index: AutomationIndex,
   draft: AutomationDraft | null,
 ): AutomationLaneLayout[] {
-  const layouts: AutomationLaneLayout[] = [];
-  for (const { track, index: laneIndex, topPx: rowTopPx, heightPx } of view.rows.tracks) {
-    const topPx = rowY(view, rowTopPx);
-    if (topPx + heightPx < view.lanesTopPx || topPx > view.heightPx) continue;
-    const meta = resolveTrackAutomationLane(song, track.id, laneByTrack[track.id], descriptors, index.automatedKeys);
-    if (!meta) continue;
-    const rawPoints = index.lanesByKey.get(meta.key) ?? [];
-    const points = effectiveLanePoints(rawPoints, draft, meta.key, view);
-    layouts.push({ track, laneIndex, topPx, heightPx, meta, points });
-  }
-  return layouts;
+  return view.rows.tracks.flatMap(({ subRows }) =>
+    subRows.flatMap((row) => {
+      const topPx = rowY(view, row.topPx);
+      const isVisible = topPx + row.heightPx >= view.lanesTopPx && topPx <= view.heightPx;
+      return row.kind === "automation" && isVisible ? [layoutAutomationRow(view, row, index, draft)] : [];
+    }),
+  );
 }
 
 export type AutomationHit =
   | { kind: "auto-point"; lane: AutomationLaneLayout; point: CompiledAutomationPoint }
   | { kind: "auto-segment"; lane: AutomationLaneLayout; left: CompiledAutomationPoint; right: CompiledAutomationPoint }
   | { kind: "auto-baseline"; lane: AutomationLaneLayout }
-  | { kind: "auto-lane"; lane: AutomationLaneLayout | null };
+  | { kind: "auto-lane"; lane: AutomationLaneLayout };
 
 export function hitTestAutomation(
   view: TimelineView,
-  song: SongStateDto,
-  laneByTrack: Readonly<Record<EntityId, string>>,
-  descriptors: readonly PluginDescriptorDto[],
+  row: AutomationRow,
   index: AutomationIndex,
   x: number,
   y: number,
 ): AutomationHit {
-  const lanes = resolveVisibleAutomationLanes(view, song, laneByTrack, descriptors, index, null);
-  const lane = lanes.find((l) => y >= l.topPx && y < l.topPx + l.heightPx) ?? null;
-  if (!lane) return { kind: "auto-lane", lane: null };
-
+  const lane = layoutAutomationRow(view, row, index, null);
   const { points, meta, topPx, heightPx } = lane;
 
   // 1. Check points first (closest within hit radius).
@@ -186,25 +184,21 @@ export function hitTestAutomation(
 }
 
 /**
- * Draws all visible inline automation curves, fills, dashed static baselines,
+ * Draws all visible automation curves, fills, dashed static baselines,
  * point handles, and live drag value badge.
  */
 export function drawAutomationLanes(
   ctx: CanvasRenderingContext2D,
   opts: {
     view: TimelineView;
-    song: SongStateDto;
-    laneByTrack: Readonly<Record<EntityId, string>>;
-    descriptors: readonly PluginDescriptorDto[];
     index: AutomationIndex;
     selectedIds: ReadonlySet<EntityId>;
     draft: AutomationDraft | null;
     hoveredPointId: EntityId | null;
   },
 ): void {
-  const { view, song, laneByTrack, descriptors, index, selectedIds, draft, hoveredPointId } = opts;
-  const lanes = resolveVisibleAutomationLanes(view, song, laneByTrack, descriptors, index, draft);
-  for (const lane of lanes) {
+  const { view, index, selectedIds, draft, hoveredPointId } = opts;
+  for (const lane of visibleAutomationLanes(view, index, draft)) {
     drawSingleAutomationLane(ctx, view, lane, selectedIds, draft, hoveredPointId);
   }
 }

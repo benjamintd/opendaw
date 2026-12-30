@@ -7,7 +7,7 @@ import { tempoChanges } from "../state/tempoChanges";
 import { TEST_SESSION, bootHarness, createHarness } from "../state/testHarness";
 import { canvasCalls, type RecordedCall } from "../../vitest.setup";
 import { generateUuidV7 } from "../state/id";
-import { resolveVisibleAutomationLanes } from "./automationLane";
+import { valueToLaneY, visibleAutomationLanes } from "./automationLane";
 import { DawApp } from "./DawApp";
 import { LiveWaveform } from "./liveWaveform";
 import { drawTempoLane, isTempoLaneOpen } from "./tempoLane";
@@ -22,6 +22,7 @@ afterEach(() => {
 
 const RULER_PX = 24;
 const LANE_PX = 72;
+const AUTO_PX = 56;
 
 async function draw(
   edit: (h: Awaited<ReturnType<typeof bootHarness>>) => void | Promise<void> = () => undefined,
@@ -73,6 +74,9 @@ describe("timeline drawing (ADR 0008 §2.2, §2.4.2)", () => {
       await h.controller.toggleTrackSolo(h.track("Drums").id);
     });
     expect(alphaOf(calls, "Kit Loop A")).toBe(1);
+    // Automation has rows of its own.
+    const open = await draw((h) => h.controller.toggleAllAutomationLanes());
+    expect(alphaOf(open.calls, "Kit Loop A")).toBe(1);
     expect(alphaOf(calls, "P-Bass Take 1")).toBe(0.38);
   });
 
@@ -273,7 +277,9 @@ describe("timeline interaction", () => {
       return before;
     };
     const clip = (name: string) => Object.values(h.crdt.getSongState().clips).find((c) => c.name === name)!;
-    return { ...h, canvas, beat, drag, clip };
+    const view = () =>
+      createView({ widthPx: 800, heightPx: 400 }, { x: 0, y: 0 }, h.controller.getSnapshot(), h.crdt);
+    return { ...h, canvas, beat, drag, clip, view };
   }
   const laneY = (lane: number) => RULER_PX + lane * LANE_PX + 8;
 
@@ -371,23 +377,76 @@ describe("timeline interaction", () => {
     expect(m.clip("riff")).toMatchObject({ track_id: m.track("Guitar").id, start: { type: "samples", value: 96_000 } });
   });
 
-  it("toggles automation view with A, inserts points on click, and shows 4px dot when closed", async () => {
+  it("opens lanes with A, inserts points on click, and shows a dot on the fader", async () => {
     const m = await mount();
     const drums = m.track("Drums");
-    expect(screen.queryByTestId(`auto-lane-select-${drums.id}`)).toBeNull();
+    const lane = `auto-lane-track_gain:${drums.id}`;
+    expect(screen.queryByTestId(lane)).toBeNull();
     fireEvent.keyDown(window, { key: "a" });
-    expect(screen.getByTestId(`auto-lane-select-${drums.id}`)).toBeTruthy();
+    expect(screen.getByTestId(lane)).toBeTruthy();
+    expect(m.controller.getSnapshot().automationLanes.size).toBe(m.view().rows.tracks.length);
 
-    // Click on the static baseline of lane 0 (Drums Gain default = -1.5 dB, ~73% travel -> near y = RULER_PX + 21)
-    const baselineY = RULER_PX + 5 + (1 - 0.727) * (LANE_PX - 10);
+    // On the static baseline, under the clips of Drums (-1.5 dB, ~73% travel).
+    const baselineY = RULER_PX + LANE_PX + 5 + (1 - 0.727) * (AUTO_PX - 10);
     fireEvent.pointerDown(m.canvas, { pointerId: 1, button: 0, clientX: m.beat() * 2, clientY: baselineY });
     fireEvent.pointerUp(m.canvas, { pointerId: 1, clientX: m.beat() * 2, clientY: baselineY });
     await vi.waitFor(() => expect(m.sync.appliedBatches).toHaveLength(1));
     expect(Object.values(m.crdt.getSongState().automation_points).filter((p) => !p.deleted)).toHaveLength(2);
 
-    // Close Automation View -> 4px track-accent dot appears on the automated Gain fader
+    // The row with the clips works as ever.
+    m.drag([60, laneY(0)], [60, laneY(0)]);
+    expect(m.controller.getSnapshot().selectedClipIds.size).toBe(1);
+
     fireEvent.click(screen.getByTestId("toggle-automation"));
+    expect(screen.queryByTestId(lane)).toBeNull();
     expect(screen.getByTestId(`header-gain-${drums.id}-auto-dot`)).toBeTruthy();
+  });
+
+  it("stacks lanes on one track from its header, and hides and clears them", async () => {
+    const m = await mount();
+    // Room for every row, so that showing a lane does not scroll.
+    Object.defineProperty(screen.getByTestId("track-headers-scroll"), "clientHeight", { value: 400 });
+    const drums = m.track("Drums").id;
+    const lanes = () => m.controller.getSnapshot().automationLanes.get(drums)?.map((l) => l.label);
+    const chevron = screen.getByTestId(`toggle-auto-lanes-${drums}`);
+    expect(chevron.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(chevron);
+    expect(chevron.getAttribute("aria-expanded")).toBe("true");
+    expect(m.controller.getSnapshot().automationLanes.size).toBe(1);
+
+    fireEvent.change(screen.getByTestId(`auto-lane-add-${drums}`), { target: { value: `track_pan:${drums}` } });
+    expect(lanes()).toEqual(["Gain", "Pan"]);
+    const pan = screen.getByTestId(`auto-lane-track_pan:${drums}`);
+    expect(pan.className).toContain("daw-auto-header--focused");
+
+    // On the baseline of the second lane.
+    const [, { meta, topPx }] = visibleAutomationLanes(m.view(), m.controller.getAutomationIndex(), null);
+    const y = valueToLaneY(topPx, AUTO_PX, meta.taper, meta.defaultValue);
+    m.drag([m.beat() * 4, y], [m.beat() * 4, y]);
+    await vi.waitFor(() => expect(m.sync.appliedBatches).toHaveLength(1));
+    const points = () => Object.values(m.crdt.getSongState().automation_points).filter((p) => !p.deleted);
+    expect(points().map((p) => p.target.type)).toEqual(["track_pan", "track_pan"]);
+
+    fireEvent.contextMenu(pan);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Clear automation" }));
+    await vi.waitFor(() => expect(points()).toHaveLength(0));
+    fireEvent.contextMenu(m.canvas, { clientX: 700, clientY: y }); // the same menu, on the lane itself
+    expect(screen.getByRole<HTMLButtonElement>("menuitem", { name: "Clear automation" }).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Hide lane" }));
+    expect(lanes()).toEqual(["Gain"]);
+    fireEvent.click(chevron);
+    expect(lanes()).toBeUndefined();
+  });
+
+  it("scrolls the headers to a lane that is asked for", async () => {
+    const m = await mount();
+    const scroller = screen.getByTestId("track-headers-scroll");
+    Object.defineProperty(scroller, "clientHeight", { value: 100 });
+    const master = m.view().rows.tracks.at(-1)!;
+    act(() => void m.controller.showAutomationLane({ kind: "track_gain", trackId: master.track.id }));
+    expect(scroller.scrollTop).toBe(m.view().rows.heightPx - 100);
+    act(() => void m.controller.showAutomationLane({ kind: "track_gain", trackId: m.view().rows.tracks[0].track.id }));
+    expect(scroller.scrollTop).toBe(LANE_PX);
   });
 });
 
@@ -531,10 +590,10 @@ describe("take lanes", () => {
     expect(selected.every((id) => id === guitar)).toBe(true);
 
     fireEvent.keyDown(window, { key: "a" });
-    const lanes = resolveVisibleAutomationLanes(
-      m.view(), m.snap().song, {}, m.crdt.getBuiltinPlugins(), m.controller.getAutomationIndex(), null,
-    );
-    expect(lanes.find((l) => l.track.id === guitar)).toMatchObject({ topPx: guitarY, heightPx: LANE_PX });
+    const lanes = visibleAutomationLanes({ ...m.view(), heightPx: 800 }, m.controller.getAutomationIndex(), null);
+    // Under the lane of Drums, and the takes and the lane of Bass.
+    expect(lanes.find((l) => l.track.id === guitar)).toMatchObject({ topPx: guitarY + LANE_PX + 2 * AUTO_PX, heightPx: AUTO_PX });
+    fireEvent.click(screen.getByTestId(`toggle-auto-lanes-${m.track("Drums").id}`));
     // Takes can still be swiped.
     const before = m.sync.appliedBatches.length;
     m.drag([x + m.beat * 4, takeY(1)], [x + m.beat * 8, takeY(1)]);
@@ -551,6 +610,7 @@ describe("take lanes", () => {
     const view = createView({ widthPx: 800, heightPx: 400 }, { x: 0, y: 0 }, snap, h.crdt);
     const canvas = document.createElement("canvas");
     const [row] = view.rows.tracks[1].subRows;
+    if (row.kind !== "take") throw new Error("not a take");
     drawTimeline(canvas.getContext("2d")!, {
       snap,
       view,

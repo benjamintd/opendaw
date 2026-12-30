@@ -717,20 +717,21 @@ test("adds the studio effects, picks a mode, and plays through them", async ({ b
 
   // Two gain points, and a shape for the stretch between them.
   await page.keyboard.press("a");
-  const row = (await trackHeader(page, "Synth 1").boundingBox())!;
+  const lane = page.locator("[data-testid^='auto-lane-track_gain:']").first();
+  await expect(lane.getByRole("combobox").first()).toBeVisible();
+  const row = (await lane.boundingBox())!;
   const canvas = (await page.getByTestId("timeline-canvas").boundingBox())!;
   const y = row.y + row.height / 2;
-  await expect(trackHeader(page, "Synth 1").getByRole("combobox")).toBeVisible();
   // A click on the line adds a point, and a drag moves it.
-  await page.mouse.click(canvas.x + 200, y - 15);
+  await page.mouse.click(canvas.x + 200, y - 12);
   await page.waitForTimeout(400); // Not a double click.
-  await page.mouse.click(canvas.x + 600, y - 15);
-  await page.mouse.move(canvas.x + 200, y - 15);
+  await page.mouse.click(canvas.x + 600, y - 12);
+  await page.mouse.move(canvas.x + 200, y - 12);
   await page.mouse.down();
   await page.mouse.move(canvas.x + 200, y + 20, { steps: 5 });
   await page.mouse.up();
   const openShapes = async () => {
-    for (let dy = -30; dy <= 30; dy += 4) {
+    for (let dy = -24; dy <= 24; dy += 4) {
       await page.mouse.click(canvas.x + 400, y + dy, { button: "right" });
       if (await page.getByTestId("context-menu").getByText("Smooth").isVisible()) return;
       await page.keyboard.press("Escape");

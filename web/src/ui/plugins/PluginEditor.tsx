@@ -84,7 +84,6 @@ export interface PluginEditorProps {
   valueOf: (param: ParamDescriptorDto) => number;
   colorRgb: number;
   isEditor: boolean;
-  showAutoDots: boolean;
   packProgress?: Readonly<Record<number, PackProgress>>;
   timeline?: TimelineLink | null;
   /** The control of an on/off or multiple-choice parameter. */
@@ -99,13 +98,11 @@ export const PluginEditor: React.FC<PluginEditorProps> = ({
   valueOf,
   colorRgb,
   isEditor,
-  showAutoDots,
   packProgress = {},
   timeline = null,
   renderSwitch,
 }) => {
   const accent = useMemo(() => mixRgb24(colorRgb, COLORS.surface.inkBright, 0.25), [colorRgb]);
-  const autoAccent = showAutoDots ? accent : null;
   const graph = graphFor(descriptor);
   const Editor = EDITORS[descriptor.uri];
 
@@ -128,7 +125,7 @@ export const PluginEditor: React.FC<PluginEditorProps> = ({
           descriptor={descriptor}
           valueOf={valueOf}
           isEditor={isEditor}
-          autoAccent={autoAccent}
+          autoAccent={accent}
           packProgress={packProgress}
           timeline={timeline}
         />
@@ -139,7 +136,7 @@ export const PluginEditor: React.FC<PluginEditorProps> = ({
           descriptor={descriptor}
           valueOf={valueOf}
           isEditor={isEditor}
-          autoAccent={autoAccent}
+          autoAccent={accent}
           timeline={timeline}
         />
       ) : descriptor.uri === "daw://builtin/drums" ? (
@@ -150,7 +147,7 @@ export const PluginEditor: React.FC<PluginEditorProps> = ({
           descriptor={descriptor}
           valueOf={valueOf}
           isEditor={isEditor}
-          autoAccent={autoAccent}
+          autoAccent={accent}
         />
       ) : (
         graph && (
@@ -169,7 +166,7 @@ export const PluginEditor: React.FC<PluginEditorProps> = ({
               descriptor={descriptor}
               valueOf={valueOf}
               isEditor={isEditor}
-              autoAccent={autoAccent}
+              autoAccent={accent}
               renderSwitch={renderSwitch}
             />
           </>

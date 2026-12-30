@@ -28,6 +28,7 @@ import { DRUMS_URI, SAMPLER_URI } from "../state/notes";
 import { isPresetLoaded } from "../state/presets";
 import { isOnLowLatencyPath, orderedTracks, trackAudibility } from "../state/tracks";
 import { keepsNativeMenu, useContextMenu } from "./ContextMenu";
+import { useControlMenu } from "./controlMenu";
 import { diagnosticLabel } from "./diagnostics";
 import { FaderControl, ParamReadout } from "./FaderControl";
 import { Renamable } from "./InlineRename";
@@ -245,8 +246,8 @@ const MixerStrip: React.FC<
   const gainTarget = useMemo(() => ({ kind: "track_gain" as const, trackId: track.id }), [track.id]);
   const panTarget = useMemo(() => ({ kind: "track_pan" as const, trackId: track.id }), [track.id]);
   const autoAccent = useMemo(() => mixRgb24(track.color_rgb, COLORS.surface.inkBright, 0.25), [track.color_rgb]);
-  const gainAutoColor = !snapshot.automationViewOpen && controller.isTargetAutomated(gainTarget) ? autoAccent : null;
-  const panAutoColor = !snapshot.automationViewOpen && controller.isTargetAutomated(panTarget) ? autoAccent : null;
+  const gainAutoColor = controller.isTargetAutomated(gainTarget) ? autoAccent : null;
+  const panAutoColor = controller.isTargetAutomated(panTarget) ? autoAccent : null;
   const controls = { controller, snapshot, track, labelPrefix: "Mixer " };
   const openMenu = useContextMenu();
   const [renaming, setRenaming] = useState(false);
@@ -569,7 +570,6 @@ const DeviceChain: React.FC<BottomDockProps & { track: TrackDto }> = ({ controll
               (p) => p.actor_id !== snapshot.assignedActorId && p.presence?.focused_plugin_id === plugin.id,
             )}
             lowLatency={lowLatency}
-            showAutoDots={!snapshot.automationViewOpen}
             dropPos={dropSlot?.pluginId === plugin.id ? dropSlot.pos : null}
             onDragOverCard={(e, pos) => {
               const payload = readDragPayload(e.dataTransfer);
@@ -662,7 +662,6 @@ const DeviceCard: React.FC<{
   focused: boolean;
   peerFocus: readonly PeerStateDto[];
   lowLatency: boolean;
-  showAutoDots: boolean;
   dropPos?: "before" | "after" | null;
   onDragOverCard?: (e: React.DragEvent<HTMLElement>, pos: "before" | "after") => void;
   onDropCard?: (e: React.DragEvent<HTMLElement>, pos: "before" | "after") => void;
@@ -681,7 +680,6 @@ const DeviceCard: React.FC<{
   focused,
   peerFocus,
   lowLatency,
-  showAutoDots,
   dropPos = null,
   onDragOverCard,
   onDropCard,
@@ -706,7 +704,7 @@ const DeviceCard: React.FC<{
           param={param}
           value={valueOf(param)}
           isEditor={isEditor}
-          autoAccent={showAutoDots ? autoAccent : null}
+          autoAccent={autoAccent}
           inlineToggle={null}
         />
       ))
@@ -845,7 +843,6 @@ const DeviceCard: React.FC<{
           valueOf={valueOf}
           colorRgb={colorRgb}
           isEditor={isEditor}
-          showAutoDots={showAutoDots}
           packProgress={packProgress}
           timeline={timeline}
           renderSwitch={(param) => {
@@ -857,7 +854,7 @@ const DeviceCard: React.FC<{
                 param={param}
                 value={valueOf(param)}
                 isEditor={isEditor}
-                autoAccent={showAutoDots ? autoAccent : null}
+                autoAccent={autoAccent}
               />
             );
           }}
@@ -875,7 +872,7 @@ interface ParamProps {
   param: ParamDescriptorDto;
   value: number;
   isEditor: boolean;
-  autoAccent: string | null;
+  autoAccent: string;
 }
 
 const BoolLed: React.FC<ParamProps> = ({ controller, pluginId, param, value, isEditor, autoAccent }) => {
@@ -905,9 +902,10 @@ const BoolLed: React.FC<ParamProps> = ({ controller, pluginId, param, value, isE
     [controller, target],
   );
 
-  const automated = autoAccent && controller.isTargetAutomated(target) ? autoAccent : null;
+  const automated = controller.isTargetAutomated(target) ? autoAccent : null;
+  const onContextMenu = useControlMenu(controller, target);
   return (
-    <span className="daw-led-wrap">
+    <span className="daw-led-wrap" onContextMenu={onContextMenu}>
       {automated && <span className="daw-auto-dot" style={{ backgroundColor: automated }} aria-hidden="true" />}
       <button
         ref={btnRef}
@@ -924,21 +922,25 @@ const BoolLed: React.FC<ParamProps> = ({ controller, pluginId, param, value, isE
   );
 };
 
-const EnumSelect: React.FC<ParamProps> = ({ controller, pluginId, param, value, isEditor }) => (
-  <select
-    className="daw-select daw-enum-select"
-    aria-label={param.name}
-    disabled={!isEditor}
-    value={Math.round(value)}
-    onChange={(e) => void controller.setPluginParam(pluginId, param.param_id, Number(e.target.value))}
-  >
-    {(param.enum_labels ?? []).map((label, i) => (
-      <option key={label} value={i}>
-        {label}
-      </option>
-    ))}
-  </select>
-);
+const EnumSelect: React.FC<ParamProps> = ({ controller, pluginId, param, value, isEditor }) => {
+  const onContextMenu = useControlMenu(controller, { kind: "plugin_param", pluginId, paramId: param.param_id });
+  return (
+    <select
+      className="daw-select daw-enum-select"
+      aria-label={param.name}
+      disabled={!isEditor}
+      onContextMenu={onContextMenu}
+      value={Math.round(value)}
+      onChange={(e) => void controller.setPluginParam(pluginId, param.param_id, Number(e.target.value))}
+    >
+      {(param.enum_labels ?? []).map((label, i) => (
+        <option key={label} value={i}>
+          {label}
+        </option>
+      ))}
+    </select>
+  );
+};
 
 const DeviceParam: React.FC<ParamProps & { inlineToggle: React.ReactNode }> = ({ inlineToggle, ...props }) => {
   const { controller, pluginId, param, value, isEditor, autoAccent } = props;
@@ -948,7 +950,7 @@ const DeviceParam: React.FC<ParamProps & { inlineToggle: React.ReactNode }> = ({
     () => ({ kind: "plugin_param" as const, pluginId, paramId: param.param_id }),
     [pluginId, param.param_id],
   );
-  const automatedColor = autoAccent && controller.isTargetAutomated(target) ? autoAccent : null;
+  const automatedColor = controller.isTargetAutomated(target) ? autoAccent : null;
   return (
     <div className="daw-param-cell">
       <div className="daw-param-cell__label-row">

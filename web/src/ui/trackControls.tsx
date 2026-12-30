@@ -169,8 +169,8 @@ export const SendsPopover: React.FC<TrackControlProps> = ({ controller, snapshot
     [routes, track.id],
   );
   const autoAccent = useMemo(
-    () => (snapshot.automationViewOpen ? null : mixRgb24(track.color_rgb, COLORS.surface.inkBright, 0.25)),
-    [snapshot.automationViewOpen, track.color_rgb],
+    () => mixRgb24(track.color_rgb, COLORS.surface.inkBright, 0.25),
+    [track.color_rgb],
   );
   return (
     <Popover
@@ -213,10 +213,10 @@ const SendRow: React.FC<{
   route: RouteDto;
   name: string;
   isEditor: boolean;
-  autoAccent: string | null;
+  autoAccent: string;
 }> = ({ controller, route, name, isEditor, autoAccent }) => {
   const target = useMemo(() => ({ kind: "route_gain" as const, routeId: route.id as EntityId }), [route.id]);
-  const automatedColor = autoAccent && controller.isTargetAutomated(target) ? autoAccent : null;
+  const automatedColor = controller.isTargetAutomated(target) ? autoAccent : null;
   return (
     <div className="daw-send-row" data-testid={`send-${route.id}`}>
       <span className="daw-ellipsis daw-send-row__name">{name}</span>

@@ -19,7 +19,7 @@ import {
   type PreviewTarget,
   type SongStateDto,
 } from "../contracts";
-import { formatDb, formatPan, formatParamValue } from "../ui/meters";
+import { formatDb, formatPan, formatParamValue, parseDb, parsePan, parseParamValue } from "../ui/meters";
 import { createFaderTaper, createPanTaper, createParamTaper, type TaperCurve } from "../ui/tapers";
 import { curveShape } from "./curves";
 import { compareByRankAndId } from "./id";
@@ -46,6 +46,8 @@ export interface AutomationLaneMeta {
   readonly taper: TaperCurve;
   readonly defaultValue: number;
   readonly formatValue: (v: number) => string;
+  /** Reads a typed value; `null` for switches and choices. */
+  readonly parseValue: ((text: string) => number | null) | null;
   readonly step: number | null;
   readonly defaultCurve: AutomationCurve;
   readonly hasPoints: boolean;
@@ -271,6 +273,7 @@ export function trackAutomationTargets(
     taper: TRACK_GAIN_TAPER,
     defaultValue: track.gain_db,
     formatValue: formatDb,
+    parseValue: (text) => parseDb(text, TRACK_GAIN_TAPER.min),
     step: null,
     defaultCurve: "linear",
   });
@@ -283,6 +286,7 @@ export function trackAutomationTargets(
     taper: TRACK_PAN_TAPER,
     defaultValue: track.pan,
     formatValue: formatPan,
+    parseValue: parsePan,
     step: null,
     defaultCurve: "linear",
   });
@@ -305,6 +309,10 @@ export function trackAutomationTargets(
         taper: createParamTaper(param),
         defaultValue: staticVal,
         formatValue: (v) => formatParamValue(param.unit, v, param.enum_labels),
+        parseValue:
+          param.unit === "bool" || param.unit === "enum"
+            ? null
+            : (text) => parseParamValue(param.unit, text, param.min),
         step: param.unit === "bool" ? 1 : param.step,
         defaultCurve: isDiscrete ? "step" : "linear",
       });
@@ -326,6 +334,7 @@ export function trackAutomationTargets(
         taper: ROUTE_GAIN_TAPER,
         defaultValue: route.gain_db,
         formatValue: formatDb,
+        parseValue: (text) => parseDb(text, ROUTE_GAIN_TAPER.min),
         step: null,
         defaultCurve: "linear",
       });
@@ -336,21 +345,4 @@ export function trackAutomationTargets(
   const active = items.filter((i) => i.hasPoints);
   const inactive = items.filter((i) => !i.hasPoints);
   return [...active, ...inactive];
-}
-
-/** Resolves the active lane metadata for a track, falling back cleanly to Gain if its target disappeared. */
-export function resolveTrackAutomationLane(
-  song: SongStateDto,
-  trackId: EntityId,
-  selectedKey: string | undefined,
-  descriptors: readonly PluginDescriptorDto[],
-  automatedKeys: ReadonlySet<string>,
-): AutomationLaneMeta | null {
-  const targets = trackAutomationTargets(song, trackId, descriptors, automatedKeys);
-  if (targets.length === 0) return null;
-  if (selectedKey) {
-    const match = targets.find((t) => t.key === selectedKey);
-    if (match) return match;
-  }
-  return targets.find((t) => t.target.type === "track_gain") ?? targets[0];
 }
