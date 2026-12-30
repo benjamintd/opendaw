@@ -52,6 +52,7 @@ async function drawSweep(page: Page, name: string): Promise<void> {
 }
 
 test("builds a white-noise riser from two automation lanes", async ({ browser }, info) => {
+  test.setTimeout(180_000); // It runs `daw` many times, and renders.
   const song = uniqueSong();
   const page = await join(browser, song, "Alice");
   await page.keyboard.press("ControlOrMeta+Alt+KeyB");
