@@ -39,7 +39,7 @@ We design **TigerStyle**: safety, performance, and developer experience—in tha
 | [0014](./0014-recording-craft-tuner-comping-and-audio-quantize.md) | PRD: Recording Craft — Tuner, Loop-Punch Comping & In-Browser Audio Quantize | **Implemented** |
 | [0015](./0015-collaboration-comments-checkpoints-and-agent-ux.md) | PRD: Collaborative Feedback, Song Checkpoints & First-Class Agent Workflow | **Proposed (v2 — Audited)** |
 | [0016](./0016-sound-palette-fx-instruments-and-plugins.md) | PRD: Sound Palette — Essential Studio FX, Sampled Instruments & Third-Party Plugins | **Phases 1 & 2 implemented**; phases 3–4 proposed |
-| [0017](./0017-agent-ergonomics-and-site-interface.md) | PRD: Agent Ergonomics — the Site Helps Like `daw` Does | **Proposed**; phase 1 implemented |
+| [0017](./0017-agent-ergonomics-and-site-interface.md) | PRD: Agent Ergonomics — the Site Helps Like `daw` Does | **Proposed**; phase 1 and §3.5 of phase 2 (in `daw`) implemented |
 | [0018](./0018-drag-and-drop-fx-chain.md) | PRD: Drag-and-Drop Effects & Cross-Track Device Routing | **Implemented** |
 | [0019](./0019-midi-effects-and-arpeggiator.md) | PRD: MIDI Effects & Arpeggiator | **Proposed** |
 | [0020](./0020-grooves-and-midi-timing.md) | PRD: Ableton-Style Grooves & Non-Destructive MIDI Grid Timing | **Proposed** |
