@@ -7,7 +7,10 @@ import { canvasCalls } from "../../vitest.setup";
 import { DawApp } from "./DawApp";
 import { KEYS_W_PX, createRollView, noteBox, pitchToY, scrollYFor, tickToX, velocityToY } from "./pianoRollView";
 
-afterEach(cleanup);
+afterEach(() => {
+  vi.useRealTimers();
+  cleanup();
+});
 
 const nextFrame = () => act(() => new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0))));
 
@@ -118,5 +121,252 @@ describe("piano roll", () => {
     fireEvent.keyDown(window, { key: "s", code: "KeyS" });
     fireEvent.blur(window);
     expect(r.played().at(-1)).toEqual([62, 0]);
+  });
+
+  it("adds and auditions a note on Cmd+Click without starting a marquee, and ignores Cmd+dblclick", async () => {
+    const r = await openRoll();
+    vi.useFakeTimers();
+
+    const p0 = r.point(0, 60);
+    const p1 = r.point(PPQ, 64);
+    fireEvent.pointerDown(r.canvas, { pointerId: 1, button: 0, clientX: p0[0], clientY: p0[1], metaKey: true });
+    // Moving while still down must NOT start a marquee selection.
+    fireEvent.pointerMove(r.canvas, { pointerId: 1, clientX: p1[0], clientY: p1[1], metaKey: true });
+    fireEvent.pointerUp(r.canvas, { pointerId: 1, clientX: p1[0], clientY: p1[1], metaKey: true });
+
+    expect(r.shape()).toEqual([[0, 240, 60, 100]]);
+    expect(r.played()).toEqual([[60, 100]]);
+
+    // Auto-releases cleanly after the short audition gate.
+    act(() => {
+      vi.advanceTimersByTime(300);
+    });
+    expect(r.played()).toEqual([[60, 100], [60, 0]]);
+    expect(r.controller.noteInput.heldPitches(r.trackId).size).toBe(0);
+
+    // Rapid Cmd+Click triggering a double-click event must not double-fire.
+    fireEvent.doubleClick(r.canvas, { clientX: p0[0], clientY: p0[1], metaKey: true });
+    expect(r.shape()).toEqual([[0, 240, 60, 100]]);
+  });
+
+  it("deletes an existing note on Cmd+Click without dragging, and ignores viewers", async () => {
+    const r = await openRoll();
+    r.doubleClick(r.point(0, 60));
+    r.doubleClick(r.point(PPQ, 64));
+    expect(r.shape()).toHaveLength(2);
+
+    const p = r.point(0, 60);
+    const dest = r.point(2 * PPQ, 67);
+    fireEvent.pointerDown(r.canvas, { pointerId: 1, button: 0, clientX: p[0], clientY: p[1], metaKey: true });
+    fireEvent.pointerMove(r.canvas, { pointerId: 1, clientX: dest[0], clientY: dest[1], metaKey: true });
+    fireEvent.pointerUp(r.canvas, { pointerId: 1, clientX: dest[0], clientY: dest[1], metaKey: true });
+
+    expect(r.shape()).toEqual([[PPQ, 240, 64, 100]]);
+
+    // Read-only viewer cannot add or delete with Cmd+Click.
+    const songWithNote = r.crdt.getSongState();
+    cleanup();
+    const viewer = createHarness({ song: songWithNote, sync: { role: "viewer" } });
+    render(<DawApp controller={viewer.controller} session={TEST_SESSION} />);
+    await vi.waitFor(() => expect(viewer.controller.getSnapshot().booted).toBe(true));
+    act(() => {
+      viewer.controller.selectTrack(r.trackId);
+      viewer.controller.setSnapGrid("1/16");
+      viewer.controller.showDockTab("notes");
+    });
+    await nextFrame();
+    const viewerCanvas = screen.getByTestId("piano-roll") as HTMLCanvasElement;
+    const p2 = r.point(PPQ, 64);
+    fireEvent.pointerDown(viewerCanvas, { pointerId: 2, button: 0, clientX: p2[0], clientY: p2[1], metaKey: true });
+    fireEvent.pointerDown(viewerCanvas, { pointerId: 3, button: 0, clientX: p[0], clientY: p[1], metaKey: true });
+    expect(
+      trackNotes(viewer.crdt.getSongState(), r.trackId, viewer.crdt).notes.map((n) => [
+        n.startTick,
+        n.note.length_ticks,
+        n.note.pitch,
+        n.note.velocity,
+      ]),
+    ).toEqual([[PPQ, 240, 64, 100]]);
+  });
+
+  it("auditions chord pitches polyphonically on Shift+Click and marquee selection and releases cleanly", async () => {
+    const r = await openRoll();
+    vi.useFakeTimers();
+
+    for (const pitch of [60, 64, 67]) r.doubleClick(r.point(0, pitch));
+    r.audio.commands.length = 0;
+
+    const noteOnSpy = vi.spyOn(r.controller.noteInput, "noteOn");
+    const noteOffSpy = vi.spyOn(r.controller.noteInput, "noteOff");
+
+    // Click C4 -> single pitch audition.
+    const c4 = r.point(0, 60);
+    fireEvent.pointerDown(r.canvas, { pointerId: 1, button: 0, clientX: c4[0], clientY: c4[1] });
+    expect([...r.controller.noteInput.heldPitches(r.trackId)]).toEqual([60]);
+    fireEvent.pointerUp(r.canvas, { pointerId: 1, clientX: c4[0], clientY: c4[1] });
+    expect(r.controller.noteInput.heldPitches(r.trackId).size).toBe(0);
+
+    // Shift+Click E4 -> auditions [60, 64] simultaneously with distinct per-pitch keys.
+    noteOnSpy.mockClear();
+    noteOffSpy.mockClear();
+    const e4 = r.point(0, 64);
+    fireEvent.pointerDown(r.canvas, { pointerId: 2, button: 0, clientX: e4[0], clientY: e4[1], shiftKey: true });
+    expect(noteOnSpy.mock.calls.map(([key, pitch]) => [key, pitch])).toEqual([
+      ["pointer:60", 60],
+      ["pointer:64", 64],
+    ]);
+    expect([...r.controller.noteInput.heldPitches(r.trackId)].sort((a, b) => a - b)).toEqual([60, 64]);
+    fireEvent.pointerUp(r.canvas, { pointerId: 2, clientX: e4[0], clientY: e4[1], shiftKey: true });
+    expect(noteOffSpy.mock.calls.map(([key]) => key).sort()).toEqual(["pointer:60", "pointer:64"]);
+    expect(r.controller.noteInput.heldPitches(r.trackId).size).toBe(0);
+
+    // Marquee-select all 3 chord notes -> auditions [60, 64, 67] on release and auto-releases after gate.
+    noteOnSpy.mockClear();
+    noteOffSpy.mockClear();
+    r.audio.commands.length = 0;
+    r.drag([tickToX(r.view(), 960), pitchToY(r.view(), 68)], [KEYS_W_PX + 1, pitchToY(r.view(), 59)]);
+    expect(r.controller.getSnapshot().selectedNoteIds.size).toBe(3);
+    expect(noteOnSpy.mock.calls.map(([key, pitch]) => [key, pitch])).toEqual([
+      ["pointer:60", 60],
+      ["pointer:64", 64],
+      ["pointer:67", 67],
+    ]);
+    expect(r.played()).toEqual([
+      [60, 100],
+      [64, 100],
+      [67, 100],
+    ]);
+
+    act(() => {
+      vi.advanceTimersByTime(300);
+    });
+    expect(noteOffSpy.mock.calls.map(([key]) => key).sort()).toEqual(["pointer:60", "pointer:64", "pointer:67"]);
+    expect(r.controller.noteInput.heldPitches(r.trackId).size).toBe(0);
+  });
+
+  it("auditions only the earliest chord when marquee-selecting a multi-bar phrase", async () => {
+    const r = await openRoll();
+    vi.useFakeTimers();
+
+    // Chord at tick 0: [60, 64]; later notes at tick PPQ and 2*PPQ: [62, 65, 69].
+    r.doubleClick(r.point(0, 60));
+    r.doubleClick(r.point(0, 64));
+    r.doubleClick(r.point(PPQ, 62));
+    r.doubleClick(r.point(PPQ, 65));
+    r.doubleClick(r.point(2 * PPQ, 69));
+    r.audio.commands.length = 0;
+
+    r.drag([tickToX(r.view(), 3 * PPQ), pitchToY(r.view(), 70)], [KEYS_W_PX + 1, pitchToY(r.view(), 59)]);
+    expect(r.controller.getSnapshot().selectedNoteIds.size).toBe(5);
+    // Only the earliest chord [60, 64] sounds, not a chromatic cluster across all ticks.
+    expect(r.played()).toEqual([
+      [60, 100],
+      [64, 100],
+    ]);
+
+    act(() => {
+      vi.advanceTimersByTime(300);
+    });
+    expect(r.controller.noteInput.heldPitches(r.trackId).size).toBe(0);
+  });
+
+  it("caps simultaneous audition voices to 12 distinct pitches", async () => {
+    const r = await openRoll();
+    vi.useFakeTimers();
+
+    // 15 distinct pitches at tick 0 (pitches 55..69, all inside the initial viewport).
+    for (let pitch = 55; pitch <= 69; pitch++) r.doubleClick(r.point(0, pitch));
+    r.audio.commands.length = 0;
+
+    r.drag([tickToX(r.view(), 960), pitchToY(r.view(), 70)], [KEYS_W_PX + 1, pitchToY(r.view(), 54)]);
+    expect(r.controller.getSnapshot().selectedNoteIds.size).toBe(15);
+    expect(r.played()).toHaveLength(12);
+    expect(r.played().every(([, velocity]) => velocity > 0)).toBe(true);
+
+    act(() => {
+      vi.advanceTimersByTime(300);
+    });
+    expect(r.played().filter(([, velocity]) => velocity === 0)).toHaveLength(12);
+    expect(r.controller.noteInput.heldPitches(r.trackId).size).toBe(0);
+  });
+
+  it("auditions all transposed pitches together on vertical chord drag and toolbar/keyboard transpose", async () => {
+    const r = await openRoll();
+    vi.useFakeTimers();
+
+    for (const pitch of [60, 64, 67]) r.doubleClick(r.point(0, pitch));
+    // Select all 3 chord notes via marquee and let its audition gate finish.
+    r.drag([tickToX(r.view(), 960), pitchToY(r.view(), 68)], [KEYS_W_PX + 1, pitchToY(r.view(), 59)]);
+    act(() => {
+      vi.advanceTimersByTime(300);
+    });
+    r.audio.commands.length = 0;
+
+    // Drag the selected chord up by +2 semitones: [60, 64, 67] -> [62, 66, 69].
+    const from = r.point(0, 60);
+    const to = r.point(0, 62);
+    fireEvent.pointerDown(r.canvas, { pointerId: 1, button: 0, clientX: from[0], clientY: from[1] });
+    expect([...r.controller.noteInput.heldPitches(r.trackId)].sort((a, b) => a - b)).toEqual([60, 64, 67]);
+
+    r.audio.commands.length = 0;
+    fireEvent.pointerMove(r.canvas, { pointerId: 1, clientX: to[0], clientY: to[1] });
+    expect([...r.controller.noteInput.heldPitches(r.trackId)].sort((a, b) => a - b)).toEqual([62, 66, 69]);
+    // Previous pitches released, new transposed chord pitches started.
+    expect(r.played()).toEqual([
+      [60, 0],
+      [64, 0],
+      [67, 0],
+      [62, 100],
+      [66, 100],
+      [69, 100],
+    ]);
+
+    r.audio.commands.length = 0;
+    fireEvent.pointerUp(r.canvas, { pointerId: 1, clientX: to[0], clientY: to[1] });
+    expect(r.played()).toEqual([
+      [62, 0],
+      [66, 0],
+      [69, 0],
+    ]);
+    expect(r.controller.noteInput.heldPitches(r.trackId).size).toBe(0);
+
+    // Transpose toolbar button (+1) auditions [63, 67, 70] and auto-releases.
+    r.audio.commands.length = 0;
+    fireEvent.click(screen.getByRole("button", { name: "Transpose +1" }));
+    expect(r.played()).toEqual([
+      [63, 100],
+      [67, 100],
+      [70, 100],
+    ]);
+    act(() => {
+      vi.advanceTimersByTime(300);
+    });
+    expect(r.controller.noteInput.heldPitches(r.trackId).size).toBe(0);
+
+    // Keyboard transpose (ArrowUp) auditions [64, 68, 71] and auto-releases.
+    r.audio.commands.length = 0;
+    fireEvent.keyDown(window, { key: "ArrowUp", code: "ArrowUp" });
+    expect(r.played()).toEqual([
+      [64, 100],
+      [68, 100],
+      [71, 100],
+    ]);
+    act(() => {
+      vi.advanceTimersByTime(300);
+    });
+    expect(r.controller.noteInput.heldPitches(r.trackId).size).toBe(0);
+  });
+
+  it("never auditions while recording is active", async () => {
+    const r = await openRoll();
+    r.doubleClick(r.point(0, 60));
+    await act(() => r.controller.toggleArmTrack(r.trackId));
+    await act(() => r.controller.toggleRecord());
+    expect(r.controller.getSnapshot().recordingPhase).not.toBe("idle");
+
+    r.audio.commands.length = 0;
+    const empty = r.point(PPQ, 64);
+    fireEvent.pointerDown(r.canvas, { pointerId: 1, button: 0, clientX: empty[0], clientY: empty[1], metaKey: true });
+    expect(r.played()).toEqual([]);
   });
 });

@@ -22,12 +22,48 @@ import {
   type RollView,
 } from "./pianoRollView";
 import { wheelTimeline, type TimelineLink } from "./timelineLink";
+import { isTextInputTarget } from "./shortcuts";
 
 const DRAG_THRESHOLD_PX = 3;
-/** Key under which clicked keys and notes sound. */
+/** Key prefix under which clicked keys and auditioned notes sound. */
 const POINTER = "pointer";
 const AUDITION_VELOCITY = 100;
+const AUDITION_GATE_MS = 220;
+const MAX_AUDITION_VOICES = 12;
+/** Notes starting within this window of an anchor onset count as part of the same chord. */
+const CHORD_TOLERANCE_TICKS = PPQ / 16;
 const DEFAULT_CENTER_PITCH = 62;
+
+interface AuditionVoice {
+  pitch: number;
+  velocity: number;
+}
+
+function normalizeAuditionVoices(voices: readonly AuditionVoice[], maxVoices = MAX_AUDITION_VOICES): AuditionVoice[] {
+  const byPitch = new Map<number, number>();
+  for (const { pitch, velocity } of voices) {
+    if (pitch < 0 || pitch > 127) continue;
+    const prev = byPitch.get(pitch);
+    if (prev === undefined || velocity > prev) byPitch.set(pitch, velocity);
+  }
+  return [...byPitch.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .slice(0, maxVoices)
+    .map(([pitch, velocity]) => ({ pitch, velocity }));
+}
+
+function chordAt(notes: readonly PlacedNote[], tick: number): PlacedNote[] {
+  return notes.filter(
+    (n) => (n.startTick <= tick && n.endTick > tick) || Math.abs(n.startTick - tick) <= CHORD_TOLERANCE_TICKS,
+  );
+}
+
+function chordFromSelection(notes: readonly PlacedNote[]): PlacedNote[] {
+  if (notes.length === 0) return [];
+  let earliest = Infinity;
+  for (const n of notes) if (n.startTick < earliest) earliest = n.startTick;
+  return chordAt(notes, earliest);
+}
 
 interface RollDrag {
   pointerId: number;
@@ -35,7 +71,7 @@ interface RollDrag {
   startY: number;
   moved: boolean;
   move(x: number, y: number): void;
-  end(moved: boolean): void;
+  end(moved: boolean, timeMs: number): void;
 }
 
 export interface PianoRollProps {
@@ -55,9 +91,59 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ controller, snapshot, trac
   const scrollYRef = useRef<number | null>(null);
   const draftRef = useRef<RollDraft>(EMPTY_ROLL_DRAFT);
   const dragRef = useRef<RollDrag | null>(null);
+  const pianoKeyActiveRef = useRef(false);
+  const auditionKeysRef = useRef<Set<string>>(new Set());
+  const auditionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const content = () => trackNotes(crdt.getSongState(), latest.current.track.id, crdt);
   const range = () => pitchRangeOf(crdt.getSongState(), latest.current.track.id);
+
+  const clearAuditionTimer = () => {
+    if (auditionTimerRef.current !== null) {
+      clearTimeout(auditionTimerRef.current);
+      auditionTimerRef.current = null;
+    }
+  };
+
+  const releaseAudition = (timeMs = performance.now()) => {
+    clearAuditionTimer();
+    if (auditionKeysRef.current.size === 0) return;
+    for (const key of auditionKeysRef.current) noteInput.noteOff(key, timeMs);
+    auditionKeysRef.current.clear();
+  };
+
+  /** Lets one or more pitches be heard polyphonically, unless that would add them to a take. */
+  const auditionVoices = (voices: readonly AuditionVoice[], timeMs: number, gateMs?: number) => {
+    releaseAudition(timeMs);
+    if (controller.getSnapshot().recordingPhase !== "idle") return;
+    const normalized = normalizeAuditionVoices(voices);
+    if (normalized.length === 0) return;
+    const trackId = latest.current.track.id;
+    for (const { pitch, velocity } of normalized) {
+      const key = `${POINTER}:${pitch}`;
+      auditionKeysRef.current.add(key);
+      noteInput.noteOn(key, pitch, velocity, timeMs, trackId);
+    }
+    if (gateMs !== undefined) {
+      auditionTimerRef.current = setTimeout(() => {
+        auditionTimerRef.current = null;
+        releaseAudition(performance.now());
+      }, gateMs);
+    }
+  };
+
+  const auditionChord = (
+    notes: readonly PlacedNote[],
+    timeMs: number,
+    opts?: { semitones?: number; gateMs?: number },
+  ) => {
+    const semitones = opts?.semitones ?? 0;
+    auditionVoices(
+      notes.map((p) => ({ pitch: p.note.pitch + semitones, velocity: p.note.velocity })),
+      timeMs,
+      opts?.gateMs,
+    );
+  };
 
   const currentView = (): RollView => {
     const canvas = canvasRef.current;
@@ -76,8 +162,44 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ controller, snapshot, trac
     scrollYRef.current = null;
     draftRef.current = EMPTY_ROLL_DRAFT;
     dragRef.current = null;
-    return () => noteInput.noteOff(POINTER, performance.now());
+    return () => {
+      if (pianoKeyActiveRef.current) {
+        pianoKeyActiveRef.current = false;
+        noteInput.noteOff(POINTER, performance.now());
+      }
+      releaseAudition(performance.now());
+    };
   }, [track.id, noteInput]);
+
+  useEffect(() => {
+    if (snapshot.recordingPhase !== "idle") releaseAudition(performance.now());
+  }, [snapshot.recordingPhase]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (isTextInputTarget(e.target)) return;
+      if (
+        e.target instanceof Element &&
+        e.target.closest('input, [role="slider"], [role="separator"], [role="menu"]') !== null
+      ) {
+        return;
+      }
+      const { role, selectedNoteIds } = controller.getSnapshot();
+      if (role !== "editor" || selectedNoteIds.size === 0) return;
+      const selected = noteEditor.selected();
+      if (selected.length === 0) return;
+      // DawApp's window listener normally runs first and commits the transpose synchronously;
+      // if it hasn't yet, preview the clamped destination pitches directly.
+      const delta = e.defaultPrevented
+        ? 0
+        : clampShift(selected, range(), 0, (e.key === "ArrowUp" ? 1 : -1) * (e.shiftKey ? 12 : 1)).semitones;
+      auditionChord(chordFromSelection(selected), e.timeStamp, { semitones: delta, gateMs: AUDITION_GATE_MS });
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [controller, noteEditor, noteInput]);
 
   useEffect(() => {
     const draw = (telemetry: TelemetryView) => {
@@ -134,11 +256,6 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ controller, snapshot, trac
   const hitAt = (x: number, y: number): RollHit =>
     hitRoll(currentView(), content(), latest.current.snapshot.selectedNoteIds, x, y);
 
-  /** Lets a pitch be heard, unless that would add it to a take. */
-  const audition = (pitch: number, velocity: number, timeMs: number) => {
-    if (controller.getSnapshot().recordingPhase === "idle") noteInput.noteOn(POINTER, pitch, velocity, timeMs, track.id);
-  };
-
   const setDraft = (partial: Partial<RollDraft>) => {
     draftRef.current = { ...EMPTY_ROLL_DRAFT, ...partial };
   };
@@ -147,6 +264,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ controller, snapshot, trac
 
   const beginMove = (grabbed: PlacedNote, notes: PlacedNote[], startX: number, startY: number, copying: boolean): Gesture => {
     let by = { ticks: 0, semitones: 0 };
+    const dragChord = chordAt(notes, grabbed.startTick);
     const [grabTick, grabPitch] = [xToTick(currentView(), startX), yToPitch(currentView(), startY)];
     const move = (x: number, y: number) => {
       const view = currentView();
@@ -155,7 +273,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ controller, snapshot, trac
       const sideways = Math.abs(x - startX) < DRAG_THRESHOLD_PX;
       const next = clampShift(notes, range(), sideways ? 0 : ticks, yToPitch(view, y) - grabPitch);
       if (next.semitones !== by.semitones) {
-        audition(grabbed.note.pitch + next.semitones, grabbed.note.velocity, performance.now());
+        auditionChord(dragChord, performance.now(), { semitones: next.semitones });
       }
       by = next;
       setDraft({
@@ -209,6 +327,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ controller, snapshot, trac
   const beginMarquee = (startX: number, startY: number, additive: boolean): Gesture => {
     const before = additive ? [...snapshot.selectedNoteIds] : [];
     if (!additive) noteEditor.select([]);
+    let changed = false;
     const move = (x: number, y: number) => {
       setDraft({ marquee: { x1: startX, y1: startY, x2: x, y2: y } });
       const view = currentView();
@@ -220,15 +339,27 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ controller, snapshot, trac
       });
       const next = new Set([...before, ...inside.map((p) => p.note.id)]);
       const { selectedNoteIds } = controller.getSnapshot();
-      if (next.size !== selectedNoteIds.size || [...next].some((id) => !selectedNoteIds.has(id))) noteEditor.select(next);
+      if (next.size !== selectedNoteIds.size || [...next].some((id) => !selectedNoteIds.has(id))) {
+        changed = true;
+        noteEditor.select(next);
+      }
     };
-    return { move, end: () => undefined };
+    return {
+      move,
+      end: (moved, timeMs) => {
+        if (!moved || !changed) return;
+        const selected = noteEditor.selected();
+        if (selected.length > 0) auditionChord(chordFromSelection(selected), timeMs, { gateMs: AUDITION_GATE_MS });
+      },
+    };
   };
 
   const beginDrag = (hit: RollHit, x: number, y: number, e: React.PointerEvent): Gesture => {
     const nothing: Gesture = { move: () => undefined, end: () => undefined };
     if (hit.kind === "key") {
+      releaseAudition(e.timeStamp);
       let playing = hit.pitch;
+      pianoKeyActiveRef.current = true;
       noteInput.noteOn(POINTER, playing, AUDITION_VELOCITY, e.timeStamp, track.id);
       const move = (_x: number, py: number) => {
         const pitch = yToPitch(currentView(), py);
@@ -238,27 +369,41 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ controller, snapshot, trac
       };
       return { move, end: () => undefined };
     }
-    if (hit.kind === "empty") return beginMarquee(x, y, e.shiftKey);
+    if (hit.kind === "empty") {
+      releaseAudition(e.timeStamp);
+      return beginMarquee(x, y, e.shiftKey);
+    }
     const { placed } = hit;
     if (!placed) return nothing;
 
     const { selectedNoteIds, role } = controller.getSnapshot();
     const wasSelected = selectedNoteIds.has(placed.note.id);
     if (e.shiftKey && wasSelected) {
+      releaseAudition(e.timeStamp);
       noteEditor.select([...selectedNoteIds].filter((id) => id !== placed.note.id));
       return nothing;
     }
     if (!wasSelected) noteEditor.select([...(e.shiftKey ? selectedNoteIds : []), placed.note.id]);
-    if (role !== "editor") return nothing;
     const notes = noteEditor.selected();
-    if (hit.kind === "velocity") return beginVelocity(placed, notes);
-    audition(placed.note.pitch, placed.note.velocity, e.timeStamp);
+    if (hit.kind === "velocity") {
+      releaseAudition(e.timeStamp);
+      return role === "editor" ? beginVelocity(placed, notes) : nothing;
+    }
+    auditionChord(chordAt(notes, placed.startTick), e.timeStamp);
+    if (role !== "editor") {
+      return {
+        move: () => undefined,
+        end: (moved) => {
+          if (!moved && wasSelected && !e.shiftKey) noteEditor.select([placed.note.id]);
+        },
+      };
+    }
     const gesture =
       hit.part === "end" ? beginResize(placed, notes, x) : beginMove(placed, notes, x, y, e.altKey);
     return {
       move: gesture.move,
-      end: (moved) => {
-        if (moved) gesture.end(true);
+      end: (moved, timeMs) => {
+        if (moved) gesture.end(true, timeMs);
         else if (wasSelected && !e.shiftKey) noteEditor.select([placed.note.id]);
       },
     };
@@ -268,9 +413,22 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ controller, snapshot, trac
     const drag = dragRef.current;
     if (!drag || e.pointerId !== drag.pointerId) return;
     dragRef.current = null;
-    noteInput.noteOff(POINTER, e.timeStamp);
-    if (commit) drag.end(drag.moved);
+    if (pianoKeyActiveRef.current) {
+      pianoKeyActiveRef.current = false;
+      noteInput.noteOff(POINTER, e.timeStamp);
+    }
+    releaseAudition(e.timeStamp);
+    if (commit) drag.end(drag.moved, e.timeStamp);
     draftRef.current = EMPTY_ROLL_DRAFT;
+  };
+
+  const transposeAndAudition = (semitones: number, timeMs: number) => {
+    const targets = noteEditor.targets();
+    if (targets.length === 0) return;
+    const by = clampShift(targets, range(), 0, semitones);
+    void noteEditor.transpose(semitones);
+    if (by.semitones === 0) return;
+    auditionChord(chordFromSelection(targets), timeMs, { semitones: by.semitones, gateMs: AUDITION_GATE_MS });
   };
 
   const isEditor = snapshot.role === "editor";
@@ -308,7 +466,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ controller, snapshot, trac
               data-tip={`Transpose ${label}`}
               aria-label={`Transpose ${label}`}
               disabled={!canChange}
-              onClick={() => void noteEditor.transpose(semitones)}
+              onClick={(e) => transposeAndAudition(semitones, e.timeStamp)}
             >
               {label}
             </button>
@@ -331,7 +489,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ controller, snapshot, trac
           openMenu(e, noteMenuItems(controller, controller.getSnapshot()));
         }}
         onDoubleClick={(e) => {
-          if (!isEditor) return;
+          if (!isEditor || e.metaKey) return;
           const hit = hitAt(...localPoint(e));
           if (hit.kind === "empty") void noteEditor.addNote(track.id, hit.tick, hit.pitch);
           else if (hit.kind === "note") void noteEditor.delete([hit.placed]);
@@ -340,7 +498,19 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ controller, snapshot, trac
           // On a Mac, Ctrl+click is a right click.
           if (e.button !== 0 || e.ctrlKey || dragRef.current) return;
           const [x, y] = localPoint(e);
-          const gesture = beginDrag(hitAt(x, y), x, y, e);
+          const hit = hitAt(x, y);
+          if (e.metaKey && (hit.kind === "empty" || hit.kind === "note")) {
+            if (!isEditor) return;
+            if (hit.kind === "empty") {
+              void noteEditor.addNote(track.id, hit.tick, hit.pitch);
+              auditionVoices([{ pitch: hit.pitch, velocity: AUDITION_VELOCITY }], e.timeStamp, AUDITION_GATE_MS);
+            } else {
+              releaseAudition(e.timeStamp);
+              void noteEditor.delete([hit.placed]);
+            }
+            return;
+          }
+          const gesture = beginDrag(hit, x, y, e);
           dragRef.current = { pointerId: e.pointerId, startX: x, startY: y, moved: false, ...gesture };
           try {
             e.currentTarget.setPointerCapture(e.pointerId);
