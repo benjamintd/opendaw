@@ -206,8 +206,10 @@ export const PluginGraph: React.FC<PluginGraphProps> = ({
     if (!drag || drag.pointerId !== e.pointerId) return;
     endGesture();
     const { click } = drag.node;
-    if (e.type === "pointerup" && !drag.moved && click && liveRef.current[click.key] !== click.value) {
-      void controller.setPluginParam(pluginId, params.get(click.key)!.param.param_id, click.value);
+    if (e.type !== "pointerup" || drag.moved || !click) return;
+    const { param, target } = params.get(click.key)!;
+    if (controller.liveParamValue(target) !== click.value) {
+      void controller.setPluginParam(pluginId, param.param_id, click.value);
     }
   };
 
