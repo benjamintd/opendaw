@@ -208,6 +208,7 @@ export class MockAudioEngine implements AudioEnginePort {
     switch (cmd.kind) {
       case "play":
         this.isPlaying = true;
+        this.wrappedSamples = 0;
         break;
       case "stop":
         this.isPlaying = false;
@@ -218,11 +219,13 @@ export class MockAudioEngine implements AudioEnginePort {
         break;
       case "seek":
         this.transportSample = cmd.sample;
+        this.wrappedSamples = 0;
         break;
       case "set_loop":
         this.loopEnabled = cmd.enabled;
         this.loopStartSample = cmd.startSample;
         this.loopEndSample = cmd.endSample;
+        if (this.captureState === 0) this.wrappedSamples = 0;
         break;
       case "start_record":
         this.beginLoopTake(cmd.punchInSample);
@@ -288,6 +291,7 @@ export class MockAudioEngine implements AudioEnginePort {
         this.loopEndSample > this.loopStartSample &&
         this.transportSample >= this.loopEndSample
       ) {
+        this.wrappedSamples += this.transportSample - this.loopStartSample;
         this.transportSample = this.loopStartSample;
       }
     }
