@@ -14,7 +14,7 @@ Live overdubbing already works for single linear passes with sample-accurate RTL
 2. **Loop-Cycle Take Recording & Quick-Swipe Comping** (record 4 passes over a chorus loop, swipe the best bars from each take without leaving the DAW).
 3. **In-Browser Audio Transient Quantize** (bringing `daw-analysis`'s onset detection & slice-quantize into the browser).
 
-*All three phases require **zero CRDT schema or wire-protocol changes** (`PROTOCOL_VERSION = 2` throughout). Elastic Audio / Warp Markers (time-stretching) is intentionally extracted to a separate future ADR (`0017`) so it can be designed with its own RAM, latency, and schema budget.*
+*All three phases require **zero CRDT schema or wire-protocol changes** (`PROTOCOL_VERSION = 2` throughout). Elastic Audio / Warp Markers (time-stretching) is intentionally extracted to a separate ADR ([`0025`](./0025-audio-warping.md)) so it can be designed with its own RAM, latency, and schema budget.*
 
 ### Where we are today
 
@@ -147,5 +147,5 @@ Live overdubbing already works for single linear passes with sample-accurate RTL
 
 **Phase 3 checks:** the streaming analysis against the old `detect_onsets` on made-up signals, with many settings and chunk sizes; WASM against native code for onsets at 7 thresholds and for plans (`fixtures/golden/audio_quantize_v1.json`); a browser test in Chrome that compares the clips on the server with those of `daw quantize`, and undoes once. **Not checked:** real recordings, a clip of many minutes, Safari and Firefox.
 
-**Deferred to dedicated future ADR (`0017`):** Elastic Audio / Warp Markers (time-stretching), because it introduces CRDT schema changes, CPU overhead, and RAM-budget trade-offs that warrant an independent spec.
+**Deferred to dedicated ADR ([`0025`](./0025-audio-warping.md)):** Elastic Audio / Warp Markers (time-stretching), because it introduces CRDT schema changes, CPU overhead, and RAM-budget trade-offs that warrant an independent spec.
 **Out of scope:** Auto-Tune / real-time vocal pitch correction (separate creative FX PRD), polyphonic Melodyne-style pitch editing.
