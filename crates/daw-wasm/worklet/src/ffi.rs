@@ -73,6 +73,7 @@ pub extern "C" fn daw_region_ptr(region: i32) -> i32 {
             6 => address(r.id.as_ptr()),
             7 => address(r.peaks.as_ptr()),
             8 => address(r.status.as_ptr()),
+            9 => address(r.analysis_tap.meta.as_ptr()),
             _ => 0,
         }
     })
@@ -106,6 +107,11 @@ pub extern "C" fn daw_live_note(pitch: i32, velocity: i32) {
 #[unsafe(no_mangle)]
 pub extern "C" fn daw_release_live_notes() {
     with_worklet((), Worklet::release_live_notes);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn daw_set_analysis_tap(enabled: i32, capture_pre: i32) {
+    with_worklet((), |w| w.set_analysis_tap(enabled, capture_pre));
 }
 
 #[unsafe(no_mangle)]

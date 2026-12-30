@@ -28,6 +28,7 @@ import {
   type RecordingFinalizedEvent,
   type Role,
   type SongStateDto,
+  type SpectrumTapReader,
   type SyncClientPort,
   type TelemetryView,
 } from "../contracts";
@@ -104,6 +105,16 @@ export class MockAudioEngine implements AudioEnginePort {
   /** The loop of the running take, and how far the take is past its first wrap. */
   private takeLoop: TakeLoop | null = null;
   private wrappedSamples = 0;
+  private spectrumCap = 4_096;
+  private spectrumPreL = new Float32Array(4_096);
+  private spectrumPreR = new Float32Array(4_096);
+  private spectrumPostL = new Float32Array(4_096);
+  private spectrumPostR = new Float32Array(4_096);
+  private spectrumWritePos = 0;
+  private spectrumOriginPos = 0;
+  private spectrumEpoch = 0;
+  private spectrumHasPre = false;
+  analysisTap: { pluginId: EntityId | null; capturePre: boolean } = { pluginId: null, capturePre: false };
 
   constructor(opts: MockAudioEngineOptions = {}) {
     this.sampleRateHz = opts.sampleRateHz ?? CANONICAL_SAMPLE_RATE_HZ;
@@ -252,6 +263,12 @@ export class MockAudioEngine implements AudioEnginePort {
           this.wrappedSamples = 0;
         } else this.finishTake();
         break;
+      case "set_analysis_tap":
+        this.analysisTap = { pluginId: cmd.pluginId, capturePre: cmd.pluginId !== null && cmd.capturePre };
+        this.spectrumOriginPos = this.spectrumWritePos;
+        this.spectrumHasPre = false;
+        this.spectrumEpoch += 1;
+        break;
       default:
         break;
     }
@@ -379,6 +396,81 @@ export class MockAudioEngine implements AudioEnginePort {
     return () => {
       this.tunerListeners.delete(cb);
     };
+  }
+
+  getSpectrumTapReader(): SpectrumTapReader | null {
+    if (!this.initCalled) return null;
+    const mask = this.spectrumCap - 1;
+    const readPlane = (srcL: Float32Array, srcR: Float32Array, out: Float32Array): number => {
+      const available = Math.max(0, Math.min(this.spectrumCap, this.spectrumWritePos - this.spectrumOriginPos));
+      const valid = Math.min(out.length, available);
+      const pad = out.length - valid;
+      for (let i = 0; i < pad; i++) out[i] = 0;
+      const from = this.spectrumWritePos - valid;
+      for (let i = 0; i < valid; i++) {
+        const idx = (from + i) & mask;
+        out[pad + i] = 0.5 * (srcL[idx] + srcR[idx]);
+      }
+      return valid;
+    };
+    return {
+      sampleRateHz: this.sampleRateHz,
+      writePos: () => this.spectrumWritePos,
+      epoch: () => this.spectrumEpoch,
+      hasPre: () => this.spectrumHasPre,
+      readMono: (stage, out) => {
+        if (stage === "pre" && !this.spectrumHasPre) {
+          out.fill(0);
+          return 0;
+        }
+        return stage === "pre"
+          ? readPlane(this.spectrumPreL, this.spectrumPreR, out)
+          : readPlane(this.spectrumPostL, this.spectrumPostR, out);
+      },
+      readStereo: (stage, outL, outR) => {
+        if (stage === "pre" && !this.spectrumHasPre) {
+          outL.fill(0);
+          outR.fill(0);
+          return 0;
+        }
+        const srcL = stage === "pre" ? this.spectrumPreL : this.spectrumPostL;
+        const srcR = stage === "pre" ? this.spectrumPreR : this.spectrumPostR;
+        const n = Math.min(outL.length, outR.length);
+        const available = Math.max(0, Math.min(this.spectrumCap, this.spectrumWritePos - this.spectrumOriginPos));
+        const valid = Math.min(n, available);
+        const pad = n - valid;
+        for (let i = 0; i < pad; i++) {
+          outL[i] = 0;
+          outR[i] = 0;
+        }
+        const from = this.spectrumWritePos - valid;
+        for (let i = 0; i < valid; i++) {
+          const idx = (from + i) & mask;
+          outL[pad + i] = srcL[idx];
+          outR[pad + i] = srcR[idx];
+        }
+        return valid;
+      },
+    };
+  }
+
+  /** Test helper: injects stereo post (and optional pre) samples into the mock analysis tap ring. */
+  pushSpectrumSamples(postL: Float32Array, postR: Float32Array = postL, preL?: Float32Array, preR?: Float32Array): void {
+    const mask = this.spectrumCap - 1;
+    const len = Math.min(postL.length, postR.length);
+    const hasPre = preL !== undefined;
+    const pR = preR ?? preL;
+    for (let i = 0; i < len; i++) {
+      const idx = (this.spectrumWritePos + i) & mask;
+      this.spectrumPostL[idx] = postL[i];
+      this.spectrumPostR[idx] = postR[i];
+      if (hasPre && preL && pR) {
+        this.spectrumPreL[idx] = preL[i];
+        this.spectrumPreR[idx] = pR[i];
+      }
+    }
+    this.spectrumHasPre = hasPre;
+    this.spectrumWritePos += len;
   }
 
   /** Analyses that were not closed. */

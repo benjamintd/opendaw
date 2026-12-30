@@ -30,6 +30,7 @@ import type {
   RecordingFinalizedEvent,
   Role,
   SongStateDto,
+  SpectrumTapReader,
   TelemetryView,
 } from "./types";
 
@@ -71,6 +72,8 @@ export interface AudioEnginePort {
    * silence or no clear pitch. The tuner costs nothing while nobody listens.
    */
   listenToTuner(cb: (hz: number | null) => void): () => void;
+  /** Lock-free reader for the active plugin analysis tap (PRD 0022), or `null` before `init()`. */
+  getSpectrumTapReader(): SpectrumTapReader | null;
   /** Reads part of an asset in the background and finds its transients. */
   analyzeOnsets(
     range: { asset: AudioAssetDto; startSample: number; lengthSamples: number },

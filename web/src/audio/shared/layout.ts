@@ -128,6 +128,16 @@ export const TUNER_MASK = TUNER_CAPACITY - 1;
 export const TUNER_SAB_BYTES = (TUNER_HEADER_WORDS + TUNER_CAPACITY) * 4;
 export const Tun = { WritePos: 0, Enabled: 1 } as const;
 
+// ─── 7. Spectrum analysis tap ring (AudioWorklet → Main), PRD 0022 §2 ────────
+
+export const SPECTRUM_HEADER_WORDS = 4;
+export const SPECTRUM_CAPACITY = 4_096;
+export const SPECTRUM_MASK = SPECTRUM_CAPACITY - 1;
+/** Four planar rings: Pre L, Pre R, Post L, Post R (4 × 4_096 × 4 B = 64 KB). */
+export const SPECTRUM_CHANNELS = 4;
+export const SPECTRUM_SAB_BYTES = (SPECTRUM_HEADER_WORDS + SPECTRUM_CHANNELS * SPECTRUM_CAPACITY) * 4;
+export const Spec = { WritePos: 0, HasPre: 1, Epoch: 2, OriginPos: 3 } as const;
+
 export interface EngineSabs {
   playback: SharedArrayBuffer;
   capture: SharedArrayBuffer;
@@ -135,6 +145,7 @@ export interface EngineSabs {
   graph: SharedArrayBuffer;
   telemetry: SharedArrayBuffer;
   tuner: SharedArrayBuffer;
+  spectrum: SharedArrayBuffer;
 }
 
 export function createEngineSabs(): EngineSabs {
@@ -145,6 +156,7 @@ export function createEngineSabs(): EngineSabs {
     graph: new SharedArrayBuffer(GRAPH_SAB_BYTES),
     telemetry: new SharedArrayBuffer(TELEMETRY_SAB_BYTES),
     tuner: new SharedArrayBuffer(TUNER_SAB_BYTES),
+    spectrum: new SharedArrayBuffer(SPECTRUM_SAB_BYTES),
   };
   const slots = new Int32Array(sabs.playback);
   for (let s = 0; s < MAX_STREAMING_VOICES; s++) slots[s * SLOT_WORDS + Slot.StreamEndPos] = -1;

@@ -53,6 +53,15 @@ const STATUS_ABI_VERSION: usize = 3;
 
 type StereoQuantum = [[f32; RENDER_QUANTUM_SAMPLES]; 2];
 
+/// Staging region for the single live plugin analysis tap (PRD 0022).
+/// `meta`: `[0]` captured (0/1), `[1]` has_pre (0/1), `[2..4]` reserved.
+/// `samples`: `[0]` pre L, `[1]` pre R, `[2]` post L, `[3]` post R.
+#[repr(C)]
+pub struct AnalysisTapRegion {
+    pub meta: [i32; 4],
+    pub samples: [[f32; RENDER_QUANTUM_SAMPLES]; 4],
+}
+
 /// Memory shared with JS. `repr(C)` with `id` last keeps every region 4-byte aligned.
 #[repr(C, align(16))]
 pub struct Regions {
@@ -63,6 +72,7 @@ pub struct Regions {
     pub voice_meta: [[i32; 8]; MAX_STREAMING_VOICES],
     pub peaks: [i32; MAX_TRACKS * 2],
     pub status: [i32; 4],
+    pub analysis_tap: AnalysisTapRegion,
     pub graph: Box<[u8]>,
     pub id: [u8; 32],
 }
@@ -189,6 +199,10 @@ impl Worklet {
                 voice_meta: [[0; 8]; MAX_STREAMING_VOICES],
                 peaks: [0; MAX_TRACKS * 2],
                 status: [0; 4],
+                analysis_tap: AnalysisTapRegion {
+                    meta: [0; 4],
+                    samples: [[0.0; RENDER_QUANTUM_SAMPLES]; 4],
+                },
                 graph: vec![0; GRAPH_REGION_BYTES].into_boxed_slice(),
                 id: [0; 32],
             },
@@ -247,6 +261,14 @@ impl Worklet {
 
     pub fn release_live_notes(&mut self) {
         self.engine.release_live_notes();
+    }
+
+    /// Targets the single live plugin analysis tap at the entity in `ID` (when `enabled != 0`)
+    /// or disables it (when `enabled == 0`). Zero heap allocations.
+    pub fn set_analysis_tap(&mut self, enabled: i32, capture_pre: i32) {
+        let plugin_id = (enabled != 0).then(|| self.entity_id());
+        self.engine.set_analysis_tap(plugin_id, capture_pre != 0);
+        self.regions.analysis_tap.meta = [0; 4];
     }
 
     fn entity_id(&self) -> EntityId {
@@ -322,6 +344,22 @@ impl Worklet {
         for (dst, &peak) in fixed.zip(self.engine.track_peaks().as_flattened()) {
             *dst = (peak.min(MAX_PEAK_LINEAR) * PEAK_SCALE) as i32;
         }
+
+        let tap = self.engine.analysis_tap();
+        if tap.captured {
+            self.regions.analysis_tap.meta[0] = 1;
+            self.regions.analysis_tap.meta[1] = i32::from(tap.has_pre);
+            if tap.has_pre {
+                self.regions.analysis_tap.samples[0] = tap.pre[0];
+                self.regions.analysis_tap.samples[1] = tap.pre[1];
+            }
+            self.regions.analysis_tap.samples[2] = tap.post[0];
+            self.regions.analysis_tap.samples[3] = tap.post[1];
+        } else {
+            self.regions.analysis_tap.meta[0] = 0;
+            self.regions.analysis_tap.meta[1] = 0;
+        }
+
         self.publish_status();
     }
 

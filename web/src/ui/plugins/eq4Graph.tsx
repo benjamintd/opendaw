@@ -2,7 +2,8 @@ import { createParamTaper } from "../tapers";
 import { biquadDb, cascadeDb, eq4Stages, highShelf, highpass, lowShelf, peaking } from "./dsp";
 import { GRAPH_HEIGHT as H, defineGraph, tracePath, type GraphAxis } from "./graphSpec";
 
-const W = 304;
+export const EQ4_WIDTH = 304;
+const W = EQ4_WIDTH;
 const MIN_HZ = 20;
 const DECADES = 3;
 const MAX_DB = 24;
@@ -10,8 +11,10 @@ const HPF_Y = 150;
 const Q_DRAG_PX = 120;
 const Q_TAPER = createParamTaper({ param_id: 0, key: "", name: "", unit: "linear", min: 0.3, max: 10, default: 1, step: null });
 
-const hzToX = (hz: number) => (Math.log10(hz / MIN_HZ) / DECADES) * W;
-const xToHz = (x: number) => MIN_HZ * 10 ** ((x / W) * DECADES);
+export const eq4HzToX = (hz: number) => (Math.log10(hz / MIN_HZ) / DECADES) * W;
+export const eq4XToHz = (x: number) => MIN_HZ * 10 ** ((x / W) * DECADES);
+const hzToX = eq4HzToX;
+const xToHz = eq4XToHz;
 const dbToY = (db: number) => (H / 2) * (1 - db / MAX_DB);
 const yToDb = (y: number) => MAX_DB * (1 - y / (H / 2));
 

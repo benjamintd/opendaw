@@ -19,6 +19,7 @@ so JS may cache typed-array views. `process()` may only call the functions marke
 | `daw_clear_param(kind: i32, param_id: i32)` | yes | Clears one override; same addressing. |
 | `daw_live_note(pitch: i32, velocity: i32)` | yes | Plays a note on the instrument of the track in `ID`, from the next quantum on, also while stopped. Velocity `0` releases it. Ignored without an instrument. |
 | `daw_release_live_notes()` | yes | Releases every note started by `daw_live_note`. |
+| `daw_set_analysis_tap(enabled: i32, capture_pre: i32)` | yes | Targets the single live plugin analysis tap at the 16-byte entity id in `ID` (`enabled != 0`), or disables it (`enabled == 0`). `capture_pre != 0` also stages the pre-plugin stereo block. |
 | `daw_resident_alloc(channels: i32, frames: i32) -> i32` | | Reserves pool space for the 32-byte asset hash in `ID`. Returns the byte offset for planar f32 samples (`ch0[frames]`, then `ch1[frames]`), or `0` when full. The asset is not playable yet. |
 | `daw_resident_commit() -> i32` | yes | Makes the asset in `ID` playable. `0` ok, `-1` unknown. |
 | `daw_resident_evict() -> i32` | yes | Frees the asset in `ID`. `0` ok, `-1` unknown. |
@@ -47,6 +48,7 @@ UUID/hex text.
 | 6 | `ID` | 32 bytes |
 | 7 | `PEAKS` | `i32[128]`: 64 compiled slots x L/R, saturating `peak * 1e6`, overwritten every quantum |
 | 8 | `STATUS` | `i32[4]`: `[0]` cumulative NaN-guard faults, `[1]` active graph seq, `[2]` master PDC latency in samples, `[3]` ABI version |
+| 9 | `ANALYSIS_TAP` | `i32[4]` header (`[0]` captured 0/1, `[1]` has_pre 0/1, `[2..=3]` reserved) followed by `f32[4][128]` planar blocks (`pre L`, `pre R`, `post L`, `post R`) |
 
 `TRANSPORT` words (`i32` unless noted): `[0]` transport_sample (signed), `[1]`
 playback_clock, `[2]` is_playing, `[3]` loop_enabled, `[4]` loop_start, `[5]` loop_end,

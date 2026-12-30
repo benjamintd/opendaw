@@ -593,7 +593,7 @@ fn main() {
             seq += 1;
         }
 
-        // Exercise 60 Hz live parameter overrides & clears.
+        // Exercise 60 Hz live parameter overrides & clears, plus analysis tap switching.
         if q % 16 == 0 {
             let val = -6.0 + ((q % 64) as f32) * 0.1;
             engine.set_param_override(ParamOverrideTarget::TrackGain(track1_id), val);
@@ -605,8 +605,10 @@ fn main() {
                 2.0,
             );
             engine.set_param_override(ParamOverrideTarget::RouteGain(route_id), -9.0);
+            engine.set_analysis_tap(Some(eq_id), (q / 16) % 2 == 0);
         } else if q % 16 == 8 {
             engine.clear_param_override(ParamOverrideTarget::TrackGain(track1_id));
+            engine.set_analysis_tap(None, false);
         }
 
         // Include negative count-in samples on first 64 quanta, then looping playback.

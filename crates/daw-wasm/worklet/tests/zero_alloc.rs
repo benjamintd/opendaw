@@ -41,6 +41,7 @@ fn rt_functions_never_touch_the_heap() {
     decode_graph_into(&bytes, &mut graph).unwrap();
     let clip = graph.clips()[0];
     let track_id = graph.tracks()[0].track_id;
+    let plugin_id = graph.plugins()[0].plugin_id;
 
     let mut w = Worklet::new(true);
     w.regions.graph[..bytes.len()].copy_from_slice(&bytes);
@@ -60,10 +61,13 @@ fn rt_functions_never_touch_the_heap() {
         w.live_note(60, 100);
         w.live_note(60, 0);
         w.release_live_notes();
+        w.regions.id[..16].copy_from_slice(plugin_id.as_bytes());
+        w.set_analysis_tap(1, 1);
         for q in 0..20 {
             w.regions.transport[transport_word::TRANSPORT_SAMPLE] = q * 128;
             w.process();
         }
+        w.set_analysis_tap(0, 0);
         w.clear_param(param_kind::TRACK_GAIN, 0);
         w.regions.id = *clip.asset_hash.as_bytes();
         assert_eq!(w.resident_evict(), 0);

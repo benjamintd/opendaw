@@ -29,6 +29,7 @@ export const Op = {
   LiveNote: 12,
   ReleaseLiveNotes: 13,
   StartNoteRecord: 14,
+  SetAnalysisTap: 15,
 } as const;
 
 /** `kind` argument of `daw_set_param` / `daw_clear_param`. */
@@ -43,6 +44,8 @@ const INPUT_MODES: Record<InputChannelMode, number> = {
 
 /** `ArmTrack` flags in word 5. The parameter kind of `SetParam`/`ClearParam` is in the opcode's upper bits. */
 export const ArmFlag = { HasTrack: 1, Monitor: 2, LowLatency: 4 } as const;
+/** `SetAnalysisTap` flags in word 5. */
+export const TapFlag = { HasPlugin: 1, CapturePre: 2 } as const;
 export const PARAM_KIND_SHIFT = 8;
 
 export interface EncodeContext {
@@ -153,6 +156,11 @@ export function encodeCommand(cmd: AudioCommand, ctx: EncodeContext): Int32Array
       break;
     case "clear_param_override":
       encodeClear(cmd.target, param);
+      break;
+    case "set_analysis_tap":
+      w[0] = Op.SetAnalysisTap;
+      if (cmd.pluginId !== null) w.set(uuidToWords(cmd.pluginId), 1);
+      w[5] = (cmd.pluginId !== null ? TapFlag.HasPlugin : 0) | (cmd.capturePre ? TapFlag.CapturePre : 0);
       break;
   }
   return w;

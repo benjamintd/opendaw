@@ -181,6 +181,27 @@ pub enum ParamOverrideTarget {
     ClipGain(EntityId),
 }
 
+/// Pre-allocated stereo pre/post staging buffer for the single inspected plugin (PRD 0022).
+/// Untouched during offline renders or when no plugin is tapped.
+#[derive(Copy, Clone, Debug)]
+pub struct AnalysisTapBuffer {
+    pub pre: [[f32; RENDER_QUANTUM_SAMPLES]; 2],
+    pub post: [[f32; RENDER_QUANTUM_SAMPLES]; 2],
+    pub has_pre: bool,
+    pub captured: bool,
+}
+
+impl Default for AnalysisTapBuffer {
+    fn default() -> Self {
+        Self {
+            pre: [[0.0; RENDER_QUANTUM_SAMPLES]; 2],
+            post: [[0.0; RENDER_QUANTUM_SAMPLES]; 2],
+            has_pre: false,
+            captured: false,
+        }
+    }
+}
+
 #[derive(Copy, Clone, Debug)]
 struct ParamOverrideEntry {
     target: ParamOverrideTarget,
@@ -502,6 +523,11 @@ pub struct AudioEngine {
     // Per-quantum telemetry
     track_peaks: [[f32; 2]; MAX_TRACKS],
     nan_guard_faults: u32,
+
+    // Single live plugin analysis tap (PRD 0022); None during offline renders
+    analysis_tap_plugin_id: Option<EntityId>,
+    analysis_tap_capture_pre: bool,
+    analysis_tap: AnalysisTapBuffer,
 }
 
 impl AudioEngine {
@@ -594,6 +620,9 @@ impl AudioEngine {
             ptr::addr_of_mut!((*dst).prev_master_last).write([0.0, 0.0]);
             ptr::addr_of_mut!((*dst).track_peaks).write([[0.0; 2]; MAX_TRACKS]);
             ptr::addr_of_mut!((*dst).nan_guard_faults).write(0);
+            ptr::addr_of_mut!((*dst).analysis_tap_plugin_id).write(None);
+            ptr::addr_of_mut!((*dst).analysis_tap_capture_pre).write(false);
+            ptr::addr_of_mut!((*dst).analysis_tap).write(AnalysisTapBuffer::default());
             uninit.assume_init()
         }
     }
@@ -634,6 +663,22 @@ impl AudioEngine {
 
     pub fn clear_nan_guard_faults(&mut self) {
         self.nan_guard_faults = 0;
+    }
+
+    /// Configures the single live plugin analysis tap (PRD 0022). Passing `None` disables
+    /// tapping so zero copy work happens during `process_quantum()`. Zero heap allocations.
+    pub fn set_analysis_tap(&mut self, plugin_id: Option<EntityId>, capture_pre: bool) {
+        self.analysis_tap_plugin_id = plugin_id;
+        self.analysis_tap_capture_pre = plugin_id.is_some() && capture_pre;
+        self.analysis_tap.captured = false;
+        self.analysis_tap.has_pre = false;
+    }
+
+    /// Returns the last quantum's pre/post analysis tap capture (`captured == false` when
+    /// inactive or when the tapped plugin is absent from the active graph).
+    #[inline]
+    pub fn analysis_tap(&self) -> &AnalysisTapBuffer {
+        &self.analysis_tap
     }
 
     /// Decodes a binary `CompiledGraph` snapshot into the inactive buffer with zero heap allocations.
@@ -1382,12 +1427,14 @@ impl AudioEngine {
         let g_idx = self.active_graph_idx;
         let track_len = self.graphs[g_idx].track_len as usize;
 
-        // 1. Clear track mix buffers and per-quantum peaks.
+        // 1. Clear track mix buffers, per-quantum peaks, and analysis tap flags.
         for t_idx in 0..track_len {
             self.track_l[t_idx].fill(0.0);
             self.track_r[t_idx].fill(0.0);
         }
         self.track_peaks.fill([0.0, 0.0]);
+        self.analysis_tap.captured = false;
+        self.analysis_tap.has_pre = false;
 
         if track_len == 0 {
             let out_len_l = output[0].len().min(RENDER_QUANTUM_SAMPLES);
@@ -1469,7 +1516,18 @@ impl AudioEngine {
             for p_idx in p_start..p_end {
                 let plugin: CompiledPlugin = self.graphs[g_idx].plugins[p_idx];
                 self.align_sidechain(t_idx, plugin.sidechain);
+                let tap_match = self.analysis_tap_plugin_id == Some(plugin.plugin_id);
+                if tap_match && self.analysis_tap_capture_pre {
+                    self.analysis_tap.pre[0].copy_from_slice(&self.track_l[t_idx]);
+                    self.analysis_tap.pre[1].copy_from_slice(&self.track_r[t_idx]);
+                    self.analysis_tap.has_pre = true;
+                }
                 self.process_track_plugin(g_idx, t_idx, p_idx, plugin, auto_sample);
+                if tap_match {
+                    self.analysis_tap.post[0].copy_from_slice(&self.track_l[t_idx]);
+                    self.analysis_tap.post[1].copy_from_slice(&self.track_r[t_idx]);
+                    self.analysis_tap.captured = true;
+                }
             }
 
             // 5b. Pre-fader PDC tap (post-inserts, pre-fader) & pre-fader sends.

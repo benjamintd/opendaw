@@ -6,8 +6,9 @@ import { MAX_ASSET_SAMPLES, MAX_SONG_SAMPLES, type AudioCommand } from "../../co
 import { captureRead } from "../shared/captureRing.ts";
 import { CommandProducer, encodeCommand } from "../shared/commands.ts";
 import { GraphProducer } from "../shared/graphTransfer.ts";
-import { CAPTURE_CAPACITY, CLOCK_STOPPED, Cap, CaptureEnd, Graph, Tel, Tun, createEngineSabs } from "../shared/layout.ts";
+import { CAPTURE_CAPACITY, CLOCK_STOPPED, Cap, CaptureEnd, Graph, Spec, Tel, Tun, createEngineSabs } from "../shared/layout.ts";
 import { CHIRP_SAMPLES, LOOPBACK_CAPTURE_SAMPLES, generateChirp } from "../shared/rtl.ts";
+import { createSpectrumTapReader } from "../shared/spectrumRing.ts";
 import { encodeGraph, uuid } from "../testing/graphEncoder.ts";
 import { MockWasm } from "../testing/mockWasm.ts";
 import { Region, Tr } from "./abi.ts";
@@ -78,6 +79,38 @@ describe("live notes", () => {
     s.send({ kind: "release_live_notes" });
     s.step();
     expect(s.wasm.liveNotes).toEqual([[TRACK, 60, 100], [TRACK, 60, 0], "release"]);
+  });
+
+  it("routes set_analysis_tap commands and streams captured quanta into spectrum SAB", () => {
+    const s = setup();
+    const eqId = uuid(77);
+    const reader = createSpectrumTapReader(s.sabs.spectrum, 48_000);
+    const specRing = new Int32Array(s.sabs.spectrum);
+    s.send(arm("stereo", true));
+    s.setInput([constant(0.4), constant(0.2)]);
+
+    // Inactive by default: spectrum ring stays idle.
+    s.step(2);
+    expect(reader.writePos()).toBe(0);
+
+    // Enable pre+post tap on eqId.
+    s.send({ kind: "set_analysis_tap", pluginId: eqId, capturePre: true });
+    s.step(3);
+    expect(s.wasm.analysisTap).toEqual({ pluginId: eqId, capturePre: true });
+    expect(reader.epoch()).toBe(1);
+    expect(reader.hasPre()).toBe(true);
+    expect(reader.writePos()).toBe(3 * 128);
+    const post = new Float32Array(128);
+    expect(reader.readMono("post", post)).toBe(128);
+    expect(post[0]).toBeCloseTo(0.3, 5);
+
+    // Clear tap: epoch bumps, writePos stops advancing.
+    const beforeClear = Atomics.load(specRing, Spec.WritePos);
+    s.send({ kind: "set_analysis_tap", pluginId: null, capturePre: false });
+    s.step(3);
+    expect(s.wasm.analysisTap).toEqual({ pluginId: null, capturePre: false });
+    expect(reader.epoch()).toBe(2);
+    expect(reader.writePos()).toBe(beforeClear);
   });
 
   it("are recorded with a count-in and round the loop, without the capture ring", () => {
@@ -437,6 +470,7 @@ describe("hot path", () => {
       between(read("../shared/playbackSlots.ts"), "export function ackEpoch", "// ─── Producer"),
       between(read("../shared/captureRing.ts"), "export function captureSpace", "/** IO worker"),
       between(read("../shared/tunerRing.ts"), "export function tunerWrite", "/** IO worker"),
+      between(read("../shared/spectrumRing.ts"), "export function spectrumReset", "/** Main thread"),
     ];
     for (const code of sources) {
       for (const banned of [

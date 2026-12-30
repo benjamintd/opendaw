@@ -9,7 +9,7 @@
  */
 import { MAX_ASSET_SAMPLES, MAX_SONG_SAMPLES } from "../../contracts/types.ts";
 import { captureSpace, captureWrite, captureWriteSilence } from "../shared/captureRing.ts";
-import { ArmFlag, InputMode, Op, PARAM_KIND_SHIFT } from "../shared/commands.ts";
+import { ArmFlag, InputMode, Op, PARAM_KIND_SHIFT, TapFlag } from "../shared/commands.ts";
 import {
   COMMAND_HEADER_WORDS,
   COMMAND_MASK,
@@ -33,9 +33,11 @@ import {
 import { Voice, ackEpoch, consumeSlot } from "../shared/playbackSlots.ts";
 import { CHIRP_SAMPLES, LOOPBACK_CAPTURE_SAMPLES, generateChirp } from "../shared/rtl.ts";
 import { MIN_LOOP_SAMPLES } from "../shared/timeline.ts";
+import { spectrumReset, spectrumWrite } from "../shared/spectrumRing.ts";
 import { tunerWrite } from "../shared/tunerRing.ts";
 import {
   ABI_VERSION,
+  ANALYSIS_TAP_HEADER_WORDS,
   Region,
   Status,
   Tr,
@@ -79,6 +81,8 @@ export class WorkletCore {
   private readonly tel: Int32Array;
   private readonly tuner: Int32Array;
   private readonly tunerSamples: Float32Array;
+  private readonly spectrum: Int32Array;
+  private readonly spectrumSamples: Float32Array;
   private readonly chirp: Float32Array;
 
   // Region offsets as word indices.
@@ -91,6 +95,7 @@ export class WorkletCore {
   private readonly idAt: number;
   private readonly peaksAt: number;
   private readonly statusAt: number;
+  private readonly tapAt: number;
 
   // Transport
   private play: number = Play.Stopped;
@@ -153,6 +158,7 @@ export class WorkletCore {
     this.idAt = this.region(Region.Id);
     this.peaksAt = this.region(Region.Peaks);
     this.statusAt = this.region(Region.Status);
+    this.tapAt = this.region(Region.AnalysisTap);
 
     this.slots = new Int32Array(sabs.playback);
     this.slotSamples = new Float32Array(sabs.playback);
@@ -164,6 +170,8 @@ export class WorkletCore {
     this.tel = new Int32Array(sabs.telemetry);
     this.tuner = new Int32Array(sabs.tuner);
     this.tunerSamples = new Float32Array(sabs.tuner);
+    this.spectrum = new Int32Array(sabs.spectrum);
+    this.spectrumSamples = new Float32Array(sabs.spectrum);
     this.chirp = generateChirp();
 
     if (!perf) Atomics.store(this.tel, Tel.QuantumUsMax, -1);
@@ -214,6 +222,15 @@ export class WorkletCore {
     this.renderVoices();
     this.writeTransport();
     this.wasm.daw_process();
+    if (this.mem32[this.tapAt] !== 0) {
+      spectrumWrite(
+        this.spectrum,
+        this.spectrumSamples,
+        this.memF32,
+        this.tapAt + ANALYSIS_TAP_HEADER_WORDS,
+        this.mem32[this.tapAt + 1],
+      );
+    }
     this.writeOutput(output);
     this.capture();
     this.advance();
@@ -295,6 +312,15 @@ export class WorkletCore {
         this.copyId(at + 1);
         this.wasm.daw_clear_param(c[at] >> PARAM_KIND_SHIFT, c[at + 5]);
         break;
+      case Op.SetAnalysisTap: {
+        const flags = c[at + 5];
+        const enabled = (flags & TapFlag.HasPlugin) !== 0 ? 1 : 0;
+        const capturePre = (flags & TapFlag.CapturePre) !== 0 ? 1 : 0;
+        if (enabled !== 0) this.copyId(at + 1);
+        this.wasm.daw_set_analysis_tap(enabled, capturePre);
+        spectrumReset(this.spectrum);
+        break;
+      }
     }
   }
 

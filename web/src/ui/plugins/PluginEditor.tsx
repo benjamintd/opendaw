@@ -9,6 +9,7 @@ import { DELAY_GRAPH } from "./delayGraph";
 import { DelayEditor } from "./DelayEditor";
 import { DrumEditor } from "./DrumEditor";
 import { EQ4_GRAPH } from "./eq4Graph";
+import { Eq4Editor } from "./Eq4Editor";
 import { DRIVE_GRAPH } from "./driveGraph";
 import { DriveEditor } from "./DriveEditor";
 import { KnobGrid, type EditorProps } from "./editorKit";
@@ -49,6 +50,7 @@ const GRAPHS: Readonly<Record<string, GraphSpec<string>>> = {
 
 /** Editors in files of their own. Those with a graph above also need its parameters. */
 const EDITORS: Readonly<Record<string, React.FC<EditorProps>>> = {
+  "daw://builtin/eq4": Eq4Editor,
   "daw://builtin/sampler": SamplerEditor,
   "daw://builtin/comp": CompEditor,
   "daw://builtin/delay": DelayEditor,
@@ -127,6 +129,7 @@ export const PluginEditor: React.FC<PluginEditorProps> = ({
           autoAccent={accent}
           packProgress={packProgress}
           timeline={timeline}
+          renderSwitch={renderSwitch}
         />
       ) : descriptor.uri === "daw://builtin/synth" ? (
         <SynthEditor
@@ -166,7 +169,6 @@ export const PluginEditor: React.FC<PluginEditorProps> = ({
               valueOf={valueOf}
               isEditor={isEditor}
               autoAccent={accent}
-              renderSwitch={renderSwitch}
             />
           </>
         )
@@ -175,7 +177,7 @@ export const PluginEditor: React.FC<PluginEditorProps> = ({
   );
 };
 
-/** The knobs of EQ and reverb. */
+/** The knobs of reverb. */
 const EffectKnobs: React.FC<{
   controller: DawController;
   pluginId: string;
@@ -183,15 +185,10 @@ const EffectKnobs: React.FC<{
   valueOf: (param: ParamDescriptorDto) => number;
   isEditor: boolean;
   autoAccent: string | null;
-  renderSwitch?: (param: ParamDescriptorDto) => React.ReactNode;
-}> = ({ controller, pluginId, descriptor, valueOf, isEditor, autoAccent, renderSwitch }) => {
+}> = ({ controller, pluginId, descriptor, valueOf, isEditor, autoAccent }) => {
   const byKey = useMemo(() => new Map(descriptor.params.map((p) => [p.key, p])), [descriptor.params]);
 
-  const knob = (
-    key: string,
-    shortLabel: string,
-    inlineToggle?: React.ReactNode,
-  ) => {
+  const knob = (key: string, shortLabel: string) => {
     const param = byKey.get(key);
     if (!param) return null;
     const automatedColor =
@@ -208,26 +205,10 @@ const EffectKnobs: React.FC<{
         disabled={!isEditor}
         shortLabel={shortLabel}
         automatedColor={automatedColor}
-        inlineToggle={inlineToggle}
       />
     );
   };
 
-  if (descriptor.uri === "daw://builtin/eq4") {
-    const hpfToggle = byKey.get("hpf_enabled");
-    return (
-      <KnobGrid columns={4}>
-        {knob("hpf_hz", "Low cut", hpfToggle && renderSwitch?.(hpfToggle))}
-        {knob("low_freq_hz", "Low freq")}
-        {knob("mid_freq_hz", "Mid freq")}
-        {knob("high_freq_hz", "High freq")}
-        {knob("mid_q", "Mid Q")}
-        {knob("low_gain_db", "Low gain")}
-        {knob("mid_gain_db", "Mid gain")}
-        {knob("high_gain_db", "High gain")}
-      </KnobGrid>
-    );
-  }
   return (
     <KnobGrid columns={2}>
       {knob("room_size_pct", "Size")}

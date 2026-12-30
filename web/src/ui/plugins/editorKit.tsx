@@ -21,6 +21,8 @@ export interface EditorProps {
   autoAccent: string;
   packProgress: Readonly<Record<number, PackProgress>>;
   timeline: TimelineLink | null;
+  /** Optional renderer for inline on/off or multiple-choice parameter switches. */
+  renderSwitch?: (param: ParamDescriptorDto) => React.ReactNode;
 }
 
 type KnobOptions = Pick<KnobControlProps, "bipolar" | "formatValue"> & {

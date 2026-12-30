@@ -11,6 +11,7 @@ import {
   type OnsetAnalysis,
   type PackProgress,
   type RecordingFinalizedEvent,
+  type SpectrumTapReader,
   type TelemetryView,
 } from "../contracts/types.ts";
 import { AudioTooLongError, type AudioEnginePort } from "../contracts/ports.ts";
@@ -21,6 +22,7 @@ import { CommandProducer, encodeCommand } from "./shared/commands.ts";
 import { GraphProducer } from "./shared/graphTransfer.ts";
 import { CLOCK_STOPPED, Tel, createEngineSabs } from "./shared/layout.ts";
 import { baselineRtlSamples, type LoopbackResult } from "./shared/rtl.ts";
+import { createSpectrumTapReader } from "./shared/spectrumRing.ts";
 import { readTelemetryInto } from "./shared/telemetry.ts";
 import { PROCESSOR_NAME, type WorkletInit, type WorkletReady } from "./worklet/messages.ts";
 // `?worker&url` makes Vite bundle the module; a plain `new URL("./processor.ts")` would ship TypeScript.
@@ -48,6 +50,7 @@ interface Runtime {
   telemetry: Int32Array;
   commands: CommandProducer;
   graphs: GraphProducer;
+  spectrumReader: SpectrumTapReader;
 }
 
 interface OpenInput {
@@ -168,6 +171,7 @@ export class BrowserAudioEngine implements AudioEnginePort {
         telemetry,
         commands: new CommandProducer(sabs.command),
         graphs: new GraphProducer(sabs.graph),
+        spectrumReader: createSpectrumTapReader(sabs.spectrum, ctx.sampleRate),
       };
       this.runtime = runtime;
       let lastCtxState: string = ctx.state;
@@ -725,6 +729,10 @@ export class BrowserAudioEngine implements AudioEnginePort {
         this.scheduleHiddenIdleSuspend();
       }
     };
+  }
+
+  getSpectrumTapReader(): SpectrumTapReader | null {
+    return this.runtime?.spectrumReader ?? null;
   }
 
   onLiveRecordingPeaks(cb: (peaks: LivePeaksPacket) => void): () => void {

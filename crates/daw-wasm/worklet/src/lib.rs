@@ -10,7 +10,8 @@ mod ffi;
 mod resident;
 
 pub use crate::core::{
-    ABI_VERSION, GRAPH_REGION_BYTES, Regions, STATUS_ACTIVE_GRAPH_SEQ, STATUS_MASTER_PDC_LATENCY,
-    STATUS_NAN_GUARD_FAULTS, Worklet, param_kind, transport_word, voice_meta_word,
+    ABI_VERSION, AnalysisTapRegion, GRAPH_REGION_BYTES, Regions, STATUS_ACTIVE_GRAPH_SEQ,
+    STATUS_MASTER_PDC_LATENCY, STATUS_NAN_GUARD_FAULTS, Worklet, param_kind, transport_word,
+    voice_meta_word,
 };
 pub use resident::{RESIDENT_POOL_BYTES, RESIDENT_POOL_FLOATS, ResidentPool};

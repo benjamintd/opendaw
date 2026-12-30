@@ -171,3 +171,66 @@
 .daw-keys__octaves > span {
   position: absolute;
 }
+
+/* ─── 4-Band EQ + Live Spectrum Overlay (PRD 0022) ───────────────────────── */
+
+.daw-eq4 {
+  display: flex;
+  align-items: stretch;
+  gap: var(--sp-4);
+}
+
+.daw-eq4__screen {
+  position: relative;
+  flex-shrink: 0;
+  background: var(--surface-canvas);
+  border-radius: var(--rad-control-md);
+  overflow: hidden;
+}
+
+.daw-eq4__spectrum-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.daw-eq4__screen .daw-graph {
+  position: relative;
+  z-index: 1;
+  background: transparent;
+  border-radius: 0;
+}
+
+.daw-eq4__cursor {
+  position: absolute;
+  top: var(--sp-1);
+  left: var(--sp-1-5);
+  z-index: 2;
+  padding: 0 var(--sp-1);
+  border-radius: var(--rad-xs);
+  background: var(--surface-panel);
+  color: var(--ink-1);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-xs);
+  line-height: var(--lh-xs);
+  pointer-events: none;
+  opacity: var(--alpha-92);
+}
+
+.daw-eq4__cursor:empty {
+  display: none;
+}
+
+.daw-eq4__header {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.daw-eq4__header .ctl-segment {
+  padding: 0 var(--sp-1-5);
+  font-size: var(--type-caption);
+}

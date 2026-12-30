@@ -4,11 +4,11 @@
  */
 import { readGraph, type GraphClip } from "../shared/graphReader.ts";
 import { bytesToHex, bytesToUuid } from "../shared/ids.ts";
-import { Region, Tr, type DawWorkletExports } from "../worklet/abi.ts";
+import { ANALYSIS_TAP_HEADER_WORDS, Region, Tr, type DawWorkletExports } from "../worklet/abi.ts";
 
 const Q = 128;
 const GRAPH_BYTES = 3_145_728;
-const REGION_BYTES = [64, GRAPH_BYTES, Q * 8, Q * 8, 16 * Q * 8, 16 * 32, 32, 512, 16];
+const REGION_BYTES = [64, GRAPH_BYTES, Q * 8, Q * 8, 16 * Q * 8, 16 * 32, 32, 512, 16, ANALYSIS_TAP_HEADER_WORDS * 4 + 4 * Q * 4];
 const RESIDENT_BYTES = 8 * 1024 ** 2;
 
 interface Resident {
@@ -24,6 +24,7 @@ export class MockWasm implements DawWorkletExports {
   readonly params = new Map<string, { value: number; seq: number }>();
   readonly liveNotes: Array<[trackId: string, pitch: number, velocity: number] | "release"> = [];
   readonly residents = new Map<string, Resident>();
+  analysisTap: { pluginId: string | null; capturePre: boolean } = { pluginId: null, capturePre: false };
   clips: GraphClip[] = [];
   graphSeq = 0;
   graphDecodes = 0;
@@ -76,6 +77,15 @@ export class MockWasm implements DawWorkletExports {
   daw_live_note = (pitch: number, velocity: number) =>
     void this.liveNotes.push([bytesToUuid(this.id(16)), pitch, velocity]);
   daw_release_live_notes = () => void this.liveNotes.push("release");
+  daw_set_analysis_tap = (enabled: number, capturePre: number) => {
+    this.analysisTap = {
+      pluginId: enabled !== 0 ? bytesToUuid(this.id(16)) : null,
+      capturePre: enabled !== 0 && capturePre !== 0,
+    };
+    const tap = this.at[Region.AnalysisTap] >> 2;
+    this.i32[tap] = 0;
+    this.i32[tap + 1] = 0;
+  };
   daw_resident_alloc = (channels: number, frames: number) => {
     const bytes = channels * frames * 4;
     if (bytes > this.residentCapacity) return 0;
@@ -116,6 +126,19 @@ export class MockWasm implements DawWorkletExports {
     }
     this.i32[this.at[Region.Peaks] >> 2] = (Math.min(2147, peak) * 1e6) | 0;
     this.i32[(this.at[Region.Status] >> 2) + 1] = this.graphSeq;
+    const tap = this.at[Region.AnalysisTap] >> 2;
+    if (this.analysisTap.pluginId !== null) {
+      const samples = tap + ANALYSIS_TAP_HEADER_WORDS;
+      this.i32[tap] = 1;
+      this.i32[tap + 1] = this.analysisTap.capturePre ? 1 : 0;
+      if (this.analysisTap.capturePre) {
+        for (let i = 0; i < 2 * Q; i++) this.f32[samples + i] = this.f32[out + i];
+      }
+      for (let i = 0; i < 2 * Q; i++) this.f32[samples + 2 * Q + i] = this.f32[out + i];
+    } else {
+      this.i32[tap] = 0;
+      this.i32[tap + 1] = 0;
+    }
   };
 
   private sample(clip: GraphClip, t: number, i: number, c: number): number {

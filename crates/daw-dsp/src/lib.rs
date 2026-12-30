@@ -33,8 +33,8 @@ pub use comp::CompNode;
 pub use delay::DelayNode;
 pub use drive::DriveNode;
 pub use engine::{
-    AudioEngine, EngineConfig, MAX_NOTE_ONS_PER_QUANTUM, MAX_PARAM_OVERRIDES, ParamOverrideTarget,
-    QuantumTransport, SilenceVoiceSource, VoiceSource, eval_automation_lane,
+    AnalysisTapBuffer, AudioEngine, EngineConfig, MAX_NOTE_ONS_PER_QUANTUM, MAX_PARAM_OVERRIDES,
+    ParamOverrideTarget, QuantumTransport, SilenceVoiceSource, VoiceSource, eval_automation_lane,
 };
 pub use eq4::Eq4Node;
 pub use gate::GateNode;

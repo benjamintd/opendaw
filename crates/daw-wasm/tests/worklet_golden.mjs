@@ -20,7 +20,8 @@ const wasmIn = (dir) => path.join(dir, "wasm32-unknown-unknown/release/daw_workl
 const MAX_MEMORY_BYTES = 100 * 1024 * 1024;
 const EXPORTS = [
   "daw_clear_param", "daw_decode_graph", "daw_init", "daw_live_note", "daw_process", "daw_region_ptr",
-  "daw_release_live_notes", "daw_resident_alloc", "daw_resident_commit", "daw_resident_evict", "daw_seek", "daw_set_param",
+  "daw_release_live_notes", "daw_resident_alloc", "daw_resident_commit", "daw_resident_evict", "daw_seek",
+  "daw_set_analysis_tap", "daw_set_param",
 ];
 
 function compile(file) {

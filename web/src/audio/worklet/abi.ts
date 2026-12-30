@@ -12,6 +12,7 @@ export interface DawWorkletExports {
   daw_clear_param(kind: number, paramId: number): void;
   daw_live_note(pitch: number, velocity: number): void;
   daw_release_live_notes(): void;
+  daw_set_analysis_tap(enabled: number, capturePre: number): void;
   daw_resident_alloc(channels: number, frames: number): number;
   daw_resident_commit(): number;
   daw_resident_evict(): number;
@@ -28,7 +29,11 @@ export const Region = {
   Id: 6,
   Peaks: 7,
   Status: 8,
+  AnalysisTap: 9,
 } as const;
+
+/** Header words (`i32[4]`) at the start of `ANALYSIS_TAP` before the 4 × 128 planar sample blocks. */
+export const ANALYSIS_TAP_HEADER_WORDS = 4;
 
 /** Word offsets in `TRANSPORT`. */
 export const Tr = {

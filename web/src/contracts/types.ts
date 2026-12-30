@@ -688,7 +688,30 @@ export type AudioCommand =
   | { kind: "set_plugin_param"; pluginId: EntityId; paramId: number; value: number }
   | { kind: "set_clip_gain"; clipId: EntityId; gainDb: number }
   | { kind: "clear_clip_gain_override"; clipId: EntityId }
-  | { kind: "clear_param_override"; target: PreviewTarget };
+  | { kind: "clear_param_override"; target: PreviewTarget }
+  | { kind: "set_analysis_tap"; pluginId: EntityId | null; capturePre: boolean };
+
+/** Lock-free reader for the single active plugin analysis tap (PRD 0022). */
+export interface SpectrumTapReader {
+  /** Sample rate in Hz of the audio engine (48_000 canonically). */
+  readonly sampleRateHz: number;
+  /** Monotonic counter of frames written; changes whenever a new quantum is captured. */
+  writePos(): number;
+  /** Incremented whenever the tapped plugin changes or clears. */
+  epoch(): number;
+  /** True when the last captured quantum included pre-FX audio. */
+  hasPre(): boolean;
+  /**
+   * Copies the newest `out.length` mono-summed `(L + R) * 0.5` samples for `stage`
+   * into `out` with zero heap allocations. Returns the count of valid frames copied.
+   */
+  readMono(stage: "pre" | "post", out: Float32Array): number;
+  /**
+   * Copies the newest `outL.length` stereo samples for `stage` into `outL`/`outR`
+   * with zero heap allocations. Returns the count of valid frames copied.
+   */
+  readStereo(stage: "pre" | "post", outL: Float32Array, outR: Float32Array): number;
+}
 
 export interface TelemetryView {
   transportSample: number; // i32

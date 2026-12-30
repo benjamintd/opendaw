@@ -240,3 +240,47 @@ fn resident_read_handles_stereo_offsets_and_the_tail() {
     assert!(!p.read(hash(1), 4, &mut l, &mut r));
     assert!(!p.read(hash(1), u64::MAX, &mut l, &mut r));
 }
+
+#[test]
+fn analysis_tap_stages_pre_and_post_and_clears_when_disabled() {
+    let bytes = fixture("full_channel_strip.dgrf");
+    let mut graph = CompiledGraph::new_boxed();
+    decode_graph_into(&bytes, &mut graph).unwrap();
+    let plugin_id = graph.plugins()[0].plugin_id;
+    let clip = graph.clips()[0];
+
+    let mut w = Worklet::new(true);
+    assert_eq!(load_graph(&mut w, &bytes, 1), 0);
+    w.seek(0);
+    w.regions.transport[transport_word::IS_PLAYING] = 1;
+    stage(&mut w, 0, &clip, 0, Q as i32, 0.5);
+
+    // Disabled by default.
+    w.process();
+    assert_eq!(w.regions.analysis_tap.meta[0], 0);
+    assert_eq!(w.regions.analysis_tap.meta[1], 0);
+
+    // Enable with pre + post capture.
+    w.regions.id[..16].copy_from_slice(plugin_id.as_bytes());
+    w.set_analysis_tap(1, 1);
+    w.process();
+    assert_eq!(w.regions.analysis_tap.meta[0], 1);
+    assert_eq!(w.regions.analysis_tap.meta[1], 1);
+    assert!(
+        w.regions.analysis_tap.samples[0].iter().any(|&s| s.abs() > 1e-4)
+            || w.regions.analysis_tap.samples[2].iter().any(|&s| s.abs() > 1e-4),
+        "expected non-silent staged tap signal"
+    );
+
+    // Post-only mode clears has_pre flag.
+    w.set_analysis_tap(1, 0);
+    w.process();
+    assert_eq!(w.regions.analysis_tap.meta[0], 1);
+    assert_eq!(w.regions.analysis_tap.meta[1], 0);
+
+    // Disabling tap clears captured flag.
+    w.set_analysis_tap(0, 0);
+    w.process();
+    assert_eq!(w.regions.analysis_tap.meta[0], 0);
+    assert_eq!(w.regions.analysis_tap.meta[1], 0);
+}
