@@ -174,7 +174,7 @@ describe("studio editors", () => {
     act(() => controller.selectTrack(own));
     const select = () => within(screen.getByTestId(`device-card-${id}`)).getByRole("combobox", { name: "Sidechain Source" });
     const pre = () => within(screen.getByTestId(`device-card-${id}`)).getByRole("button", { name: "Sidechain Pre-fader" });
-    expect(select()).toHaveTextContent("Int");
+    expect(select()).toHaveTextContent("Internal");
     expect(pre()).toBeDisabled();
     const { tracks } = controller.getSnapshot().song;
     const labels = optionLabels(select());
@@ -190,7 +190,7 @@ describe("studio editors", () => {
     expect(sidechainSources(crdt.getSongState(), kick, "other").map((t) => t.id)).not.toContain(own);
     await act(() => controller.deleteTrack(kick));
     expect(select()).toHaveTextContent("Deleted track");
-    chooseOption(select(), "Int");
+    chooseOption(select(), "Internal");
     await waitFor(() => expect(plugin().sidechain_track_id).toBeNull());
     expect(card.getByRole("slider", { name: "Detector Low Cut" })).toHaveAttribute("aria-valuetext", "Off");
   });

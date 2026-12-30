@@ -11,7 +11,7 @@ import { DrumEditor } from "./DrumEditor";
 import { EQ4_GRAPH } from "./eq4Graph";
 import { DRIVE_GRAPH } from "./driveGraph";
 import { DriveEditor } from "./DriveEditor";
-import type { EditorProps } from "./editorKit";
+import { KnobGrid, type EditorProps } from "./editorKit";
 import { FILTER_GRAPH } from "./filterGraph";
 import { FilterEditor } from "./FilterEditor";
 import { GATE_GRAPH } from "./gateGraph";
@@ -108,8 +108,7 @@ export const PluginEditor: React.FC<PluginEditorProps> = ({
 
   return (
     <div
-      className="daw-plugin"
-      style={{ "--plugin-color": accent } as React.CSSProperties}
+      className={`daw-plugin ${INSTRUMENT_EDITORS.has(descriptor.uri) ? "" : "daw-effect"}`}
       // The card can be dragged by its header. In here that would cut off the drag of a knob.
       draggable
       onDragStart={(e) => {
@@ -160,7 +159,7 @@ export const PluginEditor: React.FC<PluginEditorProps> = ({
               values={Object.fromEntries(descriptor.params.map((p) => [p.key, valueOf(p)]))}
               disabled={!isEditor}
             />
-            <EffectKnobBay
+            <EffectKnobs
               controller={controller}
               pluginId={pluginId}
               descriptor={descriptor}
@@ -176,8 +175,8 @@ export const PluginEditor: React.FC<PluginEditorProps> = ({
   );
 };
 
-/** Rotary knobs, laid out by hand for EQ and reverb. */
-const EffectKnobBay: React.FC<{
+/** The knobs of EQ and reverb. */
+const EffectKnobs: React.FC<{
   controller: DawController;
   pluginId: string;
   descriptor: PluginDescriptorDto;
@@ -191,7 +190,6 @@ const EffectKnobBay: React.FC<{
   const knob = (
     key: string,
     shortLabel: string,
-    size: "sm" | "md" | "lg" = "sm",
     inlineToggle?: React.ReactNode,
   ) => {
     const param = byKey.get(key);
@@ -209,7 +207,6 @@ const EffectKnobBay: React.FC<{
         value={valueOf(param)}
         disabled={!isEditor}
         shortLabel={shortLabel}
-        size={size}
         automatedColor={automatedColor}
         inlineToggle={inlineToggle}
       />
@@ -219,49 +216,24 @@ const EffectKnobBay: React.FC<{
   if (descriptor.uri === "daw://builtin/eq4") {
     const hpfToggle = byKey.get("hpf_enabled");
     return (
-      <div className="daw-plugin__bay">
-        <div className="daw-plugin__section">
-          <div className="daw-plugin__section-head">
-            <span>HPF · Low</span>
-          </div>
-          <div className="daw-plugin__knob-grid-2">
-            {knob("hpf_hz", "HPF", "sm", hpfToggle && renderSwitch?.(hpfToggle))}
-            {knob("low_freq_hz", "L Freq")}
-            {knob("low_gain_db", "L Gain")}
-          </div>
-        </div>
-        <div className="daw-plugin__section">
-          <div className="daw-plugin__section-head">
-            <span>Mid · High</span>
-          </div>
-          <div className="daw-plugin__knob-grid-3">
-            {knob("mid_freq_hz", "M Freq")}
-            {knob("mid_gain_db", "M Gain")}
-            {knob("mid_q", "Mid Q")}
-            {knob("high_freq_hz", "H Freq")}
-            {knob("high_gain_db", "H Gain")}
-          </div>
-        </div>
-      </div>
+      <KnobGrid columns={4}>
+        {knob("hpf_hz", "Low cut", hpfToggle && renderSwitch?.(hpfToggle))}
+        {knob("low_freq_hz", "Low freq")}
+        {knob("mid_freq_hz", "Mid freq")}
+        {knob("high_freq_hz", "High freq")}
+        {knob("mid_q", "Mid Q")}
+        {knob("low_gain_db", "Low gain")}
+        {knob("mid_gain_db", "Mid gain")}
+        {knob("high_gain_db", "High gain")}
+      </KnobGrid>
     );
   }
-
-  // FDN Reverb (Valhalla-inspired hero Room Size dial + compact companion knobs)
   return (
-    <div className="daw-plugin__bay">
-      <div className="daw-plugin__section">
-        <div className="daw-plugin__section-head">
-          <span>Space</span>
-        </div>
-        <div className="daw-plugin__knob-row">
-          {knob("room_size_pct", "Size", "lg")}
-          {knob("mix_pct", "Mix", "lg")}
-        </div>
-        <div className="daw-plugin__knob-row">
-          {knob("damping_hz", "Damp", "sm")}
-          {knob("pre_delay_ms", "Pre-Dly", "sm")}
-        </div>
-      </div>
-    </div>
+    <KnobGrid columns={2}>
+      {knob("room_size_pct", "Size")}
+      {knob("damping_hz", "Damping")}
+      {knob("pre_delay_ms", "Pre-delay")}
+      {knob("mix_pct", "Mix")}
+    </KnobGrid>
   );
 };

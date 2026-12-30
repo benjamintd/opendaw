@@ -227,10 +227,13 @@ export function pluginMenuItems(
   controller: DawController,
   plugin: PluginInstanceDto,
   isEditor: boolean,
+  /** Left out for a plugin that this version does not know. */
+  onSavePreset?: () => void,
 ): MenuItem[] {
   const disabled = !isEditor;
   return [
     { label: "Bypass", checked: plugin.bypass, disabled, onSelect: () => void controller.togglePluginBypass(plugin.id) },
+    ...(onSavePreset ? [{ label: "Save preset…", onSelect: onSavePreset }] : []),
     SEPARATOR,
     { label: "Remove plugin", disabled, onSelect: () => void controller.removePlugin(plugin.id) },
   ];

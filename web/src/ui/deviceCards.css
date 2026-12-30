@@ -1,0 +1,223 @@
+/* The effects chain of the lower panel: flat cards, told apart by tone (ADR 0008 §2.3.G). */
+
+.daw-fx-chain {
+  position: relative;
+  flex: 1 1 0;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: 0 var(--sp-2) var(--sp-2);
+  background: var(--surface-panel);
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+}
+
+.daw-device-card {
+  /* The curves and nodes of the editor. Blue is what you select and move. */
+  --plugin-color: var(--role-select);
+  flex: none;
+  width: var(--layout-device-card-w);
+  height: var(--layout-device-card-h);
+  display: flex;
+  flex-direction: column;
+  background: var(--surface-control);
+  border: 1px solid transparent;
+  border-radius: var(--rad-card);
+  overflow: hidden;
+}
+
+.daw-device-card--visual {
+  width: auto;
+}
+
+.daw-device-card--diag {
+  border-color: var(--role-solo);
+}
+
+.daw-device-card--focused {
+  border-color: var(--role-select);
+}
+
+.daw-device-card__header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 40px;
+  padding: 0 var(--sp-2) 0 var(--sp-3);
+}
+
+.daw-device-card__title {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--ink-1);
+  font-size: var(--type-title);
+  font-weight: 600;
+  line-height: var(--type-title-lh);
+}
+
+.daw-device-card__loading {
+  color: var(--ink-2);
+  font-size: var(--type-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Blue while the device is on, and never the light fill of a pressed button. */
+.daw-device-card__header .daw-device-card__power:not(:disabled) {
+  background: transparent;
+  color: var(--role-select);
+}
+
+.daw-device-card__header .daw-device-card__power:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+
+.daw-device-card__header .daw-device-card__power[aria-pressed="true"]:not(:disabled) {
+  background: transparent;
+  color: var(--ink-3);
+}
+
+.daw-device-card--bypassed .daw-device-card__title,
+.daw-preset-select .ctl-select__button:not(:disabled):not(:hover) {
+  color: var(--ink-2);
+}
+
+.daw-device-card__more {
+  display: inline-flex;
+}
+
+/* A control on a card is one step lighter than the card. */
+.daw-device-card .ctl-btn:not(.ctl--quiet) {
+  background: var(--surface-hover);
+}
+
+.daw-device-card .ctl-btn:not(.ctl--quiet):hover:not(:disabled) {
+  background: var(--edge-strong);
+}
+
+.daw-device-card__params {
+  flex: 1 1 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-1) var(--sp-2);
+  padding: 0 var(--sp-3) var(--sp-3);
+  align-content: start;
+}
+
+.daw-device-card--bypassed .daw-device-card__params {
+  opacity: var(--alpha-muted);
+}
+
+/* ─── Add ────────────────────────────────────────────────────────────────── */
+
+.daw-add-device {
+  flex: none;
+  width: 132px;
+  height: var(--layout-device-card-h);
+}
+
+.daw-add-device .ctl-btn.ctl-select__button {
+  height: 100%;
+  justify-content: center;
+  border: 1px dashed var(--edge-strong);
+  border-radius: var(--rad-card);
+  background: transparent;
+  color: var(--ink-2);
+}
+
+.daw-add-device .ctl-btn.ctl-select__button:hover:not(:disabled),
+.daw-add-device .ctl-btn.ctl-select__button[aria-expanded="true"] {
+  background: var(--surface-control);
+  color: var(--ink-1);
+}
+
+.daw-add-device .ctl-btn.ctl-select__button:disabled {
+  color: var(--ink-disabled);
+}
+
+.daw-add-device .ctl-select__value {
+  flex: none;
+}
+
+/* ─── The editor of an effect: a graph, and knobs of one size in rows ─────── */
+
+.daw-effect {
+  gap: var(--sp-4);
+}
+
+.daw-effect__column {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.daw-effect__row {
+  display: flex;
+  gap: var(--sp-1);
+}
+
+.daw-effect__label {
+  color: var(--ink-2);
+  font-size: var(--type-caption);
+  line-height: var(--type-caption-lh);
+}
+
+.daw-knob-grid {
+  display: grid;
+  gap: var(--sp-2) var(--sp-1);
+  align-content: start;
+  justify-content: space-between;
+}
+
+.daw-effect .daw-knob {
+  gap: 1px;
+  min-width: 62px;
+}
+
+.daw-effect .daw-knob__label-row {
+  height: 14px;
+}
+
+.daw-effect .daw-knob__label {
+  font-size: var(--type-caption);
+  line-height: 14px;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+/* The switch of what the knob sets, beside its name. */
+.daw-effect .daw-led-btn {
+  width: 10px;
+  height: 10px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--edge-strong);
+}
+
+.daw-effect .daw-led-btn--on {
+  background: var(--role-select);
+}
+
+.daw-effect .daw-knob__value {
+  color: var(--ink-1);
+  font-size: var(--type-label);
+  line-height: var(--type-label-lh);
+}
+
+.daw-effect .daw-knob__input {
+  width: 58px;
+  height: 16px;
+  font-size: var(--type-label);
+  line-height: 14px;
+}
+
+.daw-effect .daw-seg__btn {
+  height: var(--control-sm);
+  padding: 0 var(--sp-2);
+  font-size: var(--type-caption);
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+}

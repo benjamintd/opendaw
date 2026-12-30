@@ -1,36 +1,12 @@
 /* AAA Studio Visual Plugin Editors (ADR 0008 token-pure, zero hardcoded colors). */
 
-.daw-device-card.daw-device-card--visual {
-  width: auto;
-  min-width: 0;
-  flex-shrink: 0;
-  background: var(--bg-2);
-  border: 1px solid var(--border-strong);
-  border-top: 2px solid var(--plugin-color, var(--border-strong));
-}
-
-.daw-device-card__tag {
-  padding: 0 var(--sp-1);
-  border-radius: var(--rad-xs);
-  background: var(--bg-0);
-  border: 1px solid var(--border-subtle);
-  color: var(--text-secondary);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  line-height: 14px;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  flex-shrink: 0;
-}
-
 .daw-plugin {
   flex: 1 1 0;
   display: flex;
   align-items: stretch;
   gap: var(--sp-2);
-  padding: var(--sp-2);
+  padding: 0 var(--sp-3) var(--sp-3);
   min-height: 0;
-  background: var(--bg-1);
 }
 
 .daw-plugin__switch {
@@ -47,9 +23,8 @@
 .daw-graph {
   flex-shrink: 0;
   color: var(--plugin-color);
-  background: var(--bg-0);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--rad-sm);
+  background: var(--surface-canvas);
+  border-radius: var(--rad-control-md);
   overflow: hidden;
   display: block;
 }
@@ -73,15 +48,6 @@
   stroke-dasharray: 2 3;
 }
 
-.daw-graph .daw-graph__curve-glow {
-  stroke: var(--plugin-color);
-  stroke-width: 4.5;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  opacity: var(--alpha-22);
-  pointer-events: none;
-}
-
 .daw-graph .daw-graph__curve {
   stroke: var(--plugin-color);
   stroke-width: 1.75;
@@ -103,40 +69,13 @@
 }
 
 .daw-graph .daw-graph__band-lobe {
-  opacity: var(--alpha-22);
+  fill: var(--plugin-color);
+  opacity: var(--alpha-10);
   pointer-events: none;
-}
-
-.daw-graph .daw-graph__band-lobe--hpf {
-  fill: var(--sem-healthy);
-}
-
-.daw-graph .daw-graph__band-lobe--low {
-  fill: var(--sem-mute);
-}
-
-.daw-graph .daw-graph__band-lobe--mid {
-  fill: var(--sem-agent);
-}
-
-.daw-graph .daw-graph__band-lobe--high {
-  fill: var(--sem-solo);
-}
-
-.daw-graph .daw-graph__fill--grad {
-  opacity: var(--alpha-primary);
 }
 
 .daw-graph .daw-graph__band {
   fill: var(--tint-surface);
-  pointer-events: none;
-}
-
-.daw-graph .daw-graph__tap-glow {
-  stroke: var(--plugin-color);
-  stroke-width: 5;
-  stroke-linecap: round;
-  opacity: var(--alpha-22);
   pointer-events: none;
 }
 
@@ -192,38 +131,28 @@
 }
 
 .daw-graph__dot {
-  fill: var(--bg-2);
-  stroke: var(--plugin-color);
-  stroke-width: 1.5;
+  fill: var(--ink-1);
 }
 
 .daw-graph__node:hover .daw-graph__dot,
 .daw-graph__node:active .daw-graph__dot {
   fill: var(--plugin-color);
-  stroke: var(--ink-bright);
-  stroke-width: 1.5;
 }
 
 .daw-graph__node-badge {
   font-family: var(--font-mono);
   font-size: 7.5px;
   font-weight: 700;
-  fill: var(--ink-bright);
+  fill: var(--surface-canvas);
   pointer-events: none;
 }
 
-.daw-graph__node:hover .daw-graph__node-badge,
-.daw-graph__node:active .daw-graph__node-badge {
-  fill: var(--ink-on-accent);
-}
-
 .daw-graph__node.daw-graph__node--off .daw-graph__dot {
-  fill: var(--bg-0);
-  stroke: var(--text-muted);
+  fill: var(--edge-strong);
 }
 
 .daw-graph__node.daw-graph__node--off .daw-graph__node-badge {
-  fill: var(--text-muted);
+  fill: var(--ink-2);
 }
 
 .daw-graph [data-part="hpf-guide"].daw-graph__node--off {
@@ -250,10 +179,6 @@
 
 .daw-knob--sm {
   min-width: 42px;
-}
-
-.daw-knob--lg {
-  min-width: 58px;
 }
 
 .daw-knob__label-row {
@@ -284,8 +209,8 @@
 }
 
 .daw-knob__dial:focus-visible {
-  outline: 1px solid var(--sem-mute);
-  outline-offset: 2px;
+  outline: 2px solid var(--role-select);
+  outline-offset: 1px;
 }
 
 .daw-knob__dial--disabled {
@@ -295,41 +220,26 @@
 
 .daw-knob__track {
   fill: none;
-  stroke: var(--bg-0);
+  stroke: var(--edge-strong);
   stroke-width: 2.5;
   stroke-linecap: round;
 }
 
-.daw-knob__arc-glow {
-  fill: none;
-  stroke: var(--plugin-color);
-  stroke-width: 4.5;
-  stroke-linecap: round;
-  opacity: var(--alpha-22);
-}
-
 .daw-knob__arc {
   fill: none;
-  stroke: var(--plugin-color);
-  stroke-width: 2.25;
+  stroke: var(--ink-2);
+  stroke-width: 2.5;
   stroke-linecap: round;
 }
 
-.daw-knob__cap {
-  fill: var(--bg-1);
-  stroke: var(--border-strong);
-  stroke-width: 1;
-}
-
-.daw-knob__dial:hover:not(.daw-knob__dial--disabled) .daw-knob__cap,
-.daw-knob__dial--active .daw-knob__cap {
-  fill: var(--bg-2);
-  stroke: var(--plugin-color);
+.daw-knob__dial:hover:not(.daw-knob__dial--disabled) .daw-knob__arc,
+.daw-knob__dial--active .daw-knob__arc {
+  stroke: var(--ink-1);
 }
 
 .daw-knob__needle {
-  stroke: var(--ink-bright);
-  stroke-width: 1.75;
+  stroke: var(--ink-1);
+  stroke-width: 2;
   stroke-linecap: round;
 }
 
@@ -370,10 +280,6 @@
 
 .daw-knob--sm .daw-knob__input {
   width: 40px;
-}
-
-.daw-knob--lg .daw-knob__input {
-  width: 54px;
 }
 
 .daw-knob:hover .daw-knob__value {
@@ -454,17 +360,16 @@
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: var(--sp-0-5);
-  background: var(--bg-0);
+  background: var(--surface-canvas);
   padding: var(--sp-0-5);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--rad-sm);
+  border-radius: var(--rad-control-lg);
 }
 
 .daw-seg__btn {
   height: 18px;
   padding: 0 var(--sp-1);
-  border: 1px solid transparent;
-  border-radius: var(--rad-xs);
+  border: 0;
+  border-radius: var(--rad-control-sm);
   background: transparent;
   color: var(--text-secondary);
   font-family: var(--font-mono);
@@ -476,13 +381,12 @@
 }
 
 .daw-seg__btn:hover:not(:disabled):not(.daw-seg__btn--active) {
-  background: var(--bg-3);
-  color: var(--ink-bright);
+  color: var(--ink-1);
 }
 
 .daw-seg__btn--active {
-  background: var(--plugin-color);
-  color: var(--ink-on-accent);
+  background: var(--surface-hover);
+  color: var(--ink-1);
 }
 
 .daw-seg__btn:disabled {
@@ -625,21 +529,13 @@
 }
 
 .daw-device-card--bypassed .daw-plugin {
-  --plugin-color: var(--text-secondary) !important;
+  --plugin-color: var(--ink-2);
   opacity: var(--alpha-muted);
-}
-
-.daw-preset-select {
-  max-width: 88px;
 }
 
 .daw-enum-select {
   flex: 1 1 0;
   min-width: 0;
-}
-
-.daw-select.daw-enum-select {
-  height: 18px;
 }
 
 /* A plugin that low-latency mode takes out of the signal. */

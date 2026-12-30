@@ -127,7 +127,6 @@ const DrumTransientScope: React.FC<{
   return (
     <svg className="daw-graph" width={TRANSIENT_W} height={TRANSIENT_H} aria-hidden="true">
       <path className="daw-graph__grid" d={`M0 ${TRANSIENT_MID}H${TRANSIENT_W}`} />
-      <path className="daw-graph__curve-glow" d={path} />
       <path className="daw-graph__curve" d={path} />
       <text className="daw-graph__label" x={TRANSIENT_W - 5} y={10} textAnchor="end">
         {group.toUpperCase()}

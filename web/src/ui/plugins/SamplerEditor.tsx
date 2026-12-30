@@ -58,7 +58,7 @@ export const SamplerEditor: React.FC<EditorProps & { packs?: readonly SamplePack
         </div>
       </Bay>
       <Bay title="Out">
-        <div className="daw-fx__knobs">{knob("level_db", "Level", { size: "lg" })}</div>
+        <div className="daw-fx__knobs">{knob("level_db", "Level", { size: "md" })}</div>
       </Bay>
     </div>
   );

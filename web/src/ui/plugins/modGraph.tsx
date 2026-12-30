@@ -28,7 +28,6 @@ export const MOD_GRAPH = defineGraph({
       </text>
       <text className="daw-graph__label" x={3} y={12} data-part="max" />
       <path className="daw-graph__curve daw-graph__curve--faint" data-part="right" />
-      <path className="daw-graph__curve-glow" data-part="curve-glow" />
       <path className="daw-graph__curve" data-part="curve" />
       <text className="daw-graph__value" data-part="hud" x={W - 6} y={H - 4} textAnchor="end" />
     </>
@@ -58,7 +57,6 @@ export const MOD_GRAPH = defineGraph({
       tracePath(0, W, (x) => depthToY((modAt(v, (x / W) * SECONDS, channel) / MOD_MAX[mode]) * 100));
     const curve = trace("l");
     canvas.path("curve", curve);
-    canvas.path("curve-glow", curve);
     canvas.path("right", mode === TREMOLO ? "" : trace("r"));
     canvas.text("max", mode === TREMOLO ? "0 dB" : `${MOD_MAX[mode]} ms`);
     canvas.move("lfo", hzToX(v.rate_hz), depthToY(v.depth_pct));

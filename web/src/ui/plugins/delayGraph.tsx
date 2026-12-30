@@ -79,7 +79,6 @@ export const DELAY_GRAPH = defineGraph({
       <path className="daw-graph__axis" d={`M0 ${MID_Y}H${W}`} />
       <path className="daw-graph__curve daw-graph__curve--faint" data-part="env" />
       <path className="daw-graph__tap daw-graph__tap--dry" data-part="dry" />
-      <path className="daw-graph__tap-glow" data-part="taps-glow" />
       <path className="daw-graph__tap" data-part="taps" />
       <text className="daw-graph__value" data-part="hud" x={W - PAD} y={13} textAnchor="end" />
     </>
@@ -109,7 +108,6 @@ export const DELAY_GRAPH = defineGraph({
     const right = taps(timeR, v, -1);
     const allStems = left.stems + right.stems;
     canvas.path("taps", allStems);
-    canvas.path("taps-glow", allStems);
     canvas.path("env", left.env + right.env);
     const first = Math.max(MIN_NODE_PX, dbToPx(delayTapDb(v, 1)));
     canvas.move("left", msToX(timeL), MID_Y - first);

@@ -129,10 +129,6 @@
   font-size: var(--text-xs);
 }
 
-.daw-device-card.daw-device-card--focused {
-  border-color: var(--sem-mute);
-}
-
 .daw-save-preset {
   display: flex;
   gap: var(--sp-1);

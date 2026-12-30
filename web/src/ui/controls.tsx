@@ -170,6 +170,9 @@ const ICON_PATHS = {
   record: <circle className="daw-icon__solid" cx="6" cy="6" r="4" />,
   save: <path d="M2 2h6.5L10 3.5V10H2zM4 2v2.5h3.5V2M4 10V7h4v3" />,
   browser: <path d="M1.5 2h9v8h-9zM4.5 2v8M2.7 4.2h.6M2.7 6h.6" />,
+  power: <path d="M6 1.5V6M3.5 3.3a3.8 3.8 0 1 0 5 0" />,
+  plus: <path d="M6 2v8M2 6h8" />,
+  more: <path className="daw-icon__solid" d="M1.5 5h2v2h-2zM5 5h2v2H5zM8.500 5h2v2h-2z" />,
   export: <path d="M6 2v6M3.5 4.5 6 2l2.5 2.5M2 9.5h8" />,
 } as const;
 

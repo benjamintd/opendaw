@@ -42,7 +42,6 @@ export const REVERB_GRAPH = defineGraph({
       <path className="daw-graph__fill" data-part="damped-fill" data-tip="Decay at 5 kHz" />
       <path className="daw-graph__guide" data-part="pre-guide" />
       <path className="daw-graph__curve daw-graph__curve--faint" data-part="damped" />
-      <path className="daw-graph__curve-glow" data-part="curve-glow" />
       <path className="daw-graph__curve" data-part="curve" />
       <text className="daw-graph__value" data-part="rt60" x={W - PAD} y={14} textAnchor="end" />
     </>
@@ -72,7 +71,6 @@ export const REVERB_GRAPH = defineGraph({
     const damped = decay(start, reverbRt60AtSec(v, DAMPED_HZ));
     const attack = `M${secToX(start)} ${BOTTOM_Y}V${TOP_Y}`;
     canvas.path("curve", attack + curve);
-    canvas.path("curve-glow", attack + curve);
     canvas.path("damped", damped);
     canvas.path("fill", `${curve}H${secToX(start)}Z`);
     canvas.path("damped-fill", `${damped}H${secToX(start)}Z`);

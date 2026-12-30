@@ -1,5 +1,5 @@
 import React from "react";
-import { editorControls, type EditorProps } from "./editorKit";
+import { KnobGrid, editorControls, type EditorProps } from "./editorKit";
 import { syncedRateHz } from "./fxDsp";
 import { MOD_GRAPH } from "./modGraph";
 import { useTempoSync } from "./useTempoSync";
@@ -15,20 +15,17 @@ export const ModEditor: React.FC<EditorProps> = (props) => {
   return (
     <>
       {graph(MOD_GRAPH, { bpm })}
-      <div className="daw-plugin__bay">
-        <div className="daw-plugin__section" role="group" aria-label="Modulation">
-          {segments("mode")}
-          <div className="daw-fx__knobs">
-            {knob("rate_hz", "Rate", {
-              size: "lg",
-              formatValue: formatRate,
-              ruledBy: rateHz === null ? null : formatRate(rateHz),
-            })}
-            {knob("depth_pct", "Depth", { size: "lg" })}
-            {knob("mix_pct", "Mix", { size: "lg" })}
-          </div>
-          {segments("sync")}
-        </div>
+      <div className="daw-effect__column" role="group" aria-label="Modulation">
+        {segments("mode")}
+        <KnobGrid columns={3}>
+          {knob("rate_hz", "Rate", {
+            formatValue: formatRate,
+            ruledBy: rateHz === null ? null : formatRate(rateHz),
+          })}
+          {knob("depth_pct", "Depth")}
+          {knob("mix_pct", "Mix")}
+        </KnobGrid>
+        {segments("sync")}
       </div>
     </>
   );
