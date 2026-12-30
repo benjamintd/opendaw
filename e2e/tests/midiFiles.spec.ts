@@ -1,8 +1,8 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import { REPO, WEB_URL, mintJwt } from "../env.ts";
-import { addTrack, agentWorkspace, join, meterIsLit, readHealth, serverSong, trackHeader, uniqueSong, writeToneWav } from "./helpers.ts";
+import { addTrack, agentWorkspace, join, meterIsLit, readHealth, serverSong, trackHeader, uniqueSong, writeToneWav, test } from "./helpers.ts";
 
 const TUNE = path.join(REPO, "fixtures/midi/format1_480ppq.mid");
 const CLIP_TABLE = 3;

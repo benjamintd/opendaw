@@ -2,9 +2,9 @@
 
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
-import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import { expect, type Page, type TestInfo } from "@playwright/test";
 import { WEB_URL, mintJwt } from "../env.ts";
-import { addTrack, agentWorkspace, chooseOption, join, measureWav, readHealth, serverSong, uniqueSong } from "./helpers.ts";
+import { addTrack, agentWorkspace, chooseOption, join, measureWav, readHealth, serverSong, uniqueSong, test } from "./helpers.ts";
 
 const NOTE_TABLE = 8;
 const AUTOMATION_TABLE = 6;

@@ -1,5 +1,5 @@
-import { expect, test } from "@playwright/test";
-import { addTrack, agentWorkspace, join, nudge, readHealth, serverSong, uniqueSong, writeSloppyHitsWav } from "./helpers.ts";
+import { expect } from "@playwright/test";
+import { addTrack, agentWorkspace, join, nudge, readHealth, serverSong, uniqueSong, writeSloppyHitsWav, test } from "./helpers.ts";
 
 const CLIP_TABLE = 3;
 const CLIP_GAIN_FIELD = 8;

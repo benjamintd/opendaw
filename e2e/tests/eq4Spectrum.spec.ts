@@ -1,6 +1,6 @@
 /** Live EQ4 FFT spectrum analyzer E2E test (PRD 0022 Phase 1 / BEN-79). */
 
-import { expect, test } from "@playwright/test";
+import { expect } from "@playwright/test";
 import {
   addTrack,
   agentWorkspace,
@@ -11,6 +11,7 @@ import {
   serverSong,
   uniqueSong,
   writeToneWav,
+  test,
 } from "./helpers.ts";
 
 const EQ4_WIDTH = 304;

@@ -1,6 +1,6 @@
 /** Standalone Spectrum utility plugin E2E test (PRD 0022 Phase 2 / BEN-80). */
 
-import { expect, test } from "@playwright/test";
+import { expect } from "@playwright/test";
 import {
   addTrack,
   agentWorkspace,
@@ -11,6 +11,7 @@ import {
   serverSong,
   uniqueSong,
   writeToneWav,
+  test,
 } from "./helpers.ts";
 
 const SPECTRUM_COMPACT_WIDTH = 384;

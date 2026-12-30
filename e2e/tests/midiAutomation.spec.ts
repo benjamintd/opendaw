@@ -2,8 +2,8 @@
 
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
-import { expect, test, type Page } from "@playwright/test";
-import { addTrack, agentWorkspace, chooseOption, join, readHealth, serverSong, trackHeader, uniqueSong } from "./helpers.ts";
+import { expect, type Page } from "@playwright/test";
+import { addTrack, agentWorkspace, chooseOption, join, readHealth, serverSong, trackHeader, uniqueSong, test } from "./helpers.ts";
 
 const AUTOMATION_TABLE = 6;
 const AutomationField = { Target: 0, Tick: 1, Value: 2, Curve: 3, Deleted: 4 };

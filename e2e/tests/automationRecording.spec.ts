@@ -1,7 +1,7 @@
 /** Automation that is written while the song plays, and copied (PRD 0012 §3.5). */
 
-import { expect, test, type Locator, type Page } from "@playwright/test";
-import { addTrack, chooseOption, join, readHealth, serverSong, uniqueSong } from "./helpers.ts";
+import { expect, type Locator, type Page } from "@playwright/test";
+import { addTrack, chooseOption, join, readHealth, serverSong, uniqueSong, test } from "./helpers.ts";
 
 const AUTOMATION_TABLE = 6;
 const AutomationField = { Tick: 1, Value: 2, Deleted: 4 };

@@ -2,8 +2,8 @@
 
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { expect, test, type Page } from "@playwright/test";
-import { agentWorkspace, chooseOption, join, measureWav, readHealth, trackHeader, uniqueSong } from "./helpers.ts";
+import { expect, type Page } from "@playwright/test";
+import { agentWorkspace, chooseOption, join, measureWav, readHealth, trackHeader, uniqueSong, test } from "./helpers.ts";
 
 const BAR_TICKS = 3_840;
 const BARS = 4;

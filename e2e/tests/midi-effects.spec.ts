@@ -1,7 +1,7 @@
 /** Chord and Scale (PRD 0019, phase 2) in front of a synth: added in the browser, and heard under a key. */
 
-import { expect, test } from "@playwright/test";
-import { addTrack, chooseOption, join, meterIsLit, readHealth, trackHeader, uniqueSong } from "./helpers.ts";
+import { expect } from "@playwright/test";
+import { addTrack, chooseOption, join, meterIsLit, readHealth, trackHeader, uniqueSong, test } from "./helpers.ts";
 
 test("plays a key through a scale and a chord", async ({ browser }, info) => {
   const page = await join(browser, uniqueSong(), "Alice");

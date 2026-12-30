@@ -1,5 +1,5 @@
-import { expect, test } from "@playwright/test";
-import { join, serverSong, uniqueSong } from "./helpers.ts";
+import { expect } from "@playwright/test";
+import { join, serverSong, uniqueSong, test } from "./helpers.ts";
 
 const RULER_Y = 16;
 const MARKER_LANE_Y = 24 + 10;

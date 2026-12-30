@@ -1,8 +1,8 @@
 /** Browsing sounds by role, and loading a whole channel strip at once (PRD 0024 §3). */
 
-import { expect, test, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import { WEB_URL, mintJwt } from "../env.ts";
-import { addTrack, agentWorkspace, join, readHealth, trackHeader, uniqueSong } from "./helpers.ts";
+import { addTrack, agentWorkspace, join, readHealth, trackHeader, uniqueSong, test } from "./helpers.ts";
 
 interface Heard {
   peak: number;

@@ -1,7 +1,7 @@
 /** The acceptance test of the groove UI (PRD 0020, phase 2): assign, tweak while it plays, commit and undo. */
 
-import { expect, test } from "@playwright/test";
-import { addTrack, join, meterIsLit, readHealth, serverSong, trackHeader, uniqueSong } from "./helpers.ts";
+import { expect } from "@playwright/test";
+import { addTrack, join, meterIsLit, readHealth, serverSong, trackHeader, uniqueSong, test } from "./helpers.ts";
 
 const SWING = "MPC 16 Swing 66";
 const KEYS_W_PX = 56;

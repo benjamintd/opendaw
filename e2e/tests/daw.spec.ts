@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { expect, test } from "@playwright/test";
-import { addTrack, agentWorkspace, chooseOption, join, meterIsLit, nudge, readHealth, serverSong, trackHeader, uniqueSong, visit, writeSloppyHitsWav, writeToneWav } from "./helpers.ts";
+import { expect } from "@playwright/test";
+import { addTrack, agentWorkspace, chooseOption, join, meterIsLit, nudge, readHealth, serverSong, trackHeader, uniqueSong, visit, writeSloppyHitsWav, writeToneWav, test } from "./helpers.ts";
 
 const CLIP_TABLE = 3;
 const ClipField = { Mute: 3, AssetHash: 5, AssetOffsetSamples: 6, LengthSamples: 7, Deleted: 11 };

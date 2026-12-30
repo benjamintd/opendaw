@@ -1,8 +1,19 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { expect, type Browser, type Locator, type Page, type TestInfo } from "@playwright/test";
+import { expect, test as base, type Browser, type Locator, type Page, type TestInfo } from "@playwright/test";
 import { DAW_BIN, WEB_URL, mintJwt } from "../env.ts";
+
+/** Closes every page after its test. One left open goes on drawing and playing, and slows down all later tests. */
+export const test = base.extend<{ closePages: void }>({
+  closePages: [
+    async ({ browser }, use) => {
+      await use();
+      await Promise.all(browser.contexts().map((context) => context.close()));
+    },
+    { auto: true },
+  ],
+});
 
 export const uniqueSong = () => `e2e-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 

@@ -1,7 +1,7 @@
 /** MIDI Controller Mapping (MIDI Learn) E2E tests (PRD 0021 Phase 1). */
 
-import { expect, test, type Page } from "@playwright/test";
-import { addTrack, chooseOption, join, meterIsLit, readHealth, trackHeader, uniqueSong, visit } from "./helpers.ts";
+import { expect, type Page } from "@playwright/test";
+import { addTrack, chooseOption, join, meterIsLit, readHealth, trackHeader, uniqueSong, visit, test } from "./helpers.ts";
 
 /** Injects a simulated Web MIDI controller with a `window.__sendMidi(status, d1, d2)` hook. */
 function installMockWebMidi(): void {

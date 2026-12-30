@@ -1,5 +1,5 @@
-import { expect, test } from "@playwright/test";
-import { addTrack, chooseOption, join, uniqueSong } from "./helpers.ts";
+import { expect } from "@playwright/test";
+import { addTrack, chooseOption, join, uniqueSong, test } from "./helpers.ts";
 
 test("the side panels fit together at laptop width", async ({ browser }, info) => {
   const page = await join(browser, uniqueSong(), "Alice");

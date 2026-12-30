@@ -1,6 +1,6 @@
 /** The acceptance test of MIDI effects (PRD 0019, phase 1): an arpeggiator under live keys and under a clip. */
 
-import { expect, test } from "@playwright/test";
+import { expect } from "@playwright/test";
 import {
   addTrack,
   agentWorkspace,
@@ -11,6 +11,7 @@ import {
   serverSong,
   trackHeader,
   uniqueSong,
+  test,
 } from "./helpers.ts";
 
 test("plays live keys and a clip through the arpeggiator", async ({ browser }, info) => {
