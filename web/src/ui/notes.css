@@ -20,7 +20,7 @@
 .daw-notes__tool {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--sp-1-5);
   color: var(--ink-2);
   font-size: var(--type-caption);
   line-height: var(--type-caption-lh);

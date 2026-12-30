@@ -58,6 +58,33 @@ describe("Design System Tokens SSOT (ADR 0008 §2.3 & §3)", () => {
     }
   });
 
+  it("keeps selects and range inputs on the shared controls", () => {
+    const violations = collectUiFiles(UI_DIR)
+      .filter((file) => file.endsWith(".tsx") && !file.endsWith(".test.tsx"))
+      .filter((file) => /<select\b|<input\b[^>]*\btype=["']range["']/.test(fs.readFileSync(file, "utf8")));
+    expect(violations).toEqual([]);
+  });
+
+  it("uses tokens for control heights, padding and corner radii, including state overrides", () => {
+    const violations: string[] = [];
+    for (const file of collectUiFiles(UI_DIR).filter((file) => file.endsWith(".css"))) {
+      const css = fs.readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+      for (const [, selector, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+        // Graphs, meters and other artwork have their own dimensions.
+        const control = /\.ctl\b|\.daw-[\w-]*(?:btn|button|input|toggle|setting|menu__item|drum-pad)\b|\b(?:button|input)\b/.test(selector);
+        for (const declaration of body.split(";")) {
+          const [name, value] = declaration.trim().split(/\s*:\s*/);
+          const size = control && /^(?:min-height|height|--ctl-height)$/.test(name);
+          const inset = /^(?:padding(?:-[\w-]+)?|border(?:-[\w-]+)?-radius|--ctl-radius)$/.test(name);
+          if ((size || inset) && /\d(?:px|rem|em)\b/.test(value)) {
+            violations.push(`${path.relative(UI_DIR, file)}: ${selector.trim()} { ${declaration.trim()} }`);
+          }
+        }
+      }
+    }
+    expect(violations).toEqual([]);
+  });
+
   it("rejects hardcoded hex, rgb/rgba, hsl/hsla, and named CSS colors across web/src/ui/**", () => {
     const files = collectUiFiles(UI_DIR).filter((filePath) => {
       const base = path.basename(filePath);

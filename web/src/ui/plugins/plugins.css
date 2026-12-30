@@ -250,7 +250,7 @@
   font-variant-numeric: tabular-nums;
   font-size: var(--type-label);
   line-height: 14px;
-  height: 16px;
+  height: var(--type-label-lh);
   width: 58px;
   padding: 0 var(--sp-0-5);
   background: var(--bg-0);
@@ -316,7 +316,7 @@
   flex-direction: column;
   align-items: flex-start;
   justify-content: space-between;
-  padding: 3px 5px;
+  padding: calc(var(--sp-1) - var(--sp-hairline)) calc(var(--sp-1) + var(--sp-hairline));
   background: var(--surface-hover);
   border: 0;
   border-radius: var(--rad-control-md);

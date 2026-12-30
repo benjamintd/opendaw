@@ -122,8 +122,10 @@ export const TRACK_PALETTE: readonly TrackColorEntry[] = [
 export const MASTER_TRACK_COLOR_RGB = 0x7b8794;
 
 export const SPACING = {
+  hairline: 1,
   sp0_5: 2,
   sp1: 4,
+  sp1_5: 6,
   sp2: 8,
   sp3: 12,
   sp4: 16,
@@ -132,6 +134,7 @@ export const SPACING = {
 
 /** The three heights of a control, with the radius of each. Nothing in between. */
 export const CONTROL = {
+  checkSizePx: 14,
   /** In a track header or a device. */
   sm: { heightPx: 20, radiusPx: 5 },
   /** In a panel. */
@@ -362,14 +365,17 @@ export const CSS_TOKEN_MAP: Readonly<Record<string, string>> = {
   "--tint-agent": hexWithAlpha(ROLE.agent, 0.22),
 
   // Spacing (4 px grid)
+  "--sp-hairline": `${SPACING.hairline}px`,
   "--sp-0-5": `${SPACING.sp0_5}px`,
   "--sp-1": `${SPACING.sp1}px`,
+  "--sp-1-5": `${SPACING.sp1_5}px`,
   "--sp-2": `${SPACING.sp2}px`,
   "--sp-3": `${SPACING.sp3}px`,
   "--sp-4": `${SPACING.sp4}px`,
   "--sp-5": `${SPACING.sp5}px`,
 
   // Controls
+  "--control-check": `${CONTROL.checkSizePx}px`,
   "--control-sm": `${CONTROL.sm.heightPx}px`,
   "--control-md": `${CONTROL.md.heightPx}px`,
   "--control-lg": `${CONTROL.lg.heightPx}px`,

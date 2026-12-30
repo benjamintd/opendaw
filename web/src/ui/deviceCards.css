@@ -43,7 +43,7 @@
   flex: none;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--sp-1-5);
   /* The editor sets the width of the card, not the names in here. */
   contain: inline-size;
   height: 40px;
@@ -93,7 +93,7 @@
 
 .daw-preset-select__loaded {
   display: flex;
-  gap: 6px;
+  gap: var(--sp-1-5);
   min-width: 0;
 }
 
@@ -192,8 +192,8 @@
 
 /* The switch of what the knob sets, beside its name. */
 .daw-effect .daw-led-btn {
-  width: 10px;
-  height: 10px;
+  width: calc(var(--control-check) - var(--sp-1));
+  height: calc(var(--control-check) - var(--sp-1));
   border: 0;
   border-radius: 50%;
   background: var(--edge-strong);
@@ -215,7 +215,7 @@
   flex: none;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--sp-1-5);
 }
 
 .daw-section__title {
@@ -256,5 +256,5 @@
 }
 
 .daw-instrument .daw-seg__btn {
-  padding: 0 2px;
+  padding: 0 var(--sp-0-5);
 }

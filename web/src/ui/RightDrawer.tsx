@@ -146,7 +146,7 @@ const AgentTokens: React.FC<{ controller: DawController; snapshot: DawUiSnapshot
   );
   const invite = secret && agentInvite(window.location.origin, controller.getExportSessionConfig().songId, secret);
   return (
-    <div className="daw-section" data-testid="agent-tokens-drawer">
+    <div className="daw-panel-section" data-testid="agent-tokens-drawer">
       <form
         className="daw-token-form"
         onSubmit={(e) => {
@@ -179,7 +179,7 @@ const AgentTokens: React.FC<{ controller: DawController; snapshot: DawUiSnapshot
           <div className="daw-secret-box" data-testid="agent-invite">
             {invite}
           </div>
-          <div className="daw-section__actions">
+          <div className="daw-panel-section__actions">
             {copyButton("Copy invite", invite)}
             {copyButton("Copy token only", secret)}
           </div>
@@ -322,7 +322,7 @@ const AudioSetup: React.FC<RightDrawerProps> = ({ controller, snapshot, meterReg
             ))}
           </ButtonGroup>
         </PanelRow>
-        <div className="daw-section__actions">
+        <div className="daw-panel-section__actions">
           <Button
             size="lg"
             aria-busy={snapshot.isCalibrating}

@@ -8,7 +8,7 @@
   gap: var(--sp-2);
   height: var(--layout-transport-h);
   min-height: var(--layout-transport-h);
-  padding: 0 10px;
+  padding: 0 calc(var(--sp-2) + var(--sp-0-5));
   background: var(--surface-panel);
   border-bottom: 1px solid var(--edge-line);
 }
@@ -64,7 +64,7 @@
 }
 
 .daw-transport .daw-transport__auto {
-  padding: 0 9px;
+  padding: 0 calc(var(--sp-2) + var(--sp-hairline));
   font-weight: 600;
 }
 
@@ -135,7 +135,7 @@
 }
 
 .daw-position .daw-position__btn {
-  padding: 0 6px;
+  padding: 0 var(--sp-1-5);
   color: var(--ink-1);
 }
 
@@ -154,7 +154,7 @@
 
 .daw-position > .daw-position__tempo,
 .daw-position > .daw-position__meta {
-  padding: 0 6px;
+  padding: 0 var(--sp-1-5);
 }
 
 .daw-tempo-input {
@@ -193,8 +193,8 @@
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
+  width: var(--control-md);
+  height: var(--control-md);
   padding: 0;
   border: 0;
   border-radius: 50%;
@@ -230,8 +230,8 @@
   display: inline-flex;
   flex: none;
   align-items: center;
-  height: 20px;
-  padding: 0 6px;
+  height: var(--control-sm);
+  padding: 0 var(--sp-1-5);
   border-radius: var(--rad-control-sm);
   background: var(--surface-control);
   color: var(--ink-2);
@@ -267,7 +267,7 @@
 
 @media (max-width: 1200px) {
   .daw-transport__center {
-    gap: 6px;
+    gap: var(--sp-1-5);
   }
 
   .daw-position__tempo::after {

@@ -29,7 +29,7 @@
   flex-direction: column;
   justify-content: flex-end;
   gap: var(--sp-2);
-  padding: 6px var(--sp-2) var(--sp-2);
+  padding: var(--sp-1-5) var(--sp-2) var(--sp-2);
   border-radius: var(--rad-card);
 }
 
@@ -173,7 +173,7 @@
 
 .ctl-popover-root > .ctl-btn.daw-sends-btn {
   justify-content: space-between;
-  padding: 0 6px 0 var(--sp-2);
+  padding: 0 var(--sp-1-5) 0 var(--sp-2);
 }
 
 .daw-sends-btn--used:not(:disabled) {
@@ -185,8 +185,8 @@
   align-items: center;
   gap: var(--sp-2);
   width: 384px;
-  height: 32px;
-  padding: 0 6px 0 var(--sp-2);
+  height: calc(var(--control-md) + var(--sp-2));
+  padding: 0 var(--sp-1-5) 0 var(--sp-2);
 }
 
 .daw-send-row__name {

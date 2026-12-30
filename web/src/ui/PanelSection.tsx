@@ -4,8 +4,8 @@ import React from "react";
 import "./rightPanel.css";
 
 export const PanelSection: React.FC<{ title?: string; children: React.ReactNode }> = ({ title, children }) => (
-  <section className="daw-section" aria-label={title}>
-    {title && <h3 className="daw-section__title">{title}</h3>}
+  <section className="daw-panel-section" aria-label={title}>
+    {title && <h3 className="daw-panel-section__title">{title}</h3>}
     {children}
   </section>
 );

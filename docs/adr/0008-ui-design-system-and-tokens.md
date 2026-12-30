@@ -162,7 +162,7 @@ Numeric base tokens (`--alpha-06`..`--alpha-92`) with semantic aliases; every CS
 ```
 
 #### E. Spacing, Radii, Typography & Accessibility
-- **Spacing (`4 px` base):** `--sp-0-5: 2px`, `--sp-1: 4px`, `--sp-2: 8px`, `--sp-3: 12px`, `--sp-4: 16px`, `--sp-5: 20px`.
+- **Spacing (`4 px` base):** `--sp-0-5: 2px`, `--sp-1: 4px`, `--sp-1-5: 6px`, `--sp-2: 8px`, `--sp-3: 12px`, `--sp-4: 16px`, `--sp-5: 20px`. Use `--sp-hairline` for one-pixel adjustments. The token tests reject literal lengths for padding, corner radii and shared control heights, including hover and focus rules.
 - **Control heights:** `20 px` in a track or device, `24 px` in a panel, `28 px` in the top bar, with radii of `5`, `6` and `7 px`. Nothing in between. Popovers and cards: `10 px`. (`--rad-xs`, `--rad-sm` and `--rad-md` are from before.)
 - **Typography:** Inter for everything, also for numbers, which add `font-variant-numeric: tabular-nums`. The site serves the font itself; it never asks a font service. `--font-mono` is an alias of `--font-sans`; `--font-code` is for tokens and invites.
   - `--type-position: 17 px`, `--type-title: 13 px`, `--type-label: 12 px`, `--type-caption: 11 px`. (`--text-xs` and `--text-lcd` are from before.)

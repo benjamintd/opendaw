@@ -5,7 +5,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: var(--sp-1-5);
   margin: 0;
   border: 0;
   background: var(--surface-control);
@@ -81,7 +81,7 @@
 }
 
 .ctl-btn.ctl--sm {
-  padding: 0 6px;
+  padding: 0 var(--sp-1-5);
   font-size: var(--type-caption);
 }
 
@@ -151,9 +151,9 @@
   flex: none;
   gap: 1px;
   width: fit-content;
-  height: calc(var(--ctl-height) + 4px);
-  padding: 2px;
-  border-radius: 7px;
+  height: calc(var(--ctl-height) + 2 * var(--sp-0-5));
+  padding: var(--sp-0-5);
+  border-radius: var(--rad-control-lg);
   background: var(--surface-canvas);
 }
 
@@ -161,7 +161,7 @@
   flex: 1 1 auto;
   min-width: 28px;
   padding: 0 var(--sp-2);
-  border-radius: 5px;
+  border-radius: var(--rad-control-sm);
   background: transparent;
 }
 
@@ -253,14 +253,14 @@
   z-index: 3;
   width: 40px;
   min-width: 40px;
-  height: 20px;
-  padding: 1px 0;
+  height: var(--control-sm);
+  padding: var(--sp-hairline) 0;
   border: 1px solid var(--edge-strong);
   border-radius: var(--rad-control-sm);
   background: var(--surface-popover);
   color: var(--ink-1);
   font-size: var(--type-label);
-  line-height: 16px;
+  line-height: var(--type-label-lh);
   text-align: center;
   transform: translateX(-50%);
 }
@@ -279,7 +279,7 @@ span.ctl-pan__readout--floating {
 .ctl-surface {
   position: fixed;
   z-index: 12;
-  padding: 6px;
+  padding: var(--sp-1-5);
   background: var(--surface-popover);
   border: 1px solid var(--edge-strong);
   border-radius: var(--rad-popover);
@@ -297,7 +297,7 @@ span.ctl-pan__readout--floating {
 }
 
 .ctl-popover .daw-row {
-  min-height: 32px;
+  min-height: calc(var(--control-md) + var(--sp-2));
   padding: 0 var(--sp-2);
   color: var(--ink-2);
 }
@@ -312,9 +312,9 @@ span.ctl-pan__readout--floating {
   display: flex;
   align-items: center;
   gap: var(--sp-2);
-  height: 28px;
+  height: var(--control-lg);
   padding: 0 var(--sp-2);
-  border-radius: 6px;
+  border-radius: var(--rad-control-md);
   font-weight: 400;
   font-variant-numeric: tabular-nums;
   text-align: left;
@@ -363,7 +363,7 @@ span.ctl-pan__readout--floating {
   flex: 1 1 auto;
   min-width: 0;
   justify-content: space-between;
-  padding: 0 6px 0 var(--sp-2);
+  padding: 0 var(--sp-1-5) 0 var(--sp-2);
 }
 
 .ctl-select__button:not(:disabled) {

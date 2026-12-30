@@ -285,7 +285,7 @@ export const ExportPanel: React.FC<ExportPanelProps> = ({ controller, snapshot }
 
         <PanelCheckbox label="+2s tail" checked={tailEnabled} disabled={isRendering} onChange={setTailEnabled} />
 
-        <div className="daw-section__actions">
+        <div className="daw-panel-section__actions">
           <Button
             size="lg"
             testId="start-export-btn"
@@ -340,7 +340,7 @@ export const ExportPanel: React.FC<ExportPanelProps> = ({ controller, snapshot }
                 {metricsView.sendsToMasterText}
               </div>
             )}
-            <div className="daw-section__actions">
+            <div className="daw-panel-section__actions">
               <Button size="lg" testId="save-export-btn" onClick={() => void uiState.result.save()}>
                 Save
               </Button>

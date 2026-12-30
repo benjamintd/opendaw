@@ -37,7 +37,7 @@
   display: flex;
   align-items: center;
   gap: var(--sp-1);
-  height: 22px;
+  height: calc(var(--control-sm) + var(--sp-0-5));
   /* As far in as the names of folders beside it, which come after a chevron. */
   padding: 0 var(--sp-2) 0 calc(var(--sp-2) + var(--depth) * var(--sp-3) + var(--sp-4));
   color: var(--text-secondary);
@@ -121,7 +121,7 @@
 }
 
 .daw-presets__target {
-  min-height: 24px;
+  min-height: var(--control-md);
   padding: var(--sp-1) var(--sp-2);
   border-top: 1px solid var(--border-subtle);
   color: var(--text-secondary);

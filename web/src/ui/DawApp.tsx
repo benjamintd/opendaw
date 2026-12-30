@@ -5,6 +5,7 @@ import type { SessionConfig } from "../state/session";
 import { BottomDock } from "./BottomDock";
 import { ContextMenuProvider, keepsNativeMenu } from "./ContextMenu";
 import { TooltipLayer } from "./controls";
+import { Button } from "./controls/Button";
 import { LeftPane } from "./LeftPane";
 import { MeterRegistry } from "./meterRegistry";
 import { RightDrawer } from "./RightDrawer";
@@ -233,14 +234,13 @@ const Banners: React.FC<{ controller: DawController }> = ({ controller }) => {
         >
           <span className="daw-follow-banner__dot" aria-hidden="true" />
           <span>Following {followedLeader.display_name}</span>
-          <button
-            type="button"
-            className="daw-btn daw-btn--xs"
-            data-testid="unfollow-btn"
+          <Button
+            size="sm"
+            testId="unfollow-btn"
             onClick={() => controller.unfollowPeer()}
           >
             Unfollow (Esc)
-          </button>
+          </Button>
         </div>
       )}
       {mismatch && (

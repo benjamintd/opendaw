@@ -80,12 +80,15 @@
   --tint-monitor: rgba(249, 115, 22, 0.22);
   --tint-healthy: rgba(62, 207, 142, 0.22);
   --tint-agent: rgba(177, 140, 255, 0.22);
+  --sp-hairline: 1px;
   --sp-0-5: 2px;
   --sp-1: 4px;
+  --sp-1-5: 6px;
   --sp-2: 8px;
   --sp-3: 12px;
   --sp-4: 16px;
   --sp-5: 20px;
+  --control-check: 14px;
   --control-sm: 20px;
   --control-md: 24px;
   --control-lg: 28px;

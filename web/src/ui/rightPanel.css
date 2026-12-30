@@ -17,7 +17,7 @@
   display: flex;
   flex: none;
   align-items: center;
-  height: 40px;
+  height: var(--layout-dock-tab-h);
   padding: 0 var(--sp-2);
 }
 
@@ -33,14 +33,15 @@
 
 /* ─── Sections and rows ──────────────────────────────────────────────────── */
 
-.daw-section {
+.daw-panel-section {
   display: flex;
+  flex: none;
   flex-direction: column;
   gap: var(--sp-2);
   min-width: 0;
 }
 
-.daw-section__title {
+.daw-panel-section__title {
   margin: 0;
   color: var(--ink-1);
   font-size: var(--type-label);
@@ -53,7 +54,7 @@
   grid-template-columns: minmax(0, 1fr) 176px;
   align-items: center;
   column-gap: var(--sp-2);
-  min-height: 24px;
+  min-height: var(--control-md);
 }
 
 .daw-setting--check {
@@ -67,7 +68,7 @@
 .daw-setting__control {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--sp-1-5);
   min-width: 0;
 }
 
@@ -95,7 +96,7 @@
 
 .daw-setting__note {
   grid-column: 2;
-  padding-top: 2px;
+  padding-top: var(--sp-0-5);
   color: var(--ink-3);
   font-size: var(--type-caption);
   line-height: var(--type-caption-lh);
@@ -104,8 +105,8 @@
 
 .daw-setting input[type="checkbox"] {
   color-scheme: dark;
-  width: 14px;
-  height: 14px;
+  width: var(--control-check);
+  height: var(--control-check);
   margin: 0;
   accent-color: var(--ink-1);
   cursor: pointer;
@@ -116,16 +117,16 @@
 }
 
 /* What a section is for, as wide as the panel. */
-.daw-section__actions {
+.daw-panel-section__actions {
   display: flex;
-  gap: 6px;
+  gap: var(--sp-1-5);
 }
 
-.daw-section__actions > .ctl-btn {
+.daw-panel-section__actions > .ctl-btn {
   flex: 1 1 0;
 }
 
-.daw-section__actions > .ctl-btn:not(:disabled) {
+.daw-panel-section__actions > .ctl-btn:not(:disabled) {
   color: var(--ink-1);
 }
 
@@ -153,7 +154,7 @@
 .daw-export-progress__bar {
   flex: 1 1 0;
   height: 4px;
-  border-radius: 2px;
+  border-radius: var(--rad-xs);
   background: var(--edge-strong);
   overflow: hidden;
 }
@@ -166,7 +167,7 @@
 .daw-export-metrics {
   display: flex;
   flex-wrap: wrap;
-  column-gap: 6px;
+  column-gap: var(--sp-1-5);
   color: var(--ink-2);
   font-variant-numeric: tabular-nums;
 }
@@ -195,7 +196,7 @@
 }
 
 .daw-drawer__body:has(.daw-setup) {
-  scroll-padding-top: 40px;
+  scroll-padding-top: calc(var(--control-md) + 2 * var(--sp-2));
 }
 
 .daw-input-meter {
@@ -250,7 +251,7 @@
   bottom: 0;
   width: 4px;
   margin-left: -2px;
-  border-radius: 2px;
+  border-radius: var(--rad-xs);
   background: var(--tuner-tone);
 }
 
@@ -290,8 +291,8 @@
 .daw-list__row {
   display: flex;
   align-items: center;
-  gap: 6px;
-  min-height: 28px;
+  gap: var(--sp-1-5);
+  min-height: var(--control-lg);
   padding: 0 var(--sp-1) 0 var(--sp-2);
   border-radius: var(--rad-control-md);
 }
@@ -320,7 +321,7 @@
 
 .daw-token-form {
   display: flex;
-  gap: 6px;
+  gap: var(--sp-1-5);
 }
 
 .daw-secret-box {
