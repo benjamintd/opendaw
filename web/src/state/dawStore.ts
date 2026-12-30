@@ -114,7 +114,8 @@ import { MIN_SWIPE_SAMPLES, crossfadeOf, fragmentWrites, planSwipe } from "./com
 import { alternativesOf, areAlternatives, isWholeTakes, takeGroups, type TakeGroup } from "./takes";
 import { curveTag } from "./curves";
 import { LocalPresetStore, PresetStoreError, type PresetStore, type PresetStoreProblem } from "./presetStore";
-import { isPresetLoaded, presetTarget, presetValues, type PresetItem } from "./presets";
+import { LoadedPresets, type LoadedPreset } from "./loadedPresets";
+import { isPresetLoaded, presetTarget, presetValues, userPresetKey, type PresetItem } from "./presets";
 import { MAX_TOTAL_PLUGINS, planInsertRank } from "./dragSession";
 import { clampBpmMilli, clampTempoTick, tempoChangeAt, tempoChanges } from "./tempoChanges";
 import { TempoMap } from "./tempoMap";
@@ -384,6 +385,7 @@ export class DawController {
   readonly audioQuantizer: AudioQuantizer;
   private readonly liveAutomation: LiveAutomation;
   readonly presetStore: PresetStore;
+  private readonly loadedPresets: LoadedPresets;
 
   private readonly checkCrossOriginIsolated: () => boolean;
   private readonly historyDebounceMs: number;
@@ -483,6 +485,12 @@ export class DawController {
       gridTicks: () => this.gridTicks(),
     });
     this.subscribe(() => this.audioQuantizer.sync());
+    this.loadedPresets = new LoadedPresets({
+      getSong: () => this.state.song,
+      getPlugins: () => this.crdt.getBuiltinPlugins(),
+      getUserPresets: () => this.presetStore.getAll(),
+    });
+    this.subscribe(() => this.loadedPresets.observe());
     this.liveAutomation = new LiveAutomation({
       ...host,
       getIndex: () => this.automationIndex,
@@ -3518,13 +3526,34 @@ export class DawController {
     await this.commit(this.describeEdits([{ target, value }]), [this.paramWrite(target, value)]);
   }
 
-  /** Sets every parameter in one batch: those that the preset leaves out go to their defaults. */
-  async applyPluginPreset(pluginId: EntityId, name: string, params: Readonly<Record<string, number>>): Promise<void> {
+  /** The preset that a plugin has, as far as this browser knows. */
+  loadedPreset(pluginId: EntityId): LoadedPreset | null {
+    return this.loadedPresets.get(pluginId);
+  }
+
+  private rememberPreset(pluginId: EntityId, key: string): void {
+    const before = this.loadedPresets.get(pluginId);
+    this.loadedPresets.remember(pluginId, key);
+    if (this.loadedPresets.get(pluginId) !== before) this.updateState({});
+  }
+
+  /**
+   * Sets every parameter in one batch: those that the preset leaves out go to their defaults.
+   * `key` tells apart presets that sound the same.
+   */
+  async applyPluginPreset(
+    pluginId: EntityId,
+    name: string,
+    params: Readonly<Record<string, number>>,
+    key?: string,
+  ): Promise<void> {
     const plugin = this.state.song.plugins[pluginId];
     const descriptor = this.crdt.getBuiltinPlugins().find((d) => d.uri === plugin?.plugin_uri);
     if (!descriptor || plugin.deleted) return;
     this.focusPlugin(pluginId);
-    await this.commit(`Preset ${name}`, this.presetWrites(pluginId, descriptor, params));
+    const committed = this.commit(`Preset ${name}`, this.presetWrites(pluginId, descriptor, params));
+    if (key && isPresetLoaded(this.state.song, pluginId, descriptor, params)) this.rememberPreset(pluginId, key);
+    await committed;
   }
 
   private presetWrites(
@@ -3544,15 +3573,18 @@ export class DawController {
   }
 
   /** Loads a preset where `presetTarget` says, in one batch, and puts that plugin in focus. */
-  async loadPreset({ pluginUri, name, params }: Pick<PresetItem, "pluginUri" | "name" | "params">): Promise<void> {
+  async loadPreset({ key, pluginUri, name, params }: Pick<PresetItem, "key" | "pluginUri" | "name" | "params">): Promise<void> {
     if (this.state.role !== "editor") return;
     const plugin = this.crdt.getBuiltinPlugins().find((d) => d.uri === pluginUri);
     if (!plugin) return;
     const target = presetTarget(this.state.song, this.state, plugin);
     if (target.kind === "plugin") {
       // A second click changes nothing, and makes no undo step.
-      if (isPresetLoaded(this.state.song, target.pluginId, plugin, params)) return this.focusPlugin(target.pluginId);
-      return this.applyPluginPreset(target.pluginId, name, params);
+      if (isPresetLoaded(this.state.song, target.pluginId, plugin, params)) {
+        this.rememberPreset(target.pluginId, key);
+        return this.focusPlugin(target.pluginId);
+      }
+      return this.applyPluginPreset(target.pluginId, name, params, key);
     }
     if (target.kind === "none") return this.notify("error", "Select a track first");
 
@@ -3564,6 +3596,7 @@ export class DawController {
     const label = `Add ${track ? track.name : plugin.name} · ${name}`;
     const committed = this.commit(label, [...added.writes, ...this.presetWrites(added.id, plugin, params)]);
     if (this.state.song.plugins[added.id]) {
+      this.rememberPreset(added.id, key);
       if (track) this.selectTrack(track.id);
       this.focusPlugin(added.id);
     }
@@ -3578,9 +3611,14 @@ export class DawController {
     const params = Object.fromEntries(
       plugin.params.map((p) => [p.key, plugin_params[`${pluginId}:${p.param_id}`] ?? p.default]),
     );
-    const saved = await this.changePresets(() =>
-      this.presetStore.save({ plugin_uri: plugin.uri, name: truncateUtf8(name.trim(), MAX_NAME_BYTES), params }),
-    );
+    const saved = await this.changePresets(async () => {
+      const preset = await this.presetStore.save({
+        plugin_uri: plugin.uri,
+        name: truncateUtf8(name.trim(), MAX_NAME_BYTES),
+        params,
+      });
+      this.rememberPreset(pluginId, userPresetKey(preset.id));
+    });
     if (saved) this.notify("info", "Preset saved");
     return saved;
   }

@@ -1,9 +1,8 @@
 /**
- * Tooltips, icons, and the buttons and popovers from before `controls/`. New code uses
- * `controls/Button.tsx` and `controls/SplitButton.tsx`.
+ * Tooltips, icons and the placing of what floats. Buttons and popovers are in `controls/`.
  */
 
-import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 const TOOLTIP_DELAY_MS = 400;
 export const EDGE_GAP_PX = 4;
@@ -66,94 +65,6 @@ export function placeNear(el: HTMLElement, anchor: Pick<DOMRect, "top" | "bottom
   el.style.top = `${top}px`;
   el.style.left = `${left}px`;
 }
-
-export interface PopoverProps {
-  label: React.ReactNode;
-  tip: string;
-  className?: string;
-  testId?: string;
-  children: React.ReactNode | ((close: () => void) => React.ReactNode);
-}
-
-/** A button that opens a panel next to it. Closes on Escape or a press elsewhere. */
-export const Popover: React.FC<PopoverProps> = ({ label, tip, className = "daw-btn daw-btn--xs", testId, children }) => {
-  const [open, setOpen] = useState(false);
-  const rootRef = useRef<HTMLDivElement | null>(null);
-  const panelRef = useRef<HTMLDivElement | null>(null);
-  const panelId = useId();
-
-  useLayoutEffect(() => {
-    if (open && rootRef.current && panelRef.current) {
-      placeNear(panelRef.current, rootRef.current.getBoundingClientRect());
-    }
-  });
-
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (e: PointerEvent) => {
-      if (e.target instanceof Node && !rootRef.current?.contains(e.target)) setOpen(false);
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [open]);
-
-  return (
-    <div ref={rootRef} className="daw-popover" onClick={(e) => e.stopPropagation()}>
-      <button
-        type="button"
-        className={className}
-        data-tip={tip}
-        data-testid={testId}
-        aria-label={tip}
-        aria-expanded={open}
-        aria-controls={open ? panelId : undefined}
-        onClick={() => setOpen(!open)}
-      >
-        {label}
-      </button>
-      {open && (
-        <div ref={panelRef} id={panelId} className="daw-popover__panel" role="dialog" aria-label={tip}>
-          {typeof children === "function" ? children(() => setOpen(false)) : children}
-        </div>
-      )}
-    </div>
-  );
-};
-
-export interface ToggleProps {
-  label: string;
-  tip: string;
-  ariaLabel: string;
-  active: boolean;
-  tone: "mute" | "solo" | "record" | "monitor" | "neutral";
-  disabled?: boolean;
-  onToggle: () => void;
-}
-
-/** `M` / `S` / `R` / `I` style latch. */
-export const Toggle: React.FC<ToggleProps> = ({ label, tip, ariaLabel, active, tone, disabled, onToggle }) => (
-  <button
-    type="button"
-    className={`daw-toggle-btn ${active ? `daw-toggle-btn--${tone}` : ""}`}
-    data-tip={tip}
-    aria-label={ariaLabel}
-    aria-pressed={active}
-    disabled={disabled}
-    onClick={(e) => {
-      e.stopPropagation();
-      onToggle();
-    }}
-  >
-    {label}
-  </button>
-);
 
 const ICON_PATHS = {
   undo: <path d="M4 3 1.5 5.5 4 8M2 5.5h5.5c1.7 0 3 1.3 3 3" />,

@@ -98,8 +98,7 @@
   border-color: var(--sem-record);
 }
 
-.daw-tooltip,
-.daw-popover__panel {
+.daw-tooltip {
   position: fixed;
   z-index: 10;
   background: var(--bg-3);
@@ -114,18 +113,6 @@
   line-height: var(--lh-xs);
   color: var(--ink-bright);
   pointer-events: none;
-}
-
-.daw-popover {
-  display: inline-flex;
-}
-
-.daw-popover__panel {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-1);
-  padding: var(--sp-2);
-  cursor: default;
 }
 
 .daw-health {
@@ -464,62 +451,6 @@
 .daw-output-select {
   flex: 1 1 0;
   min-width: 0;
-}
-
-.daw-toggle-btn {
-  width: var(--layout-toggle-size);
-  height: var(--layout-toggle-size);
-  padding: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--bg-3);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--rad-xs);
-  font-size: var(--text-xs);
-  font-weight: 600;
-  color: var(--text-secondary);
-  cursor: pointer;
-}
-
-.daw-toggle-btn:hover:not(:disabled, [aria-pressed="true"]) {
-  background: var(--bg-4);
-  color: var(--text-primary);
-}
-
-.daw-toggle-btn:disabled {
-  opacity: var(--alpha-muted);
-  cursor: not-allowed;
-}
-
-.daw-toggle-btn--neutral {
-  background: var(--bg-4);
-  border-color: var(--sem-mute);
-  color: var(--ink-bright);
-}
-
-.daw-toggle-btn--mute {
-  background: var(--sem-mute);
-  border-color: var(--sem-mute);
-  color: var(--ink-on-accent);
-}
-
-.daw-toggle-btn--solo {
-  background: var(--sem-solo);
-  border-color: var(--sem-solo);
-  color: var(--ink-on-accent);
-}
-
-.daw-toggle-btn--record {
-  background: var(--sem-record);
-  border-color: var(--sem-record);
-  color: var(--ink-on-accent);
-}
-
-.daw-toggle-btn--monitor {
-  background: var(--sem-monitor);
-  border-color: var(--sem-monitor);
-  color: var(--ink-on-accent);
 }
 
 /* ─── Timeline Column (Canvas 2D) ────────────────────────────────────────── */

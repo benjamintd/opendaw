@@ -1,14 +1,6 @@
 /**
- * Bespoke AAA Synth Editor (`daw://builtin/synth` v2, Vital / Drift / JP-8000 inspired).
- *
- * Modules:
- *  1. Oscillator: 6-mode Engine segmented switch (`Analog | FM | Wave | Strings | Noise | Super`)
- *     + 60 Hz live procedural waveform oscilloscope + Harmonics / Timbre / Morph / Sub knobs.
- *  2. Filter + ADSR: Interactive draggable Filter response graph & interactive draggable ADSR
- *     envelope graph, paired with precision rotary knobs.
- *  3. Mod · Pitch: Tempo-synced LFO (`Free | 1/4 | 1/8 | 1/8D | 1/16`, Rate, Cutoff, Vibrato)
- *     and Pitch Envelope (`Pitch Env` ±24 st, `Pitch Decay`).
- *  4. Voice · Out: `Voice Mode` (`Poly | Mono | Legato`), Glide, Spread & Level strip.
+ * The editor of `daw://builtin/synth`: the oscillator with a live waveform, the filter and the
+ * envelope as graphs to drag, the LFO and pitch envelope, and the voices.
  */
 
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -17,7 +9,7 @@ import type { DawController } from "../../state/dawStore";
 import { tempoMapOf } from "../../state/tempoChanges";
 import { createParamTaper } from "../tapers";
 import type { TimelineLink } from "../timelineLink";
-import { SegmentedParam, useLiveChoice } from "./editorKit";
+import { KnobRow, Section, SegmentedParam, useLiveChoice } from "./editorKit";
 import { syncedRateHz } from "./fxDsp";
 import { defineGraph, tracePath } from "./graphSpec";
 import { KnobControl } from "./KnobControl";
@@ -29,16 +21,18 @@ const formatRate = (hz: number) => `${hz.toFixed(2)} Hz`;
 const formatCents = (ct: number) => `${Math.round(ct)} ct`;
 const formatSemitones = (st: number) => `${st > 0 ? "+" : ""}${st.toFixed(1)} st`;
 
-// ─── Interactive Filter Graph (148 x 66 px) ──────────────────────────────────
+// ─── Filter graph ─────────────────────────────────────────────────────────────
 
-const FLT_W = 148;
-const FLT_H = 66;
+const FLT_W = 192;
+const FLT_H = 78;
 const FLT_MIN_HZ = 40;
 const FLT_MAX_HZ = 18_000;
 const FLT_LOG_SPAN = Math.log10(FLT_MAX_HZ / FLT_MIN_HZ);
 
 const fltHzToX = (hz: number) =>
   (Math.log10(Math.min(FLT_MAX_HZ, Math.max(FLT_MIN_HZ, hz)) / FLT_MIN_HZ) / FLT_LOG_SPAN) * FLT_W;
+/** The node stays whole at the ends of the range. */
+const fltNodeX = (hz: number) => Math.min(FLT_W - 8, Math.max(8, fltHzToX(hz)));
 const fltXToHz = (x: number) => FLT_MIN_HZ * 10 ** ((x / FLT_W) * FLT_LOG_SPAN);
 const fltResToY = (resPct: number) => FLT_H - 12 - (Math.min(100, Math.max(0, resPct)) / 100) * (FLT_H - 22);
 const fltYToRes = (y: number) => ((FLT_H - 12 - y) / (FLT_H - 22)) * 100;
@@ -70,10 +64,6 @@ const SYNTH_FILTER_GRAPH = defineGraph({
       <path className="daw-graph__fill" data-part="fill" />
       <path className="daw-graph__curve daw-graph__curve--faint" data-part="env-curve" />
       <path className="daw-graph__curve" data-part="curve" />
-      <text className="daw-graph__label" x={4} y={11}>
-        LPF
-      </text>
-      <text className="daw-graph__value" data-part="hud" x={FLT_W - 4} y={11} textAnchor="end" />
     </>
   ),
   nodes: [
@@ -81,7 +71,7 @@ const SYNTH_FILTER_GRAPH = defineGraph({
       id: "filter",
       badge: "F",
       tip: "Cutoff & Resonance",
-      x: { key: "cutoff_hz", toPx: (v) => fltHzToX(v.cutoff_hz), toValue: fltXToHz },
+      x: { key: "cutoff_hz", toPx: (v) => fltNodeX(v.cutoff_hz), toValue: fltXToHz },
       y: { key: "resonance_pct", toPx: (v) => fltResToY(v.resonance_pct), toValue: fltYToRes },
     },
   ],
@@ -100,18 +90,16 @@ const SYNTH_FILTER_GRAPH = defineGraph({
       canvas.path("env-curve", "");
     }
 
-    canvas.move("filter", fltHzToX(v.cutoff_hz), fltResToY(v.resonance_pct));
-    const hzTxt = v.cutoff_hz >= 1000 ? `${(v.cutoff_hz / 1000).toFixed(1)}k` : `${Math.round(v.cutoff_hz)}`;
-    canvas.text("hud", `${hzTxt} Hz`);
+    canvas.move("filter", fltNodeX(v.cutoff_hz), fltResToY(v.resonance_pct));
   },
 });
 
-// ─── Interactive ADSR Envelope Graph (148 x 66 px) ───────────────────────────
+// ─── Envelope graph ───────────────────────────────────────────────────────────
 
-const ENV_W = 148;
-const ENV_H = 66;
+const ENV_W = 192;
+const ENV_H = 78;
 const ENV_PAD = 9;
-const ENV_TOP = 21;
+const ENV_TOP = 12;
 const ENV_BOT = ENV_H - 8;
 const SEG_W = (ENV_W - 2 * ENV_PAD) / 4; // A, D, S-hold, R visual budget
 
@@ -135,10 +123,6 @@ const SYNTH_ENV_GRAPH = defineGraph({
       <path className="daw-graph__axis" d={`M0 ${ENV_BOT}H${ENV_W}`} />
       <path className="daw-graph__fill" data-part="fill" />
       <path className="daw-graph__curve" data-part="curve" />
-      <text className="daw-graph__label" x={4} y={11}>
-        ADSR
-      </text>
-      <text className="daw-graph__value" data-part="hud" x={ENV_W - 4} y={11} textAnchor="end" />
     </>
   ),
   nodes: [
@@ -192,16 +176,15 @@ const SYNTH_ENV_GRAPH = defineGraph({
     canvas.move("atk", xa, ENV_TOP);
     canvas.move("dec", xd, ys);
     canvas.move("rel", xr, ENV_BOT);
-    canvas.text("hud", `${Math.round(v.sustain_pct)}%`);
   },
 });
 
-// ─── Procedural 60 Hz Live Oscillator Waveform Scope (224 x 66 px) ───────────
+// ─── Waveform ─────────────────────────────────────────────────────────────────
 
-const WAVE_W = 224;
-const WAVE_H = 66;
-const WAVE_MID = 39;
-const WAVE_AMP = 18;
+const WAVE_W = 300;
+const WAVE_H = 48;
+const WAVE_MID = WAVE_H / 2;
+const WAVE_AMP = 19;
 
 const SUPERSAW_OFFSETS = [-0.11, -0.063, -0.02, 0.0, 0.02, 0.062, 0.107];
 const SUPERSAW_PHASES = [0.0, 0.17, 0.37, 0.53, 0.71, 0.83, 0.91];
@@ -298,7 +281,6 @@ const SynthWaveScope: React.FC<{
 }> = ({ controller, pluginId, descriptor, values }) => {
   const curveRef = useRef<SVGPathElement | null>(null);
   const fillRef = useRef<SVGPathElement | null>(null);
-  const badgeRef = useRef<SVGTextElement | null>(null);
   const liveRef = useRef({
     engine: values.engine ?? 0,
     harmonics_pct: values.harmonics_pct ?? 50,
@@ -320,8 +302,6 @@ const SynthWaveScope: React.FC<{
     });
     curveRef.current?.setAttribute("d", d);
     fillRef.current?.setAttribute("d", `${d}V${WAVE_MID}H0Z`);
-    const engIdx = Math.min(ENGINE_LABELS.length - 1, Math.max(0, Math.round(engine)));
-    if (badgeRef.current) badgeRef.current.textContent = ENGINE_LABELS[engIdx].toUpperCase();
   };
 
   useLayoutEffect(() => {
@@ -356,12 +336,15 @@ const SynthWaveScope: React.FC<{
       <path className="daw-graph__grid" d={`M${WAVE_W / 2} 0V${WAVE_H}M0 ${WAVE_MID}H${WAVE_W}`} />
       <path ref={fillRef} className="daw-graph__fill" />
       <path ref={curveRef} className="daw-graph__curve" />
-      <text ref={badgeRef} className="daw-graph__value" x={6} y={12} />
     </svg>
   );
 };
 
-// ─── Main Synth Editor Component ─────────────────────────────────────────────
+// ─── The editor ───────────────────────────────────────────────────────────────
+
+const GRAPH_GAP = 8;
+const LFO_W = 312;
+const VOICE_W = 168;
 
 export interface SynthEditorProps {
   controller: DawController;
@@ -390,9 +373,6 @@ export const SynthEditor: React.FC<SynthEditorProps> = ({
     () => Object.fromEntries(descriptor.params.map((p) => [p.key, valueOf(p)])),
     [descriptor.params, valueOf],
   );
-
-  const engineParam = byKey.get("engine")!;
-  const liveEngine = useLiveChoice(controller, pluginId, engineParam, values.engine ?? 0);
 
   const lfoSyncParam = byKey.get("lfo_sync");
   const liveLfoSync = useLiveChoice(controller, pluginId, lfoSyncParam, values.lfo_sync ?? 0);
@@ -431,7 +411,6 @@ export const SynthEditor: React.FC<SynthEditorProps> = ({
     key: string,
     shortLabel: string,
     options: {
-      size?: "sm" | "md";
       bipolar?: boolean;
       formatValue?: (v: number) => string;
       ruledBy?: string | null;
@@ -450,7 +429,6 @@ export const SynthEditor: React.FC<SynthEditorProps> = ({
         value={values[key]}
         disabled={!isEditor}
         shortLabel={shortLabel}
-        size={rest.size ?? "sm"}
         bipolar={rest.bipolar}
         formatValue={rest.formatValue}
         automatedColor={autoColorOf(param)}
@@ -459,7 +437,10 @@ export const SynthEditor: React.FC<SynthEditorProps> = ({
     );
   };
 
-  const segments = (key: string) => {
+  const segments = (
+    key: string,
+    options: Pick<React.ComponentProps<typeof SegmentedParam>, "label" | "choices" | "testIdOf"> = {},
+  ) => {
     const param = byKey.get(key);
     if (!param) return null;
     return (
@@ -471,112 +452,79 @@ export const SynthEditor: React.FC<SynthEditorProps> = ({
         value={values[key]}
         disabled={!isEditor}
         automatedColor={autoColorOf(param)}
+        {...options}
       />
     );
   };
 
-  const engineLabels = engineParam.enum_labels?.length ? ENGINE_LABELS.slice(0, engineParam.enum_labels.length) : ENGINE_LABELS;
+  const graph = (spec: typeof SYNTH_FILTER_GRAPH | typeof SYNTH_ENV_GRAPH) => (
+    <PluginGraph
+      controller={controller}
+      pluginId={pluginId}
+      descriptor={descriptor}
+      spec={spec}
+      values={values}
+      disabled={!isEditor}
+    />
+  );
 
   return (
-    <div className="daw-plugin__bay" data-testid={`synth-editor-${pluginId}`}>
-      {/* Oscillator Module */}
-      <div className="daw-plugin__section">
-        <div
-          className="daw-seg daw-synth__engine-seg"
-          role="radiogroup"
-          aria-label="Synth Engine"
-          style={{ gridTemplateColumns: `repeat(${engineLabels.length}, minmax(0, 1fr))` }}
-        >
-          {engineLabels.map((label, idx) => (
-            <button
-              key={label}
-              type="button"
-              role="radio"
-              aria-checked={liveEngine === idx}
-              className={`daw-seg__btn ${liveEngine === idx ? "daw-seg__btn--active" : ""}`}
-              disabled={!isEditor}
-              data-testid={`synth-engine-${pluginId}-${idx}`}
-              onClick={() => {
-                const target = { kind: "plugin_param" as const, pluginId, paramId: engineParam.param_id };
-                if (controller.liveParamValue(target) !== idx) void controller.setPluginParam(pluginId, engineParam.param_id, idx);
-              }}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+    <div className="daw-instrument__sections" data-testid={`synth-editor-${pluginId}`}>
+      <Section title="Oscillator" width={WAVE_W}>
+        {segments("engine", {
+          label: "Synth Engine",
+          choices: ENGINE_LABELS,
+          testIdOf: (index) => `synth-engine-${pluginId}-${index}`,
+        })}
         <SynthWaveScope controller={controller} pluginId={pluginId} descriptor={descriptor} values={values} />
-        <div className="daw-plugin__knob-row">
-          {knob("harmonics_pct", "Harm")}
+        <KnobRow>
+          {knob("harmonics_pct", "Harmonics")}
           {knob("timbre_pct", "Timbre")}
           {knob("morph_pct", "Morph")}
           {knob("sub_level_pct", "Sub")}
-        </div>
-      </div>
+        </KnobRow>
+      </Section>
 
-      {/* Filter & Envelope Module */}
-      <div className="daw-plugin__section">
-        <div className="daw-synth__screens">
-          <PluginGraph
-            controller={controller}
-            pluginId={pluginId}
-            descriptor={descriptor}
-            spec={SYNTH_FILTER_GRAPH}
-            values={values}
-            disabled={!isEditor}
-          />
-          <PluginGraph
-            controller={controller}
-            pluginId={pluginId}
-            descriptor={descriptor}
-            spec={SYNTH_ENV_GRAPH}
-            values={values}
-            disabled={!isEditor}
-          />
+      <Section title="Filter and envelope" width={FLT_W + GRAPH_GAP + ENV_W}>
+        <div className="daw-instrument__graphs" style={{ gap: GRAPH_GAP }}>
+          {graph(SYNTH_FILTER_GRAPH)}
+          {graph(SYNTH_ENV_GRAPH)}
         </div>
-        <div className="daw-plugin__knob-row">
+        <KnobRow>
           {knob("cutoff_hz", "Cutoff")}
-          {knob("resonance_pct", "Res")}
-          {knob("filter_env_pct", "F.Env")}
-          {knob("attack_ms", "Atk")}
-          {knob("decay_ms", "Dec")}
-          {knob("sustain_pct", "Sus")}
-          {knob("release_ms", "Rel")}
-        </div>
-      </div>
+          {knob("resonance_pct", "Resonance")}
+          {knob("filter_env_pct", "Envelope")}
+          {knob("attack_ms", "Attack")}
+          {knob("decay_ms", "Decay")}
+          {knob("sustain_pct", "Sustain")}
+          {knob("release_ms", "Release")}
+        </KnobRow>
+      </Section>
 
-      {/* Modulation LFO & Pitch Env Bay */}
       {byKey.has("lfo_rate_hz") && (
-        <div className="daw-plugin__section daw-synth__mod-bay" role="group" aria-label="Modulation & Pitch">
-          <div className="daw-plugin__section-head">
-            <span>LFO · Pitch</span>
-          </div>
+        <Section title="LFO and pitch" width={LFO_W}>
           {segments("lfo_sync")}
-          <div className="daw-plugin__knob-grid-3">
+          <KnobRow>
             {knob("lfo_rate_hz", "Rate", {
               formatValue: formatRate,
               ruledBy: syncedLfoHz === null ? null : formatRate(syncedLfoHz),
             })}
-            {knob("lfo_to_cutoff_pct", "L→Cut")}
-            {knob("lfo_to_pitch_cents", "Vib", { formatValue: formatCents })}
-            {knob("pitch_env_st", "P.Env", { bipolar: true, formatValue: formatSemitones })}
-            {knob("pitch_env_ms", "P.Dec")}
-          </div>
-        </div>
+            {knob("lfo_to_cutoff_pct", "To cutoff")}
+            {knob("lfo_to_pitch_cents", "Vibrato", { formatValue: formatCents })}
+            {knob("pitch_env_st", "Pitch env", { bipolar: true, formatValue: formatSemitones })}
+            {knob("pitch_env_ms", "Pitch decay")}
+          </KnobRow>
+        </Section>
       )}
 
-      {/* Voice Mode & Output Strip */}
-      <div className="daw-plugin__section daw-synth__out-bay" role="group" aria-label="Voice & Output">
-        <div className="daw-plugin__section-head">
-          <span>Voice · Out</span>
-        </div>
+      <Section title="Voice and output" width={VOICE_W}>
         {segments("voice_mode")}
-        <div className="daw-plugin__knob-row">
+        <KnobRow>
           {knob("glide_ms", "Glide")}
           {knob("spread_pct", "Spread")}
           {knob("level_db", "Level")}
-        </div>
-      </div>
+        </KnobRow>
+      </Section>
     </div>
   );
 };
