@@ -1,7 +1,19 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import type { InputChannelMode, PeerStateDto, TrackDto } from "../contracts";
 import { resolveTrackAutomationLane, trackAutomationTargets } from "../state/automation";
 import type { DawController, DawUiSnapshot } from "../state/dawStore";
+import {
+  canDropOnTrack,
+  canDropToSpawnTrack,
+  endDrag,
+  getDragPayload,
+  readDragPayload,
+  startDrag,
+  subscribeDrag,
+  type DragPayload,
+  type DropRejectReason,
+} from "../state/dragSession";
+import { isPresetLoaded } from "../state/presets";
 import { orderedTracks, trackAudibility } from "../state/tracks";
 import { keepsNativeMenu, useContextMenu } from "./ContextMenu";
 import { FaderControl, ParamReadout } from "./FaderControl";
@@ -43,8 +55,60 @@ export const TrackHeaders: React.FC<TrackHeadersProps> = ({
 }) => {
   const isEditor = snapshot.role === "editor";
   const openMenu = useContextMenu();
-  const [draggingTrackId, setDraggingTrackId] = useState<string | null>(null);
   const [dropSlot, setDropSlot] = useState<{ trackId: string; position: "before" | "after" } | null>(null);
+  const [pluginDrop, setPluginDrop] = useState<{
+    trackId: string;
+    valid: boolean;
+    reason?: DropRejectReason;
+  } | null>(null);
+  const [spawnDrop, setSpawnDrop] = useState(false);
+
+  useEffect(
+    () =>
+      subscribeDrag(() => {
+        if (!getDragPayload()) {
+          setDropSlot(null);
+          setPluginDrop(null);
+          setSpawnDrop(false);
+        }
+      }),
+    [],
+  );
+
+  const clearDrops = () => {
+    setDropSlot(null);
+    setPluginDrop(null);
+    setSpawnDrop(false);
+  };
+
+  const applyTrackPluginDrop = (trackId: string, payload: DragPayload, altKey: boolean) => {
+    const res = canDropOnTrack(snapshot.song, payload, trackId, altKey, snapshot.role);
+    if (!res.ok) return;
+    if (payload.kind === "browser_item") {
+      const desc = controller.crdt.getBuiltinPlugins().find((d) => d.uri === payload.pluginUri);
+      if (res.action === "apply_preset" && res.existingPluginId && payload.presetParams) {
+        controller.selectTrack(trackId);
+        controller.showDockTab("fx");
+        if (desc && !isPresetLoaded(snapshot.song, res.existingPluginId, desc, payload.presetParams)) {
+          void controller.applyPluginPreset(res.existingPluginId, payload.presetName ?? desc.name, payload.presetParams);
+        } else {
+          controller.focusPlugin(res.existingPluginId);
+        }
+        return;
+      }
+      const label = payload.presetName ? `Add ${desc?.name ?? payload.pluginUri} · ${payload.presetName}` : undefined;
+      void controller.insertPluginAt(trackId, payload.pluginUri, undefined, payload.presetParams, label);
+      return;
+    }
+    if (payload.kind === "plugin") {
+      if (res.action === "copy") {
+        void controller.copyPlugin(payload.pluginId, trackId);
+      } else if (res.action === "move") {
+        void controller.movePluginToTrack(payload.pluginId, trackId);
+      }
+    }
+  };
+
   const tracks = orderedTracks(snapshot.song);
   const { laneHeightMode, takeLaneTrackIds } = snapshot;
   const rows = layoutRows(snapshot.song, controller.crdt, { laneHeightPx: LANE_HEIGHT_PX[laneHeightMode], takeLaneTrackIds });
@@ -131,7 +195,33 @@ export const TrackHeaders: React.FC<TrackHeadersProps> = ({
           </button>
         </div>
       )}
-      <div ref={scrollContainerRef} className="daw-track-headers-scroll">
+      <div
+        ref={scrollContainerRef}
+        className="daw-track-headers-scroll"
+        data-testid="track-headers-scroll"
+        onDragOver={(e) => {
+          const payload = readDragPayload(e.dataTransfer);
+          if (!canDropToSpawnTrack(snapshot.song, payload, snapshot.role)) return;
+          e.preventDefault();
+          if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+          setDropSlot(null);
+          setPluginDrop(null);
+          setSpawnDrop(true);
+        }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setSpawnDrop(false);
+        }}
+        onDrop={(e) => {
+          const payload = readDragPayload(e.dataTransfer);
+          if (!payload || payload.kind !== "browser_item" || !canDropToSpawnTrack(snapshot.song, payload, snapshot.role)) {
+            return;
+          }
+          e.preventDefault();
+          clearDrops();
+          endDrag();
+          void controller.createMidiTrackWithPlugin(payload.pluginUri, payload.presetParams, payload.presetName);
+        }}
+      >
         {rows.tracks.map(({ track, heightPx, subRows }) => {
           const movableIdx = movableTracks.findIndex((t) => t.id === track.id);
           const dropPos = dropSlot?.trackId === track.id ? dropSlot.position : null;
@@ -144,26 +234,31 @@ export const TrackHeaders: React.FC<TrackHeadersProps> = ({
                 track={track}
                 meterRegistry={meterRegistry}
                 dropPos={dropPos}
-                onDragStartTrack={() => setDraggingTrackId(track.id)}
+                pluginDrop={pluginDrop?.trackId === track.id ? pluginDrop : null}
                 onDragOverTrack={(pos) => {
-                  if (draggingTrackId && draggingTrackId !== track.id && track.kind !== "master") {
-                    setDropSlot({ trackId: track.id, position: pos });
-                  }
+                  setPluginDrop(null);
+                  setSpawnDrop(false);
+                  setDropSlot({ trackId: track.id, position: pos });
                 }}
-                onDropTrack={(pos) => {
-                  if (draggingTrackId && draggingTrackId !== track.id && movableIdx >= 0) {
-                    const fromIdx = movableTracks.findIndex((t) => t.id === draggingTrackId);
+                onDropTrack={(draggedTrackId, pos) => {
+                  if (draggedTrackId !== track.id && movableIdx >= 0) {
+                    const fromIdx = movableTracks.findIndex((t) => t.id === draggedTrackId);
                     let targetIdx = pos === "before" ? movableIdx : movableIdx + 1;
                     if (fromIdx >= 0 && fromIdx < targetIdx) targetIdx -= 1;
-                    void controller.reorderTrack(draggingTrackId, targetIdx);
+                    if (fromIdx >= 0 && targetIdx !== fromIdx) void controller.reorderTrack(draggedTrackId, targetIdx);
                   }
-                  setDraggingTrackId(null);
-                  setDropSlot(null);
+                  clearDrops();
                 }}
-                onDragEndTrack={() => {
-                  setDraggingTrackId(null);
+                onPluginDropState={(state) => {
                   setDropSlot(null);
+                  setSpawnDrop(false);
+                  setPluginDrop(state ? { trackId: track.id, ...state } : null);
                 }}
+                onDropPlugin={(payload, altKey) => {
+                  clearDrops();
+                  applyTrackPluginDrop(track.id, payload, altKey);
+                }}
+                onClearDrop={clearDrops}
               />
               {subRows.map((row) => (
                 <TakeLaneHeader key={row.key} controller={controller} snapshot={snapshot} row={row} />
@@ -171,6 +266,11 @@ export const TrackHeaders: React.FC<TrackHeadersProps> = ({
             </React.Fragment>
           );
         })}
+        {spawnDrop && (
+          <div className="daw-drop-spawn" data-testid="track-drop-spawn">
+            Drop to create instrument track
+          </div>
+        )}
       </div>
       <ColumnResizer controller={controller} widthPx={snapshot.headerWidthPx} />
     </aside>
@@ -239,10 +339,12 @@ const TrackHeaderRow: React.FC<{
   track: TrackDto;
   meterRegistry: MeterRegistry;
   dropPos: "before" | "after" | null;
-  onDragStartTrack: () => void;
+  pluginDrop: { valid: boolean; reason?: DropRejectReason } | null;
   onDragOverTrack: (pos: "before" | "after") => void;
-  onDropTrack: (pos: "before" | "after") => void;
-  onDragEndTrack: () => void;
+  onDropTrack: (draggedTrackId: string, pos: "before" | "after") => void;
+  onPluginDropState: (state: { valid: boolean; reason?: DropRejectReason } | null) => void;
+  onDropPlugin: (payload: DragPayload, altKey: boolean) => void;
+  onClearDrop: () => void;
 }> = ({
   laneHeightPx,
   controller,
@@ -250,10 +352,12 @@ const TrackHeaderRow: React.FC<{
   track,
   meterRegistry,
   dropPos,
-  onDragStartTrack,
+  pluginDrop,
   onDragOverTrack,
   onDropTrack,
-  onDragEndTrack,
+  onPluginDropState,
+  onDropPlugin,
+  onClearDrop,
 }) => {
   const isEditor = snapshot.role === "editor";
   const dimmed = trackAudibility(snapshot.song).soloDimmedByTrackId.get(track.id) ?? false;
@@ -309,7 +413,15 @@ const TrackHeaderRow: React.FC<{
 
   const canDrag = isEditor && track.kind !== "master";
   const dropClass =
-    dropPos === "before" ? "daw-drop-top" : dropPos === "after" ? "daw-drop-bottom" : "";
+    dropPos === "before"
+      ? "daw-drop-top"
+      : dropPos === "after"
+        ? "daw-drop-bottom"
+        : pluginDrop
+          ? pluginDrop.valid
+            ? "daw-drop-target"
+            : "daw-drop-invalid"
+          : "";
   return (
     <div
       className={`daw-track-header ${snapshot.selectedTrackId === track.id ? "daw-track-header--selected" : ""} ${dimmed ? "daw-dimmed" : ""} ${dropClass}`}
@@ -324,23 +436,56 @@ const TrackHeaderRow: React.FC<{
           e.preventDefault();
           return;
         }
-        e.dataTransfer.effectAllowed = "move";
-        e.dataTransfer.setData("text/plain", track.id);
-        onDragStartTrack();
+        if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
+        startDrag({ kind: "track", trackId: track.id }, e.dataTransfer);
       }}
       onDragOver={(e) => {
-        if (!canDrag) return;
+        const payload = readDragPayload(e.dataTransfer);
+        if (!payload) return;
+        if (payload.kind === "track") {
+          if (!canDrag || payload.trackId === track.id) return;
+          e.preventDefault();
+          if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+          const rect = e.currentTarget.getBoundingClientRect();
+          onDragOverTrack(e.clientY - rect.top < rect.height / 2 ? "before" : "after");
+          return;
+        }
+        e.stopPropagation();
+        const res = canDropOnTrack(snapshot.song, payload, track.id, e.altKey, snapshot.role);
+        if (!res.ok) {
+          if (res.reason === "read_only") return;
+          e.preventDefault();
+          if (e.dataTransfer) e.dataTransfer.dropEffect = "none";
+          onPluginDropState(res.reason === "same_track" ? null : { valid: false, reason: res.reason });
+          return;
+        }
         e.preventDefault();
-        const rect = e.currentTarget.getBoundingClientRect();
-        onDragOverTrack(e.clientY - rect.top < rect.height / 2 ? "before" : "after");
+        if (e.dataTransfer) e.dataTransfer.dropEffect = res.action === "move" ? "move" : "copy";
+        onPluginDropState({ valid: true });
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) onClearDrop();
       }}
       onDrop={(e) => {
-        if (!canDrag) return;
+        const payload = readDragPayload(e.dataTransfer);
+        if (!payload) return;
+        if (payload.kind === "track") {
+          if (!canDrag) return;
+          e.preventDefault();
+          const rect = e.currentTarget.getBoundingClientRect();
+          onDropTrack(payload.trackId, e.clientY - rect.top < rect.height / 2 ? "before" : "after");
+          endDrag();
+          return;
+        }
         e.preventDefault();
-        const rect = e.currentTarget.getBoundingClientRect();
-        onDropTrack(e.clientY - rect.top < rect.height / 2 ? "before" : "after");
+        e.stopPropagation();
+        endDrag();
+        onDropPlugin(payload, e.altKey);
       }}
-      onDragEnd={onDragEndTrack}
+      onDragEnd={() => {
+        endDrag();
+        onClearDrop();
+      }}
       onClick={() => controller.selectTrack(track.id)}
       onContextMenu={(e) => {
         if (keepsNativeMenu(e.target)) return;
@@ -349,6 +494,11 @@ const TrackHeaderRow: React.FC<{
         openMenu(e, trackMenuItems(controller, snapshot, track, () => setRenaming(true)));
       }}
     >
+      {pluginDrop && !pluginDrop.valid && pluginDrop.reason === "track_full" && (
+        <span className="daw-drop-cue" data-testid={`track-drop-cue-${track.id}`}>
+          8/8 slots full
+        </span>
+      )}
       <div className="daw-track-header__color" style={{ backgroundColor: rgb24ToHex(track.color_rgb) }} />
       <div className="daw-track-header__body">
         <div className="daw-track-header__row">

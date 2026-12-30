@@ -69,6 +69,14 @@
   cursor: default;
 }
 
+.daw-presets__row[draggable="true"] {
+  cursor: grab;
+}
+
+.daw-presets__row[draggable="true"]:active {
+  cursor: grabbing;
+}
+
 .daw-presets__name {
   flex: 1 1 0;
 }

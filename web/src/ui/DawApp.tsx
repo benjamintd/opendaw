@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { DawController } from "../state/dawStore";
+import { canDropToSpawnTrack, endDrag, readDragPayload } from "../state/dragSession";
 import type { SessionConfig } from "../state/session";
 import { BottomDock } from "./BottomDock";
 import { ContextMenuProvider, keepsNativeMenu } from "./ContextMenu";
@@ -152,7 +153,32 @@ export const DawApp: React.FC<DawAppProps> = ({ controller, session }) => {
           <div className="daw-body__main">
             <main className="daw-workspace">
               <TrackHeaders {...common} scrollContainerRef={trackHeadersScrollRef} />
-              <div className="daw-timeline-area">
+              <div
+                className="daw-timeline-area"
+                onDragOver={(e) => {
+                  const payload = readDragPayload(e.dataTransfer);
+                  if (!canDropToSpawnTrack(snapshot.song, payload, snapshot.role)) return;
+                  e.preventDefault();
+                  if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+                }}
+                onDrop={(e) => {
+                  const payload = readDragPayload(e.dataTransfer);
+                  if (
+                    !payload ||
+                    payload.kind !== "browser_item" ||
+                    !canDropToSpawnTrack(snapshot.song, payload, snapshot.role)
+                  ) {
+                    return;
+                  }
+                  e.preventDefault();
+                  endDrag();
+                  void controller.createMidiTrackWithPlugin(
+                    payload.pluginUri,
+                    payload.presetParams,
+                    payload.presetName,
+                  );
+                }}
+              >
                 <TimelineCanvas
                   {...common}
                   trackHeadersScrollRef={trackHeadersScrollRef}

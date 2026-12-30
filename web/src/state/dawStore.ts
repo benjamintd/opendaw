@@ -13,9 +13,11 @@ import {
   MAX_CLIPS,
   MAX_CLIP_GAIN_DB,
   MAX_NOTES_PER_CLIP,
+  MAX_PLUGINS_PER_TRACK,
   MAX_RTL_SAMPLES,
   MAX_SONG_SAMPLES,
   MAX_TEMPO_EVENTS,
+  MAX_TRACKS,
   MAX_WRITES_PER_BATCH,
   MIN_GAIN_DB,
   NIL_ENTITY_ID,
@@ -93,9 +95,10 @@ import { alternativesOf, areAlternatives, isWholeTakes, takeGroups, type TakeGro
 import { curveTag } from "./curves";
 import { LocalPresetStore, PresetStoreError, type PresetStore, type PresetStoreProblem } from "./presetStore";
 import { isPresetLoaded, presetTarget, presetValues, type PresetItem } from "./presets";
+import { MAX_TOTAL_PLUGINS, planInsertRank } from "./dragSession";
 import { clampBpmMilli, clampTempoTick, tempoChangeAt, tempoChanges } from "./tempoChanges";
 import { TempoMap } from "./tempoMap";
-import { orderedTracks } from "./tracks";
+import { orderedTracks, sidechainSources } from "./tracks";
 import {
   cellWrite,
   newAutomationPointWrites,
@@ -2414,6 +2417,263 @@ export class DawController {
   async addPlugin(trackId: EntityId, pluginUri: string): Promise<void> {
     const { name, writes } = this.buildPlugin(trackId, pluginUri);
     await this.commit(`Add ${name}`, writes);
+  }
+
+  private trackPluginChain(song: SongStateDto, trackId: EntityId) {
+    return Object.values(song.plugins)
+      .filter((p) => !p.deleted && p.track_id === trackId)
+      .sort((a, b) => compareByRankAndId({ rank: a.slot_rank, id: a.id }, { rank: b.slot_rank, id: b.id }));
+  }
+
+  private countLivePlugins(song: SongStateDto): number {
+    let count = 0;
+    for (const p of Object.values(song.plugins)) {
+      if (!p.deleted) count += 1;
+    }
+    return count;
+  }
+
+  private planZoneInsertRank(
+    song: SongStateDto,
+    trackId: EntityId,
+    pluginId: EntityId,
+    isInstrument: boolean,
+    targetIndex: number | undefined,
+  ): { slotRank: string; siblingWrites: CellWriteDto[] } {
+    const descriptors = this.crdt.getBuiltinPlugins();
+    const uriIsInstrument = (uri: string) => descriptors.find((d) => d.uri === uri)?.category === "instrument";
+    const chain = this.trackPluginChain(song, trackId);
+    const track = song.tracks[trackId];
+
+    let clampedIndex: number;
+    if (track?.kind === "midi") {
+      const instCount = chain.filter((p) => uriIsInstrument(p.plugin_uri)).length;
+      if (isInstrument) {
+        clampedIndex = targetIndex === undefined ? instCount : Math.max(0, Math.min(instCount, targetIndex));
+      } else {
+        clampedIndex =
+          targetIndex === undefined ? chain.length : Math.max(instCount, Math.min(chain.length, targetIndex));
+      }
+    } else {
+      clampedIndex = targetIndex === undefined ? chain.length : Math.max(0, Math.min(chain.length, targetIndex));
+    }
+
+    const { slotRank, siblingUpdates } = planInsertRank(
+      chain.map((p) => ({ id: p.id, rank: p.slot_rank })),
+      pluginId,
+      clampedIndex,
+    );
+    const siblingWrites = siblingUpdates.map((u) =>
+      cellWrite(TableId.Plugin, u.id, PluginField.SlotRank, { type: "rank", value: u.rank }),
+    );
+    return { slotRank, siblingWrites };
+  }
+
+  /**
+   * Inserts a new plugin (and optional preset params) at an exact zone-clamped slot in 1 atomic ChangeBatch.
+   * Selects `trackId`, opens the `FX` dock tab if closed, and focuses the new plugin.
+   */
+  async insertPluginAt(
+    trackId: EntityId,
+    pluginUri: string,
+    targetIndex?: number,
+    presetParams?: Readonly<Record<string, number>>,
+    label?: string,
+  ): Promise<EntityId | null> {
+    if (this.state.role !== "editor") return null;
+    const song = this.crdt.getSongState();
+    const track = song.tracks[trackId];
+    if (!track || track.deleted) return null;
+    const desc = this.crdt.getBuiltinPlugins().find((d) => d.uri === pluginUri);
+    if (!desc) return null;
+    const isInstrument = desc.category === "instrument";
+    if (isInstrument && track.kind !== "midi") return null;
+    if (
+      this.trackPluginChain(song, trackId).length >= MAX_PLUGINS_PER_TRACK ||
+      this.countLivePlugins(song) >= MAX_TOTAL_PLUGINS
+    ) {
+      return null;
+    }
+
+    const newId = generateUuidV7();
+    const { slotRank, siblingWrites } = this.planZoneInsertRank(song, trackId, newId, isInstrument, targetIndex);
+    const writes: CellWriteDto[] = [
+      ...siblingWrites,
+      ...newPluginWrites(newId, { trackId, slotRank, uri: pluginUri }),
+      ...(presetParams ? this.presetWrites(newId, desc, presetParams) : []),
+    ];
+    const batchLabel = label ?? `Add ${desc.name}`;
+    const committed = this.commit(batchLabel, writes);
+    if (this.state.song.plugins[newId]) {
+      this.selectTrack(trackId);
+      if (!this.state.dockOpen || this.state.dockTab !== "fx") this.showDockTab("fx");
+      this.focusPlugin(newId);
+    }
+    const ok = await committed;
+    return ok ? newId : null;
+  }
+
+  /**
+   * Moves an existing `PluginInstance` to `targetTrackId` at `targetIndex` (or end of its zone) in 1 atomic ChangeBatch.
+   * Preserves all `PluginParam`, `PadSample`, and `AutomationTarget::PluginParam` entries automatically.
+   * Clears `sidechain_track_id` in the same batch if moving would create a self-sidechain or routing cycle.
+   */
+  async movePluginToTrack(pluginId: EntityId, targetTrackId: EntityId, targetIndex?: number): Promise<boolean> {
+    if (this.state.role !== "editor") return false;
+    const song = this.crdt.getSongState();
+    const plugin = song.plugins[pluginId];
+    if (!plugin || plugin.deleted) return false;
+    const targetTrack = song.tracks[targetTrackId];
+    if (!targetTrack || targetTrack.deleted) return false;
+
+    const desc = this.crdt.getBuiltinPlugins().find((d) => d.uri === plugin.plugin_uri);
+    const isInstrument = desc?.category === "instrument";
+    if (isInstrument && targetTrack.kind !== "midi") return false;
+
+    if (plugin.track_id === targetTrackId) {
+      if (targetIndex !== undefined) {
+        await this.reorderPlugin(pluginId, targetIndex);
+        return true;
+      }
+      return false;
+    }
+
+    if (this.trackPluginChain(song, targetTrackId).length >= MAX_PLUGINS_PER_TRACK) return false;
+
+    const { slotRank, siblingWrites } = this.planZoneInsertRank(song, targetTrackId, pluginId, isInstrument, targetIndex);
+    const writes: CellWriteDto[] = [
+      ...siblingWrites,
+      cellWrite(TableId.Plugin, pluginId, PluginField.TrackId, { type: "entity_id", value: targetTrackId }),
+      cellWrite(TableId.Plugin, pluginId, PluginField.SlotRank, { type: "rank", value: slotRank }),
+    ];
+
+    if (plugin.sidechain_track_id !== null) {
+      const validSources = sidechainSources(song, targetTrackId, pluginId);
+      if (!validSources.some((t) => t.id === plugin.sidechain_track_id)) {
+        writes.push(
+          cellWrite(TableId.Plugin, pluginId, PluginField.SidechainTrackId, { type: "opt_entity_id", value: null }),
+        );
+      }
+    }
+
+    const label = `Move ${desc?.name ?? "plugin"} to ${targetTrack.name}`;
+    const committed = this.commit(label, writes);
+    if (this.state.song.plugins[pluginId]?.track_id === targetTrackId) {
+      this.selectTrack(targetTrackId);
+      this.focusPlugin(pluginId);
+    }
+    return committed;
+  }
+
+  /**
+   * Duplicates an existing `PluginInstance` (plus all non-default `PluginParam`s, `PadSample`s,
+   * and safe sidechain routing) onto `targetTrackId` at `targetIndex` in 1 atomic ChangeBatch.
+   */
+  async copyPlugin(pluginId: EntityId, targetTrackId: EntityId, targetIndex?: number): Promise<EntityId | null> {
+    if (this.state.role !== "editor") return null;
+    const song = this.crdt.getSongState();
+    const src = song.plugins[pluginId];
+    if (!src || src.deleted) return null;
+    const targetTrack = song.tracks[targetTrackId];
+    if (!targetTrack || targetTrack.deleted) return null;
+
+    const desc = this.crdt.getBuiltinPlugins().find((d) => d.uri === src.plugin_uri);
+    const isInstrument = desc?.category === "instrument";
+    if (isInstrument && targetTrack.kind !== "midi") return null;
+    if (
+      this.trackPluginChain(song, targetTrackId).length >= MAX_PLUGINS_PER_TRACK ||
+      this.countLivePlugins(song) >= MAX_TOTAL_PLUGINS
+    ) {
+      return null;
+    }
+
+    const newId = generateUuidV7();
+    const { slotRank, siblingWrites } = this.planZoneInsertRank(song, targetTrackId, newId, isInstrument, targetIndex);
+    const baseWrites = newPluginWrites(newId, { trackId: targetTrackId, slotRank, uri: src.plugin_uri }).map(
+      ([key, val]) =>
+        key.field_id === PluginField.Bypass && src.bypass
+          ? ([key, { type: "bool", value: true }] as CellWriteDto)
+          : ([key, val] as CellWriteDto),
+    );
+    const writes: CellWriteDto[] = [...siblingWrites, ...baseWrites];
+
+    if (src.sidechain_track_id !== null) {
+      const validSources = sidechainSources(song, targetTrackId, newId);
+      if (validSources.some((t) => t.id === src.sidechain_track_id)) {
+        writes.push(
+          cellWrite(TableId.Plugin, newId, PluginField.SidechainTrackId, {
+            type: "opt_entity_id",
+            value: src.sidechain_track_id,
+          }),
+        );
+        if (src.sidechain_pre_fader) {
+          writes.push(
+            cellWrite(TableId.Plugin, newId, PluginField.SidechainPreFader, { type: "bool", value: true }),
+          );
+        }
+      }
+    } else if (src.sidechain_pre_fader) {
+      writes.push(cellWrite(TableId.Plugin, newId, PluginField.SidechainPreFader, { type: "bool", value: true }));
+    }
+
+    const defaults = new Map(desc?.params.map((p) => [p.param_id, p.default]) ?? []);
+    const paramPrefix = `${pluginId}:`;
+    for (const [key, value] of Object.entries(song.plugin_params)) {
+      if (!key.startsWith(paramPrefix)) continue;
+      const paramId = Number(key.slice(paramPrefix.length));
+      if (!Number.isInteger(paramId) || paramId < 0) continue;
+      const def = defaults.get(paramId);
+      if (def === undefined || Math.fround(value) !== Math.fround(def)) {
+        writes.push(this.paramWrite({ kind: "plugin_param", pluginId: newId, paramId }, value));
+      }
+    }
+
+    for (const [key, hash] of Object.entries(song.pad_samples)) {
+      if (!key.startsWith(paramPrefix)) continue;
+      const pad = Number(key.slice(paramPrefix.length));
+      if (!Number.isInteger(pad) || pad < 0) continue;
+      writes.push(padSampleWrite(newId, pad, hash));
+    }
+
+    if (writes.length > MAX_WRITES_PER_BATCH) return null;
+
+    const label = `Copy ${desc?.name ?? "plugin"}`;
+    const committed = this.commit(label, writes);
+    if (this.state.song.plugins[newId]) {
+      this.selectTrack(targetTrackId);
+      this.focusPlugin(newId);
+    }
+    const ok = await committed;
+    return ok ? newId : null;
+  }
+
+  /** Creates a new `Midi` track hosting `pluginUri` (and optional preset params) in 1 atomic ChangeBatch. */
+  async createMidiTrackWithPlugin(
+    pluginUri: string,
+    presetParams?: Readonly<Record<string, number>>,
+    presetName?: string,
+  ): Promise<EntityId | null> {
+    if (this.state.role !== "editor") return null;
+    const song = this.crdt.getSongState();
+    const desc = this.crdt.getBuiltinPlugins().find((d) => d.uri === pluginUri);
+    if (!desc || desc.category !== "instrument") return null;
+    const liveTracks = Object.values(song.tracks).filter((t) => !t.deleted).length;
+    if (liveTracks >= MAX_TRACKS || this.countLivePlugins(song) >= MAX_TOTAL_PLUGINS) return null;
+
+    const track = this.buildTrack({ plugin: desc, preset: presetName ?? desc.name });
+    const writes = [...track.writes];
+    if (presetParams && track.pluginId) {
+      writes.push(...this.presetWrites(track.pluginId, desc, presetParams));
+    }
+    const label = presetName ? `Add ${track.name} · ${presetName}` : `Add ${track.name}`;
+    const committed = this.commit(label, writes);
+    if (this.state.song.tracks[track.id]) {
+      this.selectTrack(track.id);
+      if (!this.state.dockOpen || this.state.dockTab !== "fx") this.showDockTab("fx");
+      if (track.pluginId) this.focusPlugin(track.pluginId);
+    }
+    const ok = await committed;
+    return ok ? track.id : null;
   }
 
   private buildPlugin(trackId: EntityId, pluginUri: string): { id: EntityId; name: string; writes: CellWriteDto[] } {

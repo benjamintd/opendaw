@@ -1,6 +1,6 @@
 # PRD 0018: Drag-and-Drop Effects & Cross-Track Device Routing
 
-- **Status:** Proposed
+- **Status:** Implemented (Phases 1 & 2)
 - **Date:** 2026-12-30
 - **Builds on:** ADR 0001 (`PluginInstance`, `Rank`, `MAX_PLUGINS_PER_TRACK = 8`), ADR 0002 (atomic `ChangeBatch`), ADR 0007 & ADR 0008 (Canvas/React UI, `LeftPane`, `BottomDock`, `TrackHeaders`, drop indicator styling), PRD 0013 (§2.2 base-62 `Rank` rebalancer & intra-chain reorder), PRD 0016 (§2.2 `LeftPane` preset browser), PRD 0019 (MIDI FX zone ordering)
 

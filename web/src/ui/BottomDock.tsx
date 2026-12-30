@@ -11,8 +11,20 @@ import {
   type TrackDto,
 } from "../contracts";
 import type { DawController, DawUiSnapshot, DockTab } from "../state/dawStore";
+import {
+  canDropInChain,
+  canDropOnTrack,
+  endDrag,
+  getDragPayload,
+  readDragPayload,
+  startDrag,
+  subscribeDrag,
+  type DragPayload,
+  type DropRejectReason,
+} from "../state/dragSession";
 import { compareByRankAndId } from "../state/id";
 import { DRUMS_URI, SAMPLER_URI } from "../state/notes";
+import { isPresetLoaded } from "../state/presets";
 import { isOnLowLatencyPath, orderedTracks, trackAudibility } from "../state/tracks";
 import { keepsNativeMenu, useContextMenu } from "./ContextMenu";
 import { diagnosticLabel } from "./diagnostics";
@@ -82,11 +94,74 @@ export const BottomDock: React.FC<BottomDockProps> = (props) => {
   );
 };
 
+function applyTrackPluginDrop(
+  controller: DawController,
+  snapshot: DawUiSnapshot,
+  trackId: string,
+  payload: DragPayload,
+  altKey: boolean,
+): void {
+  const res = canDropOnTrack(snapshot.song, payload, trackId, altKey, snapshot.role);
+  if (!res.ok) return;
+  if (payload.kind === "browser_item") {
+    const desc = controller.crdt.getBuiltinPlugins().find((d) => d.uri === payload.pluginUri);
+    if (res.action === "apply_preset" && res.existingPluginId && payload.presetParams) {
+      controller.selectTrack(trackId);
+      controller.showDockTab("fx");
+      if (desc && !isPresetLoaded(snapshot.song, res.existingPluginId, desc, payload.presetParams)) {
+        void controller.applyPluginPreset(res.existingPluginId, payload.presetName ?? desc.name, payload.presetParams);
+      } else {
+        controller.focusPlugin(res.existingPluginId);
+      }
+      return;
+    }
+    const label = payload.presetName ? `Add ${desc?.name ?? payload.pluginUri} · ${payload.presetName}` : undefined;
+    void controller.insertPluginAt(trackId, payload.pluginUri, undefined, payload.presetParams, label);
+    return;
+  }
+  if (payload.kind === "plugin") {
+    if (res.action === "copy") {
+      void controller.copyPlugin(payload.pluginId, trackId);
+    } else if (res.action === "move") {
+      void controller.movePluginToTrack(payload.pluginId, trackId);
+    }
+  }
+}
+
 const Mixer: React.FC<BottomDockProps> = (props) => {
   const tracks = orderedTracks(props.snapshot.song);
   const movable = tracks.filter((t) => t.kind !== "master");
-  const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dropSlot, setDropSlot] = useState<{ trackId: string; pos: "before" | "after" } | null>(null);
+  const [pluginDrop, setPluginDrop] = useState<{
+    trackId: string;
+    valid: boolean;
+    reason?: DropRejectReason;
+  } | null>(null);
+
+  useEffect(
+    () =>
+      subscribeDrag(() => {
+        if (!getDragPayload()) {
+          setDropSlot(null);
+          setPluginDrop(null);
+        }
+      }),
+    [],
+  );
+
+  const clearDrops = () => {
+    setDropSlot(null);
+    setPluginDrop(null);
+  };
+
+  const handleTrackDrop = (draggedTrackId: string, targetIdx: number) => {
+    const fromIdx = movable.findIndex((t) => t.id === draggedTrackId);
+    let nextIdx = targetIdx;
+    if (fromIdx >= 0 && fromIdx < nextIdx) nextIdx -= 1;
+    if (fromIdx >= 0 && nextIdx !== fromIdx) void props.controller.reorderTrack(draggedTrackId, nextIdx);
+    clearDrops();
+  };
+
   return (
     <>
       <div className="daw-mixer-scroll" data-testid="mixer-strips">
@@ -96,31 +171,34 @@ const Mixer: React.FC<BottomDockProps> = (props) => {
             {...props}
             track={track}
             dropPos={dropSlot?.trackId === track.id ? dropSlot.pos : null}
-            onDragStartTrack={() => setDraggingId(track.id)}
+            pluginDrop={pluginDrop?.trackId === track.id ? pluginDrop : null}
             onDragOverTrack={(pos) => {
-              if (draggingId && draggingId !== track.id) setDropSlot({ trackId: track.id, pos });
+              setPluginDrop(null);
+              setDropSlot({ trackId: track.id, pos });
             }}
-            onDropTrack={(pos) => {
-              if (draggingId && draggingId !== track.id) {
-                const fromIdx = movable.findIndex((t) => t.id === draggingId);
-                let targetIdx = pos === "before" ? idx : idx + 1;
-                if (fromIdx >= 0 && fromIdx < targetIdx) targetIdx -= 1;
-                void props.controller.reorderTrack(draggingId, targetIdx);
-              }
-              setDraggingId(null);
+            onDropTrack={(draggedTrackId, pos) => handleTrackDrop(draggedTrackId, pos === "before" ? idx : idx + 1)}
+            onPluginDropState={(state) => {
               setDropSlot(null);
+              setPluginDrop(state ? { trackId: track.id, ...state } : null);
             }}
-            onDragEndTrack={() => {
-              setDraggingId(null);
-              setDropSlot(null);
-            }}
+            onClearDrop={clearDrops}
           />
         ))}
       </div>
       {tracks
         .filter((t) => t.kind === "master")
         .map((track) => (
-          <MixerStrip key={track.id} {...props} track={track} />
+          <MixerStrip
+            key={track.id}
+            {...props}
+            track={track}
+            pluginDrop={pluginDrop?.trackId === track.id ? pluginDrop : null}
+            onPluginDropState={(state) => {
+              setDropSlot(null);
+              setPluginDrop(state ? { trackId: track.id, ...state } : null);
+            }}
+            onClearDrop={clearDrops}
+          />
         ))}
     </>
   );
@@ -130,10 +208,11 @@ const MixerStrip: React.FC<
   BottomDockProps & {
     track: TrackDto;
     dropPos?: "before" | "after" | null;
-    onDragStartTrack?: () => void;
+    pluginDrop?: { valid: boolean; reason?: DropRejectReason } | null;
     onDragOverTrack?: (pos: "before" | "after") => void;
-    onDropTrack?: (pos: "before" | "after") => void;
-    onDragEndTrack?: () => void;
+    onDropTrack?: (draggedTrackId: string, pos: "before" | "after") => void;
+    onPluginDropState?: (state: { valid: boolean; reason?: DropRejectReason } | null) => void;
+    onClearDrop?: () => void;
   }
 > = ({
   controller,
@@ -141,15 +220,25 @@ const MixerStrip: React.FC<
   meterRegistry,
   track,
   dropPos = null,
-  onDragStartTrack,
+  pluginDrop = null,
   onDragOverTrack,
   onDropTrack,
-  onDragEndTrack,
+  onPluginDropState,
+  onClearDrop,
 }) => {
   const isMaster = track.kind === "master";
   const isEditor = snapshot.role === "editor";
   const canDrag = isEditor && !isMaster;
-  const dropClass = dropPos === "before" ? "daw-drop-left" : dropPos === "after" ? "daw-drop-right" : "";
+  const dropClass =
+    dropPos === "before"
+      ? "daw-drop-left"
+      : dropPos === "after"
+        ? "daw-drop-right"
+        : pluginDrop
+          ? pluginDrop.valid
+            ? "daw-drop-target"
+            : "daw-drop-invalid"
+          : "";
   const dimmed = trackAudibility(snapshot.song).soloDimmedByTrackId.get(track.id) ?? false;
   const gainTarget = useMemo(() => ({ kind: "track_gain" as const, trackId: track.id }), [track.id]);
   const panTarget = useMemo(() => ({ kind: "track_pan" as const, trackId: track.id }), [track.id]);
@@ -172,23 +261,57 @@ const MixerStrip: React.FC<
           e.preventDefault();
           return;
         }
-        e.dataTransfer.effectAllowed = "move";
-        e.dataTransfer.setData("text/plain", track.id);
-        onDragStartTrack?.();
+        if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
+        startDrag({ kind: "track", trackId: track.id }, e.dataTransfer);
       }}
       onDragOver={(e) => {
-        if (!canDrag) return;
+        const payload = readDragPayload(e.dataTransfer);
+        if (!payload) return;
+        if (payload.kind === "track") {
+          if (!canDrag || payload.trackId === track.id) return;
+          e.preventDefault();
+          if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+          const rect = e.currentTarget.getBoundingClientRect();
+          onDragOverTrack?.(e.clientX - rect.left < rect.width / 2 ? "before" : "after");
+          return;
+        }
+        e.stopPropagation();
+        const res = canDropOnTrack(snapshot.song, payload, track.id, e.altKey, snapshot.role);
+        if (!res.ok) {
+          if (res.reason === "read_only") return;
+          e.preventDefault();
+          if (e.dataTransfer) e.dataTransfer.dropEffect = "none";
+          onPluginDropState?.(res.reason === "same_track" ? null : { valid: false, reason: res.reason });
+          return;
+        }
         e.preventDefault();
-        const rect = e.currentTarget.getBoundingClientRect();
-        onDragOverTrack?.(e.clientX - rect.left < rect.width / 2 ? "before" : "after");
+        if (e.dataTransfer) e.dataTransfer.dropEffect = res.action === "move" ? "move" : "copy";
+        onPluginDropState?.({ valid: true });
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) onClearDrop?.();
       }}
       onDrop={(e) => {
-        if (!canDrag) return;
+        const payload = readDragPayload(e.dataTransfer);
+        if (!payload) return;
+        if (payload.kind === "track") {
+          if (!canDrag) return;
+          e.preventDefault();
+          const rect = e.currentTarget.getBoundingClientRect();
+          onDropTrack?.(payload.trackId, e.clientX - rect.left < rect.width / 2 ? "before" : "after");
+          endDrag();
+          return;
+        }
         e.preventDefault();
-        const rect = e.currentTarget.getBoundingClientRect();
-        onDropTrack?.(e.clientX - rect.left < rect.width / 2 ? "before" : "after");
+        e.stopPropagation();
+        onClearDrop?.();
+        endDrag();
+        applyTrackPluginDrop(controller, snapshot, track.id, payload, e.altKey);
       }}
-      onDragEnd={onDragEndTrack}
+      onDragEnd={() => {
+        endDrag();
+        onClearDrop?.();
+      }}
       onClick={() => controller.selectTrack(track.id)}
       onContextMenu={(e) => {
         if (keepsNativeMenu(e.target)) return;
@@ -197,6 +320,11 @@ const MixerStrip: React.FC<
         openMenu(e, trackMenuItems(controller, snapshot, track, () => setRenaming(true)));
       }}
     >
+      {pluginDrop && !pluginDrop.valid && pluginDrop.reason === "track_full" && (
+        <span className="daw-drop-cue" data-testid={`mixer-drop-cue-${track.id}`}>
+          8/8 slots full
+        </span>
+      )}
       <div className="daw-mixer-strip__routing daw-dimmable">
         {!isMaster && (
           <>
@@ -296,23 +424,128 @@ const DeviceChain: React.FC<BottomDockProps & { track: TrackDto }> = ({ controll
     .filter((p) => !p.deleted && p.track_id === track.id)
     .sort((a, b) => compareByRankAndId({ rank: a.slot_rank, id: a.id }, { rank: b.slot_rank, id: b.id }));
   const lowLatency = isOnLowLatencyPath(snapshot.song, snapshot, track.id);
-  const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dropSlot, setDropSlot] = useState<{ pluginId: string; pos: "before" | "after" } | null>(null);
-  const draggingPlugin = draggingId ? chain.find((p) => p.id === draggingId) ?? null : null;
+  const [chainDrop, setChainDrop] = useState<{ valid: boolean; reason?: DropRejectReason } | null>(null);
   const firstEffectIdx =
     track.kind === "midi" ? chain.findIndex((p) => !isInstrument(p.plugin_uri)) : -1;
-  const hasInstruments = track.kind === "midi" && chain.some((p) => isInstrument(p.plugin_uri));
+  const instCount = track.kind === "midi" ? chain.filter((p) => isInstrument(p.plugin_uri)).length : 0;
+  const hasInstruments = instCount > 0;
 
-  const canDropOn = (target: PluginInstanceDto) => {
-    if (!draggingPlugin || draggingPlugin.id === target.id) return false;
-    if (track.kind === "midi") {
-      return isInstrument(draggingPlugin.plugin_uri) === isInstrument(target.plugin_uri);
-    }
-    return true;
+  useEffect(
+    () =>
+      subscribeDrag(() => {
+        if (!getDragPayload()) {
+          setDropSlot(null);
+          setChainDrop(null);
+        }
+      }),
+    [],
+  );
+
+  const clearDrops = () => {
+    setDropSlot(null);
+    setChainDrop(null);
   };
 
+  const clampSlotIndex = (rawIdx: number, payload: DragPayload): number => {
+    if (track.kind === "midi") {
+      const payloadIsInst =
+        (payload.kind === "browser_item" || payload.kind === "plugin") && payload.category === "instrument";
+      return payloadIsInst
+        ? Math.max(0, Math.min(instCount, rawIdx))
+        : Math.max(instCount, Math.min(chain.length, rawIdx));
+    }
+    return Math.max(0, Math.min(chain.length, rawIdx));
+  };
+
+  const visualSlotFor = (
+    clampedIdx: number,
+    hoveredIdx?: number,
+    hoveredPos?: "before" | "after",
+  ): { pluginId: string; pos: "before" | "after" } | null => {
+    if (chain.length === 0) return null;
+    if (hoveredIdx !== undefined && hoveredPos !== undefined) {
+      if (
+        (hoveredPos === "before" && clampedIdx === hoveredIdx) ||
+        (hoveredPos === "after" && clampedIdx === hoveredIdx + 1)
+      ) {
+        return { pluginId: chain[hoveredIdx].id, pos: hoveredPos };
+      }
+    }
+    if (clampedIdx < chain.length) return { pluginId: chain[clampedIdx].id, pos: "before" };
+    return { pluginId: chain[chain.length - 1].id, pos: "after" };
+  };
+
+  const commitChainDrop = (payload: DragPayload, clampedIdx: number, altKey: boolean) => {
+    const res = canDropInChain(snapshot.song, payload, track.id, altKey, snapshot.role);
+    if (!res.ok) return;
+    if (payload.kind === "browser_item") {
+      const desc = descriptors.find((d) => d.uri === payload.pluginUri);
+      const label = payload.presetName ? `Add ${desc?.name ?? payload.pluginUri} · ${payload.presetName}` : undefined;
+      void controller.insertPluginAt(track.id, payload.pluginUri, clampedIdx, payload.presetParams, label);
+      return;
+    }
+    if (payload.kind === "plugin") {
+      if (altKey) {
+        void controller.copyPlugin(payload.pluginId, track.id, clampedIdx);
+      } else if (payload.sourceTrackId === track.id) {
+        const fromIdx = chain.findIndex((p) => p.id === payload.pluginId);
+        let targetIdx = clampedIdx;
+        if (fromIdx >= 0 && fromIdx < targetIdx) targetIdx -= 1;
+        if (fromIdx >= 0 && targetIdx !== fromIdx) void controller.reorderPlugin(payload.pluginId, targetIdx);
+      } else {
+        void controller.movePluginToTrack(payload.pluginId, track.id, clampedIdx);
+      }
+    }
+  };
+
+  const chainDropClass = chainDrop ? (chainDrop.valid ? "daw-drop-target" : "daw-drop-invalid") : "";
+
   return (
-    <div className="daw-fx-chain" data-testid="fx-device-chain">
+    <div
+      className={`daw-fx-chain ${chainDropClass}`}
+      data-testid="fx-device-chain"
+      onDragOver={(e) => {
+        const payload = readDragPayload(e.dataTransfer);
+        if (!payload || payload.kind === "track") return;
+        const res = canDropInChain(snapshot.song, payload, track.id, e.altKey, snapshot.role);
+        if (!res.ok) {
+          if (res.reason === "read_only") return;
+          e.preventDefault();
+          if (e.dataTransfer) e.dataTransfer.dropEffect = "none";
+          setDropSlot(null);
+          setChainDrop({ valid: false, reason: res.reason });
+          return;
+        }
+        e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = res.action === "move" ? "move" : "copy";
+        if (chain.length === 0) {
+          setDropSlot(null);
+          setChainDrop({ valid: true });
+        } else {
+          const clampedIdx = clampSlotIndex(chain.length, payload);
+          setChainDrop(null);
+          setDropSlot(visualSlotFor(clampedIdx));
+        }
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) clearDrops();
+      }}
+      onDrop={(e) => {
+        const payload = readDragPayload(e.dataTransfer);
+        if (!payload || payload.kind === "track") return;
+        e.preventDefault();
+        clearDrops();
+        endDrag();
+        const clampedIdx = clampSlotIndex(chain.length, payload);
+        commitChainDrop(payload, clampedIdx, e.altKey);
+      }}
+    >
+      {chainDrop && !chainDrop.valid && chainDrop.reason === "track_full" && (
+        <span className="daw-drop-cue" data-testid="fx-chain-drop-cue">
+          8/8 slots full
+        </span>
+      )}
       {chain.map((plugin, idx) => (
         <React.Fragment key={plugin.id}>
           {hasInstruments && idx === firstEffectIdx && (
@@ -333,24 +566,47 @@ const DeviceChain: React.FC<BottomDockProps & { track: TrackDto }> = ({ controll
             lowLatency={lowLatency}
             showAutoDots={!snapshot.automationViewOpen}
             dropPos={dropSlot?.pluginId === plugin.id ? dropSlot.pos : null}
-            onDragStartPlugin={() => setDraggingId(plugin.id)}
-            onDragOverPlugin={(pos) => {
-              if (canDropOn(plugin)) setDropSlot({ pluginId: plugin.id, pos });
-            }}
-            onDropPlugin={(pos) => {
-              if (draggingPlugin && canDropOn(plugin)) {
-                const fromIdx = chain.findIndex((p) => p.id === draggingPlugin.id);
-                let targetIdx = pos === "before" ? idx : idx + 1;
-                if (fromIdx >= 0 && fromIdx < targetIdx) targetIdx -= 1;
-                void controller.reorderPlugin(draggingPlugin.id, targetIdx);
+            onDragOverCard={(e, pos) => {
+              const payload = readDragPayload(e.dataTransfer);
+              if (!payload || payload.kind === "track") return;
+              e.stopPropagation();
+              const res = canDropInChain(snapshot.song, payload, track.id, e.altKey, snapshot.role);
+              if (!res.ok) {
+                if (res.reason === "read_only") return;
+                e.preventDefault();
+                if (e.dataTransfer) e.dataTransfer.dropEffect = "none";
+                setDropSlot(null);
+                setChainDrop({ valid: false, reason: res.reason });
+                return;
               }
-              setDraggingId(null);
-              setDropSlot(null);
+              e.preventDefault();
+              if (e.dataTransfer) e.dataTransfer.dropEffect = res.action === "move" ? "move" : "copy";
+              const rawIdx = pos === "before" ? idx : idx + 1;
+              const clampedIdx = clampSlotIndex(rawIdx, payload);
+              if (payload.kind === "plugin" && payload.sourceTrackId === track.id && !e.altKey) {
+                const fromIdx = chain.findIndex((p) => p.id === payload.pluginId);
+                let targetIdx = clampedIdx;
+                if (fromIdx >= 0 && fromIdx < targetIdx) targetIdx -= 1;
+                if (targetIdx === fromIdx) {
+                  clearDrops();
+                  return;
+                }
+              }
+              setChainDrop(null);
+              setDropSlot(visualSlotFor(clampedIdx, idx, pos));
             }}
-            onDragEndPlugin={() => {
-              setDraggingId(null);
-              setDropSlot(null);
+            onDropCard={(e, pos) => {
+              const payload = readDragPayload(e.dataTransfer);
+              if (!payload || payload.kind === "track") return;
+              e.preventDefault();
+              e.stopPropagation();
+              clearDrops();
+              endDrag();
+              const rawIdx = pos === "before" ? idx : idx + 1;
+              const clampedIdx = clampSlotIndex(rawIdx, payload);
+              commitChainDrop(payload, clampedIdx, e.altKey);
             }}
+            onDragEndCard={clearDrops}
           />
         </React.Fragment>
       ))}
@@ -402,10 +658,9 @@ const DeviceCard: React.FC<{
   lowLatency: boolean;
   showAutoDots: boolean;
   dropPos?: "before" | "after" | null;
-  onDragStartPlugin?: () => void;
-  onDragOverPlugin?: (pos: "before" | "after") => void;
-  onDropPlugin?: (pos: "before" | "after") => void;
-  onDragEndPlugin?: () => void;
+  onDragOverCard?: (e: React.DragEvent<HTMLElement>, pos: "before" | "after") => void;
+  onDropCard?: (e: React.DragEvent<HTMLElement>, pos: "before" | "after") => void;
+  onDragEndCard?: () => void;
 }> = ({
   controller,
   trackId,
@@ -421,10 +676,9 @@ const DeviceCard: React.FC<{
   lowLatency,
   showAutoDots,
   dropPos = null,
-  onDragStartPlugin,
-  onDragOverPlugin,
-  onDropPlugin,
-  onDragEndPlugin,
+  onDragOverCard,
+  onDropCard,
+  onDragEndCard,
 }) => {
   const openMenu = useContextMenu();
   const autoAccent = useMemo(() => mixRgb24(colorRgb, COLORS.surface.inkBright, 0.25), [colorRgb]);
@@ -464,27 +718,38 @@ const DeviceCard: React.FC<{
       onDragStart={(e) => {
         if (!isEditor) return;
         const targetEl = e.target instanceof Element ? e.target : (e.target as Node | null)?.parentElement ?? null;
-        if (targetEl?.closest('[role="slider"], button, input, select, .daw-fader-group, .daw-fader__readout')) {
+        if (
+          targetEl?.closest(
+            '[role="slider"], button, input, select, .daw-fader-group, .daw-fader__readout, .daw-plugin, .daw-device-card__params',
+          )
+        ) {
           e.preventDefault();
           return;
         }
-        e.dataTransfer.effectAllowed = "move";
-        e.dataTransfer.setData("text/plain", plugin.id);
-        onDragStartPlugin?.();
+        if (e.dataTransfer) e.dataTransfer.effectAllowed = "copyMove";
+        startDrag(
+          {
+            kind: "plugin",
+            pluginId: plugin.id,
+            sourceTrackId: trackId,
+            pluginUri: plugin.plugin_uri,
+            category: descriptor?.category ?? "utility",
+          },
+          e.dataTransfer,
+        );
       }}
       onDragOver={(e) => {
-        if (!isEditor) return;
-        e.preventDefault();
         const rect = e.currentTarget.getBoundingClientRect();
-        onDragOverPlugin?.(e.clientX - rect.left < rect.width / 2 ? "before" : "after");
+        onDragOverCard?.(e, e.clientX - rect.left < rect.width / 2 ? "before" : "after");
       }}
       onDrop={(e) => {
-        if (!isEditor) return;
-        e.preventDefault();
         const rect = e.currentTarget.getBoundingClientRect();
-        onDropPlugin?.(e.clientX - rect.left < rect.width / 2 ? "before" : "after");
+        onDropCard?.(e, e.clientX - rect.left < rect.width / 2 ? "before" : "after");
       }}
-      onDragEnd={onDragEndPlugin}
+      onDragEnd={() => {
+        endDrag();
+        onDragEndCard?.();
+      }}
       onContextMenu={(e) => {
         e.preventDefault();
         openMenu(e, pluginMenuItems(controller, plugin, isEditor));

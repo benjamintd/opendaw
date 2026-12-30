@@ -12,6 +12,7 @@ import {
   type PresetItem,
   type PresetRow,
 } from "../state/presets";
+import { endDrag, startDrag } from "../state/dragSession";
 import { SYNTH_URI } from "../state/notes";
 import { useContextMenu } from "./ContextMenu";
 import { Icon } from "./controls";
@@ -214,12 +215,31 @@ const Browser: React.FC<BrowserProps> = ({
             style: { "--depth": row.depth } as React.CSSProperties,
           };
           if (row.kind === "folder") {
+            const folderPlugin = plugins.get(row.key);
+            const canDragFolder = isEditor && Boolean(folderPlugin);
             return (
               <React.Fragment key={row.key}>
                 <div
                   {...common}
                   className={`daw-presets__row daw-presets__row--folder ${isActive ? "daw-presets__row--active" : ""}`}
                   aria-expanded={row.open}
+                  draggable={canDragFolder}
+                  onDragStart={
+                    canDragFolder && folderPlugin
+                      ? (e) => {
+                          if (e.dataTransfer) e.dataTransfer.effectAllowed = "copy";
+                          startDrag(
+                            {
+                              kind: "browser_item",
+                              pluginUri: folderPlugin.uri,
+                              category: folderPlugin.category,
+                            },
+                            e.dataTransfer,
+                          );
+                        }
+                      : undefined
+                  }
+                  onDragEnd={canDragFolder ? () => endDrag() : undefined}
                   onClick={() => {
                     setActiveKey(row.key);
                     if (!query) setOpen(row.key, !row.open);
@@ -268,6 +288,31 @@ const Browser: React.FC<BrowserProps> = ({
               className={`daw-presets__row ${isActive ? "daw-presets__row--active" : ""} ${isLoaded ? "daw-presets__row--loaded" : ""}`}
               aria-current={isLoaded || undefined}
               aria-disabled={!isEditor}
+              draggable={isEditor}
+              onDragStart={
+                isEditor
+                  ? (e) => {
+                      const targetEl =
+                        e.target instanceof Element ? e.target : (e.target as Node | null)?.parentElement ?? null;
+                      if (targetEl?.closest("button, input")) {
+                        e.preventDefault();
+                        return;
+                      }
+                      if (e.dataTransfer) e.dataTransfer.effectAllowed = "copy";
+                      startDrag(
+                        {
+                          kind: "browser_item",
+                          pluginUri: item.pluginUri,
+                          category: plugin.category,
+                          presetParams: item.params,
+                          presetName: item.name,
+                        },
+                        e.dataTransfer,
+                      );
+                    }
+                  : undefined
+              }
+              onDragEnd={isEditor ? () => endDrag() : undefined}
               onClick={() => {
                 setActiveKey(row.key);
                 load(item);
