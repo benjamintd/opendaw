@@ -226,6 +226,7 @@ fn seeded_store_materializes_valid_song_and_client_overrides_defaults() {
 
     // Client with smaller actor_id and wall_ms=1 immediately overrides seed at Hlc(0, 0, server).
     let batch = ChangeBatch {
+        group_id: None,
         batch_id: eid("01900000-0000-7000-8000-000000000010"),
         hlc: Hlc::new(1, 0, client_actor),
         label: "Rename song".to_string(),
@@ -330,6 +331,7 @@ fn unified_selective_undo_and_server_revert_create_undo_redo_and_conflicts() {
 
     // 1. Alice creates a Track, a PluginParam, edits SongMeta.title, and adds an AudioAsset.
     let create_batch = ChangeBatch {
+        group_id: None,
         batch_id: eid("01900000-0000-7000-8000-000000000100"),
         hlc: alice_clock.tick(10_000).unwrap(),
         label: "Create vocals track".to_string(),
@@ -389,6 +391,7 @@ fn unified_selective_undo_and_server_revert_create_undo_redo_and_conflicts() {
 
     // 2. Bob concurrently overwrites SongMeta.title -> Alice's undo MUST NOT clobber Bob!
     let bob_batch = ChangeBatch {
+        group_id: None,
         batch_id: eid("01900000-0000-7000-8000-000000000101"),
         hlc: bob_clock.tick(10_500).unwrap(),
         label: "Bob renames song".to_string(),
@@ -472,6 +475,7 @@ fn notes_undo_to_a_tombstone_and_redo() {
         deleted: false,
     };
     let batch = |n: u8, hlc: Hlc, writes| ChangeBatch {
+        group_id: None,
         batch_id: id(0x80 + n),
         hlc,
         label: "Take".to_string(),
@@ -520,6 +524,7 @@ fn notes_undo_to_a_tombstone_and_redo() {
 fn clip_completeness_depends_on_its_kind() {
     let clip_id = eid("01900000-0000-7000-8000-000000000020");
     let batch = |tag: Option<u8>, fields: &[u32]| ChangeBatch {
+        group_id: None,
         batch_id: clip_id,
         hlc: Hlc::new(1, 0, aid("01900000-0000-7000-8000-0000000000aa")),
         label: String::new(),
@@ -607,6 +612,7 @@ fn validate_entity_completeness_detects_partial_new_entity() {
     );
 
     let partial = ChangeBatch {
+        group_id: None,
         batch_id: eid("01900000-0000-7000-8000-000000000098"),
         hlc: Hlc::new(1000, 0, actor),
         label: "Partial track".to_string(),
@@ -636,6 +642,7 @@ fn a_tempo_curve_is_optional_and_undoes_to_a_step() {
     let key = |field| CellKey::new(TableId::TempoEvent, id(1), field);
     let curve = |c: AutomationCurve| (key(tempo_event_field::CURVE), CellValue::EnumTag(c as u8));
     let batch = |n: u8, writes| ChangeBatch {
+        group_id: None,
         batch_id: id(0x80 + n),
         hlc: Hlc::new(u64::from(n), 0, actor),
         label: "Tempo".to_string(),
@@ -683,6 +690,7 @@ fn a_sidechain_is_optional_and_undoes_to_none() {
     let id = |n: u8| EntityId::from_bytes([n; 16]);
     let key = |field| CellKey::new(TableId::Plugin, id(1), field);
     let batch = |n: u8, writes| ChangeBatch {
+        group_id: None,
         batch_id: id(0x80 + n),
         hlc: Hlc::new(u64::from(n), 0, actor),
         label: "Sidechain".to_string(),
@@ -803,6 +811,7 @@ fn build_validation_vectors() -> ValidationVectorFile {
     vectors.push(ok_vec(
         "valid_mutable_song_meta_and_master_fields",
         &ChangeBatch {
+            group_id: None,
             batch_id,
             hlc,
             label: "Update song meta and master".to_string(),
@@ -852,6 +861,7 @@ fn build_validation_vectors() -> ValidationVectorFile {
     vectors.push(ok_vec(
         "valid_create_entities_all_tables",
         &ChangeBatch {
+            group_id: None,
             batch_id,
             hlc,
             label: "Full creation batch".to_string(),
@@ -1047,6 +1057,7 @@ fn build_validation_vectors() -> ValidationVectorFile {
         deleted: false,
     };
     let midi_batch = |label: &str, writes: Vec<(CellKey, CellValue)>| ChangeBatch {
+        group_id: None,
         batch_id,
         hlc,
         label: label.to_string(),
@@ -1155,6 +1166,7 @@ fn build_validation_vectors() -> ValidationVectorFile {
 
     // 3. -0.0 -> 0.0 canonicalization
     let canonical_zero_batch = ChangeBatch {
+        group_id: None,
         batch_id,
         hlc,
         label: "Canonicalize negative zero".to_string(),
@@ -1190,6 +1202,7 @@ fn build_validation_vectors() -> ValidationVectorFile {
     vectors.push(ok_vec(
         "valid_clock_skew_at_exact_boundary",
         &ChangeBatch {
+            group_id: None,
             batch_id,
             hlc: Hlc::new(server_now_ms + MAX_CLOCK_DRIFT_MS, 0, expected_actor),
             label: "At +60s boundary".to_string(),
@@ -1205,6 +1218,7 @@ fn build_validation_vectors() -> ValidationVectorFile {
     vectors.push(err_vec(
         "reject_duplicate_cell_key",
         batch_json(&ChangeBatch {
+            group_id: None,
             batch_id,
             hlc,
             label: "Duplicate key".to_string(),
@@ -1244,6 +1258,7 @@ fn build_validation_vectors() -> ValidationVectorFile {
         vectors.push(err_vec(
             name,
             batch_json(&ChangeBatch {
+                group_id: None,
                 batch_id,
                 hlc,
                 label: name.to_string(),
@@ -1278,6 +1293,7 @@ fn build_validation_vectors() -> ValidationVectorFile {
         vectors.push(err_vec(
             name,
             batch_json(&ChangeBatch {
+                group_id: None,
                 batch_id,
                 hlc,
                 label: name.to_string(),
@@ -1292,6 +1308,7 @@ fn build_validation_vectors() -> ValidationVectorFile {
     vectors.push(err_vec(
         "reject_second_master_track",
         batch_json(&ChangeBatch {
+            group_id: None,
             batch_id,
             hlc,
             label: "Second master".to_string(),
@@ -1310,6 +1327,7 @@ fn build_validation_vectors() -> ValidationVectorFile {
     vectors.push(err_vec(
         "reject_asset_hash_mismatch",
         batch_json(&ChangeBatch {
+            group_id: None,
             batch_id,
             hlc,
             label: "Bad asset hash".to_string(),
@@ -1323,6 +1341,7 @@ fn build_validation_vectors() -> ValidationVectorFile {
     vectors.push(err_vec(
         "reject_clock_skew_exceeded",
         batch_json(&ChangeBatch {
+            group_id: None,
             batch_id,
             hlc: Hlc::new(server_now_ms + MAX_CLOCK_DRIFT_MS + 1, 0, expected_actor),
             label: "Future clock".to_string(),
@@ -1339,6 +1358,7 @@ fn build_validation_vectors() -> ValidationVectorFile {
     vectors.push(err_vec(
         "reject_actor_mismatch",
         batch_json(&ChangeBatch {
+            group_id: None,
             batch_id,
             hlc: Hlc::new(server_now_ms, 0, other_actor),
             label: "Spoofed actor".to_string(),
@@ -1352,6 +1372,7 @@ fn build_validation_vectors() -> ValidationVectorFile {
     vectors.push(ValidationVector {
         name: "reject_oversized_batch_json".to_string(),
         input_json: batch_json(&ChangeBatch {
+            group_id: None,
             batch_id,
             hlc,
             label: "Padded frame".to_string(),
@@ -1368,6 +1389,7 @@ fn build_validation_vectors() -> ValidationVectorFile {
     vectors.push(err_vec(
         "reject_too_many_assets",
         batch_json(&ChangeBatch {
+            group_id: None,
             batch_id,
             hlc,
             label: "Too many assets".to_string(),
@@ -1383,6 +1405,7 @@ fn build_validation_vectors() -> ValidationVectorFile {
     vectors.push(err_vec(
         "reject_too_many_writes",
         batch_json(&ChangeBatch {
+            group_id: None,
             batch_id,
             hlc,
             label: "Too many writes".to_string(),
@@ -1403,6 +1426,7 @@ fn build_validation_vectors() -> ValidationVectorFile {
     vectors.push(err_vec(
         "reject_oversized_label",
         batch_json(&ChangeBatch {
+            group_id: None,
             batch_id,
             hlc,
             label: "a".repeat(MAX_STRING_BYTES + 1),
@@ -1414,6 +1438,7 @@ fn build_validation_vectors() -> ValidationVectorFile {
     vectors.push(err_vec(
         "reject_oversized_track_name",
         batch_json(&ChangeBatch {
+            group_id: None,
             batch_id,
             hlc,
             label: "Long track name".to_string(),
@@ -1428,6 +1453,7 @@ fn build_validation_vectors() -> ValidationVectorFile {
     vectors.push(err_vec(
         "reject_nul_in_label",
         batch_json(&ChangeBatch {
+            group_id: None,
             batch_id,
             hlc,
             label: "bad\0label".to_string(),
@@ -1439,6 +1465,7 @@ fn build_validation_vectors() -> ValidationVectorFile {
     vectors.push(err_vec(
         "reject_nul_in_track_name",
         batch_json(&ChangeBatch {
+            group_id: None,
             batch_id,
             hlc,
             label: "NUL in track name".to_string(),
@@ -1453,6 +1480,7 @@ fn build_validation_vectors() -> ValidationVectorFile {
 
     // 23-26. Invalid Ranks (trailing '0', empty, > 64 bytes, non-base62)
     let valid_rank_batch_json = batch_json(&ChangeBatch {
+        group_id: None,
         batch_id,
         hlc,
         label: "Rank check".to_string(),
@@ -1479,6 +1507,7 @@ fn build_validation_vectors() -> ValidationVectorFile {
     vectors.push(err_vec(
         "reject_unsafe_js_int_hlc_wall_ms",
         batch_json(&ChangeBatch {
+            group_id: None,
             batch_id,
             hlc: Hlc::new(MAX_SAFE_JS_INT + 1, 0, expected_actor),
             label: "Unsafe wall_ms".to_string(),
@@ -1490,6 +1519,7 @@ fn build_validation_vectors() -> ValidationVectorFile {
     vectors.push(err_vec(
         "reject_unsafe_js_int_u64_cell",
         batch_json(&ChangeBatch {
+            group_id: None,
             batch_id,
             hlc,
             label: "Unsafe u64 cell".to_string(),
@@ -1506,6 +1536,7 @@ fn build_validation_vectors() -> ValidationVectorFile {
     vectors.push(err_vec(
         "reject_non_nil_entity_id_for_song_meta",
         batch_json(&ChangeBatch {
+            group_id: None,
             batch_id,
             hlc,
             label: "Bad song meta id".to_string(),
@@ -1520,6 +1551,7 @@ fn build_validation_vectors() -> ValidationVectorFile {
     vectors.push(err_vec(
         "reject_nil_entity_id_for_track",
         batch_json(&ChangeBatch {
+            group_id: None,
             batch_id,
             hlc,
             label: "NIL track id".to_string(),
@@ -1534,6 +1566,7 @@ fn build_validation_vectors() -> ValidationVectorFile {
     vectors.push(err_vec(
         "reject_out_of_range_track_gain",
         batch_json(&ChangeBatch {
+            group_id: None,
             batch_id,
             hlc,
             label: "Gain > +12dB".to_string(),
@@ -1548,6 +1581,7 @@ fn build_validation_vectors() -> ValidationVectorFile {
     vectors.push(err_vec(
         "reject_empty_plugin_uri",
         batch_json(&ChangeBatch {
+            group_id: None,
             batch_id,
             hlc,
             label: "Empty plugin URI".to_string(),
@@ -1561,6 +1595,7 @@ fn build_validation_vectors() -> ValidationVectorFile {
     ));
 
     let pads = |writes| ChangeBatch {
+        group_id: None,
         batch_id,
         hlc,
         label: "Pad samples".to_string(),
@@ -1585,6 +1620,11 @@ fn build_validation_vectors() -> ValidationVectorFile {
         batch_json(&pads(vec![(pad(0), CellValue::FiniteF32(FiniteF32::ZERO))])),
         SyncErrorCode::InvalidBatch,
     ));
+
+    // 9. A batch of a group (PRD 0017 §3.4)
+    let mut grouped = pads(vec![(pad(1), CellValue::Unset)]);
+    grouped.group_id = Some(note_id);
+    vectors.push(ok_vec("valid_group_id", &grouped));
 
     ValidationVectorFile {
         version: 1,
@@ -1753,6 +1793,7 @@ fn pad_samples_materialize_validate_and_undo() {
     let mut batch = |key, value| {
         n += 1;
         ChangeBatch {
+            group_id: None,
             batch_id: EntityId::from_bytes([n; 16]),
             hlc: Hlc {
                 wall_ms: u64::from(n),

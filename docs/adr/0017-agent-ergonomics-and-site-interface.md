@@ -1,6 +1,6 @@
 # PRD 0017: Agent Ergonomics — the Site Helps Like `daw` Does
 
-- **Status:** Phase 1 is implemented, and §3.5 of phase 2 in `daw` (shorthand, `duplicate`, a catalog that explains itself), with the `diff` summary and the history labels. Phases 3 and 4 are proposed
+- **Status:** Phase 1 is implemented, and of Phase 2, §3.4 (big pushes), §3.5 in `daw` (shorthand, `duplicate`, a catalog that explains itself, the `diff` summary) and §3.6 (warnings and history labels). The rest is proposed
 - **Date:** 2026-12-29
 - **Builds on:** ADR 0002 (cells, batches, `server_seq`), ADR 0005 (`daw`, TOML projection, telemetry), PRD 0015 (`daw mcp`, batch diffs), PRD 0016 (`ParamUnit::Enum`, presets)
 - **Changes:** PRD 0015 §2.1 gives MCP to agents that have the CLI. This PRD gives the same tools to agents that have only the URL

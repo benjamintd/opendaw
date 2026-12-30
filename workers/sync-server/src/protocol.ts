@@ -111,6 +111,8 @@ export type CellWrite = [CellKey, CellValue];
 
 export interface ChangeBatch {
   batch_id: EntityId;
+  /** Shared by the batches of one edit that is too big for one batch (PRD 0017 §3.4). */
+  group_id?: EntityId;
   hlc: Hlc;
   label: string;
   assets: AudioAsset[];
@@ -202,6 +204,22 @@ export interface BatchAck {
   applied_count: number;
   superseded_cells: CellEntry[];
   skipped_conflicts: number;
+  /** At most `MAX_BATCH_WARNINGS`. Clients from before PRD 0017 §3.6 ignore it. */
+  warnings: BatchWarning[];
+}
+
+export type BatchWarningCode =
+  | "param_out_of_range"
+  | "unknown_param"
+  | "unknown_plugin"
+  | "missing_parent"
+  | "duplicate_tempo_tick"
+  | "instance_limit";
+
+export interface BatchWarning {
+  code: BatchWarningCode;
+  path: string;
+  message: string;
 }
 
 export interface Welcome {
@@ -222,6 +240,7 @@ export type ServerMessage =
   | { type: "presence"; value: Presence & { actor_id: ActorId } }
   | { type: "live_preview"; value: LivePreview & { actor_id: ActorId } };
 
+/** A batch, or all batches of a group: then `server_seq` is that of its newest batch. */
 export interface HistoryEntry {
   server_seq: number;
   batch_id: EntityId;
@@ -231,6 +250,9 @@ export interface HistoryEntry {
   label: string;
   applied_count: number;
   created_at_ms: number;
+  /** Only for groups. */
+  group_id?: EntityId;
+  batch_count?: number;
 }
 
 export interface AgentTokenSummary {

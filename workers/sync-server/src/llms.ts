@@ -213,10 +213,13 @@ ${COMMANDS}
   \`"hat_closed"\` work on a track with \`daw://builtin/drums\`.
 - \`kit = "Acoustic"\` in the params of \`daw://builtin/drums\` plays recordings of a real drum kit. Each pad
   has its own gain, pan, tuning and choke group, such as \`snare_tune_st = -2.0\`.
-- \`bpm = 92\` is \`bpm_milli = 92000\`. A new song has a tempo at tick 0 already: change that one, don't
-  add a second.
-- One push holds up to ${L.MAX_WRITES_PER_BATCH.toLocaleString("en")} writes. A note is one write, a new track about 10, a new clip or
-  plugin 5 to 12. Push a big song in parts, tracks first. Each push needs its parents to exist.
+- \`bpm = 92\` is \`bpm_milli = 92000\`. A new song has a tempo at tick 0 already: change that one.
+  \`diff\` and \`push\` refuse a second one on the same tick.
+- Push a whole song at once if you like. \`push\` splits an edit of over ${L.MAX_WRITES_PER_BATCH.toLocaleString("en")} writes, up to
+  ${(L.MAX_WRITES_PER_BATCH * L.MAX_BATCHES_PER_GROUP).toLocaleString("en")}, and one revert still undoes all of it. A note is one write, a new track about 10, a new
+  clip or plugin 5 to 12. If a push stops halfway, run it again: it sends only what is missing.
+- Read the warnings of \`diff\` and \`push\`. The edit is applied, but something in it won't do what you
+  want, such as a value out of range, an unknown parameter, or more synths than can play.
 - Always run \`daw analyze\` before you say that something sounds good. Keep the true peak below 0 dB,
   and look at how much of the energy is in the bass.
 - Instruments differ a lot in loudness. Compare tracks with \`--per-track\`, and even them out with the

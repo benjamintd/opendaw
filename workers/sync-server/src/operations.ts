@@ -71,6 +71,9 @@ const cell = object({ key: cellKey, value: cellValue, hlc });
 const batch: Schema = {
   ...object({
     batch_id: string("A new UUIDv7. Sending the same batch twice applies it once"),
+    group_id: string(
+      `Optional. A new UUIDv7, the same in up to ${L.MAX_BATCHES_PER_GROUP} batches of one big edit: one entry in the history, one revert`,
+    ),
     hlc,
     label,
     assets: list(asset, L.MAX_ASSETS_PER_BATCH),
@@ -80,7 +83,7 @@ const batch: Schema = {
       description: "Pairs of [key, value]. A new entity needs all of its fields in one batch",
       items: { type: "array", prefixItems: [cellKey, cellValue] },
     },
-  }),
+  }, ["group_id"]),
   examples: [
     {
       batch_id: "<new UUIDv7>",
@@ -102,6 +105,17 @@ const ack = object({
   applied_count: uint(),
   superseded_cells: list(cell),
   skipped_conflicts: uint("Cells that someone changed later, so they were left alone"),
+  warnings: list(
+    object({
+      code: {
+        type: "string",
+        enum: ["param_out_of_range", "unknown_param", "unknown_plugin", "missing_parent", "duplicate_tempo_tick", "instance_limit"],
+      },
+      path: string("What it is about, such as `plugins/<id>/params/cutoff_hz`"),
+      message: string(),
+    }),
+    L.MAX_BATCH_WARNINGS,
+  ),
 });
 const historyEntry = object({
   server_seq: uint(),
@@ -112,7 +126,9 @@ const historyEntry = object({
   label: string(),
   applied_count: uint(),
   created_at_ms: uint(),
-});
+  group_id: string("Only for a group, which is one entry"),
+  batch_count: uint("Only for a group"),
+}, ["group_id", "batch_count"]);
 const agentToken = object({
   token_id: uuid,
   label: string(),
@@ -171,14 +187,16 @@ export const OPERATIONS = [
   {
     route: "POST batches",
     auth: "editor",
-    summary: "Change cells. All or nothing, and one entry in the history",
+    summary:
+      "Change cells. All or nothing, and one entry in the history. `warnings` lists what won't sound as written; " +
+      "in a group, a `missing_parent` can still arrive with a later batch",
     input: batch,
     output: ack,
   },
   {
     route: "GET history",
     auth: "token",
-    summary: "Batches, newest first",
+    summary: "Batches and groups of batches, newest first",
     query: object(
       {
         limit: uint(`Default ${L.DEFAULT_HISTORY_PAGE_ENTRIES}`, { minimum: 1, maximum: L.MAX_HISTORY_PAGE_ENTRIES }),
@@ -191,7 +209,7 @@ export const OPERATIONS = [
   {
     route: "POST batches/:id/revert",
     auth: "editor",
-    summary: "Undo a batch. Cells that someone changed later stay",
+    summary: "Undo a batch, or the whole group it is in. Cells that someone changed later stay",
     input: object({ new_batch_id: string("A new UUIDv7"), label: orNull(label) }, ["label"]),
     output: ack,
   },
@@ -305,6 +323,7 @@ function describeTables() {
 
 export const LIMITS = {
   max_writes_per_batch: L.MAX_WRITES_PER_BATCH,
+  max_batches_per_group: L.MAX_BATCHES_PER_GROUP,
   max_batch_json_bytes: L.MAX_BATCH_JSON_BYTES,
   max_new_audio_files_per_batch: L.MAX_ASSETS_PER_BATCH,
   max_song_ticks: L.MAX_SONG_TICKS,

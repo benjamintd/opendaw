@@ -225,6 +225,8 @@ export interface AudioAssetDto {
 
 export interface ChangeBatchDto {
   batch_id: EntityId;
+  /** Shared by the batches of one edit that was too big for a single one (PRD 0017 §3.4). */
+  group_id?: EntityId;
   hlc: HlcDto;
   label: string;
   assets: AudioAssetDto[];
@@ -245,6 +247,8 @@ export interface BatchAckDto {
   applied_count: number;
   superseded_cells: CellEntryDto[];
   skipped_conflicts: number;
+  /** Left out by servers from before PRD 0017 §3.6. */
+  warnings?: { code: string; path: string; message: string }[];
 }
 
 export type SyncErrorCode =
@@ -329,6 +333,9 @@ export interface HistoryEntryDto {
   label: string;
   applied_count: number;
   created_at_ms: number;
+  /** Only on a group of batches, which is one entry and is reverted as a whole. */
+  group_id?: EntityId;
+  batch_count?: number;
 }
 
 export interface AgentTokenSummaryDto {

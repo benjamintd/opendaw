@@ -735,6 +735,7 @@ pub fn plan(base_store: &CrdtStore, staged: &[AudioAsset], files: &Files) -> Res
         .filter(|p| !known.contains(p))
         .collect();
     new.extend(cap_problems(&base_view, &wanted));
+    new.extend(crate::warn::duplicate_tempo_ticks(&base_view, &wanted));
     if !new.is_empty() {
         let lines: Vec<String> = new
             .iter()

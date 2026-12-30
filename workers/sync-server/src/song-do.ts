@@ -9,7 +9,6 @@ import { DurableObject } from "cloudflare:workers";
 import { humanHttpActorId, type EdgeIdentity, type HumanIdentity, type TicketClaims } from "./auth";
 import { buildVersion } from "./build-info";
 import { blobToUuid, hexToBytes, truncateUtf8, utf8Length, uuidToBlob, uuidV7 } from "./bytes";
-import { DELETED_FIELD, OPTIONAL_FIELDS } from "./fields";
 import * as L from "./limits";
 import {
   ProtocolError,
@@ -21,6 +20,7 @@ import {
   type AgentTokenSummary,
   type AudioAsset,
   type BatchAck,
+  type BatchWarning,
   type CellEntry,
   type CellKey,
   type CellValue,
@@ -35,6 +35,7 @@ import {
   type ServerMessage,
   type SyncErrorBody,
 } from "./protocol";
+import { revertWrites, splitWrites, type UndoBatch, type UndoCell } from "./revert";
 import { SCHEMA_SQL, seedWrites } from "./schema";
 import {
   TsBatchValidator,
@@ -48,6 +49,7 @@ import {
   type BatchContext,
   type BatchValidator,
 } from "./validator";
+import { batchWarnings, type WarningCells } from "./warnings";
 
 /** RPC result: expected rejections travel as data, never as thrown exceptions. */
 export type Outcome<T> = { ok: true; value: T } | { ok: false; status: number; error: SyncErrorBody };
@@ -86,13 +88,9 @@ interface Caller {
   advance: (hlc: HlcStamp) => void;
 }
 
-interface UndoCell {
-  key: CellKey;
-  prev_value: CellValue | null;
-}
-
 interface Commit {
   batch_id: EntityId;
+  group_id?: EntityId;
   hlc: Hlc;
   label: string;
   assets: AudioAsset[];
@@ -236,14 +234,22 @@ export class SongDurableObject extends DurableObject<Env> {
     return this.attempt(() => {
       this.resolveCaller(identity);
       const rows = this.sql.exec(
-        `SELECT server_seq, batch_id, actor_id, requested_by_actor_id, actor_kind, label, applied_count, created_at_ms
-         FROM batch_history WHERE server_seq < ? ORDER BY server_seq DESC LIMIT ?`,
+        // A group is one entry, with the id and label of its first batch. It stands where its last
+        // batch does, so paging by `before_seq` meets it once.
+        `SELECT g.last_seq, g.applied_count, g.batch_count, g.group_id, b.batch_id, b.actor_id,
+                b.requested_by_actor_id, b.actor_kind, b.label, b.created_at_ms
+         FROM (SELECT MIN(h.server_seq) AS first_seq, MAX(h.server_seq) AS last_seq,
+                      SUM(h.applied_count) AS applied_count, COUNT(*) AS batch_count, m.group_id
+               FROM batch_history AS h LEFT JOIN batch_groups AS m ON m.server_seq = h.server_seq
+               GROUP BY COALESCE(m.group_id, h.batch_id)) AS g
+         JOIN batch_history AS b ON b.server_seq = g.first_seq
+         WHERE g.last_seq < ? ORDER BY g.last_seq DESC LIMIT ?`,
         beforeSeq,
         limit,
       );
       return {
         entries: rows.toArray().map((row) => ({
-          server_seq: row.server_seq as number,
+          server_seq: row.last_seq as number,
           batch_id: blobToUuid(row.batch_id as ArrayBuffer),
           actor_id: blobToUuid(row.actor_id as ArrayBuffer),
           requested_by_actor_id: blobToUuid(row.requested_by_actor_id as ArrayBuffer),
@@ -251,6 +257,10 @@ export class SongDurableObject extends DurableObject<Env> {
           label: row.label as string,
           applied_count: row.applied_count as number,
           created_at_ms: row.created_at_ms as number,
+          ...(row.group_id !== null && {
+            group_id: blobToUuid(row.group_id as ArrayBuffer),
+            batch_count: row.batch_count as number,
+          }),
         })),
       };
     });
@@ -275,8 +285,8 @@ export class SongDurableObject extends DurableObject<Env> {
     return this.attempt(() => {
       const caller = this.resolveCaller(identity);
       requireEditor(caller);
-      const { ack, delta } = this.revertBatch(caller, targetBatchId, newBatchId, label);
-      this.broadcastDelta(delta, null);
+      const { ack, deltas } = this.revertBatch(caller, targetBatchId, newBatchId, label);
+      for (const delta of deltas) this.broadcastDelta(delta, null);
       return ack;
     });
   }
@@ -445,15 +455,15 @@ export class SongDurableObject extends DurableObject<Env> {
       case "revert_batch": {
         requireEditor(caller);
         const req = asObject(value, "revert_batch");
-        const { ack, delta } = this.revertBatch(
+        const { ack, deltas } = this.revertBatch(
           caller,
           asId(req.target_batch_id, "target_batch_id"),
           asId(req.new_batch_id, "new_batch_id"),
           req.label == null ? null : asText(req.label, L.MAX_STRING_BYTES, "label"),
         );
         // The server chose these writes and `BatchAck` cannot carry them, so the requester
-        // needs the Delta too, before the ack, or it would advance its cursor past them.
-        this.broadcastDelta(delta, null);
+        // needs the Deltas too, before the ack, or it would advance its cursor past them.
+        for (const delta of deltas) this.broadcastDelta(delta, null);
         return send(ws, { type: "batch_ack", value: ack });
       }
       case "presence": {
@@ -596,90 +606,131 @@ export class SongDurableObject extends DurableObject<Env> {
     });
     // Before the clock check, so a retry whose ack was lost still gets that ack.
     const cached = this.cachedAck(batch.batch_id);
-    if (cached) return { ack: cached, delta: null };
+    if (cached) return { ack: { ...cached, warnings: this.warningsFor(batch.writes) }, delta: null };
     this.validator.validateClock(batch.hlc, {
       actor_id: caller.actor_id,
       last_hlc: caller.last_hlc,
       server_now_ms: nowMs,
     });
-    return this.commit({
+    if (batch.group_id !== undefined) this.checkGroup(batch.group_id, caller);
+    const { ack, delta } = this.commit({
       ...batch,
       requested_by: caller,
       skipped_conflicts: 0,
       server_now_ms: nowMs,
       on_applied: () => caller.advance(batch.hlc),
     });
+    return { ack: { ...ack, warnings: this.warningsFor(batch.writes) }, delta };
   }
 
+  /** The entry in the history has one author and one size limit, however many batches it has. */
+  private checkGroup(groupId: EntityId, caller: Caller): void {
+    const { total, others } = this.sql
+      .exec<{ total: number; others: number }>(
+        `SELECT COUNT(*) AS total, COUNT(CASE WHEN h.requested_by_actor_id <> ? THEN 1 END) AS others
+         FROM batch_groups AS m JOIN batch_history AS h ON h.server_seq = m.server_seq WHERE m.group_id = ?`,
+        uuidToBlob(caller.actor_id),
+        uuidToBlob(groupId),
+      )
+      .one();
+    if (others > 0) throw new ProtocolError("invalid_batch", "group_id is in use by someone else");
+    if (total >= L.MAX_BATCHES_PER_GROUP) {
+      throw new ProtocolError("limit_exceeded", `a group has at most ${L.MAX_BATCHES_PER_GROUP} batches`);
+    }
+  }
+
+  private warningsFor(writes: readonly CellWrite[]): BatchWarning[] {
+    const read = new Map<string, CellValue | undefined>();
+    const cells: WarningCells = {
+      value: (table, entity_id, field_id) => {
+        const id = `${table}/${entity_id}/${field_id}`;
+        if (!read.has(id)) read.set(id, this.readCell({ table, entity_id, field_id })?.value);
+        return read.get(id);
+      },
+      table: (table) =>
+        this.sql
+          .exec<CellRow>("SELECT * FROM crdt_cells WHERE table_id = ? ORDER BY entity_id, field_id", table)
+          .toArray()
+          .map((row) => {
+            const { key, value } = rowToCell(row);
+            return { ...key, value };
+          }),
+    };
+    return batchWarnings(
+      cells,
+      writes.map(([key]) => key),
+    );
+  }
+
+  /** Undoes a batch. For the id of a group, or of any batch in one, undoes the whole group. */
   private revertBatch(
     caller: Caller,
-    targetBatchId: EntityId,
+    targetId: EntityId,
     newBatchId: EntityId,
     label: string | null,
-  ): { ack: BatchAck; delta: Delta | null } {
-    const cached = this.cachedAck(newBatchId);
-    if (cached) return { ack: cached, delta: null };
+  ): { ack: BatchAck; deltas: Delta[] } {
+    const cached = this.cachedRevert(newBatchId);
+    if (cached) return { ack: cached, deltas: [] };
     // The seed has no history row, so it is not found here and cannot be reverted.
-    const target = this.batchRow(targetBatchId);
-    if (!target) throw new ProtocolError("batch_not_found", "target batch is unknown or no longer in history");
-    const targetHlc: Hlc = {
-      wall_ms: target.hlc_wall_ms,
-      counter: target.hlc_counter,
-      actor_id: blobToUuid(target.actor_id),
-    };
-
-    const undo = JSON.parse(target.undo_payload_json) as UndoCell[];
-    const created = new Set(
-      undo
-        .filter(({ key, prev_value }) => key.field_id === DELETED_FIELD[key.table] && prev_value === null)
-        .map(({ key }) => `${key.table}/${key.entity_id}`),
-    );
-    const writes: CellWrite[] = [];
-    let skippedConflicts = 0;
-    for (const { key, prev_value: prevValue } of undo) {
-      const current = this.readCell(key);
-      if (!current || compareHlc(current.hlc, targetHlc) !== 0) skippedConflicts++;
-      else if (created.has(`${key.table}/${key.entity_id}`)) {
-        if (key.field_id === DELETED_FIELD[key.table]) writes.push([key, { type: "bool", value: true }]);
-      } else if (prevValue !== null) writes.push([key, prevValue]);
-      else if (key.table === TableId.PluginParam || key.table === TableId.PadSample)
-        writes.push([key, { type: "unset" }]);
-      else if (OPTIONAL_FIELDS[key.table]?.has(key.field_id)) {
-        writes.push([key, OPTIONAL_FIELDS[key.table]!.get(key.field_id)!]);
-      }
-      else if (current.value.type === "note") {
-        writes.push([key, { type: "note", value: { ...current.value.value, deleted: true } }]);
-      } else skippedConflicts++;
-    }
-    // Restored values come from many batches; keep the bucket within one Delta frame.
-    if (utf8Length(JSON.stringify(writes)) > L.MAX_BATCH_JSON_BYTES) {
-      throw new ProtocolError("limit_exceeded", "revert is too large for one batch");
-    }
+    const batch = this.batchRow(targetId);
+    const groupId = batch ? this.groupOf(batch.server_seq) : uuidToBlob(targetId);
+    const rows = groupId ? this.groupRows(groupId) : [batch!];
+    const newest = rows[0];
+    if (!newest) throw new ProtocolError("batch_not_found", "target batch is unknown or no longer in history");
+    const hlcOf = (row: BatchRow): Hlc => ({
+      wall_ms: row.hlc_wall_ms,
+      counter: row.hlc_counter,
+      actor_id: blobToUuid(row.actor_id),
+    });
+    const undo = rows.map((row): UndoBatch => ({ hlc: hlcOf(row), cells: JSON.parse(row.undo_payload_json) as UndoCell[] }));
+    const { writes, skippedConflicts } = revertWrites(undo, (key) => this.readCell(key));
 
     const nowMs = Date.now();
-    const song = this.song();
-    const serverStamp = { wall_ms: song.server_hlc_wall_ms, counter: song.server_hlc_counter };
-    const floor = compareStamp(serverStamp, targetHlc) > 0 ? serverStamp : targetHlc;
-    const actor_id = blobToUuid(song.server_actor_id);
-    let hlc: Hlc = { wall_ms: nowMs, counter: 0, actor_id };
-    if (nowMs <= floor.wall_ms) {
-      hlc =
-        floor.counter < L.MAX_U16
-          ? { wall_ms: floor.wall_ms, counter: floor.counter + 1, actor_id }
-          : { wall_ms: floor.wall_ms + 1, counter: 0, actor_id };
-    }
-    return this.commit({
-      batch_id: newBatchId,
-      hlc,
-      label: label ?? truncateUtf8(`Revert: ${target.label}`, L.MAX_STRING_BYTES),
-      assets: [],
-      writes,
-      requested_by: caller,
-      skipped_conflicts: skippedConflicts,
-      server_now_ms: nowMs,
-      on_applied: () => {
-        this.sql.exec("UPDATE song_state SET server_hlc_wall_ms = ?, server_hlc_counter = ?", hlc.wall_ms, hlc.counter);
-      },
+    const actor_id = blobToUuid(this.song().server_actor_id);
+    const newLabel = label ?? truncateUtf8(`Revert: ${newest.label}`, L.MAX_STRING_BYTES);
+    const parts = splitWrites(writes);
+    // Restored values can take several batches. They are again one group, and here all or nothing.
+    return this.ctx.storage.transactionSync(() => {
+      const deltas: Delta[] = [];
+      const ack: BatchAck = {
+        batch_id: newBatchId,
+        server_seq: this.song().server_seq,
+        applied_count: 0,
+        superseded_cells: [],
+        skipped_conflicts: skippedConflicts,
+        warnings: [],
+      };
+      let floor = undo.map(({ hlc }): HlcStamp => hlc).reduce((a, b) => (compareStamp(a, b) >= 0 ? a : b));
+      const { server_hlc_wall_ms: wall_ms, server_hlc_counter: counter } = this.song();
+      if (compareStamp({ wall_ms, counter }, floor) > 0) floor = { wall_ms, counter };
+      parts.forEach((part, i) => {
+        let hlc: Hlc = { wall_ms: nowMs, counter: 0, actor_id };
+        if (nowMs <= floor.wall_ms) {
+          hlc =
+            floor.counter < L.MAX_U16
+              ? { wall_ms: floor.wall_ms, counter: floor.counter + 1, actor_id }
+              : { wall_ms: floor.wall_ms + 1, counter: 0, actor_id };
+        }
+        floor = hlc;
+        const { ack: partAck, delta } = this.commit({
+          batch_id: i === 0 ? newBatchId : uuidV7(nowMs),
+          ...(parts.length > 1 && { group_id: newBatchId }),
+          hlc,
+          label: newLabel,
+          assets: [],
+          writes: part,
+          requested_by: caller,
+          skipped_conflicts: i === 0 ? skippedConflicts : 0,
+          server_now_ms: nowMs,
+          on_applied: () => {
+            this.sql.exec("UPDATE song_state SET server_hlc_wall_ms = ?, server_hlc_counter = ?", hlc.wall_ms, hlc.counter);
+          },
+        });
+        if (delta) deltas.push(delta);
+        ack.server_seq = partAck.server_seq;
+        ack.applied_count += partAck.applied_count;
+      });
+      return { ack, deltas };
     });
   }
 
@@ -707,7 +758,11 @@ export class SongDurableObject extends DurableObject<Env> {
         const entry = { key, value, hlc: batch.hlc };
         this.putCell(entry, newSeq);
         cells.push(entry);
-        undo.push({ key, prev_value: current?.value ?? null });
+        undo.push({
+          key,
+          prev_value: current?.value ?? null,
+          ...(batch.group_id !== undefined && current && { prev_hlc: current.hlc }),
+        });
         if (!current) newCells++;
       }
 
@@ -718,6 +773,7 @@ export class SongDurableObject extends DurableObject<Env> {
         applied_count: appliedCount,
         superseded_cells: superseded,
         skipped_conflicts: batch.skipped_conflicts,
+        warnings: [],
       };
       if (appliedCount === 0) return { ack, delta: null };
 
@@ -740,14 +796,37 @@ export class SongDurableObject extends DurableObject<Env> {
         batch.server_now_ms,
         JSON.stringify(undo),
       );
-      this.sql.exec(
-        `DELETE FROM batch_history WHERE server_seq <=
-           (SELECT server_seq FROM batch_history ORDER BY server_seq DESC LIMIT 1 OFFSET ?)`,
-        L.MAX_HISTORY_BATCHES,
-      );
+      if (batch.group_id !== undefined) {
+        this.sql.exec("INSERT INTO batch_groups (server_seq, group_id) VALUES (?, ?)", newSeq, uuidToBlob(batch.group_id));
+      }
+      this.pruneHistory();
       batch.on_applied();
       return { ack, delta: { from_seq: headSeq, to_seq: newSeq, has_more: false, assets, cells } };
     });
+  }
+
+  /**
+   * Keeps the newest batches. A group stays whole for as long as one of its batches is among them,
+   * because reverting half of it would leave the other half in the song.
+   */
+  private pruneHistory(): void {
+    const oldest = this.sql
+      .exec<{ server_seq: number }>(
+        "SELECT server_seq FROM batch_history ORDER BY server_seq DESC LIMIT 1 OFFSET ?",
+        L.MAX_HISTORY_BATCHES,
+      )
+      .toArray()[0];
+    if (!oldest) return;
+    this.sql.exec(
+      `DELETE FROM batch_history WHERE server_seq <= ?1 AND server_seq NOT IN
+         (SELECT server_seq FROM batch_groups WHERE group_id IN
+           (SELECT group_id FROM batch_groups WHERE server_seq > ?1))`,
+      oldest.server_seq,
+    );
+    this.sql.exec(
+      "DELETE FROM batch_groups WHERE server_seq <= ? AND server_seq NOT IN (SELECT server_seq FROM batch_history)",
+      oldest.server_seq,
+    );
   }
 
   private reserveCells(newCells: number): void {
@@ -831,8 +910,35 @@ export class SongDurableObject extends DurableObject<Env> {
           applied_count: row.applied_count,
           superseded_cells: [],
           skipped_conflicts: row.skipped_conflicts,
+          warnings: [],
         }
       : null;
+  }
+
+  private groupOf(serverSeq: number): ArrayBuffer | undefined {
+    return this.sql
+      .exec<{ group_id: ArrayBuffer }>("SELECT group_id FROM batch_groups WHERE server_seq = ?", serverSeq)
+      .toArray()[0]?.group_id;
+  }
+
+  /** Newest first. */
+  private groupRows(groupId: ArrayBuffer): BatchRow[] {
+    return this.sql
+      .exec<BatchRow>(
+        `SELECT h.* FROM batch_groups AS m JOIN batch_history AS h ON h.server_seq = m.server_seq
+         WHERE m.group_id = ? ORDER BY h.server_seq DESC`,
+        groupId,
+      )
+      .toArray();
+  }
+
+  /** The answer to a revert that was already done, over all of its batches. */
+  private cachedRevert(newBatchId: EntityId): BatchAck | null {
+    const ack = this.cachedAck(newBatchId);
+    const rows = ack ? this.groupRows(uuidToBlob(newBatchId)) : [];
+    if (!ack || rows.length === 0) return ack;
+    const applied = rows.reduce((sum, row) => sum + row.applied_count, 0);
+    return { ...ack, server_seq: rows[0]!.server_seq, applied_count: applied };
   }
 
   /** One page of changes after `sinceSeq`, cut only between whole `server_seq` buckets. */

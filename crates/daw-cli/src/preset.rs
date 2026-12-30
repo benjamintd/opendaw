@@ -8,7 +8,7 @@ use crate::parse::{find_track, slot_ranks};
 use crate::project;
 use crate::sync::{check_label, push_locked};
 use crate::workspace::{Workspace, require_root};
-use daw_crdt::{CellKey, CellValue, MAX_WRITES_PER_BATCH, TableId, plugin_field};
+use daw_crdt::{CellKey, CellValue, MAX_WRITES_PER_GROUP, TableId, plugin_field};
 use daw_model::{
     EntityId, FactoryPreset, FiniteF32, PluginCategory, PluginDescriptor, PluginInstance, Rank,
     TrackKind, factory_presets, find_builtin,
@@ -190,7 +190,7 @@ pub fn apply(start: &Path, args: &ApplyArgs<'_>) -> Result<Output> {
             CellValue::FiniteF32(value),
         ));
     }
-    let next = ws.apply_local_edit(&plan, &writes, None, MAX_WRITES_PER_BATCH)?;
+    let next = ws.apply_local_edit(&plan, &writes, None, MAX_WRITES_PER_GROUP)?;
 
     let mut data = json!({
         "preset": preset.name,

@@ -576,27 +576,26 @@ fn corrupt_local_state_is_reported_and_repaired_by_force() {
 #[test]
 fn batch_limits_are_checked_before_anything_is_sent() {
     let (mock, sandbox) = (Mock::start(), Sandbox::new());
-    let lead = with_track(&mock, &sandbox);
-    let mut song = sandbox.read("song.toml");
-    // Every tempo event is 4 cells, a track 10 and a clip 12.
-    for i in 1..=250 {
-        song.push_str(&format!(
-            "\n[[tempo_events]]\ntick = {i}\nbpm_milli = 120000\n"
+    with_track(&mock, &sandbox);
+    // Every automation point is 5 cells, and a push can have 32 batches of 1,024.
+    let id = lead_key(&mock, 0).entity_id;
+    let mut points = format!("track_id = \"{id}\"\n");
+    for tick in 0..6_600 {
+        points.push_str(&format!(
+            "[[points]]\ntarget = \"track_gain\"\ntick = {tick}\nvalue = 0.0\n"
         ));
     }
-    sandbox.write("song.toml", &song);
-    for i in 0..30 {
-        sandbox.write(&format!("tracks/t{i}.toml"), &format!("name = \"T{i}\"\n"));
-    }
+    std::fs::create_dir_all(sandbox.ws().join("automation")).unwrap();
+    sandbox.write("automation/lead.toml", &points);
     let requests = mock.song().requests.len();
     let e = sandbox.fails(2, &["push", "-m", "Huge"]);
     assert_eq!(
         (&e["code"], &e["details"]["writes"]),
-        (&json!("limit_exceeded"), &json!(1_300))
+        (&json!("limit_exceeded"), &json!(33_000))
     );
     assert_eq!(mock.song().requests.len(), requests);
     assert!(
-        sandbox.read("song.toml") == song,
+        sandbox.read("automation/lead.toml") == points,
         "the rejected edit is untouched"
     );
 
@@ -609,15 +608,12 @@ fn batch_limits_are_checked_before_anything_is_sent() {
         );
         sandbox.ok(&["import", &wav, "--track", "Lead", "--at-bar", "1"]);
     }
+    // A batch carries 4 new assets, so the fifth needs a second one.
+    let pushed = sandbox.ok(&["push", "-m", "Assets"]);
     assert_eq!(
-        sandbox.fails(2, &["push", "-m", "Assets"])["code"],
-        "limit_exceeded"
+        (&pushed["batch_count"], &pushed["applied_count"]),
+        (&json!(2), &json!(5 * 12 + 5))
     );
-    let mut text = sandbox.read(&lead);
-    let last = text.rfind("\n[[clips]]").unwrap();
-    text.truncate(last);
-    sandbox.write(&lead, &text);
-    assert_eq!(sandbox.ok(&["push", "-m", "Four"])["pushed"], true);
     clean(&sandbox);
 }
 

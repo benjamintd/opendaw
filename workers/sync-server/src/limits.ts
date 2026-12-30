@@ -22,12 +22,26 @@ export const MASTER_DEFAULT_COLOR_RGB = 0x7b_8794;
 export const MAX_TIME_SIG_NUM = 32;
 export const MAX_MIDI_VALUE = 127;
 export const VALID_TIME_SIG_DENS: readonly number[] = [1, 2, 4, 8, 16, 32];
+/** Active instances per song, `daw_model::limits::max_plugin_instances`. */
+export const MAX_PLUGIN_INSTANCES: Readonly<Record<string, number>> = {
+  "daw://builtin/delay": 16,
+  "daw://builtin/reverb": 16,
+  "daw://builtin/limiter": 64,
+  "daw://builtin/mod": 32,
+  "daw://builtin/tape": 32,
+  "daw://builtin/synth": 16,
+  "daw://builtin/drums": 8,
+  "daw://builtin/sampler": 8,
+};
 
 // ADR 0002 (sync protocol)
 export const PROTOCOL_VERSION = 3;
 export const DRUM_PAD_COUNT = 16;
 export const MAX_CLOCK_DRIFT_MS = 60_000;
 export const MAX_WRITES_PER_BATCH = 1_024;
+/** Batches of one edit that share a `group_id` (PRD 0017 §3.4). */
+export const MAX_BATCHES_PER_GROUP = 32;
+export const MAX_BATCH_WARNINGS = 32;
 export const MAX_ASSETS_PER_BATCH = 4;
 export const MAX_BATCH_JSON_BYTES = 524_288;
 export const MAX_DELTA_CELLS = 2_048;

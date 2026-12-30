@@ -44,8 +44,10 @@ function freePort() {
 
 async function startWorker() {
   const source = join(repo, "workers/sync-server");
-  const copy = join(tmp, "sync-server");
-  mkdirSync(copy);
+  // At the same depth as in the repository: the Worker imports the plugin catalog from `crates`.
+  const copy = join(tmp, "workers/sync-server");
+  mkdirSync(copy, { recursive: true });
+  symlinkSync(join(repo, "crates"), join(tmp, "crates"));
   for (const name of ["src", "package.json", "tsconfig.json", "wrangler.jsonc"]) {
     if (existsSync(join(source, name))) cpSync(join(source, name), join(copy, name), { recursive: true });
   }
