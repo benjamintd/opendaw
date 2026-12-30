@@ -733,7 +733,11 @@ fn presets_are_listed_and_loaded() {
         .iter()
         .map(|p| p["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names.len(), 24);
+    let shipped = daw_model::factory_presets();
+    let of_synth = shipped
+        .iter()
+        .filter(|p| p.plugin_uri == daw_model::plugins::URI_BUILTIN_SYNTH);
+    assert_eq!(names.len(), of_synth.count());
     assert!(all["presets"].as_array().unwrap().len() > names.len());
     let plugins = sandbox.ok(&["inspect", "plugins"]);
     for plugin in plugins["available"].as_array().unwrap() {
@@ -748,10 +752,14 @@ fn presets_are_listed_and_loaded() {
     let apply = |name: &str, track: &str| sandbox.ok(&["preset", "apply", name, "--track", track]);
 
     // Adds the synth in front of the effect, with every parameter.
+    let synth_params = daw_model::plugins::find_builtin(daw_model::plugins::URI_BUILTIN_SYNTH)
+        .unwrap()
+        .params
+        .len();
     let added = apply("fm e-piano", "Keys");
     assert_eq!(
         (&added["added"], &added["write_count"]),
-        (&json!(true), &json!(5 + 13))
+        (&json!(true), &json!(5 + synth_params))
     );
     let track = sandbox.ok(&["inspect", "track", "Keys"]);
     assert_eq!(track["plugins"][0]["plugin_uri"], "daw://builtin/synth");
