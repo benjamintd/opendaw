@@ -29,6 +29,11 @@ import { isPresetLoaded } from "../state/presets";
 import { isOnLowLatencyPath, orderedTracks, trackAudibility } from "../state/tracks";
 import { keepsNativeMenu, useContextMenu } from "./ContextMenu";
 import { useControlMenu } from "./controlMenu";
+import { Icon } from "./controls";
+import { IconButton } from "./controls/Button";
+import { MenuButton } from "./controls/MenuButton";
+import { SegmentedControl, type Segment } from "./controls/SegmentedControl";
+import { Select } from "./controls/Select";
 import { diagnosticLabel } from "./diagnostics";
 import { FaderControl, ParamReadout } from "./FaderControl";
 import { Renamable } from "./InlineRename";
@@ -45,6 +50,7 @@ import { peerColor } from "./timelineRenderer";
 import { createParamTaper } from "./tapers";
 import { COLORS, mixRgb24, rgb24ToHex } from "./tokens";
 import { OutputSelect, PAN_TAPER, SendsPopover, TRACK_FADER_TAPER, TrackToggles } from "./trackControls";
+import "./deviceCards.css";
 
 export interface BottomDockProps {
   controller: DawController;
@@ -53,10 +59,10 @@ export interface BottomDockProps {
   timeline: TimelineLink;
 }
 
-const TABS: ReadonlyArray<[DockTab, string]> = [
-  ["mixer", "Mixer"],
-  ["fx", "FX"],
-  ["notes", "Notes"],
+const TABS: readonly Segment<DockTab>[] = [
+  { value: "mixer", label: "Mixer" },
+  { value: "fx", label: "Effects" },
+  { value: "notes", label: "Notes" },
 ];
 
 export const BottomDock: React.FC<BottomDockProps> = (props) => {
@@ -69,19 +75,13 @@ export const BottomDock: React.FC<BottomDockProps> = (props) => {
       className={`daw-dock ${snapshot.dockTab === "notes" ? "daw-dock--notes" : ""}`}
       data-testid="bottom-dock"
     >
-      <div className="daw-dock__tabs" role="tablist">
-        {TABS.map(([tab, label]) => (
-          <button
-            key={tab}
-            type="button"
-            role="tab"
-            aria-selected={snapshot.dockTab === tab}
-            className={`daw-btn daw-btn--xs ${snapshot.dockTab === tab ? "daw-btn--tab-active" : ""}`}
-            onClick={() => controller.showDockTab(tab)}
-          >
-            {label}
-          </button>
-        ))}
+      <div className="daw-dock__tabs">
+        <SegmentedControl
+          label="Lower panel"
+          segments={TABS}
+          value={snapshot.dockTab}
+          onChange={(tab) => controller.showDockTab(tab)}
+        />
         {snapshot.dockTab !== "mixer" && track && <span className="daw-dock__context daw-ellipsis">{track.name}</span>}
       </div>
       <div className="daw-dock__content">
@@ -424,6 +424,8 @@ const DeviceChain: React.FC<BottomDockProps & { track: TrackDto }> = ({ controll
   const isEditor = snapshot.role === "editor";
   const descriptors = controller.crdt.getBuiltinPlugins();
   const isInstrument = (uri: string) => descriptors.find((d) => d.uri === uri)?.category === "instrument";
+  const addable = descriptors.map(({ uri, name }) => ({ value: uri, label: name }));
+  const effects = addable.filter((d) => !isInstrument(d.value));
   const chain = Object.values(snapshot.song.plugins)
     .filter((p) => !p.deleted && p.track_id === track.id)
     .sort((a, b) => compareByRankAndId({ rank: a.slot_rank, id: a.id }, { rank: b.slot_rank, id: b.id }));
@@ -616,20 +618,24 @@ const DeviceChain: React.FC<BottomDockProps & { track: TrackDto }> = ({ controll
           />
         </React.Fragment>
       ))}
-      <select
-        className="daw-select daw-add-plugin"
-        aria-label="Add Plugin"
+      <Select
+        className="daw-add-device"
+        label="Add Plugin"
+        icon={<Icon name="plus" />}
+        display={track.kind === "midi" ? "Add device" : "Add effect"}
+        arrow={false}
         disabled={!isEditor}
-        value=""
-        onChange={(e) => e.target.value && void controller.addPlugin(track.id, e.target.value)}
-      >
-        <option value="">+ Plugin</option>
-        {descriptors.filter((d) => d.category !== "instrument" || track.kind === "midi").map((d) => (
-          <option key={d.uri} value={d.uri}>
-            {d.name}
-          </option>
-        ))}
-      </select>
+        value={null}
+        onChange={(uri) => void controller.addPlugin(track.id, uri)}
+        options={
+          track.kind === "midi"
+            ? [
+                { label: "Instruments", options: addable.filter((d) => isInstrument(d.value)) },
+                { label: "Effects", options: effects },
+              ]
+            : effects
+        }
+      />
     </div>
   );
 };
@@ -638,15 +644,6 @@ const DeviceChain: React.FC<BottomDockProps & { track: TrackDto }> = ({ controll
 function packOf(uri: string, kit: number | undefined): number | null {
   return uri === DRUMS_URI && kit === ACOUSTIC ? ACOUSTIC_KIT : null;
 }
-
-const CATEGORY_TAG: Record<string, string> = {
-  eq: "EQ",
-  dynamics: "DYN",
-  delay: "DLY",
-  reverb: "REV",
-  instrument: "INST",
-  utility: "UTIL",
-};
 
 const DeviceCard: React.FC<{
   controller: DawController;
@@ -713,16 +710,16 @@ const DeviceCard: React.FC<{
   const dropClass = dropPos === "before" ? "daw-drop-left" : dropPos === "after" ? "daw-drop-right" : "";
   const pack = packOf(plugin.plugin_uri, params[pluginParamKey(plugin.id, KIT_PARAM)]);
   const loading = pack === null ? undefined : packProgress[pack];
-  const tag = descriptor ? CATEGORY_TAG[descriptor.category] : null;
+  const moreRef = useRef<HTMLSpanElement | null>(null);
+  const [saving, setSaving] = useState(false);
+  const menuItems = () =>
+    pluginMenuItems(controller, plugin, isEditor, descriptor ? () => setSaving(true) : undefined);
   return (
     <article
       className={`daw-device-card ${studio ? "daw-device-card--visual" : ""} ${diagnostic ? "daw-device-card--diag" : ""} ${plugin.bypass ? "daw-device-card--bypassed" : ""} ${focused ? "daw-device-card--focused" : ""} ${peerFocus.length > 0 ? "daw-device-card--peer-focused" : ""} ${dropClass}`}
       style={
-        studio || peerFocus.length > 0
-          ? ({
-              ...(studio ? { "--plugin-color": autoAccent } : {}),
-              ...(peerFocus.length > 0 ? { "--peer-focus-color": peerColor(peerFocus[0]) } : {}),
-            } as React.CSSProperties)
+        peerFocus.length > 0
+          ? ({ "--peer-focus-color": peerColor(peerFocus[0]) } as React.CSSProperties)
           : undefined
       }
       data-testid={`device-card-${plugin.id}`}
@@ -765,19 +762,22 @@ const DeviceCard: React.FC<{
       }}
       onContextMenu={(e) => {
         e.preventDefault();
-        openMenu(e, pluginMenuItems(controller, plugin, isEditor));
+        openMenu(e, menuItems());
       }}
     >
       <header className="daw-device-card__header">
-        <button
-          type="button"
-          className={`daw-led-btn ${plugin.bypass ? "" : "daw-led-btn--on"}`}
-          data-tip={plugin.bypass ? "Enable plugin" : "Bypass plugin"}
-          aria-label={`Bypass ${name}`}
-          aria-pressed={plugin.bypass}
+        <IconButton
+          size="sm"
+          quiet
+          className="daw-device-card__power"
+          label={`Bypass ${name}`}
+          tip={plugin.bypass ? "Enable plugin" : "Bypass plugin"}
+          on={plugin.bypass}
           disabled={!isEditor}
           onClick={() => void controller.togglePluginBypass(plugin.id)}
-        />
+        >
+          <Icon name="power" />
+        </IconButton>
         <span
           className="daw-device-card__title daw-ellipsis"
           data-tip={pack === null ? undefined : ALL_PACKS[pack].credit}
@@ -802,7 +802,6 @@ const DeviceCard: React.FC<{
             {`Loading ${Math.floor((loading.loaded / loading.total) * 100)}%`}
           </span>
         )}
-        {tag && <span className="daw-device-card__tag">{tag}</span>}
         {diagnostic && (
           <span
             className="daw-diag-badge"
@@ -823,17 +822,20 @@ const DeviceCard: React.FC<{
           uri={plugin.plugin_uri}
           disabled={!isEditor}
         />
-        {descriptor && <SavePreset controller={controller} pluginId={plugin.id} uri={plugin.plugin_uri} />}
-        <button
-          type="button"
-          className="daw-btn daw-btn--xs"
-          data-tip="Remove plugin"
-          aria-label={`Remove ${name}`}
-          disabled={!isEditor}
-          onClick={() => void controller.removePlugin(plugin.id)}
-        >
-          ×
-        </button>
+        <span ref={moreRef} className="daw-device-card__more">
+          <MenuButton size="md" quiet className="ctl-btn--icon" aria-label={`${name} menu`} tip="More" items={menuItems}>
+            <Icon name="more" />
+          </MenuButton>
+          {saving && (
+            <SavePreset
+              controller={controller}
+              pluginId={plugin.id}
+              uri={plugin.plugin_uri}
+              anchorRef={moreRef}
+              onClose={() => setSaving(false)}
+            />
+          )}
+        </span>
       </header>
       {descriptor && studio ? (
         <PluginEditor
@@ -927,20 +929,16 @@ const EnumSelect: React.FC<ParamProps> = ({ controller, pluginId, param, value, 
   const live = useLiveChoice(controller, pluginId, param, value);
   const onContextMenu = useControlMenu(controller, { kind: "plugin_param", pluginId, paramId: param.param_id });
   return (
-    <select
-      className="daw-select daw-enum-select"
-      aria-label={param.name}
+    <Select
+      className="daw-enum-select"
+      size="sm"
+      label={param.name}
       disabled={!isEditor}
       onContextMenu={onContextMenu}
       value={live}
-      onChange={(e) => void controller.setPluginParam(pluginId, param.param_id, Number(e.target.value))}
-    >
-      {(param.enum_labels ?? []).map((label, i) => (
-        <option key={label} value={i}>
-          {label}
-        </option>
-      ))}
-    </select>
+      onChange={(index) => void controller.setPluginParam(pluginId, param.param_id, index)}
+      options={(param.enum_labels ?? []).map((label, i) => ({ value: i, label }))}
+    />
   );
 };
 

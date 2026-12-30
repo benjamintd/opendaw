@@ -44,7 +44,6 @@ export const FILTER_GRAPH = defineGraph({
       <path className="daw-graph__curve daw-graph__curve--faint" data-part="lfo-low" data-tip="Lowest of the LFO" />
       <path className="daw-graph__curve daw-graph__curve--faint" data-part="lfo-high" data-tip="Highest of the LFO" />
       <path className="daw-graph__guide" data-part="envelope" data-tip="A loud input takes it here" />
-      <path className="daw-graph__curve-glow" data-part="curve-glow" />
       <path className="daw-graph__curve" data-part="curve" />
       <text className="daw-graph__value" data-part="hud" x={W - 6} y={13} textAnchor="end" />
     </>
@@ -67,7 +66,6 @@ export const FILTER_GRAPH = defineGraph({
       tracePath(0, W, (x) => dbToY(clamp(filterResponseDb({ ...v, cutoff_hz }, xToHz(x)), BOTTOM_DB - 6, TOP_DB + 6)));
     const curve = trace(v.cutoff_hz);
     canvas.path("curve", curve);
-    canvas.path("curve-glow", curve);
     canvas.path("fill", `${curve}V${H}H0Z`);
     const moves = v.lfo_depth_pct > 0;
     const [low, high] = [-1, 1].map((lfo) => sweptCutoffHz(v, lfo, 0));

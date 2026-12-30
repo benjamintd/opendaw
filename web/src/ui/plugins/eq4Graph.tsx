@@ -1,5 +1,4 @@
 import { createParamTaper } from "../tapers";
-import { ALPHAS } from "../tokens";
 import { biquadDb, cascadeDb, eq4Stages, highShelf, highpass, lowShelf, peaking } from "./dsp";
 import { GRAPH_HEIGHT as H, defineGraph, tracePath, type GraphAxis } from "./graphSpec";
 
@@ -43,13 +42,6 @@ export const EQ4_GRAPH = defineGraph({
   width: W,
   scene: (
     <>
-      <defs>
-        <linearGradient id="eq4-fill-grad" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="currentColor" stopOpacity={ALPHAS.tint} />
-          <stop offset="50%" stopColor="currentColor" stopOpacity={ALPHAS.hairline} />
-          <stop offset="100%" stopColor="currentColor" stopOpacity={ALPHAS.tint} />
-        </linearGradient>
-      </defs>
       {[50, 100, 200, 500, 1000, 2000, 5000, 10000].map((hz) => (
         <path key={hz} className="daw-graph__grid" d={`M${hzToX(hz)} 0V${H}`} />
       ))}
@@ -67,16 +59,15 @@ export const EQ4_GRAPH = defineGraph({
           {db > 0 ? `+${db}` : db}
         </text>
       ))}
-      {/* FabFilter Pro-Q 4 inspired per-band color-coded translucent lobes */}
+      {/* What each band does by itself */}
       <path className="daw-graph__band-lobe daw-graph__band-lobe--hpf" data-part="lobe-hpf" />
       <path className="daw-graph__band-lobe daw-graph__band-lobe--low" data-part="lobe-low" />
       <path className="daw-graph__band-lobe daw-graph__band-lobe--mid" data-part="lobe-mid" />
       <path className="daw-graph__band-lobe daw-graph__band-lobe--high" data-part="lobe-high" />
-      <path className="daw-graph__fill daw-graph__fill--grad" fill="url(#eq4-fill-grad)" data-part="fill" />
+      <path className="daw-graph__fill" data-part="fill" />
       <g data-part="hpf-guide">
         <path className="daw-graph__guide" d={`M0 0V${H}`} />
       </g>
-      <path className="daw-graph__curve-glow" data-part="curve-glow" />
       <path className="daw-graph__curve" data-part="curve" />
       <text className="daw-graph__value" data-part="hud" x={W - 6} y={13} textAnchor="end" />
     </>
@@ -103,7 +94,6 @@ export const EQ4_GRAPH = defineGraph({
     const stages = eq4Stages(v);
     const curve = tracePath(0, W, (x) => dbToY(cascadeDb(stages, xToHz(x))));
     canvas.path("curve", curve);
-    canvas.path("curve-glow", curve);
     canvas.path("fill", `${curve}V${zeroY}H0Z`);
 
     // Individual translucent band lobes (drawn only when that band is active/non-zero)

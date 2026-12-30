@@ -29,44 +29,33 @@
   display: inline-flex;
   align-items: center;
   gap: var(--sp-1);
-  height: 20px;
-  padding: 0 var(--sp-1);
-  background: var(--bg-0);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--rad-sm);
-  color: var(--text-secondary);
-  font-family: var(--font-mono);
-  font-size: 9px;
-  font-weight: 600;
-  text-transform: uppercase;
+  height: var(--control-sm);
+  padding: 0 var(--sp-2);
+  background: var(--surface-hover);
+  border: 0;
+  border-radius: var(--rad-control-sm);
+  color: var(--ink-2);
+  font-family: var(--font-sans);
+  font-size: var(--type-caption);
+  font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
 }
 
 .daw-led-toggle:hover:not(:disabled) {
-  background: var(--bg-3);
-  color: var(--ink-bright);
+  background: var(--edge-strong);
+  color: var(--ink-1);
 }
 
 .daw-led-toggle:disabled {
-  opacity: var(--alpha-muted);
+  color: var(--ink-disabled);
   cursor: not-allowed;
 }
 
-.daw-led-toggle__led {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--bg-4);
-}
-
-.daw-led-toggle--on {
-  border-color: var(--plugin-color);
-  color: var(--ink-bright);
-}
-
-.daw-led-toggle--on .daw-led-toggle__led {
-  background: var(--plugin-color);
+.daw-led-toggle--on:not(:disabled),
+.daw-led-toggle--on:hover:not(:disabled) {
+  background: var(--ink-1);
+  color: var(--surface-canvas);
 }
 
 /* ─── Sidechain ──────────────────────────────────────────────────────────── */
@@ -79,7 +68,7 @@
 
 .daw-sidechain__select {
   /* The names of the tracks do not make the card wider. */
-  width: 76px;
+  width: 92px;
 }
 
 /* ─── Sampler ────────────────────────────────────────────────────────────── */

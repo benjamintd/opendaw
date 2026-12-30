@@ -36,9 +36,10 @@ export const PresetSelect: React.FC<{
   return (
     <Select
       className="daw-preset-select"
-      size="sm"
+      quiet
       label="Preset"
-      placeholder="Preset"
+      // Not the placeholder, which would keep room for the longest name.
+      display="Preset"
       disabled={disabled}
       value={null}
       onChange={(value) => {

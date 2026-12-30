@@ -1,5 +1,5 @@
 import React from "react";
-import { Bay, editorControls, type EditorProps } from "./editorKit";
+import { KnobGrid, editorControls, type EditorProps } from "./editorKit";
 import { TAPE_GRAPH, TAPE_TONE_GRAPH, TAPE_WOBBLE_GRAPH } from "./tapeGraph";
 
 /** `daw://builtin/tape` */
@@ -8,25 +8,23 @@ export const TapeEditor: React.FC<EditorProps> = (props) => {
   return (
     <>
       {graph(TAPE_GRAPH)}
-      <div className="daw-plugin__bay">
-        <Bay title="Drive">
-          {knob("drive_db", "Drive", { size: "lg" })}
-          {knob("mix_pct", "Mix", { size: "md" })}
-        </Bay>
-        <Bay title="Warble">
-          {graph(TAPE_WOBBLE_GRAPH)}
-          <div className="daw-fx__knobs">
-            {knob("wow_pct", "Wow", { size: "lg" })}
-            {knob("flutter_pct", "Flutter", { size: "lg" })}
-          </div>
-        </Bay>
-        <Bay title="Tone">
-          {graph(TAPE_TONE_GRAPH)}
-          <div className="daw-fx__knobs">
-            {knob("tone_hz", "Tone", { size: "lg" })}
-            {knob("noise_pct", "Hiss", { size: "lg" })}
-          </div>
-        </Bay>
+      <KnobGrid columns={1}>
+        {knob("drive_db", "Drive")}
+        {knob("mix_pct", "Mix")}
+      </KnobGrid>
+      <div className="daw-effect__column">
+        {graph(TAPE_WOBBLE_GRAPH)}
+        <KnobGrid columns={2}>
+          {knob("wow_pct", "Wow")}
+          {knob("flutter_pct", "Flutter")}
+        </KnobGrid>
+      </div>
+      <div className="daw-effect__column">
+        {graph(TAPE_TONE_GRAPH)}
+        <KnobGrid columns={2}>
+          {knob("tone_hz", "Tone")}
+          {knob("noise_pct", "Hiss")}
+        </KnobGrid>
       </div>
     </>
   );

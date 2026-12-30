@@ -3,7 +3,7 @@
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { agentWorkspace, join, measureWav, readHealth, trackHeader, uniqueSong } from "./helpers.ts";
+import { agentWorkspace, chooseOption, join, measureWav, readHealth, trackHeader, uniqueSong } from "./helpers.ts";
 
 const BAR_TICKS = 3_840;
 const BARS = 4;
@@ -63,7 +63,7 @@ test("builds a white-noise riser from two automation lanes", async ({ browser },
   await page.keyboard.press("ControlOrMeta+Alt+KeyB");
   await page.keyboard.press("2");
   const chain = page.getByTestId("fx-device-chain");
-  await page.getByLabel("Add Plugin").selectOption({ label: "Auto-Filter" });
+  await chooseOption(page.getByLabel("Add Plugin"), "Auto-Filter");
   await expect(chain.locator("article")).toHaveCount(2);
 
   // One note, held for four bars.

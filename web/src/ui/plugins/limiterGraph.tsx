@@ -31,7 +31,6 @@ export const LIMITER_GRAPH = defineGraph({
       <path className="daw-graph__fill" data-part="fill" />
       <path className="daw-graph__guide" data-part="ceiling-guide" />
       <path className="daw-graph__curve daw-graph__curve--faint" data-part="unlimited" />
-      <path className="daw-graph__curve-glow" data-part="curve-glow" />
       <path className="daw-graph__curve" data-part="curve" />
       <text className="daw-graph__value" data-part="hud" x={6} y={13} textAnchor="start" />
     </>
@@ -58,7 +57,6 @@ export const LIMITER_GRAPH = defineGraph({
   draw(canvas, v) {
     const curve = tracePath(0, W, (x) => outToY(limiterOutputDb(v, xToIn(x))));
     canvas.path("curve", curve);
-    canvas.path("curve-glow", curve);
     // What would come out without the limiter.
     canvas.path("unlimited", `M${inToX(v.ceiling_db - v.gain_db)} ${outToY(v.ceiling_db)}L${inToX(MAX_DB)} ${outToY(MAX_DB + v.gain_db)}`);
     canvas.path("fill", `${curve}V${H}H0Z`);

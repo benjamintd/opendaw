@@ -24,7 +24,6 @@ export const TAPE_GRAPH = defineGraph({
       <path className="daw-graph__axis" d={`M${W / 2} 0V${H}M0 ${H / 2}H${W}`} />
       <path className="daw-graph__guide" d={`M0 ${outToY(-1)}L${W} ${outToY(1)}`} />
       <path className="daw-graph__fill" data-part="fill" />
-      <path className="daw-graph__curve-glow" data-part="curve-glow" />
       <path className="daw-graph__curve" data-part="curve" />
       <text className="daw-graph__value" data-part="hud" x={6} y={13} textAnchor="start" />
     </>
@@ -44,7 +43,6 @@ export const TAPE_GRAPH = defineGraph({
   draw(canvas, v) {
     const curve = tracePath(0, W, (x) => outToY(tapeSample(v, xToIn(x))));
     canvas.path("curve", curve);
-    canvas.path("curve-glow", curve);
     canvas.path("fill", `${curve}V${H / 2}H0Z`);
     const x = nodeInput(v.drive_db);
     canvas.move("drive", inToX(x), outToY(tapeSample(v, x)));
@@ -118,7 +116,6 @@ export const TAPE_TONE_GRAPH = defineGraph({
         1k
       </text>
       <path className="daw-graph__fill" data-part="fill" />
-      <path className="daw-graph__curve-glow" data-part="curve-glow" />
       <path className="daw-graph__curve" data-part="curve" />
     </>
   ),
@@ -134,7 +131,6 @@ export const TAPE_TONE_GRAPH = defineGraph({
     const yAt = (hz: number) => dbToY(Math.max(TONE_BOTTOM_DB - 6, tapeToneDb(v.tone_hz, hz)));
     const curve = tracePath(0, SMALL_W, (x) => yAt(xToHz(x)));
     canvas.path("curve", curve);
-    canvas.path("curve-glow", curve);
     canvas.path("fill", `${curve}V${SMALL_H}H0Z`);
     canvas.move("tone", hzToX(v.tone_hz), clamp(yAt(v.tone_hz), NODE_MARGIN_PX, SMALL_H - NODE_MARGIN_PX));
   },

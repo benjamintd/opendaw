@@ -1093,8 +1093,7 @@
 }
 
 .daw-dock__context {
-  margin-left: var(--sp-2);
-  font-size: var(--text-sm);
+  font-size: var(--type-label);
   color: var(--text-secondary);
 }
 
@@ -1103,10 +1102,8 @@
   min-height: var(--layout-dock-tab-h);
   display: flex;
   align-items: center;
-  gap: var(--sp-0-5);
+  gap: var(--sp-3);
   padding: 0 var(--sp-2);
-  background: var(--bg-2);
-  border-bottom: 1px solid var(--border-subtle);
 }
 
 .daw-dock__content {
@@ -1242,69 +1239,6 @@
   display: block;
   width: 100%;
   text-align: center;
-}
-
-/* FX Device Chain (208 x 216 px cards) */
-
-.daw-fx-chain {
-  position: relative;
-  flex: 1 1 0;
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  padding: var(--sp-2);
-  overflow-x: auto;
-  overflow-y: hidden;
-}
-
-.daw-add-plugin {
-  flex-shrink: 0;
-}
-
-.daw-device-card--bypassed .daw-device-card__params {
-  opacity: var(--alpha-muted);
-}
-
-.daw-device-card {
-  width: var(--layout-device-card-w);
-  min-width: var(--layout-device-card-w);
-  height: var(--layout-device-card-h);
-  display: flex;
-  flex-direction: column;
-  background: var(--bg-3);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--rad-md);
-  overflow: hidden;
-}
-
-.daw-device-card--diag {
-  border-color: var(--sem-solo);
-}
-
-.daw-device-card__header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-1);
-  height: 24px;
-  padding: 0 var(--sp-2);
-  background: var(--bg-2);
-  border-bottom: 1px solid var(--border-subtle);
-  font-size: var(--text-sm);
-  font-weight: 600;
-}
-
-.daw-device-card__title {
-  flex: 1 1 0;
-}
-
-.daw-device-card__params {
-  flex: 1 1 0;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--sp-1) var(--sp-2);
-  padding: var(--sp-2);
-  align-content: start;
 }
 
 .daw-param-cell {

@@ -26,7 +26,6 @@ export const GATE_GRAPH = defineGraph({
       <path className="daw-graph__band" data-part="hysteresis" />
       <path className="daw-graph__fill" data-part="fill" />
       <path className="daw-graph__curve daw-graph__curve--faint" data-part="closing" data-tip="Closes here" />
-      <path className="daw-graph__curve-glow" data-part="curve-glow" />
       <path className="daw-graph__curve" data-part="curve" />
       <text className="daw-graph__value" data-part="hud" x={W - 6} y={H - 16} textAnchor="end" />
     </>
@@ -54,7 +53,6 @@ export const GATE_GRAPH = defineGraph({
     const closed = gainToY(gateGainDb(v, -Infinity));
     const curve = `M0 ${closed}H${x}V${gainToY(0)}H${W}`;
     canvas.path("curve", curve);
-    canvas.path("curve-glow", curve);
     const closesX = inToX(v.threshold_db - GATE_HYSTERESIS_DB);
     canvas.path("closing", `M${x} ${gainToY(0)}H${closesX}V${closed}`);
     canvas.path("fill", `${curve}V${H}H0Z`);

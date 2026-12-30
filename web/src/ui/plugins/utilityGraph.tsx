@@ -35,7 +35,6 @@ export const UTILITY_GRAPH = defineGraph({
         </text>
       ))}
       <path className="daw-graph__fill" data-part="fill" />
-      <path className="daw-graph__curve-glow" data-part="curve-glow" />
       <path className="daw-graph__curve" data-part="curve" />
       <text className="daw-graph__value" data-part="hud" x={6} y={H - 26} textAnchor="start" />
     </>
@@ -62,7 +61,6 @@ export const UTILITY_GRAPH = defineGraph({
   draw(canvas, v) {
     const curve = tracePath(0, W, (x) => widthToY(utilitySideGain(v, xToHz(x)) * 100));
     canvas.path("curve", curve);
-    canvas.path("curve-glow", curve);
     canvas.path("fill", `${curve}V${widthToY(0)}H0Z`);
     canvas.move("width", WIDTH_NODE_X, widthToY(v.width_pct));
     canvas.move("mono", Math.max(6, hzToX(v.mono_below_hz)), widthToY(0));

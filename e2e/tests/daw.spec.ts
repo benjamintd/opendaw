@@ -782,7 +782,7 @@ test("adds the studio effects, picks a mode, and plays through them", async ({ b
   const chain = page.getByTestId("fx-device-chain");
   const names = ["Noise Gate", "Amp & Drive", "Chorus / Tremolo", "Utility", "True-Peak Limiter"];
   for (const [i, name] of names.entries()) {
-    await page.getByLabel("Add Plugin").selectOption({ label: name });
+    await chooseOption(page.getByLabel("Add Plugin"), name);
     await expect(chain.locator("article")).toHaveCount(i + 2);
   }
   const drive = chain.locator("article").filter({ hasText: "Amp & Drive" });
@@ -836,7 +836,7 @@ test("works the sampler's keys and the studio editors by hand", async ({ browser
 
   const names = ["Noise Gate", "Amp & Drive", "Chorus / Tremolo", "Utility", "True-Peak Limiter"];
   for (const [i, name] of names.entries()) {
-    await page.getByLabel("Add Plugin").selectOption({ label: name });
+    await chooseOption(page.getByLabel("Add Plugin"), name);
     await expect(chain.locator("article")).toHaveCount(i + 2);
   }
   const card = (name: string) => chain.locator("article").filter({ hasText: name });
@@ -900,10 +900,8 @@ test("ducks a synth under a muted kick, syncs an echo, and adds the filter and t
   await page.keyboard.press("2");
   const chain = page.getByTestId("fx-device-chain");
   const names = ["Compressor", "Stereo Delay", "Chorus / Tremolo", "Auto-Filter", "Tape / Lo-Fi", "Noise Gate"];
-  const options = await page.getByLabel("Add Plugin").locator("option").allTextContents();
   for (const [i, name] of names.entries()) {
-    expect(options).toContain(name);
-    await page.getByLabel("Add Plugin").selectOption({ label: name });
+    await chooseOption(page.getByLabel("Add Plugin"), name);
     await expect(chain.locator("article")).toHaveCount(i + 2);
   }
   const card = (name: string) => chain.locator("article").filter({ hasText: name });
@@ -1008,7 +1006,8 @@ test("makes a track from a preset, steps through others, and keeps a preset of o
   await page.getByRole("button", { name: "Undo" }).click();
   await expect(row("FM Donk Bass")).toHaveAttribute("aria-current", "true");
 
-  await card.getByRole("button", { name: "Save preset" }).click();
+  await card.getByRole("button", { name: / menu$/ }).click();
+  await page.getByRole("menuitem", { name: "Save preset…" }).click();
   await page.getByLabel("Preset name").fill("My Donk");
   await page.screenshot({ path: info.outputPath("save.png") });
   await page.keyboard.press("Enter");

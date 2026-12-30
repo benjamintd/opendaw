@@ -17,7 +17,6 @@ import type { DawController } from "../../state/dawStore";
 import { tempoMapOf } from "../../state/tempoChanges";
 import { createParamTaper } from "../tapers";
 import type { TimelineLink } from "../timelineLink";
-import { ALPHAS } from "../tokens";
 import { SegmentedParam, useLiveChoice } from "./editorKit";
 import { syncedRateHz } from "./fxDsp";
 import { defineGraph, tracePath } from "./graphSpec";
@@ -70,7 +69,6 @@ const SYNTH_FILTER_GRAPH = defineGraph({
       <path className="daw-graph__axis" d={`M0 ${fltDbToY(0)}H${FLT_W}`} />
       <path className="daw-graph__fill" data-part="fill" />
       <path className="daw-graph__curve daw-graph__curve--faint" data-part="env-curve" />
-      <path className="daw-graph__curve-glow" data-part="curve-glow" />
       <path className="daw-graph__curve" data-part="curve" />
       <text className="daw-graph__label" x={4} y={11}>
         LPF
@@ -90,7 +88,6 @@ const SYNTH_FILTER_GRAPH = defineGraph({
   draw(canvas, v) {
     const curve = tracePath(0, FLT_W, (x) => fltDbToY(lp2MagnitudeDb(fltXToHz(x), v.cutoff_hz, v.resonance_pct)));
     canvas.path("curve", curve);
-    canvas.path("curve-glow", curve);
     canvas.path("fill", `${curve}V${FLT_H}H0Z`);
 
     // Dotted envelope modulation preview showing where filter envelope sweeps cutoff.
@@ -137,7 +134,6 @@ const SYNTH_ENV_GRAPH = defineGraph({
       <path className="daw-graph__grid" d={`M0 ${(ENV_TOP + ENV_BOT) / 2}H${ENV_W}`} />
       <path className="daw-graph__axis" d={`M0 ${ENV_BOT}H${ENV_W}`} />
       <path className="daw-graph__fill" data-part="fill" />
-      <path className="daw-graph__curve-glow" data-part="curve-glow" />
       <path className="daw-graph__curve" data-part="curve" />
       <text className="daw-graph__label" x={4} y={11}>
         ADSR
@@ -192,7 +188,6 @@ const SYNTH_ENV_GRAPH = defineGraph({
 
     const curve = `M${x0.toFixed(1)} ${ENV_BOT}L${xa.toFixed(1)} ${ENV_TOP}L${xd.toFixed(1)} ${ys.toFixed(1)}L${xs.toFixed(1)} ${ys.toFixed(1)}L${xr.toFixed(1)} ${ENV_BOT}`;
     canvas.path("curve", curve);
-    canvas.path("curve-glow", curve);
     canvas.path("fill", `${curve}Z`);
     canvas.move("atk", xa, ENV_TOP);
     canvas.move("dec", xd, ys);
@@ -301,7 +296,6 @@ const SynthWaveScope: React.FC<{
   descriptor: PluginDescriptorDto;
   values: Record<string, number>;
 }> = ({ controller, pluginId, descriptor, values }) => {
-  const glowRef = useRef<SVGPathElement | null>(null);
   const curveRef = useRef<SVGPathElement | null>(null);
   const fillRef = useRef<SVGPathElement | null>(null);
   const badgeRef = useRef<SVGTextElement | null>(null);
@@ -325,7 +319,6 @@ const SynthWaveScope: React.FC<{
       return WAVE_MID - synthWaveSample(ph, engine, harm, timbre, morph, sub) * WAVE_AMP;
     });
     curveRef.current?.setAttribute("d", d);
-    glowRef.current?.setAttribute("d", d);
     fillRef.current?.setAttribute("d", `${d}V${WAVE_MID}H0Z`);
     const engIdx = Math.min(ENGINE_LABELS.length - 1, Math.max(0, Math.round(engine)));
     if (badgeRef.current) badgeRef.current.textContent = ENGINE_LABELS[engIdx].toUpperCase();
@@ -360,19 +353,8 @@ const SynthWaveScope: React.FC<{
 
   return (
     <svg className="daw-graph" width={WAVE_W} height={WAVE_H} aria-hidden="true" data-testid={`synth-wave-${pluginId}`}>
-      <defs>
-        <linearGradient id={`synth-wave-grad-${pluginId}`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="currentColor" stopOpacity={ALPHAS.tint} />
-          <stop offset="100%" stopColor="currentColor" stopOpacity={ALPHAS.hairline} />
-        </linearGradient>
-      </defs>
       <path className="daw-graph__grid" d={`M${WAVE_W / 2} 0V${WAVE_H}M0 ${WAVE_MID}H${WAVE_W}`} />
-      <path
-        ref={fillRef}
-        className="daw-graph__fill daw-graph__fill--grad"
-        fill={`url(#synth-wave-grad-${pluginId})`}
-      />
-      <path ref={glowRef} className="daw-graph__curve-glow" />
+      <path ref={fillRef} className="daw-graph__fill" />
       <path ref={curveRef} className="daw-graph__curve" />
       <text ref={badgeRef} className="daw-graph__value" x={6} y={12} />
     </svg>

@@ -1,7 +1,7 @@
 import React from "react";
 import { formatParamValue } from "../meters";
 import { DELAY_GRAPH } from "./delayGraph";
-import { Bay, editorControls, type EditorProps } from "./editorKit";
+import { KnobGrid, editorControls, type EditorProps } from "./editorKit";
 import { syncedDelayMs } from "./fxDsp";
 import { useTempoSync } from "./useTempoSync";
 
@@ -14,19 +14,15 @@ export const DelayEditor: React.FC<EditorProps> = (props) => {
   return (
     <>
       {graph(DELAY_GRAPH, { bpm })}
-      <div className="daw-plugin__bay">
-        <Bay title="Stereo Echo">
-          {segments("sync")}
-          <div className="daw-plugin__knob-row">
-            {knob("time_l_ms", "Time L", { size: "sm", ruledBy })}
-            {knob("time_r_ms", "Time R", { size: "sm", ruledBy })}
-          </div>
-          <div className="daw-plugin__knob-row">
-            {knob("feedback_pct", "Fdbk", { size: "sm" })}
-            {knob("high_cut_hz", "Hi Cut", { size: "sm" })}
-            {knob("mix_pct", "Mix", { size: "sm" })}
-          </div>
-        </Bay>
+      <div className="daw-effect__column">
+        {segments("sync")}
+        <KnobGrid columns={3}>
+          {knob("time_l_ms", "Left time", { ruledBy })}
+          {knob("time_r_ms", "Right time", { ruledBy })}
+          {knob("feedback_pct", "Feedback")}
+          {knob("high_cut_hz", "High cut")}
+          {knob("mix_pct", "Mix")}
+        </KnobGrid>
       </div>
     </>
   );

@@ -126,12 +126,12 @@
   --layout-lane-default-h: 72px;
   --layout-lane-expanded-h: 120px;
   --layout-clip-header-h: 16px;
-  --layout-dock-h: 260px;
-  --layout-dock-notes-h: 340px;
-  --layout-dock-tab-h: 28px;
+  --layout-dock-h: 276px;
+  --layout-dock-notes-h: 352px;
+  --layout-dock-tab-h: 40px;
   --layout-mixer-strip-w: 84px;
   --layout-device-card-w: 208px;
-  --layout-device-card-h: 216px;
+  --layout-device-card-h: 228px;
   --layout-right-drawer-w: 280px;
   --layout-preset-browser-w: 220px;
   --layout-toggle-size: 20px;

@@ -1,7 +1,7 @@
 import React from "react";
 import { sidechainSources } from "../../state/tracks";
 import { formatHz } from "../meters";
-import { Bay, editorControls, type EditorProps } from "./editorKit";
+import { KnobGrid, editorControls, type EditorProps } from "./editorKit";
 import { Select } from "../controls/Select";
 
 const formatLowCut = (hz: number) => (hz <= 20 ? "Off" : formatHz(hz));
@@ -18,7 +18,10 @@ export const SidechainControl: React.FC<EditorProps> = (props) => {
   const sources = sidechainSources(song, trackId, pluginId);
   const track = source === null ? undefined : song.tracks[source];
   return (
-    <Bay title="Sidechain">
+    <div className="daw-effect__column" role="group" aria-label="Sidechain">
+      <span className="daw-effect__label" aria-hidden="true">
+        Sidechain
+      </span>
       <div className="daw-sidechain__source">
         <Select
           className="daw-sidechain__select"
@@ -29,7 +32,7 @@ export const SidechainControl: React.FC<EditorProps> = (props) => {
           value={source ?? ""}
           onChange={(id) => void controller.setPluginSidechain(pluginId, id || null)}
           options={[
-            { value: "", label: "Int" },
+            { value: "", label: "Internal" },
             ...sources.map((t) => ({ value: t.id, label: t.name })),
             // It is still set, though it does nothing: the card says why.
             ...(source !== null && !sources.some((t) => t.id === source)
@@ -46,14 +49,13 @@ export const SidechainControl: React.FC<EditorProps> = (props) => {
           disabled={!isEditor || source === null}
           onClick={() => void controller.togglePluginSidechainTap(pluginId)}
         >
-          <span className="daw-led-toggle__led" aria-hidden="true" />
           <span aria-hidden="true">Pre</span>
         </button>
       </div>
-      <div className="daw-fx__knobs">
-        {knob("sc_hpf_hz", "Lo Cut", { size: "md", formatValue: formatLowCut })}
-        {knob("sc_lpf_hz", "Hi Cut", { size: "md", formatValue: formatHighCut })}
-      </div>
-    </Bay>
+      <KnobGrid columns={2}>
+        {knob("sc_hpf_hz", "Low cut", { formatValue: formatLowCut })}
+        {knob("sc_lpf_hz", "High cut", { formatValue: formatHighCut })}
+      </KnobGrid>
+    </div>
   );
 };

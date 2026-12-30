@@ -29,9 +29,10 @@ export interface KnobControlProps {
   param: ParamDescriptorDto;
   value: number;
   disabled: boolean;
-  /** Short hardware label (defaults to `param.name`). */
+  /** What stands above the knob (defaults to `param.name`). */
   shortLabel?: string;
-  size?: "sm" | "md" | "lg";
+  /** One size for all, `md`. Only the dense editors of the instruments use `sm`. */
+  size?: "sm" | "md";
   /** Bipolar arc radiating from center (e.g. EQ Gain, Filter Env, Tom Tune). */
   bipolar?: boolean;
   /** Track-accent dot color when automated. */
@@ -44,7 +45,7 @@ export interface KnobControlProps {
   parseValue?: (text: string) => number | null;
 }
 
-const SIZE_PX = { sm: 30, md: 36, lg: 44 } as const;
+const SIZE_PX = { sm: 30, md: 36 } as const;
 
 export const KnobControl: React.FC<KnobControlProps> = ({
   controller,
@@ -63,8 +64,7 @@ export const KnobControl: React.FC<KnobControlProps> = ({
   const px = SIZE_PX[size];
   const cx = px / 2;
   const cy = px / 2;
-  const trackR = px / 2 - 3;
-  const capR = px / 2 - 6.5;
+  const trackR = px / 2 - 2.5;
 
   const taper: TaperCurve = useMemo(() => createParamTaper(param), [param]);
   const format = useMemo(
@@ -86,7 +86,6 @@ export const KnobControl: React.FC<KnobControlProps> = ({
 
   const sliderRef = useRef<HTMLDivElement | null>(null);
   const arcRef = useRef<SVGPathElement | null>(null);
-  const glowRef = useRef<SVGPathElement | null>(null);
   const pointerGroupRef = useRef<SVGGElement | null>(null);
   const readoutRef = useRef<HTMLSpanElement | null>(null);
   const latestValueRef = useRef(value);
@@ -109,9 +108,7 @@ export const KnobControl: React.FC<KnobControlProps> = ({
       const clampedU = clamp01(u);
       const angle = START_ANGLE_DEG + clampedU * SWEEP_DEG;
       const originAngle = START_ANGLE_DEG + zeroU * SWEEP_DEG;
-      const d = arcPath(cx, cy, trackR, originAngle, angle);
-      arcRef.current?.setAttribute("d", d);
-      glowRef.current?.setAttribute("d", d);
+      arcRef.current?.setAttribute("d", arcPath(cx, cy, trackR, originAngle, angle));
       pointerGroupRef.current?.setAttribute("transform", `rotate(${angle.toFixed(2)} ${cx} ${cy})`);
       const text = format(val);
       if (readoutRef.current) readoutRef.current.textContent = text;
@@ -292,17 +289,9 @@ export const KnobControl: React.FC<KnobControlProps> = ({
       >
         <svg width={px} height={px} viewBox={`0 0 ${px} ${px}`} aria-hidden="true">
           <path className="daw-knob__track" d={trackBgD} />
-          <path ref={glowRef} className="daw-knob__arc-glow" d="" />
           <path ref={arcRef} className="daw-knob__arc" d="" />
-          <circle className="daw-knob__cap" cx={cx} cy={cy} r={capR} />
           <g ref={pointerGroupRef}>
-            <line
-              className="daw-knob__needle"
-              x1={cx}
-              y1={cy - capR + 2}
-              x2={cx}
-              y2={cy - capR + (size === "lg" ? 8 : 6)}
-            />
+            <line className="daw-knob__needle" x1={cx} y1={cy} x2={cx} y2={cy - trackR * 0.6} />
           </g>
         </svg>
       </div>

@@ -35,7 +35,6 @@ export const COMP_GRAPH = defineGraph({
       <path className="daw-graph__fill" data-part="fill" />
       <path className="daw-graph__guide" data-part="threshold-guide" />
       <path className="daw-graph__curve daw-graph__curve--faint" data-part="no-makeup" />
-      <path className="daw-graph__curve-glow" data-part="curve-glow" />
       <path className="daw-graph__curve" data-part="curve" />
       <text className="daw-graph__value" data-part="hud" x={6} y={13} textAnchor="start" />
     </>
@@ -67,7 +66,6 @@ export const COMP_GRAPH = defineGraph({
     const trace = (makeup_db: number) => tracePath(0, W, (x) => outToY(compOutputDb({ ...v, makeup_db }, xToIn(x))));
     const curve = trace(v.makeup_db);
     canvas.path("curve", curve);
-    canvas.path("curve-glow", curve);
     canvas.path("fill", `${curve}V${H}H0Z`);
     canvas.path("no-makeup", v.makeup_db === 0 ? "" : trace(0));
     const x = inToX(v.threshold_db);

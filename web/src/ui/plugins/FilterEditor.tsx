@@ -1,5 +1,5 @@
 import React from "react";
-import { Bay, editorControls, type EditorProps } from "./editorKit";
+import { KnobGrid, editorControls, type EditorProps } from "./editorKit";
 import { FILTER_GRAPH } from "./filterGraph";
 
 /** `formatHz` has no decimals, which hides what a slow rate is. */
@@ -11,22 +11,16 @@ export const FilterEditor: React.FC<EditorProps> = (props) => {
   return (
     <>
       {graph(FILTER_GRAPH)}
-      <div className="daw-plugin__bay">
-        <Bay title="Filter">
-          {segments("mode")}
-          <div className="daw-fx__knobs">
-            {knob("cutoff_hz", "Cutoff", { size: "lg" })}
-            {knob("resonance_pct", "Reso", { size: "lg" })}
-            {knob("mix_pct", "Mix", { size: "sm" })}
-          </div>
-        </Bay>
-        <Bay title="Sweep">
-          <div className="daw-plugin__knob-grid-2">
-            {knob("lfo_rate_hz", "Rate", { size: "md", formatValue: formatRate })}
-            {knob("lfo_depth_pct", "Depth", { size: "md" })}
-            {knob("env_amount_pct", "Env", { size: "md" })}
-          </div>
-        </Bay>
+      <div className="daw-effect__column">
+        {segments("mode")}
+        <KnobGrid columns={3}>
+          {knob("cutoff_hz", "Cutoff")}
+          {knob("resonance_pct", "Resonance")}
+          {knob("mix_pct", "Mix")}
+          {knob("lfo_rate_hz", "LFO rate", { formatValue: formatRate })}
+          {knob("lfo_depth_pct", "LFO depth")}
+          {knob("env_amount_pct", "Envelope")}
+        </KnobGrid>
       </div>
     </>
   );

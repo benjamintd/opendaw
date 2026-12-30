@@ -71,6 +71,14 @@ export function editorControls(props: EditorProps) {
   };
 }
 
+/** Knobs of an effect, in rows that line up. */
+export const KnobGrid: React.FC<{ columns: number; children: React.ReactNode }> = ({ columns, children }) => (
+  <div className="daw-knob-grid" style={{ gridTemplateColumns: `repeat(${columns}, auto)` }}>
+    {children}
+  </div>
+);
+
+/** A titled box of the instrument editors. */
 export const Bay: React.FC<{ title: string; children: React.ReactNode }> = ({ title, children }) => (
   <div className="daw-plugin__section" role="group" aria-label={title}>
     <div className="daw-plugin__section-head" aria-hidden="true">
@@ -175,7 +183,7 @@ export const SegmentedParam: React.FC<SwitchProps> = ({
   );
 };
 
-/** An on/off parameter as a labelled button with a light. */
+/** An on/off parameter as a labelled button. */
 export const ToggleParam: React.FC<SwitchProps & { label: string }> = ({
   controller,
   pluginId,
@@ -203,7 +211,6 @@ export const ToggleParam: React.FC<SwitchProps & { label: string }> = ({
       onClick={flip}
       onContextMenu={onContextMenu}
     >
-      <span className="daw-led-toggle__led" aria-hidden="true" />
       <span aria-hidden="true">{label}</span>
       <AutoDot color={automatedColor} />
     </button>

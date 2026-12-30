@@ -229,13 +229,17 @@ describe("preset browser", () => {
     await act(() => controller.setPluginParam(id, drive.param_id, 17));
 
     const card = within(screen.getByTestId(`device-card-${id}`));
-    fireEvent.click(card.getByRole("button", { name: "Save preset" }));
+    const openSave = () => {
+      fireEvent.click(card.getByRole("button", { name: "Amp & Drive menu" }));
+      fireEvent.click(screen.getByRole("menuitem", { name: "Save preset…" }));
+    };
+    openSave();
     fireEvent.change(card.getByLabelText("Preset name"), { target: { value: "  Dirt " } });
     fireEvent.click(card.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(card.queryByLabelText("Preset name")).toBeNull());
     expect(new LocalPresetStore(storage).getAll()[0]).toMatchObject({ name: "Dirt", plugin_uri: DRIVE });
     expect(Object.keys(new LocalPresetStore(storage).getAll()[0].params)).toHaveLength(plugin(DRIVE).params.length);
-    fireEvent.click(card.getByRole("button", { name: "Save preset" }));
+    openSave();
     fireEvent.change(card.getByLabelText("Preset name"), { target: { value: "dirt" } });
     expect(card.getByRole("button", { name: "Replace" })).toBeEnabled();
     fireEvent.keyDown(document, { key: "Escape" });
