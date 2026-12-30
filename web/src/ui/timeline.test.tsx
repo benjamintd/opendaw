@@ -260,6 +260,29 @@ describe("tempo lane", () => {
     expect(m.sync.appliedBatches).toHaveLength(0);
     expect(m.controller.getSnapshot().notice?.text).toBe("Too many tempo changes");
   });
+
+  it("places and drags a tempo change off-grid with Cmd held in one undo step", async () => {
+    const m = await mount(withRubato([[3_840, 90]]));
+    act(() => m.controller.setSnapGrid("1/4"));
+    const x0 = m.beat * 8 + 17; // 401 px = 8,020 ticks (off 1/4 and 1/16 grid)
+    const x1 = x0 + 6; // 407 px = 8,140 ticks
+    fireEvent.pointerDown(m.canvas, { pointerId: 1, button: 0, clientX: x0, clientY: LANE_Y, metaKey: true });
+    fireEvent.pointerMove(m.canvas, { pointerId: 1, clientX: x1, clientY: LANE_Y - 20, metaKey: true });
+    fireEvent.pointerUp(m.canvas, { pointerId: 1, clientX: x1, clientY: LANE_Y - 20, metaKey: true });
+    await vi.waitFor(() =>
+      expect(m.changes()).toEqual([
+        [0, 120],
+        [3_840, 90],
+        [8_140, 100],
+      ]),
+    );
+    expect(m.sync.appliedBatches).toHaveLength(1);
+    await m.controller.undo();
+    expect(m.changes()).toEqual([
+      [0, 120],
+      [3_840, 90],
+    ]);
+  });
 });
 
 describe("timeline interaction", () => {
@@ -449,6 +472,183 @@ describe("timeline interaction", () => {
     act(() => void m.controller.showAutomationLane({ kind: "track_gain", trackId: m.view().rows.tracks[0].track.id }));
     expect(scroller.scrollTop).toBe(LANE_PX);
   });
+
+  it("moves clips off-grid with Cmd held, toggles Cmd mid-drag, clamps cleanly, and undoes in one step", async () => {
+    const m = await mount();
+    act(() => m.controller.setSnapGrid("1/4"));
+
+    // 17 px @ 20 ticks/px = 340 ticks (off 1/4 grid = 960 ticks).
+    fireEvent.pointerDown(m.canvas, { pointerId: 1, button: 0, clientX: 60, clientY: laneY(0), metaKey: true });
+    fireEvent.pointerMove(m.canvas, { pointerId: 1, clientX: 77, clientY: laneY(0), metaKey: true });
+    fireEvent.pointerUp(m.canvas, { pointerId: 1, clientX: 77, clientY: laneY(0), metaKey: true });
+    await vi.waitFor(() => expect(m.clip("Kit Loop A").start).toEqual({ type: "ticks", value: 340 }));
+    expect(m.sync.appliedBatches).toHaveLength(1);
+    await m.controller.undo();
+    expect(m.clip("Kit Loop A").start).toEqual({ type: "ticks", value: 0 });
+
+    const batchesBeforeMidDrag = m.sync.appliedBatches.length;
+    // Start without Cmd, press Cmd mid-drag, release to snap, press again to free -> 1 undo step.
+    fireEvent.pointerDown(m.canvas, { pointerId: 2, button: 0, clientX: 60, clientY: laneY(0) });
+    fireEvent.pointerMove(m.canvas, { pointerId: 2, clientX: 115, clientY: laneY(0), metaKey: true });
+    fireEvent.pointerMove(m.canvas, { pointerId: 2, clientX: 115, clientY: laneY(0), metaKey: false });
+    fireEvent.pointerMove(m.canvas, { pointerId: 2, clientX: 121, clientY: laneY(0), metaKey: true });
+    fireEvent.pointerUp(m.canvas, { pointerId: 2, clientX: 121, clientY: laneY(0), metaKey: true });
+    await vi.waitFor(() => expect(m.clip("Kit Loop A").start).toEqual({ type: "ticks", value: 1220 }));
+    expect(m.sync.appliedBatches).toHaveLength(batchesBeforeMidDrag + 1);
+
+    // Dragging left past tick 0 with Cmd held clamps cleanly to 0.
+    fireEvent.pointerDown(m.canvas, { pointerId: 3, button: 0, clientX: 120, clientY: laneY(0), metaKey: true });
+    fireEvent.pointerMove(m.canvas, { pointerId: 3, clientX: 0, clientY: laneY(0), metaKey: true });
+    fireEvent.pointerUp(m.canvas, { pointerId: 3, clientX: 0, clientY: laneY(0), metaKey: true });
+    await vi.waitFor(() => expect(m.clip("Kit Loop A").start).toEqual({ type: "ticks", value: 0 }));
+  });
+
+  it("preserves finer sample start on audio clips when moving vertically or off-grid", async () => {
+    const song = createDemoSongState();
+    const kit = Object.values(song.clips).find((c) => c.name === "Kit Loop A")!;
+    kit.start = { type: "samples", value: 48_123 };
+    const m = await mount("editor", song);
+    act(() => m.controller.setSnapGrid("1/4"));
+
+    // Vertical track move keeps the exact sub-tick sample position.
+    fireEvent.pointerDown(m.canvas, { pointerId: 1, button: 0, clientX: 140, clientY: laneY(0), metaKey: true });
+    fireEvent.pointerMove(m.canvas, { pointerId: 1, clientX: 140, clientY: laneY(2), metaKey: true });
+    fireEvent.pointerUp(m.canvas, { pointerId: 1, clientX: 140, clientY: laneY(2), metaKey: true });
+    await vi.waitFor(() => expect(m.sync.appliedBatches).toHaveLength(1));
+    expect(m.clip("Kit Loop A")).toMatchObject({
+      start: { type: "samples", value: 48_123 },
+      track_id: m.track("Guitar").id,
+    });
+
+    // Horizontal Cmd+Drag keeps sample representation and lands off-grid (1924 + 340 = 2264 ticks = 56,600 samples).
+    fireEvent.pointerDown(m.canvas, { pointerId: 2, button: 0, clientX: 140, clientY: laneY(2), metaKey: true });
+    fireEvent.pointerMove(m.canvas, { pointerId: 2, clientX: 157, clientY: laneY(2), metaKey: true });
+    fireEvent.pointerUp(m.canvas, { pointerId: 2, clientX: 157, clientY: laneY(2), metaKey: true });
+    await vi.waitFor(() => expect(m.sync.appliedBatches).toHaveLength(2));
+    expect(m.clip("Kit Loop A").start).toEqual({ type: "samples", value: 56_600 });
+  });
+
+  it("trims audio clips and resizes MIDI clips off-grid with Cmd held in one undo step", async () => {
+    const m = await mount();
+    act(() => m.controller.setSnapGrid("1/4"));
+
+    // Audio left trim: x=2 -> x=17 (340 ticks = 8,500 samples) at header Y=34 (no fade handle overlap).
+    fireEvent.pointerDown(m.canvas, { pointerId: 1, button: 0, clientX: 2, clientY: RULER_PX + 10, metaKey: true });
+    fireEvent.pointerMove(m.canvas, { pointerId: 1, clientX: 17, clientY: RULER_PX + 10, metaKey: true });
+    fireEvent.pointerUp(m.canvas, { pointerId: 1, clientX: 17, clientY: RULER_PX + 10, metaKey: true });
+    await vi.waitFor(() => expect(m.sync.appliedBatches).toHaveLength(1));
+    expect(m.clip("Kit Loop A")).toMatchObject({
+      start: { type: "ticks", value: 340 },
+      asset_offset_samples: 8_500,
+      length_samples: 384_000 - 8_500,
+    });
+    await m.controller.undo();
+    expect(m.clip("Kit Loop A")).toMatchObject({
+      start: { type: "ticks", value: 0 },
+      length_samples: 384_000,
+    });
+
+    const batchesBeforeRightTrim = m.sync.appliedBatches.length;
+    // Audio right trim: toggle Cmd mid-drag, x=766 -> x=751 (15,020 ticks = 375,500 samples).
+    fireEvent.pointerDown(m.canvas, { pointerId: 2, button: 0, clientX: 766, clientY: RULER_PX + 10 });
+    fireEvent.pointerMove(m.canvas, { pointerId: 2, clientX: 751, clientY: RULER_PX + 10, metaKey: false });
+    fireEvent.pointerMove(m.canvas, { pointerId: 2, clientX: 751, clientY: RULER_PX + 10, metaKey: true });
+    fireEvent.pointerUp(m.canvas, { pointerId: 2, clientX: 751, clientY: RULER_PX + 10, metaKey: true });
+    await vi.waitFor(() => expect(m.sync.appliedBatches).toHaveLength(batchesBeforeRightTrim + 1));
+    expect(m.clip("Kit Loop A")).toMatchObject({ length_samples: 375_500 });
+
+    // MIDI clip right-edge resize off-grid with Cmd held.
+    cleanup();
+    const song = createDemoSongState();
+    const drums = Object.values(song.tracks).find((t) => t.name === "Drums")!;
+    drums.kind = "midi";
+    const kit = Object.values(song.clips).find((c) => c.name === "Kit Loop A")!;
+    song.clips[kit.id] = {
+      id: kit.id,
+      name: kit.name,
+      track_id: drums.id,
+      start: { type: "ticks", value: 0 },
+      mute: false,
+      deleted: false,
+      kind: "midi",
+      length_ticks: 3_840,
+      offset_ticks: 0,
+    };
+    const midi = await mount("editor", song);
+    act(() => midi.controller.setSnapGrid("1/4"));
+    // 3,840 ticks @ 0.05 px/tick = 192 px; drag right edge to 209 px = 4,180 ticks.
+    fireEvent.pointerDown(midi.canvas, { pointerId: 3, button: 0, clientX: 190, clientY: laneY(0), metaKey: true });
+    fireEvent.pointerMove(midi.canvas, { pointerId: 3, clientX: 209, clientY: laneY(0), metaKey: true });
+    fireEvent.pointerUp(midi.canvas, { pointerId: 3, clientX: 209, clientY: laneY(0), metaKey: true });
+    await vi.waitFor(() => expect(midi.sync.appliedBatches).toHaveLength(1));
+    expect(midi.clip("Kit Loop A")).toMatchObject({ kind: "midi", length_ticks: 4_180 });
+    await midi.controller.undo();
+    expect(midi.clip("Kit Loop A")).toMatchObject({ kind: "midi", length_ticks: 3_840 });
+  });
+
+  it("drags/resizes the loop range and scrubs the playhead off-grid with Cmd held", async () => {
+    const m = await mount();
+    act(() => {
+      m.controller.setSnapGrid("1/4");
+      m.controller.setLoopRange(0, 96_000, true);
+    });
+
+    // Resize loop end edge (x = 192) to x = 209 (4,180 ticks = 104,500 samples) with Cmd held.
+    fireEvent.pointerDown(m.canvas, { pointerId: 1, button: 0, clientX: 192, clientY: 3, metaKey: true });
+    fireEvent.pointerMove(m.canvas, { pointerId: 1, clientX: 209, clientY: 3, metaKey: true });
+    fireEvent.pointerUp(m.canvas, { pointerId: 1, clientX: 209, clientY: 3, metaKey: true });
+    expect(m.controller.getSnapshot()).toMatchObject({ loopStartSample: 0, loopEndSample: 104_500 });
+
+    // Move loop body (x = 100) right by +13 px (260 ticks = 6,500 samples) with Cmd held.
+    fireEvent.pointerDown(m.canvas, { pointerId: 2, button: 0, clientX: 100, clientY: 3 });
+    fireEvent.pointerMove(m.canvas, { pointerId: 2, clientX: 113, clientY: 3, metaKey: true });
+    fireEvent.pointerUp(m.canvas, { pointerId: 2, clientX: 113, clientY: 3, metaKey: true });
+    expect(m.controller.getSnapshot()).toMatchObject({ loopStartSample: 6_500, loopEndSample: 111_000 });
+
+    // Draw a new loop range off-grid with Cmd held (301 px -> 355 px = 150,500 -> 177,500 samples).
+    fireEvent.pointerDown(m.canvas, { pointerId: 3, button: 0, clientX: 301, clientY: 3, metaKey: true });
+    fireEvent.pointerMove(m.canvas, { pointerId: 3, clientX: 355, clientY: 3, metaKey: true });
+    fireEvent.pointerUp(m.canvas, { pointerId: 3, clientX: 355, clientY: 3, metaKey: true });
+    expect(m.controller.getSnapshot()).toMatchObject({ loopStartSample: 150_500, loopEndSample: 177_500 });
+
+    // Scrub playhead on ruler (y = 16): Cmd mid-drag frees, releasing snaps back to 1/4 grid.
+    fireEvent.pointerDown(m.canvas, { pointerId: 4, button: 0, clientX: 10, clientY: 16 });
+    fireEvent.pointerMove(m.canvas, { pointerId: 4, clientX: 61, clientY: 16, metaKey: true });
+    expect(m.audio.commands.at(-1)).toEqual({ kind: "seek", sample: 30_500 });
+    fireEvent.pointerMove(m.canvas, { pointerId: 4, clientX: 61, clientY: 16, metaKey: false });
+    expect(m.audio.commands.at(-1)).toEqual({ kind: "seek", sample: 24_000 });
+    fireEvent.pointerUp(m.canvas, { pointerId: 4, clientX: 61, clientY: 16, metaKey: false });
+  });
+
+  it("drags automation points off-grid with Cmd held via the shared helper in one undo step", async () => {
+    const m = await mount();
+    act(() => m.controller.setSnapGrid("1/4"));
+    const drums = m.track("Drums");
+    fireEvent.click(screen.getByTestId(`toggle-auto-lanes-${drums.id}`));
+    const [lane] = visibleAutomationLanes(m.view(), m.controller.getAutomationIndex(), null);
+    const y = valueToLaneY(lane.topPx, AUTO_PX, lane.meta.taper, lane.meta.defaultValue);
+
+    // Click at beat 2 (x = 96, tick = 1920) to insert anchor + breakpoint.
+    const ptX = m.beat() * 2;
+    fireEvent.pointerDown(m.canvas, { pointerId: 1, button: 0, clientX: ptX, clientY: y });
+    fireEvent.pointerUp(m.canvas, { pointerId: 1, clientX: ptX, clientY: y });
+    await vi.waitFor(() => expect(m.sync.appliedBatches).toHaveLength(1));
+
+    // Drag the breakpoint at tick 1920 by +17 px (+340 ticks -> 2260) with Cmd held.
+    fireEvent.pointerDown(m.canvas, { pointerId: 2, button: 0, clientX: ptX, clientY: y, metaKey: true });
+    fireEvent.pointerMove(m.canvas, { pointerId: 2, clientX: ptX + 17, clientY: y, metaKey: true });
+    fireEvent.pointerUp(m.canvas, { pointerId: 2, clientX: ptX + 17, clientY: y, metaKey: true });
+    await vi.waitFor(() => expect(m.sync.appliedBatches).toHaveLength(2));
+
+    const ticks = () =>
+      Object.values(m.crdt.getSongState().automation_points)
+        .filter((p) => !p.deleted)
+        .map((p) => p.tick)
+        .sort((a, b) => a - b);
+    expect(ticks()).toEqual([0, 2260]);
+    await m.controller.undo();
+    expect(ticks()).toEqual([0, 1920]);
+  });
 });
 
 describe("take lanes", () => {
@@ -629,5 +829,21 @@ describe("take lanes", () => {
     const filled = (n: number) => calls.filter((c) => c.op === "fillRect" && c.args[1] === takeY(n) - TAKE_PX / 2 + 2 && c.args[3] === 35);
     expect([1, 2, 3].map((n) => filled(n).length)).toEqual([1, 0, 1]);
     expect(filled(1)[0].args[0]).toBeCloseTo(sampleToX(view, 96_000), 3);
+  });
+
+  it("swipes takes off-grid with Cmd held in one undo step", async () => {
+    const m = await mount();
+    act(() => m.controller.setSnapGrid("1/4"));
+    m.pressBadge();
+    const x = m.box().x;
+    // Drag off the 1/4 grid (24,000 sample multiples) with Cmd held.
+    m.drag([x + m.beat * 4 + 7, takeY(1)], [x + m.beat * 6 + 11, takeY(1)], { metaKey: true });
+    await vi.waitFor(() => expect(m.sync.appliedBatches).toHaveLength(1));
+    expect(m.heard()).toEqual(["Take 3", "Take 1", "Take 3"]);
+    const chosen = Object.values(m.snap().song.clips).find((c) => c.name === "Take 1" && !c.mute && !c.deleted)!;
+    // Start is 4 beats + 7 px (3,500 samples) past the clip start, not aligned to 24,000-sample 1/4 grid.
+    expect(m.controller.clipStartSample(chosen) % 24_000).toBe(3_500);
+    await m.controller.undo();
+    expect(m.heard()).toEqual(["Take 3"]);
   });
 });

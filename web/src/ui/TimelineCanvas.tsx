@@ -4,7 +4,15 @@
  */
 
 import React, { useEffect, useRef, useState } from "react";
-import { createTelemetryView, type ActorId, type AssetHash, type EntityId, type TimelinePosDto } from "../contracts";
+import {
+  MAX_SONG_SAMPLES,
+  MAX_SONG_TICKS,
+  createTelemetryView,
+  type ActorId,
+  type AssetHash,
+  type EntityId,
+  type TimelinePosDto,
+} from "../contracts";
 import { clampAutomationTick, sanitizeAutomationValue, type AutomationLaneMeta } from "../state/automation";
 import type { ClipMove, DawController, DawUiSnapshot } from "../state/dawStore";
 import { MIN_SWIPE_SAMPLES } from "../state/comp";
@@ -29,7 +37,8 @@ import { addTrackItems, automationLaneMenuItems, automationMenuItems, clipMenuIt
 import type { MeterRegistry } from "./meterRegistry";
 import { takesInRow, type TakeRow } from "./rowLayout";
 import { formatAudioLoad, formatPosition } from "./meters";
-import { tempoChangeAt, tempoMapOf } from "../state/tempoChanges";
+import { clampTempoTick, tempoChangeAt, tempoMapOf } from "../state/tempoChanges";
+import { isMacContextClick, isSnapBypassed, resolveDragTick } from "./snapBypass";
 import { stepDragNorm } from "./tapers";
 import { draggedBpmMilli } from "./tempoLane";
 import { applyFollowScrollX, wheelTimeline, type TimelineLink } from "./timelineLink";
@@ -66,13 +75,18 @@ export interface TimelineCanvasProps {
 
 type CanvasHit = Exclude<TimelineHit, { kind: "automation-lane" }> | AutomationHit;
 
+interface TimelineDragMods {
+  shiftKey: boolean;
+  bypassSnap: boolean;
+}
+
 interface Drag {
   pointerId: number;
   startX: number;
   startY: number;
   moved: boolean;
   /** Previews the drag; runs only once the pointer has moved past the threshold. */
-  move(x: number, y: number, mods: { shiftKey: boolean; rawTick: boolean }): void;
+  move(x: number, y: number, mods: TimelineDragMods): void;
   /** Commits it. `moved` is false for a plain click. */
   end(moved: boolean): void;
 }
@@ -277,25 +291,36 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
     draftRef.current = { ...EMPTY_DRAFT, ...partial };
   };
 
-  const snapSample = (x: number): number =>
-    controller.crdt.tickToSample(controller.snapTick(xToTick(currentView(), x)));
+  const sampleAt = (x: number, bypassSnap = false): number => {
+    const tick = Math.min(
+      MAX_SONG_TICKS,
+      Math.max(0, resolveDragTick(controller, xToTick(currentView(), x), bypassSnap)),
+    );
+    return Math.min(MAX_SONG_SAMPLES, Math.max(0, controller.crdt.tickToSample(tick)));
+  };
 
-  const beginLoopDrag = (part: "start" | "end" | "body" | "none", startX: number) => {
+  const beginLoopDrag = (part: "start" | "end" | "body" | "none", startX: number, bypassAtDown: boolean) => {
     const { loopStartSample, loopEndSample } = snapshotRef.current;
     const { crdt } = controller;
     const startTick = crdt.sampleToTick(loopStartSample);
     const lengthTicks = crdt.sampleToTick(loopEndSample) - startTick;
     const grabTick = xToTick(currentView(), startX);
-    const pressedSample = snapSample(startX);
+    const pressedSample = sampleAt(startX, bypassAtDown);
     let range = { startSample: loopStartSample, endSample: loopEndSample };
-    const move = (x: number) => {
+    const move = (x: number, _y: number, mods: TimelineDragMods) => {
       if (part === "body") {
-        const tick = Math.max(0, controller.snapTick(startTick + xToTick(currentView(), x) - grabTick));
-        range = { startSample: crdt.tickToSample(tick), endSample: crdt.tickToSample(tick + lengthTicks) };
+        const tick = Math.min(
+          MAX_SONG_TICKS,
+          Math.max(0, resolveDragTick(controller, startTick + xToTick(currentView(), x) - grabTick, mods.bypassSnap)),
+        );
+        range = {
+          startSample: Math.min(MAX_SONG_SAMPLES, crdt.tickToSample(tick)),
+          endSample: Math.min(MAX_SONG_SAMPLES, crdt.tickToSample(Math.min(MAX_SONG_TICKS, tick + lengthTicks))),
+        };
       } else {
         // Dragging one edge past the other swaps them.
         const fixed = part === "start" ? loopEndSample : part === "end" ? loopStartSample : pressedSample;
-        const dragged = snapSample(x);
+        const dragged = sampleAt(x, mods.bypassSnap);
         range = { startSample: Math.min(fixed, dragged), endSample: Math.max(fixed, dragged) };
       }
       setDraft({ loop: range });
@@ -312,16 +337,20 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
   };
 
   /** Drags the change under the pointer, or a new one where there is none. */
-  const beginTempoDrag = (hitTick: number | null, startX: number, startY: number) => {
+  const beginTempoDrag = (hitTick: number | null, startX: number, startY: number, bypassAtDown: boolean) => {
     const snap = snapshotRef.current;
     if (snap.role !== "editor" || snap.recordingPhase !== "idle") return { move: () => {}, end: () => {} };
-    const tick = hitTick ?? controller.snapTick(xToTick(currentView(), startX));
-    const from = tempoChangeAt(snap.song, tick);
+    let tick = hitTick ?? clampTempoTick(resolveDragTick(controller, xToTick(currentView(), startX), bypassAtDown));
+    let from = tempoChangeAt(snap.song, tick);
     // In the middle of a ramp the drag starts from the tempo there.
     const start = from.tick === tick ? from.bpmMilli : tempoMapOf(snap.song).getBpmMilliAtTick(tick);
     let bpmMilli = start;
     setDraft({ tempo: { tick, bpmMilli, curve: from.curve } });
-    const move = (_x: number, y: number) => {
+    const move = (x: number, y: number, mods: TimelineDragMods) => {
+      if (hitTick === null) {
+        tick = clampTempoTick(resolveDragTick(controller, xToTick(currentView(), x), mods.bypassSnap));
+        from = tempoChangeAt(snap.song, tick);
+      }
       bpmMilli = draggedBpmMilli(start, y - startY);
       setDraft({ tempo: { tick, bpmMilli, curve: from.curve } });
     };
@@ -350,8 +379,9 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
   const beginClipEndDrag = ({ clip, startSample }: ClipBox) => {
     const startTick = controller.crdt.sampleToTick(startSample);
     let lengthTicks: number | null = null;
-    const move = (x: number) => {
-      lengthTicks = Math.max(1, controller.snapTick(xToTick(currentView(), x)) - startTick);
+    const move = (x: number, _y: number, mods: TimelineDragMods) => {
+      const endTick = Math.min(MAX_SONG_TICKS, resolveDragTick(controller, xToTick(currentView(), x), mods.bypassSnap));
+      lengthTicks = Math.max(1, Math.round(endTick - startTick));
       setDraft({ clipEnd: { clipId: clip.id, endSample: controller.crdt.tickToSample(startTick + lengthTicks) } });
     };
     const end = () => {
@@ -372,10 +402,9 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
     const origEnd = origStart + origLen;
     let commitTarget: { start?: TimelinePosDto; deltaSamples?: number; lengthSamples?: number } | null = null;
 
-    const move = (x: number, _y: number, mods: { shiftKey: boolean; rawTick: boolean }) => {
+    const move = (x: number, _y: number, mods: TimelineDragMods) => {
       const view = currentView();
-      const rawTick = xToTick(view, x);
-      const snappedTick = mods.rawTick ? Math.round(rawTick) : controller.snapTick(rawTick);
+      const snappedTick = resolveDragTick(controller, xToTick(view, x), mods.bypassSnap);
       const targetSample = Math.round(controller.crdt.tickToSample(snappedTick));
 
       if (edge === "left") {
@@ -461,7 +490,7 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
     let u = CLIP_GAIN_TAPER.valueToU(clip.gain_db);
     let lastY = startY;
     let latestDb: number | null = null;
-    const move = (_x: number, y: number, mods: { shiftKey: boolean; rawTick: boolean }) => {
+    const move = (_x: number, y: number, mods: TimelineDragMods) => {
       const dy = lastY - y;
       lastY = y;
       u = stepDragNorm(u, dy, span, mods.shiftKey);
@@ -498,13 +527,15 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
       lane: lanes.findIndex((t) => t.id === clip.track_id),
     }));
     const firstTick = Math.min(...origins.map((o) => o.tick));
+    const lastTick = Math.max(...origins.map((o) => o.tick));
     const originLane = lanes.findIndex((t) => t.id === box.clip.track_id);
     let moves: ClipMove[] = [];
-    const move = (x: number, y: number) => {
+    const move = (x: number, y: number, mods: TimelineDragMods) => {
       if (role !== "editor" || origins.length === 0) return;
       const view = currentView();
-      const snapped = controller.snapTick(originTick + xToTick(view, x) - grabTick);
-      const deltaTicks = Math.max(-firstTick, snapped - originTick);
+      const targetTick = resolveDragTick(controller, originTick + xToTick(view, x) - grabTick, mods.bypassSnap);
+      const sideways = Math.abs(x - startX) < DRAG_THRESHOLD_PX;
+      const deltaTicks = Math.min(MAX_SONG_TICKS - lastTick, Math.max(-firstTick, sideways ? 0 : targetTick - originTick));
       const target = trackAtY(view, y);
       const laneDelta = target ? lanes.indexOf(target) - originLane : 0;
       // Audio stays on audio tracks and notes on MIDI tracks.
@@ -513,8 +544,14 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
         const newTick = tick + deltaTicks;
         const start: TimelinePosDto =
           clip.start.type === "ticks"
-            ? { type: "ticks", value: Math.round(newTick) }
-            : { type: "samples", value: deltaTicks === 0 ? clip.start.value : Math.round(crdt.tickToSample(newTick)) };
+            ? { type: "ticks", value: Math.min(MAX_SONG_TICKS, Math.max(0, Math.round(newTick))) }
+            : {
+                type: "samples",
+                value:
+                  deltaTicks === 0
+                    ? clip.start.value
+                    : Math.min(MAX_SONG_SAMPLES, Math.max(0, Math.round(crdt.tickToSample(newTick)))),
+              };
         return { clipId: clip.id, start, trackId: allFit ? lanes[lane + laneDelta].id : clip.track_id };
       });
       setDraft({
@@ -564,18 +601,17 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
   };
 
   /** Chooses the part of a take that the pointer goes over. A click only selects. */
-  const beginSwipe = (row: TakeRow, piece: TakePiece | null, startX: number, rawTick: boolean) => {
+  const beginSwipe = (row: TakeRow, piece: TakePiece | null, startX: number, bypassAtDown: boolean) => {
     controller.selectTrack(row.track.id);
     const { role } = snapshotRef.current;
-    const sampleAt = (x: number, raw: boolean) => (raw ? xToSample(currentView(), x) : snapSample(x));
     let range: { startSample: number; endSample: number } | null = null;
-    const move = (x: number, _y: number, mods: { rawTick: boolean }) => {
+    const move = (x: number, _y: number, mods: TimelineDragMods) => {
       if (role !== "editor") return;
-      const from = sampleAt(startX, rawTick || mods.rawTick);
-      const to = sampleAt(x, mods.rawTick);
+      const from = sampleAt(startX, bypassAtDown || mods.bypassSnap);
+      const to = sampleAt(x, mods.bypassSnap);
       // Within one grid step the swipe is not empty, but that step.
       range = { startSample: Math.min(from, to), endSample: Math.max(from, to) };
-      if (from === to && !mods.rawTick) {
+      if (from === to && !mods.bypassSnap) {
         const at = xToSample(currentView(), x);
         const [before, after] = controller.gridStepAt(at);
         range = { startSample: before, endSample: Math.max(after, before + MIN_SWIPE_SAMPLES) };
@@ -624,11 +660,11 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
     let deltaU = 0;
     let latest: AutomationPointDraft[] = [];
 
-    const move = (x: number, y: number, mods: { shiftKey: boolean; rawTick: boolean }) => {
+    const move = (x: number, y: number, mods: TimelineDragMods) => {
       if (role !== "editor") return;
       const view = currentView();
       const rawTargetTick = point.tick + (xToTick(view, x) - grabTick);
-      const targetTick = mods.rawTick ? Math.round(rawTargetTick) : controller.snapTick(rawTargetTick);
+      const targetTick = resolveDragTick(controller, rawTargetTick, mods.bypassSnap);
       const deltaTick = Math.max(-minOriginTick, targetTick - point.tick);
 
       const dy = lastY - y;
@@ -673,7 +709,7 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
     right: { id: EntityId; tick: number; value: number },
     startX: number,
     startY: number,
-    rawTickAtDown: boolean,
+    bypassAtDown: boolean,
   ) => {
     const { role } = controller.getSnapshot();
     const { span } = laneVerticalSpan(lane.topPx, lane.heightPx);
@@ -683,7 +719,7 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
     let deltaU = 0;
     let latest: AutomationPointDraft[] = [];
 
-    const move = (_x: number, y: number, mods: { shiftKey: boolean; rawTick: boolean }) => {
+    const move = (_x: number, y: number, mods: TimelineDragMods) => {
       if (role !== "editor") return;
       const dy = lastY - y;
       lastY = y;
@@ -721,8 +757,7 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
       } else {
         // Plain click on segment inserts a new breakpoint at the clicked position.
         const view = currentView();
-        const rawTick = xToTick(view, startX);
-        const tick = rawTickAtDown ? Math.round(rawTick) : controller.snapTick(rawTick);
+        const tick = resolveDragTick(controller, xToTick(view, startX), bypassAtDown);
         const val = laneYToValue(lane.topPx, lane.heightPx, lane.meta.taper, startY, lane.meta.step);
         void controller.addAutomationPoint(lane.meta.target, tick, val, {
           curve: lane.meta.defaultCurve,
@@ -733,13 +768,12 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
     return { move, end };
   };
 
-  const beginAutoBaselineClick = (lane: AutomationLaneLayout, startX: number, startY: number, rawTickAtDown: boolean) => {
+  const beginAutoBaselineClick = (lane: AutomationLaneLayout, startX: number, startY: number, bypassAtDown: boolean) => {
     const { role } = controller.getSnapshot();
     const end = (moved: boolean) => {
       if (moved || role !== "editor") return;
       const view = currentView();
-      const rawTick = xToTick(view, startX);
-      const tick = rawTickAtDown ? Math.round(rawTick) : controller.snapTick(rawTick);
+      const tick = resolveDragTick(controller, xToTick(view, startX), bypassAtDown);
       const val = laneYToValue(lane.topPx, lane.heightPx, lane.meta.taper, startY, lane.meta.step);
       void controller.addAutomationPoint(lane.meta.target, tick, val, {
         curve: lane.meta.defaultCurve,
@@ -795,13 +829,13 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
     if (dragRef.current) return;
     const [x, y] = localPoint(e);
     const hit = hitAt(currentView(), x, y);
-    const at = snapSample(x);
+    const at = sampleAt(x, false);
     if (hit.kind === "loop" || hit.kind === "ruler") {
       openMenu(e, rulerMenuItems(controller, snapshotRef.current, at));
       return;
     }
     if (hit.kind === "tempo") {
-      const tick = hit.tick ?? controller.snapTick(xToTick(currentView(), x));
+      const tick = hit.tick ?? resolveDragTick(controller, xToTick(currentView(), x), false);
       openMenu(e, tempoMenuItems(controller, snapshotRef.current, tick));
       return;
     }
@@ -878,24 +912,27 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
     x: number,
     y: number,
     shiftKey: boolean,
-    rawTick: boolean,
+    bypassSnap: boolean,
     altKey: boolean,
-  ): { move(x: number, y: number, mods: { shiftKey: boolean; rawTick: boolean }): void; end(moved: boolean): void } => {
+  ): { move(x: number, y: number, mods: TimelineDragMods): void; end(moved: boolean): void } => {
     if ("lane" in hit) focusLane(hit.lane);
     switch (hit.kind) {
       case "loop":
-        return beginLoopDrag(hit.part, x);
+        return beginLoopDrag(hit.part, x, bypassSnap);
       case "ruler":
-        controller.seekToSample(snapSample(x));
-        return { move: (px) => controller.seekToSample(snapSample(px)), end: () => undefined };
+        controller.seekToSample(sampleAt(x, bypassSnap));
+        return {
+          move: (px, _py, mods) => controller.seekToSample(sampleAt(px, mods.bypassSnap)),
+          end: () => undefined,
+        };
       case "tempo":
-        return beginTempoDrag(hit.tick, x, y);
+        return beginTempoDrag(hit.tick, x, y, bypassSnap);
       case "auto-point":
         return beginAutoPointDrag(hit.lane, hit.point, x, y, shiftKey);
       case "auto-segment":
-        return beginAutoSegmentDrag(hit.lane, hit.left, hit.right, x, y, rawTick);
+        return beginAutoSegmentDrag(hit.lane, hit.left, hit.right, x, y, bypassSnap);
       case "auto-baseline":
-        return beginAutoBaselineClick(hit.lane, x, y, rawTick);
+        return beginAutoBaselineClick(hit.lane, x, y, bypassSnap);
       case "auto-lane":
         return beginAutoMarquee(x, y, shiftKey);
       case "fade":
@@ -911,7 +948,7 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
         if (snapshotRef.current.role === "editor") return beginClipEndDrag(hit.box);
         return beginClipDrag(hit.box, x, shiftKey);
       case "take-lane":
-        return beginSwipe(hit.row, hit.piece, x, rawTick);
+        return beginSwipe(hit.row, hit.piece, x, bypassSnap);
       case "takes":
         return beginTakesPress(hit.box, x, shiftKey);
       case "clip":
@@ -931,8 +968,7 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    // On a Mac, Ctrl+click is a right click.
-    if (e.button !== 0 || e.ctrlKey || dragRef.current) return;
+    if (e.button !== 0 || isMacContextClick(e) || dragRef.current) return;
     const [x, y] = localPoint(e);
     const hit = hitAt(currentView(), x, y);
     dragRef.current = {
@@ -940,7 +976,7 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
       startX: x,
       startY: y,
       moved: false,
-      ...beginDrag(hit, x, y, e.shiftKey, e.metaKey || e.ctrlKey, e.altKey),
+      ...beginDrag(hit, x, y, e.shiftKey, isSnapBypassed(e), e.altKey),
     };
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
@@ -969,7 +1005,7 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
     }
     if (e.pointerId !== drag.pointerId) return;
     drag.moved ||= Math.hypot(x - drag.startX, y - drag.startY) >= DRAG_THRESHOLD_PX;
-    if (drag.moved) drag.move(x, y, { shiftKey: e.shiftKey, rawTick: e.metaKey || e.ctrlKey });
+    if (drag.moved) drag.move(x, y, { shiftKey: e.shiftKey, bypassSnap: isSnapBypassed(e) });
   };
 
   const finishDrag = (e: React.PointerEvent<HTMLCanvasElement>, commit: boolean) => {
@@ -989,7 +1025,7 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
     if (!file) return;
     const [x, y] = localPoint(e);
     const track = trackAtY(currentView(), y);
-    void controller.importAudioFile(file, track?.id ?? null, snapSample(x));
+    void controller.importAudioFile(file, track?.id ?? null, sampleAt(x, isSnapBypassed(e)));
   };
 
   const quantizedClipRect = (): DOMRect | null => {

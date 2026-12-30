@@ -24,6 +24,7 @@ import {
 } from "./pianoRollView";
 import { wheelTimeline, type TimelineLink } from "./timelineLink";
 import { isTextInputTarget } from "./shortcuts";
+import { isMacContextClick, isSnapBypassed, resolveDragTick } from "./snapBypass";
 import { Button } from "./controls/Button";
 import { ButtonGroup } from "./controls/ButtonGroup";
 import { Slider } from "./controls/Slider";
@@ -72,12 +73,16 @@ function chordFromSelection(notes: readonly PlacedNote[]): PlacedNote[] {
   return chordAt(notes, earliest);
 }
 
+interface RollDragMods {
+  readonly bypassSnap: boolean;
+}
+
 interface RollDrag {
   pointerId: number;
   startX: number;
   startY: number;
   moved: boolean;
-  move(x: number, y: number): void;
+  move(x: number, y: number, mods: RollDragMods): void;
   end(moved: boolean, timeMs: number): void;
 }
 
@@ -287,9 +292,10 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ controller, snapshot, trac
     let by = { ticks: 0, semitones: 0 };
     const dragChord = chordAt(notes, grabbed.startTick);
     const [grabTick, grabPitch] = [xToTick(currentView(), startX), yToPitch(currentView(), startY)];
-    const move = (x: number, y: number) => {
+    const move = (x: number, y: number, mods: RollDragMods) => {
       const view = currentView();
-      const ticks = controller.snapTick(grabbed.startTick + xToTick(view, x) - grabTick) - grabbed.startTick;
+      const ticks =
+        resolveDragTick(controller, grabbed.startTick + xToTick(view, x) - grabTick, mods.bypassSnap) - grabbed.startTick;
       // A small vertical wobble must not leave the grid because of an unquantized note.
       const sideways = Math.abs(x - startX) < DRAG_THRESHOLD_PX;
       const next = clampShift(notes, range(), sideways ? 0 : ticks, yToPitch(view, y) - grabPitch);
@@ -318,8 +324,8 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ controller, snapshot, trac
   const beginResize = (grabbed: PlacedNote, notes: PlacedNote[], startX: number): Gesture => {
     let ticks = 0;
     const grabTick = xToTick(currentView(), startX);
-    const move = (x: number) => {
-      const end = controller.snapTick(grabbed.endTick + xToTick(currentView(), x) - grabTick);
+    const move = (x: number, _y: number, mods: RollDragMods) => {
+      const end = resolveDragTick(controller, grabbed.endTick + xToTick(currentView(), x) - grabTick, mods.bypassSnap);
       ticks = Math.max(grabbed.startTick + 1, end) - grabbed.startTick - grabbed.note.length_ticks;
       setDraft({
         shapes: new Map(
@@ -375,7 +381,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ controller, snapshot, trac
     };
   };
 
-  const beginDrag = (hit: RollHit, x: number, y: number, e: React.PointerEvent): Gesture => {
+  const beginDrag = (hit: RollHit, x: number, y: number, e: React.PointerEvent, deleteOnClick: boolean): Gesture => {
     const nothing: Gesture = { move: () => undefined, end: () => undefined };
     if (hit.kind === "key") {
       releaseAudition(e.timeStamp);
@@ -410,7 +416,8 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ controller, snapshot, trac
       releaseAudition(e.timeStamp);
       return role === "editor" ? beginVelocity(placed, notes) : nothing;
     }
-    auditionChord(chordAt(notes, placed.startTick), e.timeStamp);
+    if (deleteOnClick) releaseAudition(e.timeStamp);
+    else auditionChord(chordAt(notes, placed.startTick), e.timeStamp);
     if (role !== "editor") {
       return {
         move: () => undefined,
@@ -425,6 +432,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ controller, snapshot, trac
       move: gesture.move,
       end: (moved, timeMs) => {
         if (moved) gesture.end(true, timeMs);
+        else if (deleteOnClick) void noteEditor.delete([placed]);
         else if (wasSelected && !e.shiftKey) noteEditor.select([placed.note.id]);
       },
     };
@@ -518,28 +526,25 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ controller, snapshot, trac
           openMenu(e, noteMenuItems(controller, controller.getSnapshot()));
         }}
         onDoubleClick={(e) => {
-          if (!isEditor || e.metaKey) return;
+          if (!isEditor || isSnapBypassed(e)) return;
           const hit = hitAt(...localPoint(e));
           if (hit.kind === "empty") void noteEditor.addNote(track.id, hit.tick, hit.pitch);
           else if (hit.kind === "note") void noteEditor.delete([hit.placed]);
         }}
         onPointerDown={(e) => {
-          // On a Mac, Ctrl+click is a right click.
-          if (e.button !== 0 || e.ctrlKey || dragRef.current) return;
+          if (e.button !== 0 || isMacContextClick(e) || dragRef.current) return;
           const [x, y] = localPoint(e);
           const hit = hitAt(x, y);
-          if (e.metaKey && (hit.kind === "empty" || hit.kind === "note")) {
+          const cmd = isSnapBypassed(e);
+          if (cmd && hit.kind === "empty") {
             if (!isEditor) return;
-            if (hit.kind === "empty") {
-              void noteEditor.addNote(track.id, hit.tick, hit.pitch);
-              auditionVoices([{ pitch: hit.pitch, velocity: AUDITION_VELOCITY }], e.timeStamp, AUDITION_GATE_MS);
-            } else {
-              releaseAudition(e.timeStamp);
-              void noteEditor.delete([hit.placed]);
-            }
+            void noteEditor.addNote(track.id, hit.tick, hit.pitch);
+            auditionVoices([{ pitch: hit.pitch, velocity: AUDITION_VELOCITY }], e.timeStamp, AUDITION_GATE_MS);
             return;
           }
-          const gesture = beginDrag(hit, x, y, e);
+          // Cmd+Click on an existing note deletes on pointer release only if it did not become a drag (BEN-83 / BEN-91).
+          const deleteOnClick = isEditor && cmd && hit.kind === "note" && !e.altKey && !e.shiftKey;
+          const gesture = beginDrag(hit, x, y, e, deleteOnClick);
           dragRef.current = { pointerId: e.pointerId, startX: x, startY: y, moved: false, ...gesture };
           try {
             e.currentTarget.setPointerCapture(e.pointerId);
@@ -569,7 +574,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ controller, snapshot, trac
           }
           if (e.pointerId !== drag.pointerId) return;
           drag.moved ||= Math.hypot(x - drag.startX, y - drag.startY) >= DRAG_THRESHOLD_PX;
-          if (drag.moved) drag.move(x, y);
+          if (drag.moved) drag.move(x, y, { bypassSnap: isSnapBypassed(e) });
         }}
         onPointerLeave={() => controller.clearLocalCursor("piano_roll")}
         onPointerUp={(e) => finishDrag(e, true)}

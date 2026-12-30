@@ -149,17 +149,18 @@ describe("piano roll", () => {
     expect(r.shape()).toEqual([[0, 240, 60, 100]]);
   });
 
-  it("deletes an existing note on Cmd+Click without dragging, and ignores viewers", async () => {
+  it("deletes an existing note on Cmd+Click (without dragging past threshold), and ignores viewers", async () => {
     const r = await openRoll();
     r.doubleClick(r.point(0, 60));
     r.doubleClick(r.point(PPQ, 64));
     expect(r.shape()).toHaveLength(2);
 
     const p = r.point(0, 60);
-    const dest = r.point(2 * PPQ, 67);
+    // Tiny pointer jitter (< 3 px) still counts as a click and deletes on pointer release.
     fireEvent.pointerDown(r.canvas, { pointerId: 1, button: 0, clientX: p[0], clientY: p[1], metaKey: true });
-    fireEvent.pointerMove(r.canvas, { pointerId: 1, clientX: dest[0], clientY: dest[1], metaKey: true });
-    fireEvent.pointerUp(r.canvas, { pointerId: 1, clientX: dest[0], clientY: dest[1], metaKey: true });
+    expect(r.shape()).toHaveLength(2); // Does not delete before pointer release.
+    fireEvent.pointerMove(r.canvas, { pointerId: 1, clientX: p[0] + 1, clientY: p[1], metaKey: true });
+    fireEvent.pointerUp(r.canvas, { pointerId: 1, clientX: p[0] + 1, clientY: p[1], metaKey: true });
 
     expect(r.shape()).toEqual([[PPQ, 240, 64, 100]]);
 
@@ -178,7 +179,9 @@ describe("piano roll", () => {
     const viewerCanvas = screen.getByTestId("piano-roll") as HTMLCanvasElement;
     const p2 = r.point(PPQ, 64);
     fireEvent.pointerDown(viewerCanvas, { pointerId: 2, button: 0, clientX: p2[0], clientY: p2[1], metaKey: true });
+    fireEvent.pointerUp(viewerCanvas, { pointerId: 2, clientX: p2[0], clientY: p2[1], metaKey: true });
     fireEvent.pointerDown(viewerCanvas, { pointerId: 3, button: 0, clientX: p[0], clientY: p[1], metaKey: true });
+    fireEvent.pointerUp(viewerCanvas, { pointerId: 3, clientX: p[0], clientY: p[1], metaKey: true });
     expect(
       trackNotes(viewer.crdt.getSongState(), r.trackId, viewer.crdt).notes.map((n) => [
         n.startTick,
@@ -187,6 +190,150 @@ describe("piano roll", () => {
         n.note.velocity,
       ]),
     ).toEqual([[PPQ, 240, 64, 100]]);
+  });
+
+  it("moves notes off-grid with Cmd held, toggles Cmd mid-drag, clamps to clip bounds, and undoes in one step", async () => {
+    const r = await openRoll();
+    act(() => r.controller.setSnapGrid("1/4"));
+    r.doubleClick(r.point(0, 60));
+    expect(r.shape()).toEqual([[0, PPQ, 60, 100]]);
+
+    // Hold Cmd from start: 17 px @ 20 ticks/px = 340 ticks (off 1/4 and 1/16 grid), never deletes.
+    const from = r.point(0, 60);
+    const batchesBefore = r.sync.appliedBatches.length;
+    fireEvent.pointerDown(r.canvas, { pointerId: 1, button: 0, clientX: from[0], clientY: from[1], metaKey: true });
+    fireEvent.pointerMove(r.canvas, { pointerId: 1, clientX: from[0] + 17, clientY: from[1], metaKey: true });
+    fireEvent.pointerUp(r.canvas, { pointerId: 1, clientX: from[0] + 17, clientY: from[1], metaKey: true });
+
+    expect(r.shape()).toEqual([[340, PPQ, 60, 100]]);
+    expect(r.sync.appliedBatches).toHaveLength(batchesBefore + 1);
+    await r.controller.undo();
+    expect(r.shape()).toEqual([[0, PPQ, 60, 100]]);
+
+    // Press Cmd mid-drag -> frees; release Cmd -> snaps; press Cmd again -> frees again.
+    const beforeMid = r.sync.appliedBatches.length;
+    fireEvent.pointerDown(r.canvas, { pointerId: 2, button: 0, clientX: from[0], clientY: from[1] });
+    fireEvent.pointerMove(r.canvas, { pointerId: 2, clientX: from[0] + 17, clientY: from[1], metaKey: true });
+    fireEvent.pointerMove(r.canvas, { pointerId: 2, clientX: from[0] + 55, clientY: from[1], metaKey: false });
+    fireEvent.pointerMove(r.canvas, { pointerId: 2, clientX: from[0] + 55, clientY: from[1], metaKey: true });
+    fireEvent.pointerUp(r.canvas, { pointerId: 2, clientX: from[0] + 55, clientY: from[1], metaKey: true });
+    expect(r.shape()).toEqual([[1100, PPQ, 60, 100]]);
+    expect(r.sync.appliedBatches).toHaveLength(beforeMid + 1);
+    await r.controller.undo();
+    expect(r.shape()).toEqual([[0, PPQ, 60, 100]]);
+
+    // Releasing Cmd mid-drag snaps back to the 1/4 grid (55 px = 1100 ticks -> snaps to 960).
+    fireEvent.pointerDown(r.canvas, { pointerId: 3, button: 0, clientX: from[0], clientY: from[1], metaKey: true });
+    fireEvent.pointerMove(r.canvas, { pointerId: 3, clientX: from[0] + 55, clientY: from[1], metaKey: true });
+    fireEvent.pointerMove(r.canvas, { pointerId: 3, clientX: from[0] + 55, clientY: from[1], metaKey: false });
+    fireEvent.pointerUp(r.canvas, { pointerId: 3, clientX: from[0] + 55, clientY: from[1], metaKey: false });
+    expect(r.shape()).toEqual([[PPQ, PPQ, 60, 100]]);
+
+    // Clamped to legal clip bounds [0, 3839] when dragged past left or right edge with Cmd held.
+    const atBeat2 = r.point(PPQ, 60);
+    fireEvent.pointerDown(r.canvas, { pointerId: 4, button: 0, clientX: atBeat2[0], clientY: atBeat2[1], metaKey: true });
+    fireEvent.pointerMove(r.canvas, { pointerId: 4, clientX: KEYS_W_PX, clientY: atBeat2[1], metaKey: true });
+    fireEvent.pointerUp(r.canvas, { pointerId: 4, clientX: KEYS_W_PX, clientY: atBeat2[1], metaKey: true });
+    expect(r.shape()).toEqual([[0, PPQ, 60, 100]]);
+
+    fireEvent.pointerDown(r.canvas, { pointerId: 5, button: 0, clientX: from[0], clientY: from[1], metaKey: true });
+    fireEvent.pointerMove(r.canvas, { pointerId: 5, clientX: tickToX(r.view(), 5000), clientY: from[1], metaKey: true });
+    fireEvent.pointerUp(r.canvas, { pointerId: 5, clientX: tickToX(r.view(), 5000), clientY: from[1], metaKey: true });
+    expect(r.shape()).toEqual([[3839, PPQ, 60, 100]]);
+  });
+
+  it("never deletes a note once Cmd+Drag passes the threshold, even if returned to start", async () => {
+    const r = await openRoll();
+    r.doubleClick(r.point(0, 60));
+    const from = r.point(0, 60);
+    const batchesBefore = r.sync.appliedBatches.length;
+
+    fireEvent.pointerDown(r.canvas, { pointerId: 1, button: 0, clientX: from[0], clientY: from[1], metaKey: true });
+    fireEvent.pointerMove(r.canvas, { pointerId: 1, clientX: from[0] + 20, clientY: from[1], metaKey: true });
+    fireEvent.pointerMove(r.canvas, { pointerId: 1, clientX: from[0], clientY: from[1], metaKey: true });
+    fireEvent.pointerUp(r.canvas, { pointerId: 1, clientX: from[0], clientY: from[1], metaKey: true });
+
+    expect(r.shape()).toEqual([[0, 240, 60, 100]]);
+    expect(r.sync.appliedBatches).toHaveLength(batchesBefore);
+  });
+
+  it("resizes notes off-grid with Cmd held, toggles mid-drag, clamps min length, and undoes in one step", async () => {
+    const r = await openRoll();
+    act(() => r.controller.setSnapGrid("1/4"));
+    r.doubleClick(r.point(PPQ, 60));
+    expect(r.shape()).toEqual([[PPQ, PPQ, 60, 100]]);
+
+    const box = noteBox(r.view(), { startTick: PPQ, endTick: 2 * PPQ, pitch: 60, velocity: 100 });
+    const startX = box.x + box.w - 1;
+    const y = box.y + box.h / 2;
+    const batchesBefore = r.sync.appliedBatches.length;
+
+    // Start without Cmd, press Cmd mid-drag -> +19 px = +380 ticks (length 960 + 380 = 1340).
+    fireEvent.pointerDown(r.canvas, { pointerId: 1, button: 0, clientX: startX, clientY: y });
+    fireEvent.pointerMove(r.canvas, { pointerId: 1, clientX: startX + 19, clientY: y, metaKey: false });
+    fireEvent.pointerMove(r.canvas, { pointerId: 1, clientX: startX + 19, clientY: y, metaKey: true });
+    fireEvent.pointerUp(r.canvas, { pointerId: 1, clientX: startX + 19, clientY: y, metaKey: true });
+
+    expect(r.shape()).toEqual([[PPQ, PPQ + 380, 60, 100]]);
+    expect(r.sync.appliedBatches).toHaveLength(batchesBefore + 1);
+    await r.controller.undo();
+    expect(r.shape()).toEqual([[PPQ, PPQ, 60, 100]]);
+
+    // Resizing past the note start with Cmd held clamps length to 1 tick.
+    fireEvent.pointerDown(r.canvas, { pointerId: 2, button: 0, clientX: startX, clientY: y, metaKey: true });
+    fireEvent.pointerMove(r.canvas, { pointerId: 2, clientX: KEYS_W_PX, clientY: y, metaKey: true });
+    fireEvent.pointerUp(r.canvas, { pointerId: 2, clientX: KEYS_W_PX, clientY: y, metaKey: true });
+    expect(r.shape()).toEqual([[PPQ, 1, 60, 100]]);
+  });
+
+  it("copies notes off-grid on Alt+Cmd+Drag in one undo step and keeps Ctrl+Drag and arrow nudging working", async () => {
+    const r = await openRoll();
+    act(() => r.controller.setSnapGrid("1/4"));
+    r.doubleClick(r.point(0, 60));
+
+    // Alt+Cmd+Drag copies off-grid without deleting the original.
+    const from = r.point(0, 60);
+    const batchesBefore = r.sync.appliedBatches.length;
+    fireEvent.pointerDown(r.canvas, {
+      pointerId: 1,
+      button: 0,
+      clientX: from[0],
+      clientY: from[1],
+      altKey: true,
+      metaKey: true,
+    });
+    fireEvent.pointerMove(r.canvas, {
+      pointerId: 1,
+      clientX: from[0] + 17,
+      clientY: from[1],
+      altKey: true,
+      metaKey: true,
+    });
+    fireEvent.pointerUp(r.canvas, {
+      pointerId: 1,
+      clientX: from[0] + 17,
+      clientY: from[1],
+      altKey: true,
+      metaKey: true,
+    });
+
+    expect(r.shape()).toEqual([
+      [0, PPQ, 60, 100],
+      [340, PPQ, 60, 100],
+    ]);
+    expect(r.sync.appliedBatches).toHaveLength(batchesBefore + 1);
+    await r.controller.undo();
+    expect(r.shape()).toEqual([[0, PPQ, 60, 100]]);
+
+    // Ctrl+Drag (Windows/Linux primary modifier) also moves off-grid.
+    fireEvent.pointerDown(r.canvas, { pointerId: 2, button: 0, clientX: from[0], clientY: from[1], ctrlKey: true });
+    fireEvent.pointerMove(r.canvas, { pointerId: 2, clientX: from[0] + 17, clientY: from[1], ctrlKey: true });
+    fireEvent.pointerUp(r.canvas, { pointerId: 2, clientX: from[0] + 17, clientY: from[1], ctrlKey: true });
+    expect(r.shape()).toEqual([[340, PPQ, 60, 100]]);
+
+    // Arrow-key nudging stays snapped to the grid step (unchanged).
+    fireEvent.keyDown(window, { key: "ArrowRight", code: "ArrowRight" });
+    expect(r.shape()).toEqual([[340 + PPQ, PPQ, 60, 100]]);
   });
 
   it("auditions chord pitches polyphonically on Shift+Click and marquee selection and releases cleanly", async () => {
