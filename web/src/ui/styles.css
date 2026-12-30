@@ -1371,8 +1371,64 @@
   height: 20px;
 }
 
-.daw-auto-select--compact {
-  flex: 0 1 88px;
+.daw-auto-chevron {
+  flex-shrink: 0;
+  width: 14px;
+  height: 20px;
+  margin-left: calc(-1 * var(--sp-1));
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-secondary);
+  font-size: var(--text-lcd);
+  cursor: pointer;
+}
+
+.daw-auto-chevron:hover {
+  color: var(--text-primary);
+}
+
+.daw-auto-header {
+  display: flex;
+  gap: var(--sp-2);
+  padding-right: var(--sp-2);
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-1);
+}
+
+.daw-auto-header--focused {
+  background: var(--bg-3);
+}
+
+.daw-auto-header__body {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.daw-auto-header__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-1);
+}
+
+.daw-auto-header .daw-fader__readout {
+  text-align: left;
+}
+
+/* The menu of a plain "+" */
+.daw-auto-add {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  background-image: none;
+  text-align: center;
+  text-align-last: center;
+  appearance: none;
 }
 
 /* Reorder drop indicators (PRD 0013 §2.2) */

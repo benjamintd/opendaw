@@ -9,6 +9,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import type { ParamDescriptorDto, PreviewTarget } from "../../contracts";
 import type { DawController } from "../../state/dawStore";
+import { useControlMenu } from "../controlMenu";
 import { EditableReadout } from "../FaderControl";
 import { formatPan, formatParamValue, parsePan, parseParamValue } from "../meters";
 import { clamp01, createParamTaper, stepDragNorm, type TaperCurve } from "../tapers";
@@ -32,7 +33,7 @@ export interface KnobControlProps {
   size?: "sm" | "md" | "lg";
   /** Bipolar arc radiating from center (e.g. EQ Gain, Filter Env, Tom Tune). */
   bipolar?: boolean;
-  /** Track-accent dot color when automated and Automation View is off. */
+  /** Track-accent dot color when automated. */
   automatedColor?: string | null;
   /** Optional inline LED switch placed next to the label (e.g. HPF On). */
   inlineToggle?: React.ReactNode;
@@ -95,6 +96,8 @@ export const KnobControl: React.FC<KnobControlProps> = ({
     () => ({ kind: "plugin_param" as const, pluginId, paramId: param.param_id }),
     [pluginId, param.param_id],
   );
+
+  const onContextMenu = useControlMenu(controller, target);
 
   const sliderRef = useRef<HTMLDivElement | null>(null);
   const arcRef = useRef<SVGPathElement | null>(null);
@@ -267,7 +270,11 @@ export const KnobControl: React.FC<KnobControlProps> = ({
   );
 
   return (
-    <div className={`daw-knob daw-knob--${size}`} onClick={(e) => e.stopPropagation()}>
+    <div
+      className={`daw-knob daw-knob--${size}`}
+      onClick={(e) => e.stopPropagation()}
+      onContextMenu={onContextMenu}
+    >
       <div className="daw-knob__label-row">
         {automatedColor && <span className="daw-auto-dot" style={{ backgroundColor: automatedColor }} aria-hidden="true" />}
         <span className="daw-knob__label daw-ellipsis" data-tip={param.name}>

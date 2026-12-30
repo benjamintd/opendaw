@@ -186,21 +186,22 @@ describe("BEN-78: Click-to-type inline editing on numeric readouts", () => {
 
     // Automation lane ParamReadout (Gain lane)
     fireEvent.click(screen.getByTestId("toggle-automation"));
-    const autoReadout = screen.getByTestId(`auto-lane-readout-${drumsId}`);
+    const autoReadout = screen.getByTestId(`auto-lane-readout-track_gain:${drumsId}`);
     fireEvent.click(autoReadout);
-    const autoInput = screen.getByTestId(`auto-lane-readout-${drumsId}-input`) as HTMLInputElement;
+    const autoInput = screen.getByTestId(`auto-lane-readout-track_gain:${drumsId}-input`) as HTMLInputElement;
     fireEvent.change(autoInput, { target: { value: "-4.5" } });
     fireEvent.keyDown(autoInput, { key: "Enter" });
     await waitFor(() => expect(sync.appliedBatches).toHaveLength(2));
     expect(track("Drums").gain_db).toBe(-4.5);
 
     // Switch automation lane to a bool parameter (EQ4 HPF On) -> clicking readout does NOT open an input
-    const select = screen.getByTestId(`auto-lane-select-${drumsId}`) as HTMLSelectElement;
+    const select = screen.getByTestId(`auto-lane-select-track_gain:${drumsId}`) as HTMLSelectElement;
     const hpfOption = [...select.options].find((o) => o.textContent?.includes("High-Pass On"));
     expect(hpfOption).toBeDefined();
     fireEvent.change(select, { target: { value: hpfOption!.value } });
-    fireEvent.click(screen.getByTestId(`auto-lane-readout-${drumsId}`));
-    expect(screen.queryByTestId(`auto-lane-readout-${drumsId}-input`)).toBeNull();
+    const readoutId = `auto-lane-readout-${hpfOption!.value}`;
+    fireEvent.click(screen.getByTestId(readoutId));
+    expect(screen.queryByTestId(`${readoutId}-input`)).toBeNull();
   });
 
   it("edits plugin KnobControl readouts with unit parsing and blocks tempo-synced (ruledBy) knobs", async () => {
@@ -283,7 +284,7 @@ describe("BEN-78: Click-to-type inline editing on numeric readouts", () => {
     expect(controller.getSnapshot().isPlaying).toBe(false);
     expect(track("Drums").mute).toBe(false);
     expect(track("Drums").solo).toBe(false);
-    expect(controller.getSnapshot().automationViewOpen).toBe(false);
+    expect(controller.getSnapshot().automationLanes.size).toBe(0);
     fireEvent.keyDown(hotkeyInput, { key: "Escape" });
 
     // Viewer role cannot open inline editors

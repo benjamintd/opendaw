@@ -156,3 +156,49 @@ export function writeSloppyHitsWav(file: string, beats: number): void {
     return 0.7 * sample;
   });
 }
+
+const FFT_SIZE = 2_048;
+
+/** Magnitudes of the lower half of the spectrum of `FFT_SIZE` samples, under a Hann window. */
+function spectrum(samples: Float64Array): Float64Array {
+  const re = new Float64Array(FFT_SIZE);
+  const im = new Float64Array(FFT_SIZE);
+  const bits = Math.log2(FFT_SIZE);
+  for (let i = 0; i < FFT_SIZE; i += 1) {
+    let reversed = 0;
+    for (let b = 0; b < bits; b += 1) reversed |= ((i >> b) & 1) << (bits - 1 - b);
+    re[reversed] = samples[i] * (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / FFT_SIZE));
+  }
+  for (let size = 2; size <= FFT_SIZE; size *= 2) {
+    for (let start = 0; start < FFT_SIZE; start += size) {
+      for (let k = 0; k < size / 2; k += 1) {
+        const [cos, sin] = [Math.cos((2 * Math.PI * k) / size), -Math.sin((2 * Math.PI * k) / size)];
+        const [a, b] = [start + k, start + k + size / 2];
+        const [r, i] = [re[b] * cos - im[b] * sin, re[b] * sin + im[b] * cos];
+        [re[b], im[b]] = [re[a] - r, im[a] - i];
+        [re[a], im[a]] = [re[a] + r, im[a] + i];
+      }
+    }
+  }
+  return Float64Array.from({ length: FFT_SIZE / 2 }, (_, k) => Math.hypot(re[k], im[k]));
+}
+
+/** Level and spectral centroid of the left channel in each of `parts` equal parts of a 48 kHz stereo file of 32-bit floats. */
+export function measureWav(file: string, parts: number): { rmsDb: number; centroidHz: number }[] {
+  const wav = readFileSync(file);
+  const at = wav.indexOf("data") + 8;
+  const left = Float64Array.from({ length: (wav.length - at) >> 3 }, (_, i) => wav.readFloatLE(at + i * 8));
+  const length = Math.floor(left.length / parts);
+  return Array.from({ length: parts }, (_, part) => {
+    const samples = left.subarray(part * length, (part + 1) * length);
+    let [sum, weighted] = [0, 0];
+    for (let from = 0; from + FFT_SIZE <= samples.length; from += FFT_SIZE) {
+      spectrum(samples.subarray(from, from + FFT_SIZE)).forEach((magnitude, k) => {
+        sum += magnitude;
+        weighted += (magnitude * k * 48_000) / FFT_SIZE;
+      });
+    }
+    const power = samples.reduce((acc, x) => acc + x * x, 0) / length;
+    return { rmsDb: 10 * Math.log10(power), centroidHz: weighted / sum };
+  });
+}

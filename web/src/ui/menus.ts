@@ -1,6 +1,7 @@
 /** What each right-click menu offers. */
 
-import type { AutomationCurve, ClipDto, EntityId, PluginInstanceDto, TrackDto } from "../contracts";
+import type { AutomationCurve, ClipDto, EntityId, PluginInstanceDto, PreviewTarget, TrackDto } from "../contracts";
+import type { AutomationLaneMeta } from "../state/automation";
 import type { DawController, DawUiSnapshot } from "../state/dawStore";
 import { CURVES } from "../state/curves";
 import { alternativesOf } from "../state/takes";
@@ -261,5 +262,40 @@ export function automationMenuItems(
           },
         ]
       : []),
+  ];
+}
+
+const clearAutomationItem = (controller: DawController, target: PreviewTarget): MenuItem => ({
+  label: "Clear automation",
+  disabled: controller.getSnapshot().role !== "editor" || !controller.isTargetAutomated(target),
+  onSelect: () => void controller.clearAutomation(target),
+});
+
+export function automationLaneMenuItems(controller: DawController, lane: AutomationLaneMeta): MenuItem[] {
+  return [
+    clearAutomationItem(controller, lane.previewTarget),
+    SEPARATOR,
+    { label: "Hide lane", onSelect: () => controller.hideAutomationLane(lane.trackId, lane.key) },
+  ];
+}
+
+/** For any knob, fader or switch. Empty if there is nothing to offer. */
+export function controlMenuItems(controller: DawController, target: PreviewTarget): MenuItem[] {
+  // One list per topic; what else a control can do goes in a list of its own.
+  const sections = [controlAutomationItems(controller, target)];
+  return sections
+    .filter((items) => items.length > 0)
+    .flatMap((items, i) => (i === 0 ? items : [SEPARATOR, ...items]));
+}
+
+function controlAutomationItems(controller: DawController, target: PreviewTarget): MenuItem[] {
+  const lane = controller.automationLaneOf(target);
+  if (!lane) return [];
+  return [
+    {
+      label: lane.hasPoints ? "Show automation" : "Add automation lane",
+      onSelect: () => void controller.showAutomationLane(target),
+    },
+    ...(lane.hasPoints ? [clearAutomationItem(controller, target)] : []),
   ];
 }

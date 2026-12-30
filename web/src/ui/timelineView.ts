@@ -14,7 +14,7 @@ import type { TempoChange } from "../state/tempoChanges";
 import { clipEndSample, clipStartSample } from "../state/clips";
 import { clampEffectiveFades } from "../state/sip";
 import { takeGroups, type TakePiece } from "../state/takes";
-import { layoutRows, rowAt, takesInRow, type RowLayout, type SubRow } from "./rowLayout";
+import { layoutRows, rowAt, takesInRow, type AutomationRow, type RowLayout, type SubRow, type TakeRow } from "./rowLayout";
 import { createFaderTaper } from "./tapers";
 import { isTempoLaneOpen, tempoTickAt } from "./tempoLane";
 import type { AutomationDraft } from "./automationLane";
@@ -80,7 +80,7 @@ export interface TimelineDraft {
   clipGain: { clipId: EntityId; gainDb: number } | null;
   marquee: { x1: number; y1: number; x2: number; y2: number } | null;
   /** Part of a take that is being chosen. */
-  swipe: { row: SubRow; startSample: number; endSample: number } | null;
+  swipe: { row: TakeRow; startSample: number; endSample: number } | null;
   tempo: TempoChange | null;
   automation: AutomationDraft | null;
 }
@@ -102,7 +102,7 @@ export const EMPTY_DRAFT: TimelineDraft = {
 export function createView(
   size: { widthPx: number; heightPx: number },
   scroll: { x: number; y: number },
-  snap: Pick<DawUiSnapshot, "zoomPxPerBeat" | "laneHeightMode" | "takeLaneTrackIds" | "tempoLane" | "song">,
+  snap: Pick<DawUiSnapshot, "zoomPxPerBeat" | "laneHeightMode" | "takeLaneTrackIds" | "automationLanes" | "tempoLane" | "song">,
   tempo: TempoLookup,
 ): TimelineView {
   const laneHeightPx = LANE_HEIGHT_PX[snap.laneHeightMode];
@@ -111,7 +111,11 @@ export function createView(
     scrollX: scroll.x,
     scrollY: scroll.y,
     laneHeightPx,
-    rows: layoutRows(snap.song, tempo, { laneHeightPx, takeLaneTrackIds: snap.takeLaneTrackIds }),
+    rows: layoutRows(snap.song, tempo, {
+      laneHeightPx,
+      takeLaneTrackIds: snap.takeLaneTrackIds,
+      automationLanes: snap.automationLanes,
+    }),
     lanesTopPx: LAYOUT.rulerHeight + (isTempoLaneOpen(snap) ? LAYOUT.tempoLaneHeight : 0),
     pxPerTick: snap.zoomPxPerBeat / PPQ,
     tempo,
@@ -161,7 +165,7 @@ export interface TakeBox {
 }
 
 /** The visible fragments of the takes in a row, where a drag has them now. */
-export function layoutTakeRow(view: TimelineView, song: SongStateDto, row: SubRow, draft: TimelineDraft): TakeBox[] {
+export function layoutTakeRow(view: TimelineView, song: SongStateDto, row: TakeRow, draft: TimelineDraft): TakeBox[] {
   return takesInRow(song, view.tempo, row).flatMap(({ stack, lane }) =>
     lane.pieces.flatMap((piece) => {
       const toSample = (at: number) => (stack.kind === "audio" ? at : view.tempo.tickToSample(at));
@@ -311,7 +315,8 @@ export type TimelineHit =
   | { kind: "clip-trim"; box: ClipBox; edge: "left" | "right" }
   | { kind: "clip-gain"; box: ClipBox }
   | { kind: "clip"; box: ClipBox }
-  | { kind: "take-lane"; row: SubRow; piece: TakePiece | null }
+  | { kind: "take-lane"; row: TakeRow; piece: TakePiece | null }
+  | { kind: "automation-lane"; row: AutomationRow }
   | { kind: "lane"; track: TrackDto | null };
 
 export function hitTest(
@@ -332,6 +337,7 @@ export function hitTest(
   if (y < view.lanesTopPx) return { kind: "tempo", tick: tempoTickAt(view, song, x) };
 
   const subRow = subRowAtY(view, y);
+  if (subRow?.kind === "automation") return { kind: "automation-lane", row: subRow };
   if (subRow) {
     const box = layoutTakeRow(view, song, subRow, EMPTY_DRAFT).find((b) => x >= b.x && x < b.x + b.w);
     return { kind: "take-lane", row: subRow, piece: box?.piece ?? null };
