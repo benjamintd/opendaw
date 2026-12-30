@@ -24,7 +24,7 @@ pub use entities::{
 };
 pub use grooves::{
     ClipWindow, FactoryGroove, effective_groove, factory_groove, factory_grooves, groove_clip_note,
-    groove_note,
+    groove_note, grooved_notes,
 };
 pub use patches::{FactoryPatch, factory_patches};
 pub use plugins::{

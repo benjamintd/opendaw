@@ -98,6 +98,7 @@ import {
   type LaneChoices,
   type OpenLanes,
 } from "./automationLanes";
+import { GrooveEditor } from "./grooves";
 import { DRUM_PADS, MAX_PAD_SAMPLES_BYTES, MAX_PAD_SAMPLE_FRAMES } from "../audio/shared/drumPads";
 import { padSampleBytes, padSampleKey, padSampleWrite } from "./padSamples";
 import { clipEndSample, clipStartSample, clipStartTick, notesByClip } from "./clips";
@@ -440,6 +441,7 @@ export class DawController {
   readonly presetStore: PresetStore;
   readonly patches: PatchLoader;
   readonly auditioner: Auditioner;
+  readonly grooves: GrooveEditor;
   private readonly loadedPresets: LoadedPresets;
 
   private readonly checkCrossOriginIsolated: () => boolean;
@@ -568,6 +570,11 @@ export class DawController {
       },
       opts.patchStore ?? new LocalPatchStore(this.storage),
     );
+    this.grooves = new GrooveEditor({
+      ...host,
+      commit: (label, writes, groupId) => this.commit(label, writes, [], groupId),
+      pushGraph: () => void (this.state.booted && this.pushGraph()),
+    });
     this.auditioner = new Auditioner({ ...host, audio: this.audio, storage: this.storage });
     this.subscribe(() => this.auditioner.sync());
     this.liveAutomation = new LiveAutomation({
@@ -1277,6 +1284,7 @@ export class DawController {
     this.midiMapper.resetRuntimeState();
     this.liveAutomation.dispose();
     this.audioQuantizer.close();
+    this.grooves.dispose();
     if (this.historyDebounceTimer !== null) clearTimeout(this.historyDebounceTimer);
     this.historyDebounceTimer = null;
     if (this.noticeTimer !== null) clearTimeout(this.noticeTimer);
@@ -4539,16 +4547,23 @@ export class DawController {
     }, this.historyDebounceMs);
   }
 
-  private recompileAndPushGraph(): void {
-    const { lowLatencyMode, armedTrackId, selectedTrackId } = this.state;
+  /** Compiles the song, with the groove settings under the pointer, and plays it from now on. */
+  private pushGraph(): ReturnType<CrdtEnginePort["compileGraph"]> {
+    const { lowLatencyMode, armedTrackId } = this.state;
     const compiled = this.crdt.compileGraph({
       lowLatencyArmedTrackId: lowLatencyMode ? armedTrackId : null,
+      groovePreview: this.grooves.previewForGraph(),
     });
     this.graphWriteSeq += 1;
     this.audio.applyCompiledGraph(compiled.binaryGraph, this.graphWriteSeq);
     // The new graph clears every override, including those of a drag still in progress and of a latch.
     for (const { target, value } of this.heldParams()) this.sendParamOverrideCommand(target, value);
+    return compiled;
+  }
 
+  private recompileAndPushGraph(): void {
+    const { selectedTrackId } = this.state;
+    const compiled = this.pushGraph();
     const song = this.crdt.getSongState();
     const prevAutomatedKeys = this.automationIndex.automatedKeys;
     this.automationIndex = buildAutomationIndex(song, this.crdt.getBuiltinPlugins());

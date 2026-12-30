@@ -158,7 +158,7 @@ const DeviceChain: React.FC<BottomDockProps & { track: TrackDto }> = ({ controll
   };
 
   const clampSlotIndex = (rawIdx: number, payload: DragPayload): number => {
-    if (track.kind === "midi" && payload.kind !== "track" && payload.kind !== "patch") return zoneSlot(categories, payload.category, rawIdx);
+    if (track.kind === "midi" && (payload.kind === "plugin" || payload.kind === "browser_item")) return zoneSlot(categories, payload.category, rawIdx);
     return Math.max(0, Math.min(chain.length, rawIdx));
   };
 
@@ -280,7 +280,7 @@ const DeviceChain: React.FC<BottomDockProps & { track: TrackDto }> = ({ controll
             dropPos={dropSlot?.pluginId === plugin.id ? dropSlot.pos : null}
             onDragOverCard={(e, pos) => {
               const payload = readDragPayload(e.dataTransfer);
-              if (!payload || payload.kind === "track" || payload.kind === "patch") return;
+              if (payload?.kind !== "plugin" && payload?.kind !== "browser_item") return;
               e.stopPropagation();
               const res = canDropInChain(snapshot.song, payload, track.id, e.altKey, snapshot.role);
               if (!res.ok) {
@@ -309,7 +309,7 @@ const DeviceChain: React.FC<BottomDockProps & { track: TrackDto }> = ({ controll
             }}
             onDropCard={(e, pos) => {
               const payload = readDragPayload(e.dataTransfer);
-              if (!payload || payload.kind === "track" || payload.kind === "patch") return;
+              if (payload?.kind !== "plugin" && payload?.kind !== "browser_item") return;
               e.preventDefault();
               e.stopPropagation();
               clearDrops();

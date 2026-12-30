@@ -42,9 +42,11 @@ export type DragPayload =
       presetParams?: Readonly<Record<string, number>>;
       presetName?: string;
     }
-  | { kind: "patch"; name: string; devices: readonly PatchDevice[] };
+  | { kind: "patch"; name: string; devices: readonly PatchDevice[] }
+  /** Of the song's pool, or a factory groove for `null`. */
+  | { kind: "groove"; name: string; grooveId: EntityId | null };
 
-export type DropAction = "move" | "copy" | "insert" | "apply_preset" | "load_patch" | "reorder_track";
+export type DropAction = "move" | "copy" | "insert" | "apply_preset" | "load_patch" | "assign_groove" | "reorder_track";
 export type DropRejectReason =
   | "read_only"
   | "incompatible_track"
@@ -73,6 +75,7 @@ function mimeFor(kind: DragPayload["kind"]): string {
       return MIME_PLUGIN;
     case "browser_item":
     case "patch":
+    case "groove":
       return MIME_BROWSER_ITEM;
   }
 }
@@ -86,6 +89,7 @@ function fallbackTextFor(payload: DragPayload): string {
     case "browser_item":
       return payload.pluginUri;
     case "patch":
+    case "groove":
       return payload.name;
   }
 }
@@ -203,6 +207,9 @@ export function canDropOnTrack(
   }
 
   if (payload.kind === "patch") return canDropPatch(song, payload.devices, targetTrack);
+  if (payload.kind === "groove") {
+    return targetTrack.kind === "midi" ? { ok: true, action: "assign_groove" } : { ok: false, reason: "incompatible_track" };
+  }
 
   const targetPlugins = sortedTrackPlugins(song, targetTrackId);
 
@@ -261,7 +268,7 @@ export function canDropInChain(
   role: Role = "editor",
 ): DropValidation {
   if (role !== "editor") return { ok: false, reason: "read_only" };
-  if (payload.kind === "track") return { ok: false, reason: "invalid_target" };
+  if (payload.kind === "track" || payload.kind === "groove") return { ok: false, reason: "invalid_target" };
   const targetTrack = song.tracks[targetTrackId];
   if (!targetTrack || targetTrack.deleted) return { ok: false, reason: "invalid_target" };
 

@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, describe, expect, it } from "vitest";
 import {
   BUILTIN_PLUGINS,
+  FACTORY_GROOVES,
   FACTORY_PATCHES,
   FACTORY_PRESETS,
   MAX_PLUGINS_PER_TRACK,
@@ -51,11 +52,11 @@ describe("categories", () => {
     buildCategoryTree(plugins, [], []).map((f) => f.label);
 
   it("sorts every sound, and shows no category that has none", () => {
-    expect(rows()).toEqual([...SOUND_CATEGORIES.filter((c) => c !== "Grooves"), "User Presets"]);
+    expect(rows()).toEqual([...SOUND_CATEGORIES, "User Presets"]);
     for (const preset of FACTORY_PRESETS) expect(presetCategory(plugin(preset.plugin_uri), preset), preset.name).not.toBeNull();
     for (const { category, name } of FACTORY_PATCHES) expect(SOUND_CATEGORIES, name).toContain(category);
     const items = buildCategoryTree(BUILTIN_PLUGINS, [], []).flatMap((f) => [...f.items, ...f.folders.flatMap((c) => c.items)]);
-    expect(items).toHaveLength(FACTORY_PRESETS.length + FACTORY_PATCHES.length);
+    expect(items).toHaveLength(FACTORY_PRESETS.length + FACTORY_PATCHES.length + FACTORY_GROOVES.length);
   });
 
   it("leaves out patches that this version has a plugin too few for", () => {

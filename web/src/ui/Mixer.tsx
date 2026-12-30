@@ -49,6 +49,7 @@ function applyTrackPluginDrop(
   const res = canDropOnTrack(snapshot.song, payload, trackId, altKey, snapshot.role);
   if (!res.ok) return;
   if (payload.kind === "patch") return void controller.patches.load(payload, trackId);
+  if (payload.kind === "groove") return void controller.grooves.drop(payload, trackId);
   if (payload.kind === "browser_item") {
     const desc = controller.crdt.getBuiltinPlugins().find((d) => d.uri === payload.pluginUri);
     if (res.action === "apply_preset" && res.existingPluginId && payload.presetParams) {

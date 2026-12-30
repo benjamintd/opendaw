@@ -1,6 +1,6 @@
 # PRD 0020: Ableton-Style Grooves & Non-Destructive MIDI Grid Timing
 
-- **Status:** Proposed; phase 1 implemented (§5)
+- **Status:** Proposed; phase 1 implemented (§5), phase 2 implemented (§6)
 - **Date:** 2026-12-30
 - **Builds on:** ADR 0001 (`PPQ = 960`, `TempoMap`, `quantize_tick`, `SongMeta`, `Track`), ADR 0002 (flat CRDT tables, `ChangeBatch`), ADR 0005 (`daw-cli` TOML), ADR 0008 (dark-studio tokens & Left Pane browser), ADR 0009 (`Note`, `ClipKind::Midi`, `PianoRoll`), PRD 0014 (`daw-analysis` onset detector), PRD 0018 (drag-and-drop onto tracks), PRD 0019 (MIDI FX / Arp tempo sync)
 
@@ -191,3 +191,13 @@ Adding a factory groove to the song copies its template into the song's `Groove`
 - A grooved note start stays inside its clip's window and its length does not change. Notes outside the window are left alone, by the compiler and by a commit.
 - The new `SongMeta` and `Track` cells are optional: songs from before grooves have none, load with the defaults and need no migration. Undoing the first write of one writes its default.
 - `PROTOCOL_VERSION` is 5. A browser tab with version 4 gets `unsupported_protocol` and stops until it is reloaded. `daw` now sends `X-Daw-Protocol`; one that does not is refused with `unsupported_protocol` when it syncs a song with groove cells, which it could not read, and keeps working on other songs.
+
+## 6. Phase 2 as Built
+
+- `daw_model::grooved_notes` is what `daw groove commit` writes. `daw-wasm/client` exposes it as `groovedNotesJson`, for the marks in the piano roll and for `Commit`. The browser has no groove maths of its own.
+- A held slider compiles the song with the new value in place of the stored one (`GroovePreviewDto`), at most once per 50 ms. Nothing is written, or seen by others, until it is let go: one undo step.
+- `Track | Song` at the head of the Groove Pool says who gets a groove that is clicked. A drag always goes to the track under it. Like `daw groove apply`, a factory groove whose name is in the pool is not copied again, and keeps the changes made to it.
+- When a new graph moves a note that is sounding, the engine keeps the voice if the note still spans the playhead and moved by at most a second. Before, it was cut off. A note whose start jumps over the playhead at that moment can be skipped, or play twice.
+- The marks show starts, not velocities. A note being dragged has none until it is dropped, as its groove depends on where it lands.
+- A commit of more than 1,024 writes is several batches with one `group_id`: one entry in the history, but one `Cmd+Z` for each batch. A notice tells how many.
+- Deleting a groove leaves the tracks that use it as they are. They play straight, show `Deleted groove`, and get it back when the delete is undone.

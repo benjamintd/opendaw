@@ -66,6 +66,11 @@ const MAX_QUEUED_MIDI_EVENTS: usize = 2 * MAX_MIDI_EVENTS_PER_QUANTUM;
 #[cfg(feature = "test-plugins")]
 const MAX_TEST_FIXED_LATENCY_INSTANCES: usize = 16;
 
+/// Furthest that a graph swap may move a note that sounds without ending it: one second.
+const MAX_HELD_NOTE_MOVE_SAMPLES: u32 = 48_000;
+/// Most notes that are looked at to find where one moved.
+const MAX_MOVED_NOTE_CANDIDATES: usize = 1_024;
+
 /// Engine safety configuration.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct EngineConfig {
@@ -2232,8 +2237,9 @@ impl AudioEngine {
         }, ());
     }
 
-    /// After a graph swap: a held note goes on if it is still there, with its new end. One
-    /// that is played by hand only needs its instrument.
+    /// After a graph swap: a held note goes on if it is still there, with its new end. So does
+    /// one that moved a little, as a groove does, and still spans the playhead. One that is
+    /// played by hand only needs its instrument.
     /// Otherwise it was deleted, moved, muted or lost its instrument, and is released.
     fn reconcile_held_notes(&mut self) {
         for i in 0..self.held_notes.len() {
@@ -2241,7 +2247,7 @@ impl AudioEngine {
                 continue;
             };
             let graph = &self.graphs[self.active_graph_idx];
-            let end_sample = graph
+            let span = graph
                 .find_track_idx(held.track_id)
                 .filter(|&t| (graph.tracks[t].midi_fx_mask != 0) == held.through_fx)
                 .filter(|&t| {
@@ -2251,18 +2257,49 @@ impl AudioEngine {
                 })
                 .and_then(|t| {
                     if held.live {
-                        return Some(held.end_sample);
+                        return Some((held.start_sample, held.end_sample));
                     }
                     let notes = graph.notes();
+                    let is_alike =
+                        |n: &&CompiledNote| usize::from(n.track_idx) == t && n.pitch == held.pitch;
                     let first = notes.partition_point(|n| n.start_sample < held.start_sample);
-                    notes[first..]
+                    let same = notes[first..]
                         .iter()
                         .take_while(|n| n.start_sample == held.start_sample)
-                        .find(|n| usize::from(n.track_idx) == t && n.pitch == held.pitch)
-                        .map(|n| n.end_sample())
+                        .find(is_alike);
+                    // A note that starts from the playhead on will start by itself.
+                    let playhead = u32::try_from(self.next_song_sample.unwrap_or(0)).unwrap_or(0);
+                    let earliest = held.start_sample.saturating_sub(MAX_HELD_NOTE_MOVE_SAMPLES);
+                    let latest = held.start_sample.saturating_add(MAX_HELD_NOTE_MOVE_SAMPLES);
+                    let moved = || {
+                        let first = notes.partition_point(|n| n.start_sample < earliest);
+                        notes[first..]
+                            .iter()
+                            .take(MAX_MOVED_NOTE_CANDIDATES)
+                            .take_while(|n| n.start_sample < playhead && n.start_sample <= latest)
+                            .filter(|n| is_alike(n) && n.end_sample() > playhead)
+                            .filter(|n| {
+                                // Not a note that sounds already.
+                                !self.held_notes.iter().flatten().any(|other| {
+                                    other.track_id == held.track_id
+                                        && other.pitch == held.pitch
+                                        && other.start_sample == n.start_sample
+                                        && !other.live
+                                })
+                            })
+                            .min_by_key(|n| n.start_sample.abs_diff(held.start_sample))
+                    };
+                    same.or_else(moved)
+                        .map(|n| (n.start_sample, n.end_sample()))
                 });
-            match end_sample {
-                Some(end_sample) => self.held_notes[i] = Some(HeldNote { end_sample, ..held }),
+            match span {
+                Some((start_sample, end_sample)) => {
+                    self.held_notes[i] = Some(HeldNote {
+                        start_sample,
+                        end_sample,
+                        ..held
+                    });
+                }
                 None => {
                     self.held_notes[i] = None;
                     self.send_note(

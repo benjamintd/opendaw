@@ -224,15 +224,31 @@ impl CrdtEngine {
         js(self.0.export_midi(scope_json))
     }
 
-    /// Compiles the song and returns the encoded graph for `applyCompiledGraph`.
+    /// Compiles the song and returns the encoded graph for `applyCompiledGraph`. `grooveJson` is
+    /// a `GroovePreviewDto`, which takes the place of the song's groove settings.
     #[wasm_bindgen(js_name = compileGraph)]
     pub fn compile_graph(
         &mut self,
         #[wasm_bindgen(js_name = lowLatencyArmedTrackId)] low_latency_armed_track_id: Option<
             String,
         >,
+        #[wasm_bindgen(js_name = grooveJson)] groove_json: Option<String>,
     ) -> Result<Vec<u8>, JsError> {
-        js(self.0.compile_graph(low_latency_armed_track_id.as_deref()))
+        js(self.0.compile_graph_with_groove(
+            low_latency_armed_track_id.as_deref(),
+            groove_json.as_deref(),
+        ))
+    }
+
+    /// Where the groove of a track puts its notes, as the compiler and `daw groove commit` do:
+    /// `Record<EntityId, [start_tick, velocity]>` JSON, or `null` if the track has no groove.
+    #[wasm_bindgen(js_name = groovedNotesJson)]
+    pub fn grooved_notes_json(
+        &mut self,
+        #[wasm_bindgen(js_name = trackId)] track_id: &str,
+        #[wasm_bindgen(js_name = grooveJson)] groove_json: Option<String>,
+    ) -> Result<String, JsError> {
+        js(self.0.grooved_notes_json(track_id, groove_json.as_deref()))
     }
 
     /// `Record<EntityId, number>` JSON of compiled track slots from the last `compileGraph`.

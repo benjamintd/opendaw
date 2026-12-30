@@ -25,6 +25,7 @@ const VELOCITY_HEAD_RADIUS_PX = 3;
 /** The black keys reach from the left edge to here. */
 const BLACK_KEY_W_PX = 34;
 const KEY_LABEL_PAD_PX = 3;
+const ONSET_DASH_PX = [2, 2];
 
 export interface VelocityReadout {
   readonly x: number;
@@ -61,6 +62,8 @@ export interface RollScene {
   colorRgb: number;
   isDrums: boolean;
   content: TrackNotes;
+  /** Where the groove puts the notes of `content`, in their order. */
+  onsets?: Float64Array | null;
   selected: ReadonlySet<EntityId>;
   draft: RollDraft;
   /** Notes of the running take. */
@@ -128,6 +131,7 @@ export function drawPianoRoll(ctx: CanvasRenderingContext2D, scene: RollScene): 
     const fill = mixRgb24(scene.colorRgb, COLORS.surface.panel, softness * SOFTEST_FADE, 0);
     drawNote(ctx, scene, shape, isSelected ? COLORS.text.primary : fill, isSelected);
   }
+  drawOnsets(ctx, scene);
   for (const note of scene.live) {
     drawNote(ctx, scene, { ...note, endTick: note.startTick + note.lengthTicks }, COLORS.role.record, false);
   }
@@ -163,6 +167,35 @@ export function drawPianoRoll(ctx: CanvasRenderingContext2D, scene: RollScene): 
   ctx.restore();
 
   drawKeys(ctx, scene);
+}
+
+/** Marks where the groove makes notes sound. All in one path, as there may be thousands. */
+function drawOnsets(ctx: CanvasRenderingContext2D, { view, content, draft, onsets }: RollScene): void {
+  if (!onsets) return;
+  ctx.beginPath();
+  for (let i = 0; i < onsets.length; i += 1) {
+    const { note, startTick } = content.notes[i];
+    if (onsets[i] === startTick) continue;
+    const x = Math.floor(tickToX(view, onsets[i])) + 0.5;
+    if (x < KEYS_W_PX || x > view.widthPx) continue;
+    const y = pitchToY(view, note.pitch);
+    if (y + view.rowH < 0 || y > view.notesH || draft.erasedIds.has(note.id)) continue;
+    // A note in the hand has no groove yet: it is moved by where it is written.
+    const moved = draft.copying ? undefined : draft.shapes.get(note.id);
+    if (moved && (moved.startTick !== startTick || moved.pitch !== note.pitch)) continue;
+    ctx.moveTo(x, y);
+    ctx.lineTo(x, y + view.rowH - 1);
+  }
+  ctx.save();
+  // A dark edge, to be seen on a selected note too.
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = COLORS.surface.canvas;
+  ctx.stroke();
+  ctx.setLineDash(ONSET_DASH_PX);
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = COLORS.surface.inkBright;
+  ctx.stroke();
+  ctx.restore();
 }
 
 function drawVelocityReadout(ctx: CanvasRenderingContext2D, view: RollView, readout: VelocityReadout): void {

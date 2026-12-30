@@ -358,6 +358,40 @@ fn stop_seek_and_edits_release_without_a_click() {
 }
 
 #[test]
+fn a_held_note_goes_on_while_a_groove_moves_it() {
+    let mut song = song(&[URI_BUILTIN_SYNTH]);
+    note(&mut song, 0, 0, 480, 9600, 60);
+    let mut player = Player::new(&song);
+    player.play(150); // 19,200 samples: tick 768
+    // Earlier, later, and back, as when a knob is turned.
+    for start in [440, 500, 520, 400, 480] {
+        song.notes.get_mut(&id(5, 0)).unwrap().start_tick = start;
+        player.swap(&song);
+        player.play(2);
+        assert_eq!(player.engine.held_note_count(), 1, "{start}");
+        assert_eq!(player.engine.active_instrument_voices(), 1, "{start}");
+    }
+    // A deleted note ends, even if another of its pitch sounds.
+    note(&mut song, 1, 0, 1_000, 9600, 60);
+    player.swap(&song);
+    player.play(60);
+    assert_eq!(player.engine.held_note_count(), 2);
+    song.notes.get_mut(&id(5, 0)).unwrap().deleted = true;
+    player.swap(&song);
+    player.play(1);
+    assert_eq!(player.engine.held_note_count(), 1);
+    // Moved past the playhead: it ends, and starts again when it is due.
+    song.notes.get_mut(&id(5, 1)).unwrap().start_tick = 1_400;
+    player.swap(&song);
+    player.play(1);
+    assert_eq!(player.engine.held_note_count(), 0);
+    player.play(100);
+    assert_eq!(player.engine.held_note_count(), 1);
+    player.play(9600 * TICK / Q);
+    assert_eq!(player.engine.held_note_count(), 0);
+}
+
+#[test]
 fn a_looped_note_restarts_at_each_wrap() {
     let mut song = song(&[URI_BUILTIN_SYNTH]);
     note(&mut song, 0, 0, 0, 9600, 60);

@@ -1,0 +1,120 @@
+/* Grooves: the pool in the browser pane, a track's groove, and the global amount (PRD 0020 §2.6). */
+
+.daw-groove-pool {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  max-height: 50%;
+  padding: var(--sp-1) 0;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.daw-groove-pool__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: var(--control-md);
+  padding: 0 var(--sp-2);
+}
+
+.daw-groove-pool__toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-width: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.daw-groove-pool__bar > .daw-groove-pool__toggle {
+  color: var(--text-primary);
+}
+
+.daw-groove-pool__list {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.daw-presets__row.daw-groove-pool__row {
+  padding-left: calc(var(--sp-2) + var(--sp-3));
+}
+
+.daw-groove-settings {
+  display: grid;
+  grid-template-columns: 60px 1fr;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-2);
+  padding: var(--sp-1) var(--sp-2) var(--sp-2) calc(var(--sp-2) + var(--sp-3) + var(--sp-4));
+  color: var(--text-secondary);
+}
+
+.daw-groove-settings > .ctl-select {
+  justify-self: start;
+}
+
+.daw-track-groove__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.daw-track-groove {
+  width: 100%;
+  min-width: 0;
+}
+
+.daw-track-groove .ctl-select__button {
+  width: 100%;
+}
+
+.daw-groove-amount {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  height: var(--control-md);
+  padding: 0 var(--sp-1-5);
+  border-radius: var(--rad-control-sm);
+  color: var(--ink-1);
+  font-size: var(--type-label);
+  font-weight: 500;
+  cursor: ns-resize;
+  touch-action: none;
+  user-select: none;
+}
+
+.daw-groove-amount:hover {
+  background: var(--surface-hover);
+}
+
+.daw-groove-amount--disabled,
+.daw-groove-amount--disabled:hover {
+  background: transparent;
+  cursor: default;
+}
+
+.daw-groove-amount__name {
+  color: var(--ink-2);
+  font-weight: 400;
+}
+
+/* Room for 130%, so that the bar does not move during a drag. */
+.daw-groove-amount__value {
+  min-width: 34px;
+  text-align: right;
+}
+
+/* The song's name needs the room more. The tip still tells what the number is. */
+@media (max-width: 1200px) {
+  .daw-groove-amount {
+    padding: 0;
+  }
+
+  .daw-groove-amount__name {
+    display: none;
+  }
+}

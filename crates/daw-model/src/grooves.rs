@@ -5,9 +5,10 @@
 //! `UPDATE_VECTORS=1 cargo test -p daw-model`, which rewrites the web app's copy. Applying one
 //! copies it into the song, so changing one here never changes a song.
 
-use crate::entities::{Groove, GrooveMode, GrooveStep, Note, SongState, Track};
+use crate::entities::{ClipKind, Groove, GrooveMode, GrooveStep, Note, SongState, Track};
 use crate::limits::{MAX_GROOVE_RANDOM_TICKS, MAX_MIDI_VALUE, MAX_SONG_TICKS};
-use crate::types::{EntityId, Tick};
+use crate::timebase::TempoMap;
+use crate::types::{EntityId, Tick, TimelinePos};
 use serde::Serialize;
 
 /// 100% in basis points.
@@ -90,6 +91,46 @@ pub fn groove_clip_note(
     let into_clip = tick.saturating_sub(window.start_tick).min(last);
     let start = (window.offset_ticks + into_clip).min(MAX_SONG_TICKS);
     Some((start as u32, velocity))
+}
+
+/// The notes of a track as its groove plays them, muted clips included, or `None` if it has no
+/// groove. Notes that start outside the window of their clip are left out.
+pub fn grooved_notes(
+    song: &SongState,
+    track_id: EntityId,
+    tempo: &TempoMap,
+) -> Option<Vec<(EntityId, Note)>> {
+    let groove = effective_groove(song, song.tracks.get(&track_id)?)?;
+    let amount = song.meta.groove_amount_bp;
+    let played = song.notes.iter().filter_map(|(&note_id, note)| {
+        let clip = song.clips.get(&note.clip_id)?;
+        let ClipKind::Midi {
+            length_ticks,
+            offset_ticks,
+        } = clip.kind
+        else {
+            return None;
+        };
+        if note.deleted || clip.deleted || clip.track_id != track_id {
+            return None;
+        }
+        let window = ClipWindow {
+            start_tick: match clip.start {
+                TimelinePos::Ticks(tick) => tick,
+                TimelinePos::Samples(sample) => tempo.sample_to_tick(sample),
+            },
+            offset_ticks,
+            length_ticks,
+        };
+        let (start_tick, velocity) = groove_clip_note(groove, amount, note_id, note, window)?;
+        let played = Note {
+            start_tick,
+            velocity,
+            ..*note
+        };
+        Some((note_id, played))
+    });
+    Some(played.collect())
 }
 
 /// Pseudorandom value of a note at a grid position, evenly spread over `-10_000..=10_000`.

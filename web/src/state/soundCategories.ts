@@ -7,6 +7,7 @@ import {
   type FactoryPresetDto,
   type PluginDescriptorDto,
 } from "../contracts";
+import { grooveItems } from "./grooves";
 import { isPlayable, type PatchItem } from "./patches";
 import type { UserPatch } from "./patchStore";
 import { DRUMS_URI } from "./notes";
@@ -98,6 +99,14 @@ export function buildCategoryTree(
     }
     let folder = home.folders.find((f) => f.key === uri);
     if (!folder) home.folders.push((folder = { key: uri, label: plugin.name, folders: [], items: [] }));
+    folder.items.push(item);
+  }
+
+  const grooves = folders.get("Grooves")!;
+  for (const item of grooveItems()) {
+    const { category: label } = item.groove;
+    let folder = grooves.folders.find((f) => f.label === label);
+    if (!folder) grooves.folders.push((folder = { key: `grooves/${label}`, label, folders: [], items: [] }));
     folder.items.push(item);
   }
 

@@ -19,6 +19,7 @@ import type {
   ConnectionStatus,
   DeltaDto,
   EntityId,
+  GroovePreviewDto,
   HistoryEntryDto,
   LivePeaksPacket,
   LivePreviewDto,
@@ -127,7 +128,15 @@ export interface CrdtEnginePort {
   planMidiImport(file: Uint8Array, request: MidiImportRequest): MidiImportPlan;
   /** The file that `daw export-midi` would write. Throws if nothing in the scope plays. */
   exportMidi(scope: MidiExportScope): Uint8Array;
-  compileGraph(opts: { lowLatencyArmedTrackId: EntityId | null }): {
+  /**
+   * Start in its clip and velocity of each note of a track as its groove plays it: what the compiler and
+   * `daw groove commit` use. Muted clips are included. `null` if the track has no groove.
+   */
+  groovedNotes(
+    trackId: EntityId,
+    preview: GroovePreviewDto | null,
+  ): Readonly<Record<EntityId, readonly [startTick: number, velocity: number]>> | null;
+  compileGraph(opts: { lowLatencyArmedTrackId: EntityId | null; groovePreview?: GroovePreviewDto | null }): {
     binaryGraph: Uint8Array;
     trackSlotById: ReadonlyMap<EntityId, number>;
     diagnostics: CompileDiagnosticDto[];

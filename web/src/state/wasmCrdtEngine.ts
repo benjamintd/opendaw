@@ -8,6 +8,7 @@ import type {
   CrdtEnginePort,
   DeltaDto,
   EntityId,
+  GroovePreviewDto,
   MidiExportScope,
   MidiImportPlan,
   MidiImportRequest,
@@ -24,7 +25,7 @@ export class WasmCrdtEngine implements CrdtEnginePort {
   private readonly engine = new CrdtEngine(generateUuidV7());
   private readonly plugins = JSON.parse(builtin_plugins_json()) as PluginDescriptorDto[];
   private song: { revision: number; state: SongStateDto } | null = null;
-  private compiled: { revision: number; armed: EntityId | null; graph: CompiledGraph } | null = null;
+  private compiled: { revision: number; armed: EntityId | null; groove: string | undefined; graph: CompiledGraph } | null = null;
 
   private constructor() {}
 
@@ -98,15 +99,22 @@ export class WasmCrdtEngine implements CrdtEnginePort {
     return this.engine.exportMidi(JSON.stringify(scope));
   }
 
-  compileGraph({ lowLatencyArmedTrackId: armed }: { lowLatencyArmedTrackId: EntityId | null }): CompiledGraph {
+  groovedNotes(trackId: EntityId, preview: GroovePreviewDto | null): ReturnType<CrdtEnginePort["groovedNotes"]> {
+    const json = this.engine.groovedNotesJson(trackId, preview ? JSON.stringify(preview) : undefined);
+    return JSON.parse(json) as ReturnType<CrdtEnginePort["groovedNotes"]>;
+  }
+
+  compileGraph({ lowLatencyArmedTrackId: armed, groovePreview }: Parameters<CrdtEnginePort["compileGraph"]>[0]): CompiledGraph {
     const revision = this.engine.revision();
-    if (this.compiled?.revision !== revision || this.compiled.armed !== armed) {
-      const binaryGraph = this.engine.compileGraph(armed);
+    const groove = groovePreview ? JSON.stringify(groovePreview) : undefined;
+    if (this.compiled?.revision !== revision || this.compiled.armed !== armed || this.compiled.groove !== groove) {
+      const binaryGraph = this.engine.compileGraph(armed, groove);
       const slots = JSON.parse(this.engine.trackSlotsJson()) as Record<EntityId, number>;
       const diagnostics = JSON.parse(this.engine.diagnosticsJson()) as CompileDiagnosticDto[];
       this.compiled = {
         revision,
         armed,
+        groove,
         graph: { binaryGraph, trackSlotById: new Map(Object.entries(slots)), diagnostics },
       };
     }

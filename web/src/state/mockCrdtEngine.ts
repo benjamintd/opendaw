@@ -31,6 +31,7 @@ import {
   type PluginDescriptorDto,
   type SongStateDto,
 } from "../contracts";
+import { trackGroove } from "./grooves";
 import { compareByRankAndId, generateUuidV7, truncateUtf8 } from "./id";
 import { planAudioQuantize } from "./mockAudioQuantize";
 import { TempoMap } from "./tempoMap";
@@ -457,7 +458,16 @@ export class MockCrdtEngine implements CrdtEnginePort {
     throw new Error("MIDI files aren't in the demo");
   }
 
-  compileGraph(_opts: { lowLatencyArmedTrackId: EntityId | null }): {
+  /** Only Rust knows how a groove moves notes. Here they stay where they are. */
+  groovedNotes(trackId: EntityId): ReturnType<CrdtEnginePort["groovedNotes"]> {
+    const song = this.getSongState();
+    const track = song.tracks[trackId];
+    if (!track || !trackGroove(song, track)) return null;
+    const notes = Object.values(song.notes).filter((n) => !n.deleted && song.clips[n.clip_id]?.track_id === trackId);
+    return Object.fromEntries(notes.map((n) => [n.id, [n.start_tick, n.velocity] as const]));
+  }
+
+  compileGraph(_opts: Parameters<CrdtEnginePort["compileGraph"]>[0]): {
     binaryGraph: Uint8Array;
     trackSlotById: ReadonlyMap<EntityId, number>;
     diagnostics: CompileDiagnosticDto[];

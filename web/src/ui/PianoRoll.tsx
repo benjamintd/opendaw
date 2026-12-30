@@ -29,6 +29,7 @@ import {
 import { wheelTimeline, type TimelineLink } from "./timelineLink";
 import { isTextInputTarget } from "./shortcuts";
 import { isMacContextClick, isSnapBypassed, resolveDragTick } from "./snapBypass";
+import { TrackGrooveTool } from "./GrooveControls";
 import { Button } from "./controls/Button";
 import { ButtonGroup } from "./controls/ButtonGroup";
 import { Slider } from "./controls/Slider";
@@ -319,6 +320,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ controller, snapshot, trac
         colorRgb: trk.color_rgb,
         isDrums: isDrumTrack(snap.song, trk.id),
         content: content(),
+        onsets: controller.grooves.onsets(trk.id),
         selected: snap.selectedNoteIds,
         draft: draftRef.current,
         live: snap.liveTakeTrackId === trk.id ? noteInput.liveNotes() : [],
@@ -794,6 +796,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ controller, snapshot, trac
             ))}
           </ButtonGroup>
         </div>
+        <TrackGrooveTool controller={controller} snapshot={snapshot} track={track} />
       </div>
       <canvas
         ref={canvasRef}

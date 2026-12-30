@@ -12,6 +12,7 @@ import { Select, type SelectOption } from "./controls/Select";
 import { Slider } from "./controls/Slider";
 import { SplitButton } from "./controls/SplitButton";
 import { diagnosticLabel, diagnosticSubject } from "./diagnostics";
+import { GrooveAmount } from "./GrooveControls";
 import { Renamable } from "./InlineRename";
 import { formatPercent } from "./meters";
 import { MidiBadge, useMidiMapControl, useMidiTargetMenu } from "./MidiMappable";
@@ -184,6 +185,7 @@ export const TransportBar: React.FC<TransportBarProps> = ({ controller, snapshot
           </span>
           <TempoPicker controller={controller} snapshot={snapshot} />
           <TimeSignaturePicker controller={controller} snapshot={snapshot} />
+          <GrooveAmount controller={controller} snapshot={snapshot} />
         </div>
 
         <SplitButton

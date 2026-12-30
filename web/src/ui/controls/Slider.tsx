@@ -14,6 +14,8 @@ export interface SliderProps {
   onChange?(value: number): void;
   /** The value that a drag, a key or a reset ended on. */
   onCommit?(value: number): void;
+  /** The slider was let go of, wherever that was: for what `onChange` started. */
+  onEnd?(): void;
   formatValue?(value: number): string;
   /** Shows the value at the right, up to date during a drag. */
   showValue?: boolean;
@@ -35,6 +37,7 @@ export const Slider: React.FC<SliderProps> = ({
   defaultValue,
   onChange,
   onCommit,
+  onEnd,
   formatValue = String,
   showValue = false,
   taper,
@@ -48,8 +51,8 @@ export const Slider: React.FC<SliderProps> = ({
   const curve = useMemo(() => taper ?? createLinearTaper(min, max, step), [taper, min, max, step]);
   const [first, last] = [formatValue(curve.min), formatValue(curve.max)];
   const widest = first.length > last.length ? first : last;
-  const handlers = useRef({ value, onChange, onCommit });
-  handlers.current = { value, onChange, onCommit };
+  const handlers = useRef({ value, onChange, onCommit, onEnd });
+  handlers.current = { value, onChange, onCommit, onEnd };
 
   const sink = useMemo((): DragSink => {
     let started = 0;
@@ -66,6 +69,7 @@ export const Slider: React.FC<SliderProps> = ({
       },
       end() {
         if (last !== started) handlers.current.onCommit?.(last);
+        handlers.current.onEnd?.();
       },
     };
   }, []);

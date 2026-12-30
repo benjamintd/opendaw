@@ -9,22 +9,25 @@ import type { DawController, DawUiSnapshot } from "../state/dawStore";
 import {
   USER_FOLDER_KEY,
   buildPresetTree,
+  isGroove,
   isPatch,
   isPresetLoaded,
   presetRows,
   presetTarget,
+  type BrowserItem,
   type PresetItem,
   type PresetRow,
-  type SoundItem,
 } from "../state/presets";
 import { isPatchLoaded, patchTarget } from "../state/patches";
 import { buildCategoryTree } from "../state/soundCategories";
 import { endDrag, startDrag } from "../state/dragSession";
+import { assignedGroove, poolGrooves, targetTrack, type GrooveTarget } from "../state/grooves";
 import { SYNTH_URI } from "../state/notes";
 import { useContextMenu } from "./ContextMenu";
 import { Icon } from "./controls";
 import { IconButton } from "./controls/Button";
 import { SegmentedControl } from "./controls/SegmentedControl";
+import { GroovePool, type GroovePoolState } from "./GroovePool";
 import { RenameInput } from "./InlineRename";
 import { TransportIcon } from "./TransportIcons";
 import "./leftPane.css";
@@ -48,6 +51,7 @@ export const LeftPane: React.FC<LeftPaneProps> = (props) => {
   const [view, setView] = useState<View>("category");
   const [query, setQuery] = useState("");
   const [activeKey, setActiveKey] = useState<string | null>(null);
+  const [groovePool, setGroovePool] = useState<GroovePoolState>({ open: true, editedId: null, forSong: false });
   const { browserOpen } = props.snapshot;
   const wasOpen = useRef(browserOpen);
   // Only when the user opens it, not when the page loads with it open.
@@ -56,7 +60,7 @@ export const LeftPane: React.FC<LeftPaneProps> = (props) => {
     wasOpen.current = browserOpen;
   }, [browserOpen]);
   if (!browserOpen) return null;
-  return <Browser {...props} {...{ view, setView, openKeys, setOpenKeys, query, setQuery, activeKey, setActiveKey, takeFocus }} />;
+  return <Browser {...props} {...{ view, setView, openKeys, setOpenKeys, query, setQuery, activeKey, setActiveKey, takeFocus, groovePool, setGroovePool }} />;
 };
 
 interface BrowserProps extends LeftPaneProps {
@@ -69,6 +73,8 @@ interface BrowserProps extends LeftPaneProps {
   activeKey: string | null;
   setActiveKey(key: string | null): void;
   takeFocus: boolean;
+  groovePool: GroovePoolState;
+  setGroovePool(state: GroovePoolState): void;
 }
 
 const Browser: React.FC<BrowserProps> = ({
@@ -83,6 +89,8 @@ const Browser: React.FC<BrowserProps> = ({
   activeKey,
   setActiveKey,
   takeFocus,
+  groovePool,
+  setGroovePool,
 }) => {
   const { presetStore, patches, auditioner } = controller;
   const { song, selectedTrackId, focusedPluginId } = snapshot;
@@ -91,7 +99,7 @@ const Browser: React.FC<BrowserProps> = ({
   const treeRef = useRef<HTMLDivElement | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   /** Reached by holding an arrow key; loaded or played when it is released. */
-  const passing = useRef<SoundItem | null>(null);
+  const passing = useRef<BrowserItem | null>(null);
 
   const userPresets = useSyncExternalStore(
     (cb) => presetStore.subscribe(cb),
@@ -130,18 +138,30 @@ const Browser: React.FC<BrowserProps> = ({
 
   const forPatch = patchTarget(song, selectedTrackId);
 
-  const load = (item: SoundItem) => {
+  const grooveTarget: GrooveTarget = groovePool.forSong ? { kind: "song" } : { kind: "track", trackId: selectedTrackId };
+  const usedGroove = assignedGroove(song, grooveTarget);
+  const hasGrooves = rows.some((r) => r.kind === "groove") || poolGrooves(song).length > 0;
+
+  const applyGroove = async (name: string) => {
+    const applied = controller.grooves.apply({ factoryName: name }, grooveTarget);
+    // The song has it at once; the promise waits for the server.
+    const used = assignedGroove(controller.getSnapshot().song, grooveTarget);
+    if (used?.name === name) setGroovePool({ ...groovePool, editedId: used.id });
+    await applied;
+  };
+  const load = (item: BrowserItem) => {
     passing.current = null;
+    if (isGroove(item)) return void applyGroove(item.name);
     auditioner.play(item);
     if (!isEditor) return;
     if (isPatch(item)) void patches.load(item);
     else void controller.loadPreset(item);
   };
-  const isSwap = (item: SoundItem) => !isPatch(item) && targets.get(item.pluginUri)?.kind === "plugin";
-  const pass = (item: SoundItem) => {
+  const isSwap = (item: BrowserItem) => !isGroove(item) && !isPatch(item) && targets.get(item.pluginUri)?.kind === "plugin";
+  const pass = (item: BrowserItem) => {
     passing.current = null;
     if (isSwap(item)) load(item);
-    else auditioner.play(item);
+    else if (!isGroove(item)) auditioner.play(item);
   };
   const isPresetOn = (item: PresetItem) => {
     const target = targets.get(item.pluginUri);
@@ -199,7 +219,7 @@ const Browser: React.FC<BrowserProps> = ({
     e.stopPropagation();
   };
 
-  const openUserMenu = (at: { clientX: number; clientY: number }, item: SoundItem) => {
+  const openUserMenu = (at: { clientX: number; clientY: number }, item: BrowserItem) => {
     const id = item.userId!;
     openMenu({ clientX: at.clientX, clientY: at.clientY }, [
       { label: "Rename", shortcut: "F2", onSelect: () => setRenamingId(id) },
@@ -332,7 +352,9 @@ const Browser: React.FC<BrowserProps> = ({
             );
           }
           const { item } = row;
-          const isLoaded = isPatch(item)
+          const isLoaded = isGroove(item)
+            ? usedGroove?.name === item.name
+            : isPatch(item)
             ? forPatch.kind === "track" && isPatchLoaded(song, forPatch.trackId, item.devices, [...plugins.values()])
             : isPresetOn(item);
           if (item.userId && renamingId === item.userId) {
@@ -362,7 +384,7 @@ const Browser: React.FC<BrowserProps> = ({
               className={`daw-presets__row ${isActive ? "daw-presets__row--active" : ""} ${isLoaded ? "daw-presets__row--loaded" : ""}`}
               aria-current={isLoaded || undefined}
               // A viewer can still hear an instrument.
-              aria-disabled={!isEditor && !isPatch(item) && plugins.get(item.pluginUri)!.category !== "instrument"}
+              aria-disabled={!isEditor && !isPatch(item) && (isGroove(item) || plugins.get(item.pluginUri)!.category !== "instrument")}
               draggable={isEditor}
               onDragStart={
                 isEditor
@@ -375,7 +397,9 @@ const Browser: React.FC<BrowserProps> = ({
                       }
                       if (e.dataTransfer) e.dataTransfer.effectAllowed = "copy";
                       startDrag(
-                        isPatch(item)
+                        isGroove(item)
+                          ? { kind: "groove", name: item.name, grooveId: null }
+                          : isPatch(item)
                           ? { kind: "patch", name: item.name, devices: item.devices }
                           : {
                               kind: "browser_item",
@@ -424,8 +448,18 @@ const Browser: React.FC<BrowserProps> = ({
         })}
         {rows.length === 0 && <div className="daw-presets__empty">No presets found</div>}
       </div>
+      {hasGrooves && (
+        <GroovePool
+          controller={controller}
+          snapshot={snapshot}
+          target={grooveTarget}
+          state={groovePool}
+          setState={setGroovePool}
+        />
+      )}
       <Target
         snapshot={snapshot}
+        grooveTarget={active?.kind === "groove" ? grooveTarget : undefined}
         patchTarget={active?.kind === "patch" ? forPatch : undefined}
         target={active?.kind === "preset" ? targets.get(active.item.pluginUri) : undefined}
         plugin={active?.kind === "preset" ? plugins.get(active.item.pluginUri) : undefined}
@@ -437,13 +471,16 @@ const Browser: React.FC<BrowserProps> = ({
 /** Says where the marked sound goes, before it does. */
 const Target: React.FC<{
   snapshot: DawUiSnapshot;
+  grooveTarget: GrooveTarget | undefined;
   patchTarget: ReturnType<typeof patchTarget> | undefined;
   target: ReturnType<typeof presetTarget> | undefined;
   plugin: PluginDescriptorDto | undefined;
-}> = ({ snapshot: { role, song }, patchTarget: forPatch, target, plugin }) => {
+}> = ({ snapshot: { role, song }, grooveTarget, patchTarget: forPatch, target, plugin }) => {
   let text = "";
   if (role !== "editor") text = "View only";
-  else if (forPatch) {
+  else if (grooveTarget) {
+    text = grooveTarget.kind === "song" ? "Whole song" : (targetTrack(song, grooveTarget)?.name ?? "Select an instrument track");
+  } else if (forPatch) {
     text = forPatch.kind === "track" ? `Replaces all on ${song.tracks[forPatch.trackId].name}` : "Makes a new track";
   } else if (target && plugin) {
     if (target.kind === "plugin") text = `${song.tracks[target.trackId].name} · ${plugin.name}`;

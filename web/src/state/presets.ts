@@ -8,6 +8,7 @@ import {
   type PluginDescriptorDto,
   type SongStateDto,
 } from "../contracts";
+import type { GrooveItem } from "./grooves";
 import { compareByRankAndId } from "./id";
 import type { PatchItem } from "./patches";
 import { DRUMS_URI, SAMPLER_URI, SYNTH_URI } from "./notes";
@@ -26,13 +27,16 @@ export interface PresetItem {
 }
 
 export type SoundItem = PresetItem | PatchItem;
-export const isPatch = (item: SoundItem): item is PatchItem => "devices" in item;
+/** What the browser lists. A groove makes no sound of its own. */
+export type BrowserItem = SoundItem | GrooveItem;
+export const isPatch = (item: BrowserItem): item is PatchItem => "devices" in item;
+export const isGroove = (item: BrowserItem): item is GrooveItem => "groove" in item;
 
 export interface PresetFolder {
   key: string;
   label: string;
   folders: PresetFolder[];
-  items: SoundItem[];
+  items: BrowserItem[];
 }
 
 export const factoryKey = (uri: string, name: string) => `${uri}#${name}`;
@@ -120,11 +124,12 @@ export function buildPresetTree(
 export type PresetRow =
   | { kind: "folder"; key: string; label: string; depth: number; open: boolean; count: number; parent: string | null }
   | { kind: "preset"; key: string; depth: number; item: PresetItem; parent: string }
-  | { kind: "patch"; key: string; depth: number; item: PatchItem; parent: string };
+  | { kind: "patch"; key: string; depth: number; item: PatchItem; parent: string }
+  | { kind: "groove"; key: string; depth: number; item: GrooveItem; parent: string };
 
 /** What a sound is found by, besides its name and its folders: the type, and the folder in the other view. */
-const keywords = (item: SoundItem) =>
-  isPatch(item) ? "patch" : `${INSTRUMENT_LABELS[item.pluginUri] ?? ""} ${item.category ?? ""}`;
+const keywords = (item: BrowserItem) =>
+  isGroove(item) ? "" : isPatch(item) ? "patch" : `${INSTRUMENT_LABELS[item.pluginUri] ?? ""} ${item.category ?? ""}`;
 
 /** The visible rows, top to bottom. With a query, everything that has all its words, unfolded. */
 export function presetRows(tree: readonly PresetFolder[], openKeys: ReadonlySet<string>, query: string): PresetRow[] {
@@ -147,7 +152,8 @@ export function presetRows(tree: readonly PresetFolder[], openKeys: ReadonlySet<
     for (const child of folder.folders) row.count += visit(child, depth + 1, text, folder.key);
     for (const item of items) {
       const at = { key: item.key, depth: depth + 1, parent: folder.key };
-      rows.push(isPatch(item) ? { kind: "patch", ...at, item } : { kind: "preset", ...at, item });
+      if (isGroove(item)) rows.push({ kind: "groove", ...at, item });
+      else rows.push(isPatch(item) ? { kind: "patch", ...at, item } : { kind: "preset", ...at, item });
     }
     if (searching && row.count === 0) rows.length = at;
     else if (!open) rows.length = at + 1;

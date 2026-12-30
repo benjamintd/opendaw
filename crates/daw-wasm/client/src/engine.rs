@@ -12,7 +12,8 @@ use daw_graph::{
     CompileDiagnostic, CompileOptions, CompiledGraph, compile_into, encode_graph_into, encoded_size,
 };
 use daw_model::limits::MAX_SONG_TICKS;
-use daw_model::{ActorId, EntityId, SongState, TempoMap};
+use daw_model::{ActorId, EntityId, Groove, SongState, TempoMap, grooved_notes};
+use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::fmt::Display;
 use std::str::FromStr;
@@ -30,6 +31,44 @@ impl Derived {
         let tempo = TempoMap::from_events(&song.tempo_events);
         Self { song, tempo }
     }
+}
+
+/// Groove settings under a pointer that is still down, in place of the song's.
+#[derive(Default, Deserialize)]
+struct GroovePreview {
+    amount_bp: Option<u16>,
+    groove: Option<PreviewGroove>,
+}
+
+#[derive(Deserialize)]
+struct PreviewGroove {
+    id: EntityId,
+    #[serde(flatten)]
+    groove: Groove,
+}
+
+impl GroovePreview {
+    /// Runs `f` on the song as it would be with these settings, and puts it back.
+    fn with<T>(self, song: &mut SongState, f: impl FnOnce(&SongState) -> T) -> T {
+        let amount = song.meta.groove_amount_bp;
+        song.meta.groove_amount_bp = self.amount_bp.unwrap_or(amount);
+        // A groove that was deleted in the meantime stays so.
+        let groove = self.groove.and_then(|PreviewGroove { id, groove }| {
+            let slot = song.grooves.get_mut(&id).filter(|old| !old.deleted)?;
+            Some((id, std::mem::replace(slot, groove)))
+        });
+        let result = f(song);
+        song.meta.groove_amount_bp = amount;
+        song.grooves.extend(groove);
+        result
+    }
+}
+
+fn parse_preview(json: Option<&str>) -> Result<GroovePreview, String> {
+    json.map_or_else(
+        || Ok(GroovePreview::default()),
+        |json| parse_json("groove", json),
+    )
 }
 
 pub struct Engine {
@@ -345,22 +384,59 @@ impl Engine {
     // ── Graph ────────────────────────────────────────────────────────────────
 
     pub fn compile_graph(&mut self, low_latency_track_id: Option<&str>) -> Result<Vec<u8>, String> {
+        self.compile_graph_with_groove(low_latency_track_id, None)
+    }
+
+    /// `groove_json` is a `GroovePreviewDto`: groove settings that the song does not have yet.
+    pub fn compile_graph_with_groove(
+        &mut self,
+        low_latency_track_id: Option<&str>,
+        groove_json: Option<&str>,
+    ) -> Result<Vec<u8>, String> {
         let low_latency_armed_track = low_latency_track_id
             .map(|id| parse_id("lowLatencyArmedTrackId", id))
             .transpose()?;
+        let preview = parse_preview(groove_json)?;
         let derived = self
             .derived
             .get_or_insert_with(|| Derived::new(&self.store));
-        self.diagnostics = compile_into(
-            &derived.song,
-            CompileOptions {
-                low_latency_armed_track,
-            },
-            &mut self.graph,
-        );
+        self.diagnostics = preview.with(&mut derived.song, |song| {
+            compile_into(
+                song,
+                CompileOptions {
+                    low_latency_armed_track,
+                },
+                &mut self.graph,
+            )
+        });
         let mut bytes = vec![0; encoded_size(&self.graph)];
         encode_graph_into(&self.graph, &mut bytes).map_err(message)?;
         Ok(bytes)
+    }
+
+    /// The start in its clip and the velocity that the groove gives each note of a track, as
+    /// `Record<EntityId, [number, number]>` JSON, or `null` if the track has no groove.
+    pub fn grooved_notes_json(
+        &mut self,
+        track_id: &str,
+        groove_json: Option<&str>,
+    ) -> Result<String, String> {
+        let track_id = parse_id("trackId", track_id)?;
+        let preview = parse_preview(groove_json)?;
+        let derived = self
+            .derived
+            .get_or_insert_with(|| Derived::new(&self.store));
+        let tempo = &derived.tempo;
+        let notes = preview.with(&mut derived.song, |song| {
+            grooved_notes(song, track_id, tempo)
+        });
+        let by_id = notes.map(|notes| -> BTreeMap<EntityId, (u32, u8)> {
+            notes
+                .into_iter()
+                .map(|(id, note)| (id, (note.start_tick, note.velocity)))
+                .collect()
+        });
+        Ok(dto::to_json(&by_id))
     }
 
     pub fn track_slots_json(&self) -> String {

@@ -10,8 +10,8 @@ use crate::sync::{check_label, push_locked};
 use crate::workspace::{Workspace, require_root};
 use daw_crdt::{CellKey, CellValue, MAX_WRITES_PER_GROUP, TableId, song_meta_field, track_field};
 use daw_model::{
-    ClipKind, ClipWindow, EntityId, Groove, GrooveMode, GrooveStep, Note, SongState, TempoMap,
-    TimelinePos, TrackKind, effective_groove, factory_groove, factory_grooves, groove_clip_note,
+    EntityId, Groove, GrooveMode, GrooveStep, SongState, TempoMap, TrackKind, factory_groove,
+    factory_grooves, grooved_notes,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -356,46 +356,12 @@ pub fn apply(start: &Path, name: &str, track: Option<&str>, push: Option<&str>) 
 
 /// What `commit` writes: the notes of the track as they play, and no groove.
 pub fn commit_writes(song: &SongState, track_id: EntityId) -> Option<Vec<Write>> {
-    let track = song.tracks.get(&track_id)?;
-    let groove = effective_groove(song, track)?;
     let tempo = TempoMap::from_events(&song.tempo_events);
-    let mut writes = Vec::new();
-    for (&note_id, note) in song.notes.iter().filter(|(_, n)| !n.deleted) {
-        let Some(clip) = song.clips.get(&note.clip_id) else {
-            continue;
-        };
-        let ClipKind::Midi {
-            length_ticks,
-            offset_ticks,
-        } = clip.kind
-        else {
-            continue;
-        };
-        if clip.track_id != track_id || clip.deleted {
-            continue;
-        }
-        let window = ClipWindow {
-            start_tick: match clip.start {
-                TimelinePos::Ticks(tick) => tick,
-                TimelinePos::Samples(sample) => tempo.sample_to_tick(sample),
-            },
-            offset_ticks,
-            length_ticks,
-        };
-        let amount = song.meta.groove_amount_bp;
-        let Some((start_tick, velocity)) = groove_clip_note(groove, amount, note_id, note, window)
-        else {
-            continue;
-        };
-        let played = Note {
-            start_tick,
-            velocity,
-            ..*note
-        };
-        if played != *note {
-            writes.push(new_note_write(note_id, played));
-        }
-    }
+    let mut writes: Vec<Write> = grooved_notes(song, track_id, &tempo)?
+        .into_iter()
+        .filter(|(id, played)| song.notes[id] != *played)
+        .map(|(id, played)| new_note_write(id, played))
+        .collect();
     writes.push(mode_write(track_id, GrooveMode::None));
     Some(writes)
 }

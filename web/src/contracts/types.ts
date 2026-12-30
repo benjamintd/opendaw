@@ -636,6 +636,13 @@ export interface GrooveDto {
   deleted: boolean;
 }
 
+/** Groove settings that are heard before the song has them, while a slider is held. */
+export interface GroovePreviewDto {
+  amount_bp?: number;
+  /** In place of the groove with its id. */
+  groove?: GrooveDto;
+}
+
 export interface SongStateDto {
   meta: SongMetaDto;
   tempo_events: Record<EntityId, TempoEventDto>;
