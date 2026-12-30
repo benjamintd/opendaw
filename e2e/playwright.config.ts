@@ -47,7 +47,8 @@ export default defineConfig({
     {
       command: `pnpm exec wrangler dev --local --ip 127.0.0.1 --port ${WORKER_PORT} --inspector-port 0 --persist-to "${state}" --show-interactive-dev-session=false ${vars}`,
       cwd: path.join(REPO, "workers/sync-server"),
-      env: { WRANGLER_SEND_METRICS: "false" },
+      // Recording a trace of every request makes the server too slow for the tests.
+      env: { WRANGLER_SEND_METRICS: "false", X_LOCAL_OBSERVABILITY: "false" },
       // Any HTTP answer below 404 counts as up, and this one is a 401.
       url: `${workerUrl}/api/v1/songs/up/sync`,
       reuseExistingServer: false,
