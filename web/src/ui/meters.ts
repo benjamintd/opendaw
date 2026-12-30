@@ -171,6 +171,132 @@ export function formatParamValue(unit: ParamUnit, value: number, enumLabels: rea
   }
 }
 
+// ─── Physical Unit Parsers ───────────────────────────────────────────────────
+
+const FINITE_NUMBER_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)$/;
+
+function normalizeMinus(text: string): string {
+  return text.trim().replace(/\u2212/g, "-");
+}
+
+function normalizeZero(v: number): number {
+  return Object.is(v, -0) || v === 0 ? 0 : v;
+}
+
+/**
+ * Parses a decibel string such as `"-6"`, `"-6.5 dB"`, `"+3"`, `"0"`, or
+ * `"-inf"` / `"inf"` / `"-∞"` (which map to `minDb`). Returns `null` when unparseable.
+ */
+export function parseDb(text: string, minDb = -96): number | null {
+  const s = normalizeMinus(text).replace(/\s*db$/i, "").trim();
+  if (s.length === 0) return null;
+  if (/^(?:-\s*)?(?:inf(?:inity)?|∞)$/i.test(s)) return minDb;
+  if (!FINITE_NUMBER_RE.test(s)) return null;
+  const val = Number(s);
+  return Number.isFinite(val) ? normalizeZero(val) : null;
+}
+
+/**
+ * Parses a stereo pan string into normalized `[-1, 1]` (`-1` = hard left, `0` = center, `+1` = hard right).
+ *
+ * Accepted formats:
+ * - Center: `"C"`, `"c"`, `"center"`, `"0"` -> `0`
+ * - Directional percentage: `"25L"`, `"L25"`, `"25 L"`, `"50R"`, `"R50"`, `"50 R"` (optional `%`) -> `/ 100`
+ * - Explicit percentage: `"-25%"`, `"50%"`, `"-1%"`, `"1%"` -> `/ 100`
+ * - Bare numbers:
+ *   - `|v| > 1` (e.g. `"-25"`, `"+50"`, `"50"`, `"-50"`, `"100"`) -> treated as percentage `/ 100`
+ *   - `|v| <= 1` (e.g. `"-1"`, `"1"`, `"-0.5"`, `"-0.25"`, `"0.5"`, `"0"`) -> treated as normalized `[-1, 1]`
+ *
+ * Result is clamped to `[-1, 1]`. Returns `null` when unparseable.
+ */
+export function parsePan(text: string): number | null {
+  const s = normalizeMinus(text);
+  if (s.length === 0) return null;
+  if (/^(?:c|center)$/i.test(s)) return 0;
+
+  const prefixMatch = s.match(/^([lr])\s*(\+?(?:\d+\.?\d*|\.\d+))\s*%?$/i);
+  if (prefixMatch) {
+    const mag = Number(prefixMatch[2]);
+    if (!Number.isFinite(mag)) return null;
+    const sign = prefixMatch[1].toLowerCase() === "l" ? -1 : 1;
+    return normalizeZero(Math.max(-1, Math.min(1, (sign * mag) / 100)));
+  }
+
+  const suffixMatch = s.match(/^(\+?(?:\d+\.?\d*|\.\d+))\s*%?\s*([lr])$/i);
+  if (suffixMatch) {
+    const mag = Number(suffixMatch[1]);
+    if (!Number.isFinite(mag)) return null;
+    const sign = suffixMatch[2].toLowerCase() === "l" ? -1 : 1;
+    return normalizeZero(Math.max(-1, Math.min(1, (sign * mag) / 100)));
+  }
+
+  const numMatch = s.match(/^([+-]?(?:\d+\.?\d*|\.\d+))\s*(%)?$/);
+  if (!numMatch) return null;
+  const raw = Number(numMatch[1]);
+  if (!Number.isFinite(raw)) return null;
+  if (raw === 0) return 0;
+  const hasPct = Boolean(numMatch[2]);
+  const scaled = hasPct || Math.abs(raw) > 1 ? raw / 100 : raw;
+  return normalizeZero(Math.max(-1, Math.min(1, scaled)));
+}
+
+/**
+ * Parses a numeric parameter string according to its `ParamUnit`.
+ * Returns `null` for unparseable text or non-numeric units (`bool`, `enum`).
+ */
+export function parseParamValue(unit: ParamUnit, text: string, min: number): number | null {
+  const s = normalizeMinus(text);
+  if (s.length === 0) return null;
+  switch (unit) {
+    case "db":
+      return parseDb(s, min);
+    case "hz": {
+      const m = s.match(/^([+-]?(?:\d+\.?\d*|\.\d+))\s*(k(?:hz)?|hz)?$/i);
+      if (!m) return null;
+      const base = Number(m[1]);
+      if (!Number.isFinite(base)) return null;
+      const mult = m[2]?.toLowerCase().startsWith("k") ? 1000 : 1;
+      return normalizeZero(base * mult);
+    }
+    case "ms": {
+      const m = s.match(/^([+-]?(?:\d+\.?\d*|\.\d+))\s*(ms|s(?:ec)?)?$/i);
+      if (!m) return null;
+      const base = Number(m[1]);
+      if (!Number.isFinite(base)) return null;
+      const unitStr = m[2]?.toLowerCase();
+      const mult = unitStr === "s" || unitStr === "sec" ? 1000 : 1;
+      return normalizeZero(base * mult);
+    }
+    case "percent": {
+      const m = s.match(/^([+-]?(?:\d+\.?\d*|\.\d+))\s*%?$/);
+      if (!m) return null;
+      const val = Number(m[1]);
+      return Number.isFinite(val) ? normalizeZero(val) : null;
+    }
+    case "ratio": {
+      const m = s.match(/^([+-]?(?:\d+\.?\d*|\.\d+))(?:\s*:\s*(\d+\.?\d*|\.\d+))?$/);
+      if (!m) return null;
+      const num = Number(m[1]);
+      if (!Number.isFinite(num)) return null;
+      if (m[2] !== undefined) {
+        const denom = Number(m[2]);
+        if (!Number.isFinite(denom) || denom <= 0) return null;
+        return normalizeZero(num / denom);
+      }
+      return normalizeZero(num);
+    }
+    case "linear": {
+      const m = s.match(/^([+-]?(?:\d+\.?\d*|\.\d+))\s*(?:st|semitones?)?$/i);
+      if (!m) return null;
+      const val = Number(m[1]);
+      return Number.isFinite(val) ? normalizeZero(val) : null;
+    }
+    case "bool":
+    case "enum":
+      return null;
+  }
+}
+
 /** Longest render quantum, or `N/A` when the engine has no timer (it reports -1). */
 export function formatAudioLoad(quantumUsMax: number): string {
   return quantumUsMax < 0 ? "N/A" : `${(quantumUsMax / 1000).toFixed(1)}ms`;

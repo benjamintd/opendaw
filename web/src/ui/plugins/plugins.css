@@ -340,6 +340,42 @@
   white-space: nowrap;
 }
 
+.daw-knob__value--editable {
+  cursor: text;
+  border-radius: var(--rad-xs);
+  padding: 0 var(--sp-0-5);
+}
+
+.daw-knob__value--editable:hover {
+  color: var(--ink-bright);
+  background: var(--tint-surface);
+}
+
+.daw-knob__input {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 9.5px;
+  line-height: 11px;
+  height: 13px;
+  width: 46px;
+  padding: 0 var(--sp-0-5);
+  background: var(--bg-0);
+  border: 1px solid var(--plugin-color, var(--sem-mute));
+  border-radius: var(--rad-xs);
+  color: var(--ink-bright);
+  text-align: center;
+  user-select: text;
+  outline: none;
+}
+
+.daw-knob--sm .daw-knob__input {
+  width: 40px;
+}
+
+.daw-knob--lg .daw-knob__input {
+  width: 54px;
+}
+
 .daw-knob:hover .daw-knob__value {
   color: var(--ink-bright);
 }

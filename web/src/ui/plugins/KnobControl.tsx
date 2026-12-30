@@ -9,7 +9,8 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import type { ParamDescriptorDto, PreviewTarget } from "../../contracts";
 import type { DawController } from "../../state/dawStore";
-import { formatParamValue } from "../meters";
+import { EditableReadout } from "../FaderControl";
+import { formatPan, formatParamValue, parsePan, parseParamValue } from "../meters";
 import { clamp01, createParamTaper, stepDragNorm, type TaperCurve } from "../tapers";
 
 const START_ANGLE_DEG = -135;
@@ -37,6 +38,8 @@ export interface KnobControlProps {
   inlineToggle?: React.ReactNode;
   /** Optional custom value formatter (e.g. semitones). */
   formatValue?: (v: number) => string;
+  /** Optional custom value parser for click-to-type readout editing. */
+  parseValue?: (text: string) => number | null;
 }
 
 const SIZE_PX = { sm: 30, md: 36, lg: 44 } as const;
@@ -69,6 +72,7 @@ export const KnobControl: React.FC<KnobControlProps> = ({
   automatedColor = null,
   inlineToggle = null,
   formatValue,
+  parseValue,
 }) => {
   const px = SIZE_PX[size];
   const cx = px / 2;
@@ -81,6 +85,12 @@ export const KnobControl: React.FC<KnobControlProps> = ({
     () => formatValue ?? ((v: number) => formatParamValue(param.unit, v)),
     [formatValue, param.unit],
   );
+  const effectiveParse = useMemo(() => {
+    if (parseValue) return parseValue;
+    if (formatValue === formatPan) return parsePan;
+    if (param.unit === "bool" || param.unit === "enum") return undefined;
+    return (text: string) => parseParamValue(param.unit, text, param.min);
+  }, [parseValue, formatValue, param.unit, param.min]);
   const target: PreviewTarget = useMemo(
     () => ({ kind: "plugin_param" as const, pluginId, paramId: param.param_id }),
     [pluginId, param.param_id],
@@ -91,6 +101,7 @@ export const KnobControl: React.FC<KnobControlProps> = ({
   const glowRef = useRef<SVGPathElement | null>(null);
   const pointerGroupRef = useRef<SVGGElement | null>(null);
   const readoutRef = useRef<HTMLSpanElement | null>(null);
+  const latestValueRef = useRef(value);
 
   const uRef = useRef(taper.valueToU(value));
   const dragRef = useRef<{ id: number; y: number } | null>(null);
@@ -106,6 +117,7 @@ export const KnobControl: React.FC<KnobControlProps> = ({
 
   const show = useCallback(
     (val: number, u: number) => {
+      latestValueRef.current = val;
       const clampedU = clamp01(u);
       const angle = START_ANGLE_DEG + clampedU * SWEEP_DEG;
       const originAngle = START_ANGLE_DEG + zeroU * SWEEP_DEG;
@@ -242,6 +254,18 @@ export const KnobControl: React.FC<KnobControlProps> = ({
     void controller.endParamDrag(target);
   };
 
+  const commitTypedValue = useCallback(
+    (nextVal: number) => {
+      if (disabled || !controller.beginParamDrag(target)) return;
+      const nextU = taper.valueToU(nextVal);
+      uRef.current = nextU;
+      controller.updateParamDrag(target, nextVal);
+      show(nextVal, nextU);
+      void controller.endParamDrag(target);
+    },
+    [disabled, controller, target, taper, show],
+  );
+
   return (
     <div className={`daw-knob daw-knob--${size}`} onClick={(e) => e.stopPropagation()}>
       <div className="daw-knob__label-row">
@@ -290,9 +314,21 @@ export const KnobControl: React.FC<KnobControlProps> = ({
           </g>
         </svg>
       </div>
-      <span ref={readoutRef} className="daw-knob__value daw-mono">
-        {format(value)}
-      </span>
+      <EditableReadout
+        spanRef={readoutRef}
+        valueRef={latestValueRef}
+        formatValue={format}
+        parseValue={effectiveParse}
+        min={param.min}
+        max={param.max}
+        step={param.step}
+        disabled={disabled}
+        ariaLabel={`${param.name} value`}
+        className="daw-knob__value daw-mono"
+        editableClassName="daw-knob__value--editable"
+        inputClassName="daw-knob__input"
+        onCommit={commitTypedValue}
+      />
     </div>
   );
 };

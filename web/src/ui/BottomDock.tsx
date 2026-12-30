@@ -20,7 +20,7 @@ import { FaderControl, ParamReadout } from "./FaderControl";
 import { Renamable } from "./InlineRename";
 import { pluginMenuItems, trackMenuItems } from "./menus";
 import type { MeterRegistry } from "./meterRegistry";
-import { formatDb, formatPan, formatParamValue } from "./meters";
+import { formatDb, formatPan, formatParamValue, parseDb, parseParamValue } from "./meters";
 import { PianoRoll } from "./PianoRoll";
 import { PluginEditor, hasStudioEditor } from "./plugins/PluginEditor";
 import { PresetSelect } from "./plugins/PresetSelect";
@@ -167,6 +167,11 @@ const MixerStrip: React.FC<
       draggable={canDrag}
       onDragStart={(e) => {
         if (!canDrag) return;
+        const targetEl = e.target instanceof Element ? e.target : (e.target as Node | null)?.parentElement ?? null;
+        if (targetEl?.closest('[role="slider"], button, input, select, .daw-fader-group, .daw-fader__readout')) {
+          e.preventDefault();
+          return;
+        }
         e.dataTransfer.effectAllowed = "move";
         e.dataTransfer.setData("text/plain", track.id);
         onDragStartTrack?.();
@@ -210,6 +215,7 @@ const MixerStrip: React.FC<
           formatValue={formatPan}
           ariaLabel={`Mixer ${track.name} Pan`}
           disabled={!isEditor}
+          testId={`mixer-pan-${track.id}`}
           automatedColor={panAutoColor}
         />
       </div>
@@ -251,7 +257,18 @@ const MixerStrip: React.FC<
         </div>
       </div>
       <div className="daw-dimmable">
-        <ParamReadout controller={controller} target={gainTarget} value={track.gain_db} formatValue={formatDb} />
+        <ParamReadout
+          controller={controller}
+          target={gainTarget}
+          value={track.gain_db}
+          formatValue={formatDb}
+          parseValue={(text) => parseDb(text, TRACK_FADER_TAPER.min)}
+          min={TRACK_FADER_TAPER.min}
+          max={TRACK_FADER_TAPER.max}
+          disabled={!isEditor}
+          ariaLabel={`Mixer ${track.name} Gain value`}
+          testId={`mixer-gain-${track.id}-readout`}
+        />
       </div>
       <div
         className="daw-mixer-strip__name"
@@ -446,6 +463,11 @@ const DeviceCard: React.FC<{
       draggable={isEditor}
       onDragStart={(e) => {
         if (!isEditor) return;
+        const targetEl = e.target instanceof Element ? e.target : (e.target as Node | null)?.parentElement ?? null;
+        if (targetEl?.closest('[role="slider"], button, input, select, .daw-fader-group, .daw-fader__readout')) {
+          e.preventDefault();
+          return;
+        }
         e.dataTransfer.effectAllowed = "move";
         e.dataTransfer.setData("text/plain", plugin.id);
         onDragStartPlugin?.();
@@ -652,6 +674,8 @@ const DeviceParam: React.FC<ParamProps & { inlineToggle: React.ReactNode }> = ({
           value={value}
           defaultValue={param.default}
           formatValue={format}
+          parseValue={(text) => parseParamValue(param.unit, text, param.min)}
+          step={param.step}
           ariaLabel={param.name}
           disabled={!isEditor}
           automatedColor={automatedColor}

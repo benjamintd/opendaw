@@ -8,7 +8,7 @@ import { FaderControl, ParamReadout } from "./FaderControl";
 import { Renamable } from "./InlineRename";
 import { addInstrumentItems, addTrackItems, trackMenuItems } from "./menus";
 import type { MeterRegistry } from "./meterRegistry";
-import { formatDb, formatPan } from "./meters";
+import { formatDb, formatPan, parseDb, parsePan, parseParamValue } from "./meters";
 import { peerColor } from "./timelineRenderer";
 import { layoutRows, takesInRow, type SubRow } from "./rowLayout";
 import { LANE_HEIGHT_PX } from "./timelineView";
@@ -270,18 +270,40 @@ const TrackHeaderRow: React.FC<{
     [track.color_rgb],
   );
   const autoIndex = controller.getAutomationIndex();
+  const builtinPlugins = snapshot.automationViewOpen ? controller.crdt.getBuiltinPlugins() : [];
   const autoTargets = snapshot.automationViewOpen
-    ? trackAutomationTargets(snapshot.song, track.id, controller.crdt.getBuiltinPlugins(), autoIndex.automatedKeys)
+    ? trackAutomationTargets(snapshot.song, track.id, builtinPlugins, autoIndex.automatedKeys)
     : [];
   const activeAutoLane = snapshot.automationViewOpen
     ? resolveTrackAutomationLane(
         snapshot.song,
         track.id,
         snapshot.automationLaneByTrack[track.id],
-        controller.crdt.getBuiltinPlugins(),
+        builtinPlugins,
         autoIndex.automatedKeys,
       )
     : null;
+  const activeAutoParser = useMemo(() => {
+    if (!activeAutoLane) return undefined;
+    switch (activeAutoLane.target.type) {
+      case "track_gain":
+      case "route_gain":
+        return (text: string) => parseDb(text, activeAutoLane.taper.min);
+      case "track_pan":
+        return parsePan;
+      case "plugin_param": {
+        const { plugin_id, param_id } = activeAutoLane.target.value;
+        const plugin = snapshot.song.plugins[plugin_id];
+        const param = plugin
+          ? builtinPlugins
+              .find((d) => d.uri === plugin.plugin_uri)
+              ?.params.find((p) => p.param_id === param_id)
+          : undefined;
+        if (!param || param.unit === "bool" || param.unit === "enum") return undefined;
+        return (text: string) => parseParamValue(param.unit, text, param.min);
+      }
+    }
+  }, [activeAutoLane, snapshot.song.plugins, builtinPlugins]);
   const gainAutoColor = !snapshot.automationViewOpen && controller.isTargetAutomated(gainTarget) ? autoAccent : null;
   const panAutoColor = !snapshot.automationViewOpen && controller.isTargetAutomated(panTarget) ? autoAccent : null;
 
@@ -297,6 +319,11 @@ const TrackHeaderRow: React.FC<{
       draggable={canDrag}
       onDragStart={(e) => {
         if (!canDrag) return;
+        const targetEl = e.target instanceof Element ? e.target : (e.target as Node | null)?.parentElement ?? null;
+        if (targetEl?.closest('[role="slider"], button, input, select, .daw-fader-group, .daw-fader__readout')) {
+          e.preventDefault();
+          return;
+        }
         e.dataTransfer.effectAllowed = "move";
         e.dataTransfer.setData("text/plain", track.id);
         onDragStartTrack();
@@ -380,6 +407,13 @@ const TrackHeaderRow: React.FC<{
                 target={activeAutoLane.previewTarget}
                 value={activeAutoLane.defaultValue}
                 formatValue={activeAutoLane.formatValue}
+                parseValue={activeAutoParser}
+                min={activeAutoLane.taper.min}
+                max={activeAutoLane.taper.max}
+                step={activeAutoLane.step}
+                disabled={!isEditor || !activeAutoParser}
+                ariaLabel={`${track.name} ${activeAutoLane.label} value`}
+                testId={`auto-lane-readout-${track.id}`}
               />
             </div>
           ) : (
@@ -406,6 +440,7 @@ const TrackHeaderRow: React.FC<{
                   formatValue={formatPan}
                   ariaLabel={`${track.name} Pan`}
                   disabled={!isEditor}
+                  testId={`header-pan-${track.id}`}
                   automatedColor={panAutoColor}
                 />
               </div>
