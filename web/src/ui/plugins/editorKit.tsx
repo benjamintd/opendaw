@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from "react";
 import type { EntityId, PackProgress, ParamDescriptorDto, PluginDescriptorDto } from "../../contracts";
 import type { DawController } from "../../state/dawStore";
 import { useControlMenu } from "../controlMenu";
+import { MidiBadge, useMidiMapControl } from "../MidiMappable";
 import type { TimelineLink } from "../timelineLink";
 import { KnobControl, type KnobControlProps } from "./KnobControl";
 import { PluginGraph } from "./PluginGraph";
@@ -156,7 +157,9 @@ export const SegmentedParam: React.FC<
   const labels = param.enum_labels?.map((full, i) => choices?.[i] ?? full) ?? [];
   const live = useLiveChoice(controller, pluginId, param, value);
   const groupRef = useRef<HTMLDivElement | null>(null);
-  const onContextMenu = useControlMenu(controller, { kind: "plugin_param", pluginId, paramId: param.param_id });
+  const target = { kind: "plugin_param" as const, pluginId, paramId: param.param_id };
+  const onContextMenu = useControlMenu(controller, target);
+  const midi = useMidiMapControl(controller, target);
 
   const choose = (index: number) => {
     const from = controller.liveParamValue({ kind: "plugin_param", pluginId, paramId: param.param_id }) ?? value;
@@ -177,7 +180,8 @@ export const SegmentedParam: React.FC<
   };
 
   return (
-    <div className="daw-seg-wrap" onContextMenu={onContextMenu}>
+    <div className={`daw-seg-wrap ${midi.className}`} onContextMenu={onContextMenu} {...midi.captureProps}>
+      <MidiBadge state={midi} />
       <AutoDot color={automatedColor} />
       <div
         ref={groupRef}
@@ -221,6 +225,7 @@ export const ToggleParam: React.FC<SwitchProps & { label: string }> = ({
   const on = useLiveChoice(controller, pluginId, param, value) === 1;
   const target = { kind: "plugin_param" as const, pluginId, paramId: param.param_id };
   const onContextMenu = useControlMenu(controller, target);
+  const midi = useMidiMapControl(controller, target);
   const flip = () => {
     const from = controller.liveParamValue(target) ?? value;
     void controller.setPluginParam(pluginId, param.param_id, from >= 0.5 ? 0 : 1);
@@ -228,16 +233,18 @@ export const ToggleParam: React.FC<SwitchProps & { label: string }> = ({
   return (
     <button
       type="button"
-      className={`daw-led-toggle ${on ? "daw-led-toggle--on" : ""}`}
+      className={`daw-led-toggle ${on ? "daw-led-toggle--on" : ""} ${midi.className}`}
       aria-label={param.name}
       aria-pressed={on}
       data-tip={param.name}
       disabled={disabled}
       onClick={flip}
       onContextMenu={onContextMenu}
+      {...midi.captureProps}
     >
       <span aria-hidden="true">{label}</span>
       <AutoDot color={automatedColor} />
+      <MidiBadge state={midi} />
     </button>
   );
 };

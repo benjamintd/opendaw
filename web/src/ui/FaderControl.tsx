@@ -7,6 +7,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import type { PreviewTarget } from "../contracts";
 import type { DawController } from "../state/dawStore";
 import { useControlMenu } from "./controlMenu";
+import { MidiBadge, useMidiMapControl } from "./MidiMappable";
 import { formatDb, formatPan, parseDb, parsePan, parseParamValue } from "./meters";
 import type { TaperCurve } from "./tapers";
 import { DRAG_GUARD, useDragValue, useParamSink } from "./useDragValue";
@@ -203,6 +204,7 @@ export const FaderControl: React.FC<FaderControlProps> = ({
   const readoutRef = useRef<HTMLSpanElement | null>(null);
   const vertical = orientation === "vertical";
   const onContextMenu = useControlMenu(controller, target);
+  const midi = useMidiMapControl(controller, target);
 
   const effectiveParse = useMemo(() => {
     if (parseValue) return parseValue;
@@ -240,11 +242,13 @@ export const FaderControl: React.FC<FaderControlProps> = ({
 
   return (
     <div
-      className={`daw-fader-group daw-fader-group--${orientation}`}
+      className={`daw-fader-group daw-fader-group--${orientation} ${midi.className}`}
       {...DRAG_GUARD}
+      {...midi.captureProps}
       onClick={(e) => e.stopPropagation()}
       onContextMenu={onContextMenu}
     >
+      <MidiBadge state={midi} />
       {automatedColor && (
         <span
           className="daw-auto-dot"

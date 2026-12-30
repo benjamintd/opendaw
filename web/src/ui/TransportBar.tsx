@@ -14,6 +14,7 @@ import { SplitButton } from "./controls/SplitButton";
 import { diagnosticLabel, diagnosticSubject } from "./diagnostics";
 import { Renamable } from "./InlineRename";
 import { formatPercent } from "./meters";
+import { MidiBadge, useMidiMapControl, useMidiTargetMenu } from "./MidiMappable";
 import { TempoPicker, TimeSignaturePicker } from "./TempoControls";
 import { peerColor } from "./timelineRenderer";
 import { TransportIcon } from "./TransportIcons";
@@ -32,6 +33,10 @@ const COUNT_IN_SEGMENTS: ReadonlyArray<Segment<CountInBars>> = [
 ];
 const DEFAULT_METRONOME_PERCENT = 50;
 const LOW_LATENCY_LABEL = "Low-Latency Record Mode";
+const TARGET_PLAY_STOP = { kind: "transport_play_stop" } as const;
+const TARGET_RECORD = { kind: "transport_record" } as const;
+const TARGET_LOOP = { kind: "transport_loop" } as const;
+const TARGET_AUTO_ARM = { kind: "automation_arm" } as const;
 const octaveName = (octave: number) => `C${octave}`;
 const STATUS_LABEL = { synced: "Synced", syncing: "Syncing", offline: "Offline" } as const;
 const MAX_PEER_BADGES = 4;
@@ -53,6 +58,14 @@ export const TransportBar: React.FC<TransportBarProps> = ({ controller, snapshot
   const isRecording = recordingPhase === "recording";
   const rateMismatch = rateMismatchText(snapshot.sampleRateHz);
   const [renaming, setRenaming] = useState(false);
+  const playMidi = useMidiMapControl(controller, TARGET_PLAY_STOP);
+  const recordMidi = useMidiMapControl(controller, TARGET_RECORD);
+  const loopMidi = useMidiMapControl(controller, TARGET_LOOP);
+  const autoMidi = useMidiMapControl(controller, TARGET_AUTO_ARM);
+  const onPlayMenu = useMidiTargetMenu(controller, TARGET_PLAY_STOP);
+  const onRecordMenu = useMidiTargetMenu(controller, TARGET_RECORD);
+  const onLoopMenu = useMidiTargetMenu(controller, TARGET_LOOP);
+  const onAutoMenu = useMidiTargetMenu(controller, TARGET_AUTO_ARM);
 
   return (
     <header className="daw-transport" data-testid="transport-bar">
@@ -119,30 +132,37 @@ export const TransportBar: React.FC<TransportBarProps> = ({ controller, snapshot
           </IconButton>
           <IconButton
             size="lg"
-            className="daw-transport__play"
+            className={`daw-transport__play ${playMidi.className}`}
             on={isPlaying}
             label="Play"
             tip="Play (Space)"
             onClick={() => controller.togglePlayStop()}
+            onContextMenu={onPlayMenu}
+            {...playMidi.captureProps}
           >
             <TransportIcon name="play" />
+            <MidiBadge state={playMidi} />
           </IconButton>
           <IconButton
             size="lg"
             tone="record"
             toned
+            className={recordMidi.className}
             on={isRecording}
             label="Record"
             tip={rateMismatch ?? "Record (R)"}
-            disabled={!controller.canRecord() || recordingPhase === "finalizing"}
+            disabled={!recordMidi.mapMode && (!controller.canRecord() || recordingPhase === "finalizing")}
             testId="transport-record-btn"
             onClick={() => void controller.toggleRecord()}
+            onContextMenu={onRecordMenu}
+            {...recordMidi.captureProps}
           >
             <TransportIcon name="record" />
+            <MidiBadge state={recordMidi} />
           </IconButton>
           <Button
             size="lg"
-            className="daw-transport__auto"
+            className={`daw-transport__auto ${autoMidi.className}`}
             tone={snapshot.automationWritingKeys.size > 0 ? "record" : undefined}
             on={snapshot.automationArmed}
             aria-label="Automation Arm"
@@ -150,8 +170,11 @@ export const TransportBar: React.FC<TransportBarProps> = ({ controller, snapshot
             disabled={snapshot.role !== "editor"}
             testId="transport-automation-arm-btn"
             onClick={() => controller.toggleAutomationArm()}
+            onContextMenu={onAutoMenu}
+            {...autoMidi.captureProps}
           >
             Auto
+            <MidiBadge state={autoMidi} />
           </Button>
         </ButtonGroup>
 
@@ -203,14 +226,31 @@ export const TransportBar: React.FC<TransportBarProps> = ({ controller, snapshot
         </SplitButton>
         <IconButton
           size="lg"
+          className={loopMidi.className}
           on={snapshot.loopEnabled}
           label="Loop"
           tip="Loop (L)"
           onClick={() => controller.toggleLoop()}
+          onContextMenu={onLoopMenu}
+          {...loopMidi.captureProps}
         >
           <TransportIcon name="loop" />
+          <MidiBadge state={loopMidi} />
         </IconButton>
         <KeysControl controller={controller} snapshot={snapshot} />
+        <Button
+          size="lg"
+          tone="agent"
+          className="daw-transport__midi"
+          on={snapshot.midiMapMode}
+          disabled={snapshot.role !== "editor"}
+          aria-label="MIDI Map Mode"
+          tip="MIDI Map Mode (Cmd+M)"
+          testId="transport-midi-map-btn"
+          onClick={() => controller.toggleMidiMapMode()}
+        >
+          MIDI
+        </Button>
         <Select<SnapGrid>
           size="lg"
           label="Snap grid"

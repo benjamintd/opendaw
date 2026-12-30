@@ -37,6 +37,7 @@ import { FaderControl } from "./FaderControl";
 import { pluginMenuItems } from "./menus";
 import type { MeterRegistry } from "./meterRegistry";
 import { formatParamValue, parseParamValue } from "./meters";
+import { MidiBadge, useMidiMapControl, useMidiTargetMenu } from "./MidiMappable";
 import { Mixer } from "./Mixer";
 import { PianoRoll } from "./PianoRoll";
 import { useLiveChoice } from "./plugins/editorKit";
@@ -387,6 +388,9 @@ const DeviceCard: React.FC<{
   const loading = pack === null ? undefined : packProgress[pack];
   const moreRef = useRef<HTMLSpanElement | null>(null);
   const [saving, setSaving] = useState(false);
+  const bypassTarget = useMemo(() => ({ kind: "plugin_bypass" as const, pluginId: plugin.id }), [plugin.id]);
+  const bypassMidi = useMidiMapControl(controller, bypassTarget);
+  const onBypassMenu = useMidiTargetMenu(controller, bypassTarget);
   const menuItems = () =>
     pluginMenuItems(controller, plugin, isEditor, descriptor ? () => setSaving(true) : undefined);
   return (
@@ -444,14 +448,17 @@ const DeviceCard: React.FC<{
         <IconButton
           size="sm"
           quiet
-          className="daw-device-card__power"
+          className={`daw-device-card__power ${bypassMidi.className}`}
           label={`Bypass ${name}`}
           tip={plugin.bypass ? "Enable plugin" : "Bypass plugin"}
           on={plugin.bypass}
           disabled={!isEditor}
           onClick={() => void controller.togglePluginBypass(plugin.id)}
+          onContextMenu={onBypassMenu}
+          {...bypassMidi.captureProps}
         >
           <Icon name="power" />
+          <MidiBadge state={bypassMidi} />
         </IconButton>
         <span
           className="daw-device-card__title daw-ellipsis"
@@ -582,8 +589,10 @@ const BoolLed: React.FC<ParamProps> = ({ controller, pluginId, param, value, isE
 
   const automated = controller.isTargetAutomated(target) ? autoAccent : null;
   const onContextMenu = useControlMenu(controller, target);
+  const midi = useMidiMapControl(controller, target);
   return (
-    <span className="daw-led-wrap" onContextMenu={onContextMenu}>
+    <span className={`daw-led-wrap ${midi.className}`} onContextMenu={onContextMenu} {...midi.captureProps}>
+      <MidiBadge state={midi} />
       {automated && <span className="daw-auto-dot" style={{ backgroundColor: automated }} aria-hidden="true" />}
       <button
         ref={btnRef}
@@ -602,18 +611,26 @@ const BoolLed: React.FC<ParamProps> = ({ controller, pluginId, param, value, isE
 
 const EnumSelect: React.FC<ParamProps> = ({ controller, pluginId, param, value, isEditor }) => {
   const live = useLiveChoice(controller, pluginId, param, value);
-  const onContextMenu = useControlMenu(controller, { kind: "plugin_param", pluginId, paramId: param.param_id });
+  const target = useMemo(
+    () => ({ kind: "plugin_param" as const, pluginId, paramId: param.param_id }),
+    [pluginId, param.param_id],
+  );
+  const onContextMenu = useControlMenu(controller, target);
+  const midi = useMidiMapControl(controller, target);
   return (
-    <Select
-      className="daw-enum-select"
-      size="sm"
-      label={param.name}
-      disabled={!isEditor}
-      onContextMenu={onContextMenu}
-      value={live}
-      onChange={(index) => void controller.setPluginParam(pluginId, param.param_id, index)}
-      options={(param.enum_labels ?? []).map((label, i) => ({ value: i, label }))}
-    />
+    <div className={midi.className} {...midi.captureProps}>
+      <MidiBadge state={midi} />
+      <Select
+        className="daw-enum-select"
+        size="sm"
+        label={param.name}
+        disabled={!isEditor}
+        onContextMenu={onContextMenu}
+        value={live}
+        onChange={(index) => void controller.setPluginParam(pluginId, param.param_id, index)}
+        options={(param.enum_labels ?? []).map((label, i) => ({ value: i, label }))}
+      />
+    </div>
   );
 };
 

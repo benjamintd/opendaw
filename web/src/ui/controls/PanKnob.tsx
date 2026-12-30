@@ -4,6 +4,7 @@ import type { DawController } from "../../state/dawStore";
 import { arcPath } from "../arc";
 import { useControlMenu } from "../controlMenu";
 import { EditableReadout } from "../FaderControl";
+import { MidiBadge, useMidiMapControl } from "../MidiMappable";
 import { formatPan, parsePan } from "../meters";
 import { createPanTaper } from "../tapers";
 import { DRAG_GUARD, useDragValue, useParamSink } from "../useDragValue";
@@ -55,6 +56,7 @@ export const PanKnob: React.FC<PanKnobProps> = ({
     target,
     floats && !disabled ? () => startEditingRef.current?.() : undefined,
   );
+  const midi = useMidiMapControl(controller, target);
 
   const paint = useCallback((u: number, text: string) => {
     const angleDeg = (u - 0.5) * SWEEP_DEG;
@@ -76,7 +78,14 @@ export const PanKnob: React.FC<PanKnobProps> = ({
   });
 
   return (
-    <div className="ctl-pan" {...DRAG_GUARD} onClick={(e) => e.stopPropagation()} onContextMenu={onContextMenu}>
+    <div
+      className={`ctl-pan ${midi.className}`}
+      {...DRAG_GUARD}
+      {...midi.captureProps}
+      onClick={(e) => e.stopPropagation()}
+      onContextMenu={onContextMenu}
+    >
+      <MidiBadge state={midi} />
       {automatedColor && (
         <span
           className="daw-auto-dot"

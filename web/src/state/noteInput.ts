@@ -6,7 +6,7 @@
 import { MAX_NOTES_PER_CLIP, type AudioCommand, type EntityId } from "../contracts";
 import type { DawUiSnapshot } from "./dawStore";
 import { liveLoopNotes } from "./loopTakes";
-import { PIANO_KEYS, parseMidiMessage } from "./midi";
+import { PIANO_KEYS, SUSTAIN_PEDAL_CC, parseMidiMessage, type MidiEvent } from "./midi";
 import { FIRST_PAD_PITCH, NoteTake, isDrumTrack, type TakenNote } from "./notes";
 
 export interface MidiInputInfo {
@@ -26,6 +26,13 @@ export interface NoteInputHost {
   heardTickAt(timeMs: number): number;
   /** `undefined` where the browser has no Web MIDI. */
   requestMidi?: () => Promise<MIDIAccess>;
+  /**
+   * Called before `NoteInput` processes a parsed Web MIDI message (PRD 0021 §2.1).
+   * Returning `true` consumes the event so mapped pads/buttons/CCs never leak to instruments.
+   */
+  onMidiEvent?: (inputId: string, event: MidiEvent, timeMs: number) => boolean;
+  /** Fired when previously connected MIDI inputs disconnect. */
+  onMidiDevicesDisconnected?: (inputIds: readonly string[]) => void;
 }
 
 export interface PianoKeyEvent {
@@ -181,6 +188,11 @@ export class NoteInput {
 
   // ─── MIDI devices ──────────────────────────────────────────────────────────
 
+  /** Whether the browser exposes Web MIDI (`requestMIDIAccess`). */
+  hasMidiApi(): boolean {
+    return this.host.requestMidi !== undefined;
+  }
+
   /** Asks the browser for MIDI access, which may show a prompt. */
   async connectMidi(): Promise<void> {
     if (this.access) return;
@@ -225,8 +237,12 @@ export class NoteInput {
       input.onmidimessage = (e) => e.data && this.onMidiMessage(input.id, e.data, e.timeStamp);
     }
     const known = this.host.getSnapshot().midiInputs;
+    const disconnected = known.filter((k) => !inputs.some((i) => i.id === k.id)).map((k) => k.id);
     // An unplugged device will not send the rest of its note-offs.
-    if (known.some((k) => !inputs.some((i) => i.id === k.id))) this.releaseAll();
+    if (disconnected.length > 0) {
+      this.releaseAll();
+      this.host.onMidiDevicesDisconnected?.(disconnected);
+    }
     this.host.updateState({
       midiStatus: "ready",
       midiInputs: inputs.map((i) => ({ id: i.id, name: i.name || "MIDI input" })),
@@ -234,10 +250,14 @@ export class NoteInput {
   }
 
   private onMidiMessage(inputId: string, data: Uint8Array, timeMs: number): void {
+    const event = parseMidiMessage(data);
+    if (!event) return;
+    // MidiMapper intercepts BEFORE NoteInput (PRD 0021 §2.1).
+    if (this.host.onMidiEvent?.(inputId, event, timeMs)) return;
+
     const { midiInputId, midiChannel } = this.host.getSnapshot();
     if (midiInputId !== ALL_MIDI_INPUTS && midiInputId !== inputId) return;
-    const event = parseMidiMessage(data);
-    if (!event || (midiChannel !== 0 && event.channel !== midiChannel)) return;
+    if (midiChannel !== 0 && event.channel !== midiChannel) return;
     const pedal = `${inputId}:${event.channel}`;
     switch (event.kind) {
       case "on":
@@ -249,8 +269,9 @@ export class NoteInput {
         else this.noteOff(key, timeMs);
         break;
       }
-      case "pedal":
-        if (event.down) this.pedals.add(pedal);
+      case "cc":
+        if (event.controller !== SUSTAIN_PEDAL_CC) break;
+        if (event.value >= 64) this.pedals.add(pedal);
         else {
           this.pedals.delete(pedal);
           for (const [key, by] of [...this.sustained]) if (by === pedal) this.noteOff(key, timeMs);
@@ -259,6 +280,8 @@ export class NoteInput {
       case "all_off":
         this.pedals.delete(pedal);
         for (const key of [...this.held.keys()]) if (key.startsWith(`${pedal}:`)) this.noteOff(key, timeMs);
+        break;
+      case "pitch_bend":
         break;
     }
   }

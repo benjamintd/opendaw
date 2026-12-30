@@ -30,13 +30,15 @@ async function withInstrument(kind: "synth" | "drums", opts: HarnessOptions = {}
 }
 
 describe("MIDI messages", () => {
-  it("reads notes, the pedal and all-notes-off, and ignores the rest", () => {
+  it("reads notes, CCs, pitch bend, and all-notes-off, and ignores the rest", () => {
     expect(parseMidiMessage([0x90, 60, 100])).toEqual({ kind: "on", channel: 1, pitch: 60, velocity: 100 });
     expect(parseMidiMessage([0x9f, 60, 0])).toEqual({ kind: "off", channel: 16, pitch: 60 });
     expect(parseMidiMessage([0x81, 60, 40])).toEqual({ kind: "off", channel: 2, pitch: 60 });
-    expect(parseMidiMessage([0xb0, 64, 127])).toEqual({ kind: "pedal", channel: 1, down: true });
+    expect(parseMidiMessage([0xb0, 64, 127])).toEqual({ kind: "cc", channel: 1, controller: 64, value: 127 });
+    expect(parseMidiMessage([0xb0, 1, 64])).toEqual({ kind: "cc", channel: 1, controller: 1, value: 64 });
+    expect(parseMidiMessage([0xe0, 0, 64])).toEqual({ kind: "pitch_bend", channel: 1, value: 0 });
     expect(parseMidiMessage([0xb0, 123, 0])).toEqual({ kind: "all_off", channel: 1 });
-    for (const other of [[0xf8], [0xe0, 0, 64], [0xb0, 1, 64], [0xd0, 5]]) expect(parseMidiMessage(other)).toBeNull();
+    for (const other of [[0xf8], [0xd0, 5], [0xb0, 121, 0]]) expect(parseMidiMessage(other)).toBeNull();
   });
 });
 

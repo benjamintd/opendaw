@@ -3,6 +3,7 @@
 import type { AutomationCurve, ClipDto, EntityId, PluginInstanceDto, PreviewTarget, TrackDto } from "../contracts";
 import type { AutomationLaneMeta } from "../state/automation";
 import type { DawController, DawUiSnapshot } from "../state/dawStore";
+import type { MidiMapTarget } from "../state/midiMap";
 import { CURVES } from "../state/curves";
 import { alternativesOf } from "../state/takes";
 import { tempoChangeAt, tempoChanges, tempoMapOf } from "../state/tempoChanges";
@@ -284,6 +285,18 @@ export function automationLaneMenuItems(controller: DawController, lane: Automat
   ];
 }
 
+/** Right-click MIDI Learn items for any mappable target (`editor` only). */
+export function midiTargetMenuItems(controller: DawController, target: MidiMapTarget): MenuItem[] {
+  if (controller.getSnapshot().role !== "editor") return [];
+  const bound = controller.midiMapper.mappingsForTarget(target).length > 0;
+  return [
+    { label: "MIDI Learn", onSelect: () => controller.startMidiLearn(target) },
+    ...(bound
+      ? [{ label: "Clear MIDI Mapping", onSelect: () => controller.clearMidiMappingsForTarget(target) }]
+      : []),
+  ];
+}
+
 /** For any knob, fader or switch. Empty if there is nothing to offer. */
 export function controlMenuItems(
   controller: DawController,
@@ -294,6 +307,7 @@ export function controlMenuItems(
   const sections: MenuItem[][] = [
     onSetValue ? [{ label: "Set value…", onSelect: onSetValue }] : [],
     controlAutomationItems(controller, target),
+    midiTargetMenuItems(controller, target),
   ];
   return sections
     .filter((items) => items.length > 0)

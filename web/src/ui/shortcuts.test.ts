@@ -27,6 +27,7 @@ function makeHandlers(): ShortcutHandlers {
     nudge: vi.fn(),
     selectAllNotes: vi.fn(),
     toggleKeys: vi.fn(),
+    toggleMidiMapMode: vi.fn(),
     zoomIn: vi.fn(),
     zoomOut: vi.fn(),
     toggleDockTab: vi.fn(),
@@ -201,5 +202,14 @@ describe("Keyboard Shortcuts Dispatcher (ADR 0008 §2.5)", () => {
     expect(press("x", { ...points, role: "viewer" })).toBeNull();
     expect(handlers.copySelection).toHaveBeenCalledTimes(1);
     expect(handlers.cutSelection).toHaveBeenCalledTimes(1);
+  });
+
+  it("toggles MIDI Map Mode on Cmd/Ctrl+M for editors only", () => {
+    const handlers = makeHandlers();
+    expect(dispatchDawShortcut(makeKey({ key: "m", metaKey: true }), EDITOR_CTX, handlers)).toBe("toggle_midi_map_mode");
+    expect(dispatchDawShortcut(makeKey({ key: "m", ctrlKey: true }), EDITOR_CTX, handlers)).toBe("toggle_midi_map_mode");
+    expect(dispatchDawShortcut(makeKey({ key: "m", metaKey: true, shiftKey: true }), EDITOR_CTX, handlers)).toBeNull();
+    expect(dispatchDawShortcut(makeKey({ key: "m", metaKey: true }), { ...EDITOR_CTX, role: "viewer" }, handlers)).toBeNull();
+    expect(handlers.toggleMidiMapMode).toHaveBeenCalledTimes(2);
   });
 });

@@ -8,6 +8,8 @@ import { TooltipLayer } from "./controls";
 import { Button } from "./controls/Button";
 import { LeftPane } from "./LeftPane";
 import { MeterRegistry } from "./meterRegistry";
+import { MidiMapInspector } from "./MidiMapInspector";
+import { MidiMapProvider } from "./MidiMappable";
 import { RightDrawer } from "./RightDrawer";
 import { dispatchDawShortcut, isTextInputTarget, type ShortcutHandlers } from "./shortcuts";
 import { createTimelineLink } from "./timelineLink";
@@ -20,6 +22,7 @@ import "./styles.css";
 import "./controls/controls.css";
 import "./transportBar.css";
 import "./trackHeaders.css";
+import "./midiMap.css";
 
 export interface DawAppProps {
   controller: DawController;
@@ -77,21 +80,45 @@ export const DawApp: React.FC<DawAppProps> = ({ controller, session }) => {
       nudge: (direction) => void controller.noteEditor.nudge(direction),
       selectAllNotes: () => controller.noteEditor.selectAll(),
       toggleKeys: () => controller.noteInput.toggleKeys(),
+      toggleMidiMapMode: () => controller.toggleMidiMapMode(),
       zoomIn: () => controller.zoomIn(),
       zoomOut: () => controller.zoomOut(),
       toggleBrowser: () => controller.toggleBrowser(),
       toggleDockTab: (tab) => controller.toggleDockTab(tab),
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (
-        !e.defaultPrevented &&
-        e.key === "Escape" &&
-        !isTextInputTarget(e.target) &&
-        controller.getSnapshot().followingActorId !== null
-      ) {
-        e.preventDefault();
-        controller.unfollowPeer();
-        return;
+      if (!e.defaultPrevented && !isTextInputTarget(e.target)) {
+        const snap = controller.getSnapshot();
+        if (e.key === "Escape") {
+          if (snap.midiLearnTarget !== null) {
+            e.preventDefault();
+            controller.cancelMidiLearn();
+            return;
+          }
+          if (snap.midiMapMode) {
+            e.preventDefault();
+            controller.setMidiMapMode(false);
+            return;
+          }
+          if (snap.followingActorId !== null) {
+            e.preventDefault();
+            controller.unfollowPeer();
+            return;
+          }
+        }
+        if (
+          (e.key === "Backspace" || e.key === "Delete") &&
+          !e.metaKey &&
+          !e.ctrlKey &&
+          !e.altKey &&
+          !e.shiftKey &&
+          snap.midiMapMode &&
+          snap.midiSelectedTargetKey !== null &&
+          controller.deleteSelectedMidiMapping()
+        ) {
+          e.preventDefault();
+          return;
+        }
       }
       if (!isTextInputTarget(e.target) && controller.noteInput.keyDown(e)) {
         e.preventDefault();
@@ -166,52 +193,55 @@ export const DawApp: React.FC<DawAppProps> = ({ controller, session }) => {
       }}
     >
       <ContextMenuProvider>
-        <TransportBar controller={controller} snapshot={snapshot} lcdTimeRef={lcdTimeRef} audioLoadRef={audioLoadRef} />
-        <div className="daw-body">
-          <LeftPane controller={controller} snapshot={snapshot} />
-          <div className="daw-body__main">
-            <main className="daw-workspace">
-              <TrackHeaders {...common} scrollContainerRef={trackHeadersScrollRef} />
-              <div
-                className="daw-timeline-area"
-                onDragOver={(e) => {
-                  const payload = readDragPayload(e.dataTransfer);
-                  if (!canDropToSpawnTrack(snapshot.song, payload, snapshot.role)) return;
-                  e.preventDefault();
-                  if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
-                }}
-                onDrop={(e) => {
-                  const payload = readDragPayload(e.dataTransfer);
-                  if (
-                    !payload ||
-                    payload.kind !== "browser_item" ||
-                    !canDropToSpawnTrack(snapshot.song, payload, snapshot.role)
-                  ) {
-                    return;
-                  }
-                  e.preventDefault();
-                  endDrag();
-                  void controller.createMidiTrackWithPlugin(
-                    payload.pluginUri,
-                    payload.presetParams,
-                    payload.presetName,
-                  );
-                }}
-              >
-                <TimelineCanvas
-                  {...common}
-                  trackHeadersScrollRef={trackHeadersScrollRef}
-                  lcdTimeRef={lcdTimeRef}
-                  audioLoadRef={audioLoadRef}
-                  timeline={timeline}
-                />
-                <Banners controller={controller} />
-              </div>
-              <RightDrawer {...common} />
-            </main>
-            <BottomDock {...common} timeline={timeline} />
+        <MidiMapProvider snapshot={snapshot}>
+          <TransportBar controller={controller} snapshot={snapshot} lcdTimeRef={lcdTimeRef} audioLoadRef={audioLoadRef} />
+          <div className="daw-body">
+            <LeftPane controller={controller} snapshot={snapshot} />
+            <div className="daw-body__main">
+              <main className="daw-workspace">
+                <TrackHeaders {...common} scrollContainerRef={trackHeadersScrollRef} />
+                <div
+                  className="daw-timeline-area"
+                  onDragOver={(e) => {
+                    const payload = readDragPayload(e.dataTransfer);
+                    if (!canDropToSpawnTrack(snapshot.song, payload, snapshot.role)) return;
+                    e.preventDefault();
+                    if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+                  }}
+                  onDrop={(e) => {
+                    const payload = readDragPayload(e.dataTransfer);
+                    if (
+                      !payload ||
+                      payload.kind !== "browser_item" ||
+                      !canDropToSpawnTrack(snapshot.song, payload, snapshot.role)
+                    ) {
+                      return;
+                    }
+                    e.preventDefault();
+                    endDrag();
+                    void controller.createMidiTrackWithPlugin(
+                      payload.pluginUri,
+                      payload.presetParams,
+                      payload.presetName,
+                    );
+                  }}
+                >
+                  <TimelineCanvas
+                    {...common}
+                    trackHeadersScrollRef={trackHeadersScrollRef}
+                    lcdTimeRef={lcdTimeRef}
+                    audioLoadRef={audioLoadRef}
+                    timeline={timeline}
+                  />
+                  <Banners controller={controller} />
+                </div>
+                <MidiMapInspector controller={controller} snapshot={snapshot} />
+                <RightDrawer {...common} />
+              </main>
+              <BottomDock {...common} timeline={timeline} />
+            </div>
           </div>
-        </div>
+        </MidiMapProvider>
       </ContextMenuProvider>
       <TooltipLayer />
     </div>

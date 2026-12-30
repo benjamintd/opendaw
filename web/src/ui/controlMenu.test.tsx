@@ -21,7 +21,7 @@ describe("right-click on a control", () => {
   it("adds the lane of a fader, a pan and a knob", async () => {
     const m = await mount();
     fireEvent.contextMenu(screen.getByTestId(`header-gain-${m.drums}`));
-    expect(m.items()).toEqual(["Add automation lane"]);
+    expect(m.items()).toEqual(["Add automation lane", "MIDI Learn"]);
     m.pick("Add automation lane");
     expect(m.lanes()).toEqual(["Gain"]);
 
@@ -37,7 +37,7 @@ describe("right-click on a control", () => {
     const m = await mount();
     await m.controller.addAutomationPoint({ type: "track_gain", value: m.drums }, 960, -6);
     fireEvent.contextMenu(screen.getByTestId(`header-gain-${m.drums}`));
-    expect(m.items()).toEqual(["Show automation", "Clear automation"]);
+    expect(m.items()).toEqual(["Show automation", "Clear automation", "MIDI Learn"]);
     m.pick("Clear automation");
     await vi.waitFor(() => expect(m.controller.isTargetAutomated({ kind: "track_gain", trackId: m.drums })).toBe(false));
   });
@@ -49,13 +49,14 @@ describe("right-click on a control", () => {
     const card = screen.getAllByRole("article").at(-1)!;
     for (const control of [...within(card).getAllByRole("radiogroup"), ...card.querySelectorAll(".daw-led-toggle")]) {
       fireEvent.contextMenu(control);
-      expect(m.items()).toEqual(["Add automation lane"]);
+      expect(m.items()).toEqual(["Add automation lane", "MIDI Learn"]);
     }
     cleanup();
 
     const song = m.crdt.getSongState();
     const viewer = await mount({ sync: { role: "viewer" }, song });
     fireEvent.contextMenu(screen.getByTestId(`header-gain-${viewer.drums}`));
+    expect(viewer.items()).toEqual(["Add automation lane"]);
     viewer.pick("Add automation lane");
     expect(viewer.lanes()).toEqual(["Gain"]);
     expect(viewer.sync.appliedBatches).toHaveLength(0);

@@ -1,16 +1,19 @@
-/** Web MIDI, reduced to what an instrument needs. */
+/** Web MIDI parsing for instruments and controller mappings (ADR 0009, PRD 0021 §2.1). */
 
 export type MidiEvent =
   | { kind: "on"; channel: number; pitch: number; velocity: number }
   | { kind: "off"; channel: number; pitch: number }
-  | { kind: "pedal"; channel: number; down: boolean }
+  | { kind: "cc"; channel: number; controller: number; value: number } // 0..119 (incl. 64 sustain)
+  | { kind: "pitch_bend"; channel: number; value: number } // -8192..+8191
   | { kind: "all_off"; channel: number };
 
-const SUSTAIN_PEDAL = 64;
+export const SUSTAIN_PEDAL_CC = 64;
+const MAX_CHANNEL_CC = 119;
 const ALL_SOUND_OFF = 120;
 const ALL_NOTES_OFF = 123;
+const PITCH_BEND_CENTER = 8192;
 
-/** `null` for messages that no instrument uses, such as clock and aftertouch. Channels are 1 to 16. */
+/** `null` for messages that neither instruments nor mappings use (e.g. clock, aftertouch). Channels are 1 to 16. */
 export function parseMidiMessage(data: ArrayLike<number>): MidiEvent | null {
   if (data.length < 3) return null;
   const channel = (data[0] & 0x0f) + 1;
@@ -22,8 +25,10 @@ export function parseMidiMessage(data: ArrayLike<number>): MidiEvent | null {
     case 0x80:
       return { kind: "off", channel, pitch: a };
     case 0xb0:
-      if (a === SUSTAIN_PEDAL) return { kind: "pedal", channel, down: b >= 64 };
+      if (a <= MAX_CHANNEL_CC) return { kind: "cc", channel, controller: a, value: b };
       return a === ALL_SOUND_OFF || a === ALL_NOTES_OFF ? { kind: "all_off", channel } : null;
+    case 0xe0:
+      return { kind: "pitch_bend", channel, value: ((b << 7) | a) - PITCH_BEND_CENTER };
     default:
       return null;
   }

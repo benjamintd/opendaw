@@ -1,0 +1,269 @@
+/* MIDI Map Mode highlights, bound tags, and inspector panel (PRD 0021 §2.4, ADR 0008 tokens). */
+
+.daw-midi-target {
+  position: relative;
+  border-radius: var(--rad-control-sm);
+  box-shadow: inset 0 0 0 1px var(--role-agent);
+  background-color: var(--tint-agent);
+  cursor: pointer;
+}
+
+.daw-midi-target--mapped {
+  box-shadow: inset 0 0 0 1px var(--role-agent);
+}
+
+.daw-midi-target--selected {
+  box-shadow: 0 0 0 2px var(--role-agent);
+}
+
+.daw-midi-target--learning {
+  box-shadow: 0 0 0 2px var(--role-record);
+  background-color: var(--tint-record);
+}
+
+.daw-midi-badge {
+  position: absolute;
+  top: calc(-1 * var(--sp-1-5));
+  right: calc(-1 * var(--sp-0-5));
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  height: var(--lh-xs);
+  padding: 0 var(--sp-0-5);
+  border-radius: var(--rad-xs);
+  background: var(--role-agent);
+  color: var(--surface-canvas);
+  font-family: var(--font-sans);
+  font-size: var(--text-xs);
+  line-height: var(--lh-xs);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.daw-midi-badge--learning {
+  background: var(--role-record);
+}
+
+/* ─── MIDI Mappings Inspector Panel ──────────────────────────────────────── */
+
+.daw-midi-inspector {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  width: var(--layout-right-drawer-w);
+  min-width: var(--layout-right-drawer-w);
+  border-left: 1px solid var(--edge-line);
+  background: var(--surface-panel);
+  color: var(--ink-1);
+  font-size: var(--type-label);
+  line-height: var(--type-label-lh);
+}
+
+.daw-midi-inspector__header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  height: var(--layout-dock-tab-h);
+  padding: 0 var(--sp-2) 0 var(--sp-3);
+  border-bottom: 1px solid var(--edge-line);
+}
+
+.daw-midi-inspector__title-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1-5);
+  min-width: 0;
+}
+
+.daw-midi-inspector__title {
+  font-size: var(--type-title);
+  line-height: var(--type-title-lh);
+  font-weight: 600;
+}
+
+.daw-midi-inspector__count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--control-sm);
+  height: var(--control-sm);
+  padding: 0 var(--sp-1);
+  border-radius: var(--rad-control-sm);
+  background: var(--tint-agent);
+  color: var(--role-agent);
+  font-size: var(--type-caption);
+  font-weight: 600;
+}
+
+.daw-midi-inspector__toolbar {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border-bottom: 1px solid var(--edge-line);
+}
+
+.daw-midi-inspector__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.daw-midi-inspector__label {
+  color: var(--ink-2);
+  font-size: var(--type-caption);
+}
+
+.daw-midi-inspector__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.daw-midi-inspector__learn {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-1-5);
+  padding: var(--sp-1-5) var(--sp-3);
+  background: var(--tint-record);
+  color: var(--ink-1);
+  font-size: var(--type-caption);
+  font-weight: 600;
+}
+
+.daw-midi-inspector__json {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--sp-1-5);
+  padding: var(--sp-2) var(--sp-3);
+  border-bottom: 1px solid var(--edge-line);
+  background: var(--surface-canvas);
+}
+
+.daw-midi-inspector__textarea {
+  width: 100%;
+  padding: var(--sp-1-5);
+  border: 1px solid var(--edge-strong);
+  border-radius: var(--rad-control-sm);
+  background: var(--surface-panel);
+  color: var(--ink-1);
+  font-family: var(--font-code);
+  font-size: var(--type-caption);
+  line-height: var(--type-caption-lh);
+  resize: vertical;
+  user-select: text;
+}
+
+.daw-midi-inspector__json-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.daw-midi-inspector__status {
+  color: var(--ink-2);
+  font-size: var(--type-caption);
+}
+
+.daw-midi-inspector__list {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: var(--sp-1-5);
+  min-height: 0;
+  padding: var(--sp-2);
+  overflow-y: auto;
+}
+
+.daw-midi-inspector__empty {
+  padding: var(--sp-3) var(--sp-2);
+  color: var(--ink-3);
+  font-size: var(--type-caption);
+  line-height: var(--type-caption-lh);
+}
+
+.daw-midi-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  padding: var(--sp-1-5) var(--sp-2);
+  border: 1px solid var(--edge-line);
+  border-radius: var(--rad-control-md);
+  background: var(--surface-control);
+  cursor: pointer;
+}
+
+.daw-midi-row:hover {
+  border-color: var(--edge-strong);
+}
+
+.daw-midi-row--selected {
+  border-color: var(--role-agent);
+}
+
+.daw-midi-row--orphaned {
+  opacity: var(--alpha-muted);
+}
+
+.daw-midi-row__top {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1-5);
+  min-width: 0;
+}
+
+.daw-midi-row__source {
+  flex: none;
+  padding: 0 var(--sp-1);
+  border-radius: var(--rad-xs);
+  background: var(--tint-agent);
+  color: var(--role-agent);
+  font-size: var(--type-caption);
+  line-height: var(--type-caption-lh);
+  font-weight: 600;
+}
+
+.daw-midi-row__target {
+  flex: 1 1 0;
+  min-width: 0;
+  color: var(--ink-1);
+  font-size: var(--type-caption);
+}
+
+.daw-midi-row__controls {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.daw-midi-row__controls > .ctl-select {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.daw-midi-num {
+  width: 44px;
+  height: var(--control-sm);
+  padding: 0 var(--sp-1);
+  border: 1px solid var(--edge-strong);
+  border-radius: var(--rad-control-sm);
+  background: var(--surface-canvas);
+  color: var(--ink-1);
+  font-size: var(--type-caption);
+  text-align: right;
+  user-select: text;
+}
+
+.daw-transport .daw-transport__midi {
+  padding: 0 var(--sp-2);
+  font-weight: 600;
+}

@@ -12,6 +12,7 @@ import { PopoverButton } from "./controls/PopoverButton";
 import { SegmentedControl, type Segment } from "./controls/SegmentedControl";
 import { Select, type SelectOption } from "./controls/Select";
 import { FaderControl } from "./FaderControl";
+import { MidiBadge, useMidiMapControl, useMidiTargetMenu } from "./MidiMappable";
 import { formatDb } from "./meters";
 import { createFaderTaper } from "./tapers";
 import { COLORS, mixRgb24 } from "./tokens";
@@ -45,10 +46,19 @@ export const TrackToggles: React.FC<TrackControlProps> = ({ controller, snapshot
   const isEditor = snapshot.role === "editor";
   const isArmed = snapshot.armedTrackId === track.id;
   const armLocked = !isEditor || snapshot.recordingPhase !== "idle";
-  const shared = (action: string, onToggle: () => void) => ({
+  const muteTarget = useMemo(() => ({ kind: "track_mute" as const, trackId: track.id }), [track.id]);
+  const soloTarget = useMemo(() => ({ kind: "track_solo" as const, trackId: track.id }), [track.id]);
+  const armTarget = useMemo(() => ({ kind: "track_arm" as const, trackId: track.id }), [track.id]);
+  const muteMidi = useMidiMapControl(controller, muteTarget);
+  const soloMidi = useMidiMapControl(controller, soloTarget);
+  const armMidi = useMidiMapControl(controller, armTarget);
+  const onMuteMenu = useMidiTargetMenu(controller, muteTarget);
+  const onSoloMenu = useMidiTargetMenu(controller, soloTarget);
+  const onArmMenu = useMidiTargetMenu(controller, armTarget);
+  const shared = (action: string, onToggle: () => void, extraClass = "") => ({
     size: "sm" as const,
     quiet: true,
-    className: "daw-track-toggle",
+    className: `daw-track-toggle ${extraClass}`,
     label: `${labelPrefix}${action} ${track.name}`,
     onClick: (e: React.MouseEvent) => {
       e.stopPropagation(); // The track under it must not be selected.
@@ -58,27 +68,33 @@ export const TrackToggles: React.FC<TrackControlProps> = ({ controller, snapshot
   return (
     <>
       <IconButton
-        {...shared("Mute", () => void controller.toggleTrackMute(track.id))}
+        {...shared("Mute", () => void controller.toggleTrackMute(track.id), muteMidi.className)}
         tip="Mute (M)"
         on={track.mute}
         disabled={!isEditor}
+        onContextMenu={onMuteMenu}
+        {...muteMidi.captureProps}
       >
         M
+        <MidiBadge state={muteMidi} />
       </IconButton>
       {track.kind !== "master" && (
         <IconButton
-          {...shared("Solo", () => void controller.toggleTrackSolo(track.id))}
+          {...shared("Solo", () => void controller.toggleTrackSolo(track.id), soloMidi.className)}
           tip="Solo (S)"
           tone="solo"
           on={track.solo}
           disabled={!isEditor}
+          onContextMenu={onSoloMenu}
+          {...soloMidi.captureProps}
         >
           S
+          <MidiBadge state={soloMidi} />
         </IconButton>
       )}
       {(track.kind === "audio" || track.kind === "midi") && (
         <IconButton
-          {...shared("Record Arm", () => void controller.toggleArmTrack(track.id))}
+          {...shared("Record Arm", () => void controller.toggleArmTrack(track.id), armMidi.className)}
           tip={
             isArmed && track.kind === "audio"
               ? `Record Arm (Shift+R), input ${INPUT_MODE_LABEL[snapshot.inputChannelMode]}`
@@ -86,9 +102,12 @@ export const TrackToggles: React.FC<TrackControlProps> = ({ controller, snapshot
           }
           tone="record"
           on={isArmed}
-          disabled={armLocked}
+          disabled={!armMidi.mapMode && armLocked}
+          onContextMenu={onArmMenu}
+          {...armMidi.captureProps}
         >
           <TransportIcon name="record" sizePx={12} />
+          <MidiBadge state={armMidi} />
         </IconButton>
       )}
       {track.kind === "audio" && (

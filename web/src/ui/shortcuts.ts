@@ -40,6 +40,7 @@ export interface ShortcutHandlers {
   nudge(direction: -1 | 1): void;
   selectAllNotes(): void;
   toggleKeys(): void;
+  toggleMidiMapMode?(): void;
   zoomIn(): void;
   zoomOut(): void;
   toggleBrowser?(): void;
@@ -71,6 +72,7 @@ export type ShortcutAction =
   | "nudge"
   | "select_all_notes"
   | "toggle_keys"
+  | "toggle_midi_map_mode"
   | "zoom_in"
   | "zoom_out"
   | "toggle_browser"
@@ -169,6 +171,12 @@ export function dispatchDawShortcut(
       e.preventDefault();
       handlers.redo();
       return "redo";
+    }
+    if (keyLower === "m" && !e.shiftKey) {
+      if (ctx.role !== "editor" || !handlers.toggleMidiMapMode) return null;
+      e.preventDefault();
+      handlers.toggleMidiMapMode();
+      return "toggle_midi_map_mode";
     }
     if (keyLower === "a" && !e.shiftKey && ctx.notesOpen) {
       e.preventDefault();

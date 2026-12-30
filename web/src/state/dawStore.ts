@@ -107,6 +107,17 @@ import {
 import { historyLabel } from "./historyLabel";
 import { audioTakeWrites, droppedNotice, heardTick, takeLoopAt, type TakeLoop } from "./loopTakes";
 import { NoteEditor } from "./noteEditor";
+import {
+  LocalMidiMapStore,
+  MidiMapper,
+  midiMapTargetKey,
+  type MidiMapStore,
+  type MidiMapTarget,
+  type MidiMappedParamEvent,
+  type MidiMapping,
+  type MidiParamGesture,
+  type MidiTakeoverMode,
+} from "./midiMap";
 import { ALL_MIDI_INPUTS, DEFAULT_KEYS_OCTAVE, DEFAULT_KEYS_VELOCITY, NoteInput, type MidiInputInfo, type MidiStatus } from "./noteInput";
 import { DRUMS_URI, SAMPLER_URI, SYNTH_URI, instrumentUri, pitchRangeOf, trackNotes } from "./notes";
 import { AudioQuantizer, type AudioQuantizePreview } from "./audioQuantize";
@@ -246,6 +257,13 @@ export interface DawUiSnapshot {
   /** Recorded notes go into the clip that is already there. */
   overdub: boolean;
 
+  // MIDI Controller Mapping (PRD 0021)
+  midiMapMode: boolean;
+  midiLearnTarget: MidiMapTarget | null;
+  midiSelectedTargetKey: string | null;
+  midiMappings: readonly MidiMapping[];
+  midiTakeoverMode: MidiTakeoverMode;
+
   // Layout state
   zoomPxPerBeat: number;
   laneHeightMode: LaneHeightMode;
@@ -305,6 +323,10 @@ export interface DawControllerOptions {
   storage?: Pick<Storage, "getItem" | "setItem"> | null;
   /** Defaults to one in `storage`. */
   presetStore?: PresetStore;
+  /** Defaults to one in `storage`. */
+  midiMapStore?: MidiMapStore;
+  /** Optional hook for Phase 2 live automation recording observers. */
+  onMappedMidiParam?: (ev: MidiMappedParamEvent) => void;
   /** Defaults to the browser's; `null` where there is none. */
   requestMidi?: (() => Promise<MIDIAccess>) | null;
 }
@@ -381,6 +403,7 @@ export class DawController {
   readonly crdt: CrdtEnginePort;
   readonly sync: ExtendedSync;
   readonly noteInput: NoteInput;
+  readonly midiMapper: MidiMapper;
   readonly noteEditor: NoteEditor;
   readonly audioQuantizer: AudioQuantizer;
   private readonly liveAutomation: LiveAutomation;
@@ -502,6 +525,51 @@ export class DawController {
         this.commitChunked(`Automate ${targets.map((t) => this.describeLane(t)).join(", ")}`, writes),
       settle: (target) => this.settleParam(target),
     });
+    const midiMapStore = opts.midiMapStore ?? new LocalMidiMapStore(this.storage);
+    this.midiMapper = new MidiMapper(
+      {
+        getRole: () => this.state.role,
+        getSong: () => this.state.song,
+        getPluginDescriptors: () => this.crdt.getBuiltinPlugins(),
+        getArmedTrackId: () => this.state.armedTrackId,
+        isPlaying: () => this.state.isPlaying,
+        isRecording: () => this.state.recordingPhase === "recording",
+        isLoopEnabled: () => this.state.loopEnabled,
+        isAutomationArmed: () => this.state.automationArmed,
+        liveParamValue: (target) => this.liveParamValue(target),
+        applyParamValue: (target, value, timeMs, gesture) => this.applyMidiParamValue(target, value, timeMs, gesture),
+        setTrackMute: (trackId, mute) => {
+          const track = this.state.song.tracks[trackId];
+          if (track && !track.deleted && track.mute !== mute) void this.toggleTrackMute(trackId);
+        },
+        setTrackSolo: (trackId, solo) => {
+          const track = this.state.song.tracks[trackId];
+          if (track && !track.deleted && track.kind !== "master" && track.solo !== solo) void this.toggleTrackSolo(trackId);
+        },
+        setTrackArm: (trackId, armed) => {
+          const isArmed = this.state.armedTrackId === trackId;
+          if (isArmed !== armed) void this.toggleArmTrack(trackId);
+        },
+        setPluginBypass: (pluginId, bypass) => {
+          const plugin = this.state.song.plugins[pluginId];
+          if (plugin && !plugin.deleted && plugin.bypass !== bypass) void this.togglePluginBypass(pluginId);
+        },
+        setTransportPlay: (playing) => {
+          if (this.state.isPlaying !== playing) this.togglePlayStop();
+        },
+        toggleTransportPlayStop: () => this.togglePlayStop(),
+        toggleTransportRecord: () => void this.toggleRecord(),
+        setTransportLoop: (enabled) => {
+          if (this.state.loopEnabled !== enabled) this.toggleLoop();
+        },
+        setAutomationArmed: (armed) => {
+          if (this.state.automationArmed !== armed) this.toggleAutomationArm();
+        },
+        onChange: () => this.syncMidiMapState(),
+        onMappedParamChange: opts.onMappedMidiParam,
+      },
+      midiMapStore,
+    );
     const requestMidi =
       opts.requestMidi === undefined ? globalThis.navigator?.requestMIDIAccess?.bind(navigator) : opts.requestMidi;
     this.noteInput = new NoteInput({
@@ -510,6 +578,17 @@ export class DawController {
       resumeAudio: () => void this.audio.resume().catch(() => undefined),
       heardTickAt: (timeMs) => heardTick(this.audio.heardSampleAt(timeMs), this.state.takeLoop, this.crdt),
       requestMidi: requestMidi ? () => requestMidi({ sysex: false }) : undefined,
+      onMidiEvent: (inputId, event, timeMs) => this.midiMapper.handleMidiEvent(inputId, event, timeMs),
+      onMidiDevicesDisconnected: (inputIds) => {
+        this.midiMapper.onDevicesDisconnected(inputIds);
+        // Finalize any active CC controller touch passes cleanly on unplug (PRD 0021 §3).
+        const activeTargets: PreviewTarget[] = [];
+        for (const key of [...this.controllerTimers.keys()]) {
+          const drag = this.activeDrags.get(key);
+          if (drag) activeTargets.push(drag.target);
+        }
+        if (activeTargets.length > 0) void this.endParamDrags(activeTargets);
+      },
     });
 
     const song = this.crdt.getSongState();
@@ -580,6 +659,12 @@ export class DawController {
       midiInputId: ALL_MIDI_INPUTS,
       midiChannel: 0,
       overdub: false,
+
+      midiMapMode: false,
+      midiLearnTarget: null,
+      midiSelectedTargetKey: null,
+      midiMappings: [],
+      midiTakeoverMode: "immediate",
 
       zoomPxPerBeat: 48,
       laneHeightMode: "default",
@@ -1087,6 +1172,7 @@ export class DawController {
       sampleRateHz: audioInfo.sampleRateHz,
       hasPerfTimer: audioInfo.hasPerfTimer,
     });
+    this.midiMapper.loadForSong(cfg.songId);
     this.recompileAndPushGraph();
     // Rejections arrive through `onFatalError`; `disconnect()` rejects too, on purpose.
     this.sync.connect(cfg.songId, cfg.token).catch(() => undefined);
@@ -1109,6 +1195,7 @@ export class DawController {
   dispose(): void {
     this.bootEpoch += 1;
     for (const key of [...this.controllerTimers.keys()]) this.clearControllerTimer(key);
+    this.midiMapper.resetRuntimeState();
     this.liveAutomation.dispose();
     this.audioQuantizer.close();
     if (this.historyDebounceTimer !== null) clearTimeout(this.historyDebounceTimer);
@@ -1134,7 +1221,13 @@ export class DawController {
   private handleSyncStatus(): void {
     const role = this.sync.getRole();
     const connectionStatus = this.sync.getConnectionStatus();
-    this.updateState({ connectionStatus, role, assignedActorId: this.sync.getAssignedActorId() });
+    if (role !== "editor") this.midiMapper.cancelLearning();
+    this.updateState({
+      connectionStatus,
+      role,
+      assignedActorId: this.sync.getAssignedActorId(),
+      ...(role !== "editor" ? { midiMapMode: false, midiLearnTarget: null, midiSelectedTargetKey: null } : {}),
+    });
     if (connectionStatus === "synced" && !this.historyLoaded) {
       this.historyLoaded = true;
       void this.refreshHistory();
@@ -1346,6 +1439,153 @@ export class DawController {
       setTimeout(() => void this.endParamDrag(target), CONTROLLER_REST_MS),
     );
     this.updateParamDrag(target, value, timeMs);
+  }
+
+  /**
+   * Applies an automatable parameter change driven by `MidiMapper` (PRD 0021).
+   * Routes CCs through `moveParamByController` (400 ms auto-release), momentary buttons through
+   * hold/release drag sessions, and discrete step buttons through `setPluginParam` / latched writes.
+   */
+  private applyMidiParamValue(
+    target: PreviewTarget,
+    value: number,
+    timeMs: number,
+    gesture: MidiParamGesture,
+  ): void {
+    if (this.state.role !== "editor") return;
+    if (gesture === "cc") {
+      this.moveParamByController(target, value, timeMs);
+      return;
+    }
+    if (gesture === "momentary_press") {
+      if (this.beginParamDrag(target)) this.updateParamDrag(target, value, timeMs);
+      return;
+    }
+    if (gesture === "momentary_release") {
+      const key = previewTargetKey(target);
+      if (this.activeDrags.has(key)) {
+        if (this.liveAutomation.modeOf(target) === "touch") {
+          void this.endParamDrag(target, timeMs);
+        } else {
+          this.updateParamDrag(target, value, timeMs);
+          void this.endParamDrag(target, timeMs);
+        }
+        return;
+      }
+      if (target.kind === "plugin_param") {
+        void this.setPluginParam(target.pluginId, target.paramId, value, timeMs);
+      } else if (this.beginParamDrag(target)) {
+        this.updateParamDrag(target, value, timeMs);
+        void this.endParamDrag(target, timeMs);
+      }
+      return;
+    }
+    // Discrete step (toggle / cycle / jump / bool / enum)
+    if (target.kind === "plugin_param") {
+      void this.setPluginParam(target.pluginId, target.paramId, value, timeMs);
+      return;
+    }
+    if (this.liveAutomation.move(target, value, timeMs, true)) {
+      this.liveAutomation.release([target], timeMs);
+      this.sendLiveValue(target, value);
+      return;
+    }
+    if (this.isTargetAutomated(target)) return;
+    if (this.beginParamDrag(target)) {
+      this.updateParamDrag(target, value, timeMs);
+      void this.endParamDrag(target, timeMs);
+    }
+  }
+
+  // ─── MIDI Controller Mapping (PRD 0021) ────────────────────────────────────
+
+  private syncMidiMapState(): void {
+    this.updateState({
+      midiMappings: this.midiMapper.getMappings(),
+      midiTakeoverMode: this.midiMapper.getTakeoverMode(),
+      midiLearnTarget: this.midiMapper.getLearningTarget(),
+    });
+  }
+
+  private ensureMidiConnectedIfAvailable(): void {
+    if (this.state.midiStatus === "off" && this.noteInput.hasMidiApi()) {
+      void this.noteInput.connectMidi();
+    }
+  }
+
+  toggleMidiMapMode(): void {
+    this.setMidiMapMode(!this.state.midiMapMode);
+  }
+
+  setMidiMapMode(on: boolean): void {
+    if (on && this.state.role !== "editor") return;
+    if (!on) {
+      this.midiMapper.cancelLearning();
+      this.updateState({ midiMapMode: false, midiLearnTarget: null, midiSelectedTargetKey: null });
+      return;
+    }
+    this.ensureMidiConnectedIfAvailable();
+    this.updateState({ midiMapMode: true });
+  }
+
+  startMidiLearn(target: MidiMapTarget): void {
+    if (this.state.role !== "editor") return;
+    this.ensureMidiConnectedIfAvailable();
+    this.updateState({ midiSelectedTargetKey: midiMapTargetKey(target) });
+    this.midiMapper.startLearning(target);
+  }
+
+  cancelMidiLearn(): void {
+    this.midiMapper.cancelLearning();
+  }
+
+  selectMidiTarget(target: MidiMapTarget | null): void {
+    if (this.state.role !== "editor") return;
+    if (!target) {
+      this.midiMapper.cancelLearning();
+      this.updateState({ midiSelectedTargetKey: null });
+      return;
+    }
+    this.startMidiLearn(target);
+  }
+
+  clearMidiMappingsForTarget(target: MidiMapTarget): void {
+    this.midiMapper.clearTarget(target);
+  }
+
+  removeMidiMapping(mappingId: string): void {
+    this.midiMapper.removeMapping(mappingId);
+  }
+
+  updateMidiMapping(
+    mappingId: string,
+    patch: Partial<Pick<MidiMapping, "mode" | "minU" | "maxU" | "invert" | "jumpIndex">>,
+  ): void {
+    this.midiMapper.updateMapping(mappingId, patch);
+  }
+
+  setMidiTakeoverMode(mode: MidiTakeoverMode): void {
+    this.midiMapper.setTakeoverMode(mode);
+  }
+
+  exportMidiMappingsJson(): string {
+    return this.midiMapper.exportJson();
+  }
+
+  importMidiMappingsJson(text: string): { ok: boolean; count: number; error?: string } {
+    const res = this.midiMapper.importJson(text);
+    if (!res.ok && res.error) this.notify("error", res.error);
+    return res;
+  }
+
+  /** Clears mappings for the currently selected target in MIDI Map Mode (`Backspace`/`Delete`). */
+  deleteSelectedMidiMapping(): boolean {
+    if (this.state.role !== "editor" || !this.state.midiMapMode || !this.state.midiSelectedTargetKey) return false;
+    const key = this.state.midiSelectedTargetKey;
+    const matching = this.state.midiMappings.filter((m) => midiMapTargetKey(m.target) === key);
+    if (matching.length === 0) return false;
+    this.midiMapper.clearTarget(matching[0].target);
+    return true;
   }
 
   private clearControllerTimer(key: string): void {

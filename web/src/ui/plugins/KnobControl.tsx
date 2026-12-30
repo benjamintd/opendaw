@@ -12,6 +12,7 @@ import type { DawController } from "../../state/dawStore";
 import { arcPath } from "../arc";
 import { useControlMenu } from "../controlMenu";
 import { EditableReadout } from "../FaderControl";
+import { MidiBadge, useMidiMapControl } from "../MidiMappable";
 import { formatPan, formatParamValue, parsePan, parseParamValue } from "../meters";
 import { clamp01, createParamTaper, stepDragNorm, type TaperCurve } from "../tapers";
 
@@ -79,6 +80,7 @@ export const KnobControl: React.FC<KnobControlProps> = ({
   );
 
   const onContextMenu = useControlMenu(controller, target);
+  const midi = useMidiMapControl(controller, target);
 
   const sliderRef = useRef<HTMLDivElement | null>(null);
   const arcRef = useRef<SVGPathElement | null>(null);
@@ -245,10 +247,12 @@ export const KnobControl: React.FC<KnobControlProps> = ({
 
   return (
     <div
-      className="daw-knob"
+      className={`daw-knob ${midi.className}`}
+      {...midi.captureProps}
       onClick={(e) => e.stopPropagation()}
       onContextMenu={onContextMenu}
     >
+      <MidiBadge state={midi} />
       <div className="daw-knob__label-row">
         {automatedColor && <span className="daw-auto-dot" style={{ backgroundColor: automatedColor }} aria-hidden="true" />}
         <span className="daw-knob__label daw-ellipsis" data-tip={param.name}>
