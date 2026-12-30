@@ -16,7 +16,7 @@ use daw_graph::{
 use daw_model::limits::{ASSET_CHUNK_SAMPLES, CANONICAL_SAMPLE_RATE_HZ};
 use daw_model::packs;
 use daw_model::{
-    AssetHash, AudioAsset, AutomationPoint, Clip, ClipKind, EntityId, FiniteF32, Note,
+    AssetHash, AudioAsset, AutomationPoint, Clip, ClipKind, EntityId, FiniteF32, Marker, Note,
     PluginInstance, Route, SongMeta, SongState, TempoEvent, TimelinePos, Track,
 };
 use serde::Deserialize;
@@ -216,6 +216,8 @@ struct SongStateDtoDe {
     automation_points: BTreeMap<EntityId, AutomationPoint>,
     routes: BTreeMap<EntityId, Route>,
     notes: BTreeMap<EntityId, Note>,
+    #[serde(default)]
+    markers: BTreeMap<EntityId, Marker>,
 }
 
 fn split_pair_key(key: &str) -> Result<(EntityId, u32), String> {
@@ -297,6 +299,7 @@ pub fn parse_song_state_dto(json: &str) -> Result<SongState, String> {
         automation_points: dto.automation_points,
         routes: dto.routes,
         notes: dto.notes,
+        markers: dto.markers,
     })
 }
 

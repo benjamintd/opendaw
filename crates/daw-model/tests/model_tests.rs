@@ -70,6 +70,7 @@ fn minimal_valid_song() -> SongState {
         plugins: BTreeMap::new(),
         plugin_params: BTreeMap::new(),
         pad_samples: BTreeMap::new(),
+        markers: BTreeMap::new(),
         automation_points: BTreeMap::new(),
         routes: BTreeMap::new(),
         notes: BTreeMap::new(),
@@ -1052,4 +1053,79 @@ fn songs_without_pad_samples_load_and_pad_samples_round_trip() {
     );
     let json = serde_json::to_string(&song).unwrap();
     assert_eq!(serde_json::from_str::<SongState>(&json).unwrap(), song);
+}
+
+#[test]
+fn markers_validate_and_round_trip() {
+    use daw_model::limits::{MAX_COLOR_RGB, MAX_MARKERS, MAX_NAME_BYTES, MAX_SONG_TICKS};
+    use daw_model::{Marker, validate_marker};
+
+    let mut song = minimal_valid_song();
+    let mut json = serde_json::to_value(&song).unwrap();
+    json.as_object_mut().unwrap().remove("markers");
+    assert_eq!(
+        serde_json::from_value::<SongState>(json).unwrap(),
+        song,
+        "a song from before markers loads"
+    );
+
+    let good = Marker {
+        tick: 3_840,
+        name: "Chorus".into(),
+        color_rgb: 0x00D9_A438,
+        deleted: false,
+    };
+    assert!(validate_marker(&good).is_ok());
+
+    // Empty name, oversized name, NUL byte, tick > MAX_SONG_TICKS, color > MAX_COLOR_RGB fail.
+    assert!(validate_marker(&Marker { name: String::new(), ..good.clone() }).is_err());
+    assert!(
+        validate_marker(&Marker {
+            name: "a".repeat(MAX_NAME_BYTES + 1),
+            ..good.clone()
+        })
+        .is_err()
+    );
+    assert!(validate_marker(&Marker { name: "a\0b".into(), ..good.clone() }).is_err());
+    assert!(
+        validate_marker(&Marker {
+            tick: MAX_SONG_TICKS + 1,
+            ..good.clone()
+        })
+        .is_err()
+    );
+    assert!(
+        validate_marker(&Marker {
+            color_rgb: MAX_COLOR_RGB + 1,
+            ..good.clone()
+        })
+        .is_err()
+    );
+
+    // Song-level MAX_MARKERS cap counts only active markers.
+    for i in 0..MAX_MARKERS {
+        let mut bytes = [0u8; 16];
+        bytes[14..16].copy_from_slice(&(i as u16 + 1).to_be_bytes());
+        song.markers.insert(EntityId::from_bytes(bytes), good.clone());
+    }
+    assert!(validate_song(&song).is_ok());
+    // Tombstoned marker does not exceed MAX_MARKERS.
+    let deleted_id = EntityId::from_bytes([0xFE; 16]);
+    song.markers.insert(
+        deleted_id,
+        Marker {
+            deleted: true,
+            ..good.clone()
+        },
+    );
+    assert!(validate_song(&song).is_ok());
+    // One more active marker exceeds MAX_MARKERS.
+    song.markers.insert(EntityId::from_bytes([0xFF; 16]), good);
+    assert!(matches!(
+        validate_song(&song),
+        Err(ValidationError::TableLimitExceeded {
+            table: "markers",
+            ..
+        })
+    ));
 }

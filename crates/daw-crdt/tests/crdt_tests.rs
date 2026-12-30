@@ -6,8 +6,8 @@ use daw_crdt::{
     CellKey, CellValue, ChangeBatch, ClockError, CrdtStore, Delta, Hlc, HlcClock,
     MAX_ASSETS_PER_BATCH, MAX_BATCH_JSON_BYTES, MAX_CLOCK_DRIFT_MS, MAX_SAFE_JS_INT,
     MAX_WRITES_PER_BATCH, MaterializeDiagnostic, SyncErrorCode, TableId, automation_field,
-    clip_field, compute_asset_hash, materialize, merge_asset, merge_cell, note_field, plugin_field,
-    route_field, song_meta_field, tempo_event_field, track_field, validate_batch,
+    clip_field, compute_asset_hash, marker_field, materialize, merge_asset, merge_cell, note_field,
+    plugin_field, route_field, song_meta_field, tempo_event_field, track_field, validate_batch,
     validate_batch_json, validate_entity_completeness,
 };
 use daw_model::limits::{
@@ -1626,6 +1626,56 @@ fn build_validation_vectors() -> ValidationVectorFile {
     grouped.group_id = Some(note_id);
     vectors.push(ok_vec("valid_group_id", &grouped));
 
+    // 10. Song markers (TableId = 9, PRD 0013 §2.4)
+    let marker_id = eid("01900000-0000-7000-8000-000000000080");
+    let marker_batch = |writes| ChangeBatch {
+        group_id: None,
+        batch_id,
+        hlc,
+        label: "Marker".to_string(),
+        assets: Vec::new(),
+        writes,
+    };
+    let mk = |field| CellKey::new(TableId::Marker, marker_id, field);
+    vectors.push(ok_vec(
+        "valid_create_marker",
+        &marker_batch(vec![
+            (mk(marker_field::TICK), CellValue::U64(3_840)),
+            (mk(marker_field::NAME), CellValue::Str("Chorus".to_string())),
+            (mk(marker_field::COLOR_RGB), CellValue::U32(0x00D9_A438)),
+            (mk(marker_field::DELETED), CellValue::Bool(false)),
+        ]),
+    ));
+    vectors.push(err_vec(
+        "reject_empty_marker_name",
+        batch_json(&marker_batch(vec![(
+            mk(marker_field::NAME),
+            CellValue::Str(String::new()),
+        )])),
+        SyncErrorCode::InvalidBatch,
+    ));
+    vectors.push(err_vec(
+        "reject_marker_color_out_of_range",
+        batch_json(&marker_batch(vec![(
+            mk(marker_field::COLOR_RGB),
+            CellValue::U32(0x0100_0000),
+        )])),
+        SyncErrorCode::InvalidBatch,
+    ));
+    vectors.push(err_vec(
+        "reject_marker_tick_out_of_range",
+        batch_json(&marker_batch(vec![(
+            mk(marker_field::TICK),
+            CellValue::U64(23_040_001),
+        )])),
+        SyncErrorCode::InvalidBatch,
+    ));
+    vectors.push(err_vec(
+        "reject_marker_unknown_field",
+        batch_json(&marker_batch(vec![(mk(4), CellValue::Bool(false))])),
+        SyncErrorCode::InvalidBatch,
+    ));
+
     ValidationVectorFile {
         version: 1,
         master_track_id: master_id,
@@ -1836,4 +1886,93 @@ fn pad_samples_materialize_validate_and_undo() {
     let redo = store.build_selective_undo(&undone.undo_record, plugin, hlc, None);
     store.apply_batch(&redo.batch).unwrap();
     assert_eq!(materialize(&store).0.pad_samples[&(plugin, 3)], asset.hash);
+}
+
+#[test]
+fn markers_materialize_validate_and_undo() {
+    let master = eid("01900000-0000-7000-8000-000000000001");
+    let marker_id = eid("01900000-0000-7000-8000-000000000080");
+    let alice = ActorId::from_bytes([1; 16]);
+    let mk = |field| CellKey::new(TableId::Marker, marker_id, field);
+    let mut n = 0u8;
+    let mut batch = |writes: Vec<(CellKey, CellValue)>| {
+        n += 1;
+        ChangeBatch {
+            group_id: None,
+            batch_id: EntityId::from_bytes([n; 16]),
+            hlc: Hlc {
+                wall_ms: u64::from(n),
+                counter: 0,
+                actor_id: alice,
+            },
+            label: "Marker edit".into(),
+            assets: Vec::new(),
+            writes,
+        }
+    };
+
+    let create = batch(vec![
+        (mk(marker_field::TICK), CellValue::U64(3_840)),
+        (mk(marker_field::NAME), CellValue::Str("Chorus".into())),
+        (mk(marker_field::COLOR_RGB), CellValue::U32(0x00D9_A438)),
+        (mk(marker_field::DELETED), CellValue::Bool(false)),
+    ]);
+    assert!(validate_batch(&create, master, alice, 1_000, 200).is_ok());
+    assert!(validate_entity_completeness(&create, |_, _| false).is_ok());
+
+    // Incomplete new marker is rejected.
+    let incomplete = batch(vec![(mk(marker_field::TICK), CellValue::U64(0))]);
+    assert!(validate_entity_completeness(&incomplete, |_, _| false).is_err());
+
+    // Invalid bounds rejected.
+    for bad in [
+        vec![(mk(marker_field::NAME), CellValue::Str(String::new()))],
+        vec![(
+            mk(marker_field::NAME),
+            CellValue::Str("a".repeat(MAX_NAME_BYTES + 1)),
+        )],
+        vec![(mk(marker_field::NAME), CellValue::Str("a\0b".into()))],
+        vec![(mk(marker_field::COLOR_RGB), CellValue::U32(0x0100_0000))],
+        vec![(mk(marker_field::TICK), CellValue::U64(23_040_001))],
+        vec![(mk(4), CellValue::Bool(false))],
+    ] {
+        assert!(validate_batch(&batch(bad), master, alice, 1_000, 200).is_err());
+    }
+
+    let mut store = CrdtStore::new();
+    let applied = store.apply_batch(&create).unwrap();
+    let (song, _) = materialize(&store);
+    let m = &song.markers[&marker_id];
+    assert_eq!(m.tick, 3_840);
+    assert_eq!(m.name, "Chorus");
+    assert_eq!(m.color_rgb, 0x00D9_A438);
+    assert!(!m.deleted);
+
+    // Undo creation tombstones the marker; redo resurrects it.
+    let hlc = Hlc {
+        wall_ms: 100,
+        counter: 0,
+        actor_id: alice,
+    };
+    let undo = store.build_selective_undo(
+        &applied.undo_record,
+        eid("01900000-0000-7000-8000-000000000081"),
+        hlc,
+        None,
+    );
+    assert_eq!(
+        undo.batch.writes,
+        vec![(mk(marker_field::DELETED), CellValue::Bool(true))]
+    );
+    let undone = store.apply_batch(&undo.batch).unwrap();
+    assert!(materialize(&store).0.markers[&marker_id].deleted);
+
+    let redo = store.build_selective_undo(
+        &undone.undo_record,
+        eid("01900000-0000-7000-8000-000000000082"),
+        Hlc { wall_ms: 101, ..hlc },
+        None,
+    );
+    store.apply_batch(&redo.batch).unwrap();
+    assert!(!materialize(&store).0.markers[&marker_id].deleted);
 }

@@ -4,6 +4,7 @@ import {
   AutomationField,
   ClipField,
   ClipKindTag,
+  MarkerField,
   NoteField,
   PluginField,
   RouteField,
@@ -161,5 +162,18 @@ export function newAutomationPointWrites(
       value: curveTag(point.curve ?? "linear"),
     }),
     write(AutomationField.Deleted, { type: "bool", value: false }),
+  ];
+}
+
+export function newMarkerWrites(
+  id: EntityId,
+  marker: { tick: number; name: string; colorRgb: number },
+): CellWriteDto[] {
+  const write = (field: number, value: CellValueDto) => cellWrite(TableId.Marker, id, field, value);
+  return [
+    write(MarkerField.Tick, { type: "u64", value: Math.max(0, Math.round(marker.tick)) }),
+    write(MarkerField.Name, { type: "str", value: marker.name }),
+    write(MarkerField.ColorRgb, { type: "u32", value: marker.colorRgb & 0xffffff }),
+    write(MarkerField.Deleted, { type: "bool", value: false }),
   ];
 }

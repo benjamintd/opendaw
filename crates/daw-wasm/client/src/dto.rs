@@ -4,7 +4,7 @@ use daw_graph::{CompileDiagnostic, EdgeId};
 use daw_model::drum_kit::DRUM_PADS;
 use daw_model::{
     AssetHash, AudioAsset, AutomationPoint, BUILTIN_PLUGINS, Clip, ClipKind, EntityId, FiniteF32,
-    Note, PluginInstance, Route, SongMeta, SongState, TempoEvent, TimelinePos, Track,
+    Marker, Note, PluginInstance, Route, SongMeta, SongState, TempoEvent, TimelinePos, Track,
 };
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -112,6 +112,7 @@ struct SongStateDto<'a> {
     automation_points: BTreeMap<EntityId, WithId<'a, AutomationPoint>>,
     routes: BTreeMap<EntityId, WithId<'a, Route>>,
     notes: BTreeMap<EntityId, WithId<'a, Note>>,
+    markers: BTreeMap<EntityId, WithId<'a, Marker>>,
 }
 
 pub fn song_state_json(song: &SongState) -> String {
@@ -139,6 +140,7 @@ pub fn song_state_json(song: &SongState) -> String {
         automation_points: with_ids(&song.automation_points),
         routes: with_ids(&song.routes),
         notes: with_ids(&song.notes),
+        markers: with_ids(&song.markers),
     })
 }
 

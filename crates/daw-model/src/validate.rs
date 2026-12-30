@@ -3,12 +3,12 @@
 
 use crate::drum_kit::MAX_PAD_SAMPLE_FRAMES;
 use crate::entities::{
-    AudioAsset, AutomationPoint, Clip, ClipKind, Note, PluginInstance, Route, SongMeta, SongState,
-    TempoEvent, Track,
+    AudioAsset, AutomationPoint, Clip, ClipKind, Marker, Note, PluginInstance, Route, SongMeta,
+    SongState, TempoEvent, Track,
 };
 use crate::limits::{
     ASSET_CHUNK_SAMPLES, CANONICAL_SAMPLE_RATE_HZ, MAX_ASSET_SAMPLES, MAX_AUTOMATION_POINTS,
-    MAX_BPM_MILLI, MAX_CHUNKS_PER_ASSET, MAX_CLIP_GAIN_DB, MAX_CLIPS, MAX_COLOR_RGB,
+    MAX_BPM_MILLI, MAX_CHUNKS_PER_ASSET, MAX_CLIP_GAIN_DB, MAX_CLIPS, MAX_COLOR_RGB, MAX_MARKERS,
     MAX_MIDI_VALUE, MAX_NAME_BYTES, MAX_NOTES, MAX_NOTES_PER_CLIP, MAX_PARAMS_PER_PLUGIN,
     MAX_PLUGINS_PER_TRACK, MAX_ROUTE_GAIN_DB, MAX_ROUTES, MAX_SONG_SAMPLES, MAX_SONG_TICKS,
     MAX_STRING_BYTES, MAX_TEMPO_EVENTS, MAX_TIME_SIG_NUM, MAX_TRACK_GAIN_DB, MAX_TRACKS,
@@ -244,6 +244,27 @@ pub fn validate_tempo_event(ev: &TempoEvent) -> Result<(), ValidationError> {
     Ok(())
 }
 
+pub fn validate_marker(marker: &Marker) -> Result<(), ValidationError> {
+    if marker.tick > MAX_SONG_TICKS {
+        return Err(ValidationError::OutOfRangeU64 {
+            field: "marker.tick",
+            value: marker.tick,
+            min: 0,
+            max: MAX_SONG_TICKS,
+        });
+    }
+    check_string(&marker.name, "marker.name", MAX_NAME_BYTES, false)?;
+    if marker.color_rgb > MAX_COLOR_RGB {
+        return Err(ValidationError::OutOfRangeU32 {
+            field: "marker.color_rgb",
+            value: marker.color_rgb,
+            min: 0,
+            max: MAX_COLOR_RGB,
+        });
+    }
+    Ok(())
+}
+
 pub fn validate_track(track: &Track) -> Result<(), ValidationError> {
     check_string(&track.name, "track.name", MAX_NAME_BYTES, true)?;
     Rank::validate_str(track.rank.as_str()).map_err(|e| ValidationError::InvalidRank {
@@ -466,6 +487,22 @@ pub fn validate_song(song: &SongState) -> Result<(), ValidationError> {
             table: "tempo_events",
             count: active_tempo_events,
             max: MAX_TEMPO_EVENTS,
+        });
+    }
+
+    // Arrangement markers.
+    let mut active_markers = 0usize;
+    for marker in song.markers.values() {
+        validate_marker(marker)?;
+        if !marker.deleted {
+            active_markers += 1;
+        }
+    }
+    if active_markers > MAX_MARKERS {
+        return Err(ValidationError::TableLimitExceeded {
+            table: "markers",
+            count: active_markers,
+            max: MAX_MARKERS,
         });
     }
 

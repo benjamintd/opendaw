@@ -194,6 +194,7 @@ export function createDemoSongState(): SongStateDto {
       },
     },
     pad_samples: {},
+    markers: {},
     plugin_params: {
       [pluginParamKey(eqPluginId, 1)]: 1.0,
       [pluginParamKey(eqPluginId, 2)]: 60.0,

@@ -5,6 +5,7 @@
 import {
   AutomationField,
   ClipField,
+  MarkerField,
   PluginField,
   RouteField,
   SongMetaField,
@@ -301,6 +302,7 @@ const FIELD_IDS: Partial<Record<TableId, Readonly<Record<string, number>>>> = {
   [TableId.Automation]: AutomationField,
   [TableId.Route]: RouteField,
   [TableId.Note]: { Note: 0 },
+  [TableId.Marker]: MarkerField,
 };
 
 function describeTables() {

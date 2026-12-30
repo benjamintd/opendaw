@@ -12,6 +12,7 @@ import {
   MAX_ASSET_SAMPLES,
   MAX_CLIPS,
   MAX_CLIP_GAIN_DB,
+  MAX_MARKERS,
   MAX_NOTES_PER_CLIP,
   MAX_PLUGINS_PER_TRACK,
   MAX_RTL_SAMPLES,
@@ -20,6 +21,7 @@ import {
   MAX_TRACKS,
   MAX_WRITES_PER_BATCH,
   MIN_GAIN_DB,
+  MarkerField,
   NIL_ENTITY_ID,
   PPQ,
   PluginField,
@@ -129,12 +131,22 @@ import { LoadedPresets, type LoadedPreset } from "./loadedPresets";
 import { isPresetLoaded, presetTarget, presetValues, userPresetKey, type PresetItem } from "./presets";
 import { MAX_TOTAL_PLUGINS, planInsertRank } from "./dragSession";
 import { clampBpmMilli, clampTempoTick, tempoChangeAt, tempoChanges } from "./tempoChanges";
+import {
+  clampMarkerTick,
+  defaultMarkerColorRgb,
+  defaultMarkerName,
+  markerSectionRangeTicks,
+  orderedMarkers,
+  sanitizeMarkerName,
+  songEndTick,
+} from "./markers";
 import { TempoMap } from "./tempoMap";
 import { orderedTracks, sidechainSources } from "./tracks";
 import {
   cellWrite,
   newAutomationPointWrites,
   newClipWrites,
+  newMarkerWrites,
   newMidiClipWrites,
   newPluginWrites,
   newRouteWrites,
@@ -267,6 +279,8 @@ export interface DawUiSnapshot {
   // Layout state
   zoomPxPerBeat: number;
   laneHeightMode: LaneHeightMode;
+  /** `null` shows the lane only if the song has active markers. */
+  markersLane: boolean | null;
   /** `null` shows the lane only if the tempo changes. */
   tempoLane: boolean | null;
   /** Tick of the change that sets the tempo at the playhead. */
@@ -668,6 +682,7 @@ export class DawController {
 
       zoomPxPerBeat: 48,
       laneHeightMode: "default",
+      markersLane: null,
       tempoLane: null,
       tempoTick: 0,
       headerWidthPx: LAYOUT.headerWidthDefault,
@@ -4029,6 +4044,95 @@ export class DawController {
 
   setTempoLane(open: boolean): void {
     this.updateState({ tempoLane: open });
+  }
+
+  setMarkersLane(open: boolean): void {
+    this.updateState({ markersLane: open });
+  }
+
+  // ─── Song Markers (PRD 0013 §2.4) ─────────────────────────────────────────
+
+  async addMarkerAtPlayhead(name?: string, colorRgb?: number): Promise<EntityId | null> {
+    const tick = this.crdt.sampleToTick(Math.max(0, Math.round(this.transportSample)));
+    return this.addMarkerAtTick(tick, name, colorRgb);
+  }
+
+  async addMarkerAtTick(tick: number, name?: string, colorRgb?: number): Promise<EntityId | null> {
+    if (this.state.role !== "editor") return null;
+    const song = this.crdt.getSongState();
+    const active = orderedMarkers(song);
+    if (active.length >= MAX_MARKERS) {
+      this.notify("error", `Maximum ${MAX_MARKERS} markers reached`);
+      return null;
+    }
+    const id = generateUuidV7();
+    const safeTick = clampMarkerTick(tick);
+    const safeName = (name !== undefined ? sanitizeMarkerName(name) : null) ?? defaultMarkerName(song);
+    const safeColor = (colorRgb ?? defaultMarkerColorRgb(song)) & 0xffffff;
+    if (this.state.markersLane === false) this.updateState({ markersLane: null });
+    const ok = await this.commit(
+      `Add marker ${safeName}`,
+      newMarkerWrites(id, { tick: safeTick, name: safeName, colorRgb: safeColor }),
+    );
+    return ok ? id : null;
+  }
+
+  async renameMarker(markerId: EntityId, name: string): Promise<void> {
+    if (this.state.role !== "editor") return;
+    const marker = this.crdt.getSongState().markers[markerId];
+    if (!marker || marker.deleted) return;
+    const safeName = sanitizeMarkerName(name);
+    if (!safeName || safeName === marker.name) return;
+    await this.commit(`Rename marker to ${safeName}`, [
+      cellWrite(TableId.Marker, markerId, MarkerField.Name, { type: "str", value: safeName }),
+    ]);
+  }
+
+  async recolorMarker(markerId: EntityId, colorRgb: number): Promise<void> {
+    if (this.state.role !== "editor") return;
+    const marker = this.crdt.getSongState().markers[markerId];
+    if (!marker || marker.deleted) return;
+    const safeColor = colorRgb & 0xffffff;
+    if (safeColor === marker.color_rgb) return;
+    await this.commit(`Recolor marker ${marker.name}`, [
+      cellWrite(TableId.Marker, markerId, MarkerField.ColorRgb, { type: "u32", value: safeColor }),
+    ]);
+  }
+
+  async moveMarker(markerId: EntityId, tick: number): Promise<void> {
+    if (this.state.role !== "editor") return;
+    const marker = this.crdt.getSongState().markers[markerId];
+    if (!marker || marker.deleted) return;
+    const safeTick = clampMarkerTick(tick);
+    if (safeTick === marker.tick) return;
+    await this.commit(`Move marker ${marker.name}`, [
+      cellWrite(TableId.Marker, markerId, MarkerField.Tick, { type: "u64", value: safeTick }),
+    ]);
+  }
+
+  async deleteMarker(markerId: EntityId): Promise<void> {
+    if (this.state.role !== "editor") return;
+    const marker = this.crdt.getSongState().markers[markerId];
+    if (!marker || marker.deleted) return;
+    await this.commit(`Delete marker ${marker.name}`, [
+      cellWrite(TableId.Marker, markerId, MarkerField.Deleted, { type: "bool", value: true }),
+    ]);
+  }
+
+  jumpToMarker(markerId: EntityId): void {
+    const marker = this.crdt.getSongState().markers[markerId];
+    if (!marker || marker.deleted) return;
+    this.seekToSample(this.crdt.tickToSample(marker.tick));
+  }
+
+  loopMarkerSection(markerId: EntityId): void {
+    const song = this.crdt.getSongState();
+    const end = songEndTick(song, this.crdt);
+    const range = markerSectionRangeTicks(song, markerId, end, ticksPerBar(song));
+    if (!range) return;
+    const startSample = this.crdt.tickToSample(range.startTick);
+    const endSample = this.crdt.tickToSample(range.endTick);
+    this.setLoopRange(startSample, endSample, true);
   }
 
   showDockTab(tab: DockTab): void {

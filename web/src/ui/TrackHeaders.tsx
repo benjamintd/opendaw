@@ -28,6 +28,7 @@ import { formatDb, formatDbValue } from "./meters";
 import { peerColor } from "./timelineRenderer";
 import { layoutRows, takesInRow, type AutomationRow, type TakeRow } from "./rowLayout";
 import { LANE_HEIGHT_PX } from "./timelineView";
+import { isMarkerLaneOpen } from "./markerLane";
 import { isTempoLaneOpen } from "./tempoLane";
 import { COLORS, LAYOUT, mixRgb24, rgb24ToHex } from "./tokens";
 import {
@@ -187,6 +188,35 @@ export const TrackHeaders: React.FC<TrackHeadersProps> = ({
           </MenuButton>
         </div>
       </div>
+      {isMarkerLaneOpen(snapshot) && (
+        <div className="daw-marker-header" data-testid="markers-lane-header">
+          <span>Markers</span>
+          <div className="daw-group">
+            {isEditor && (
+              <IconButton
+                size="sm"
+                quiet
+                label="Add marker"
+                tip="Add Marker (Shift+M)"
+                testId="add-marker-btn"
+                onClick={() => void controller.addMarkerAtPlayhead()}
+              >
+                <TransportIcon name="plus" sizePx={12} />
+              </IconButton>
+            )}
+            <IconButton
+              size="sm"
+              quiet
+              label="Hide markers lane"
+              tip="Hide Markers Lane"
+              testId="hide-markers-lane-btn"
+              onClick={() => controller.setMarkersLane(false)}
+            >
+              <TransportIcon name="close" sizePx={12} />
+            </IconButton>
+          </div>
+        </div>
+      )}
       {isTempoLaneOpen(snapshot) && (
         <div className="daw-tempo-header" data-testid="tempo-lane-header">
           <span>Tempo</span>

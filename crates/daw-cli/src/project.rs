@@ -33,6 +33,7 @@ pub fn view(state: &SongState) -> SongState {
     let mut v = state.clone();
     v.audio_assets.clear();
     v.tempo_events.retain(|_, e| !e.deleted);
+    v.markers.retain(|_, m| !m.deleted);
     v.tracks.retain(|_, t| !t.deleted);
     let tracks = &v.tracks;
     v.clips
@@ -202,6 +203,14 @@ fn song_file(v: &SongState) -> String {
         let _ = writeln!(o, "\n[[tempo_events]]\nid = \"{id}\"");
         let _ = writeln!(o, "tick = {}\nbpm_milli = {}", e.tick, e.bpm_milli);
         let _ = writeln!(o, "curve = \"{}\"", curve_name(e.curve));
+    }
+    let mut markers: Vec<_> = v.markers.iter().collect();
+    markers.sort_by_key(|(id, m)| (m.tick, **id));
+    for (id, m) in markers {
+        let _ = writeln!(o, "\n[[markers]]\nid = \"{id}\"");
+        let _ = writeln!(o, "tick = {}", m.tick);
+        let _ = writeln!(o, "name = {}", toml_string(&m.name));
+        let _ = writeln!(o, "color_rgb = \"#{:06x}\"", m.color_rgb);
     }
     o
 }

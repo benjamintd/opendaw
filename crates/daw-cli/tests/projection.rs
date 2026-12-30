@@ -14,8 +14,8 @@ use daw_crdt::{
 use daw_model::plugins::{URI_BUILTIN_DRIVE, drive_model, drive_params};
 use daw_model::{
     AssetHash, AudioAsset, AudioCodec, AutomationCurve, AutomationPoint, AutomationTarget, Clip,
-    ClipKind, EntityId, FiniteF32, Note, PluginInstance, Rank, Route, SongState, TempoEvent,
-    TimelinePos, Track, TrackKind, find_builtin, takes_sidechain,
+    ClipKind, EntityId, FiniteF32, Marker, Note, PluginInstance, Rank, Route, SongState,
+    TempoEvent, TimelinePos, Track, TrackKind, find_builtin, takes_sidechain,
 };
 use std::collections::BTreeMap;
 
@@ -120,6 +120,19 @@ fn random_state(seed: u64) -> SongState {
             deleted: chance(rng, 20),
         };
         s.tempo_events.insert(eid(100 + i), e);
+    }
+    for i in 0..rng.range_u64(0, 5) as u32 {
+        let mut label = name(rng);
+        if label.is_empty() {
+            label = format!("Section {i}");
+        }
+        let m = Marker {
+            tick: rng.range_u64(0, 30_720),
+            name: label,
+            color_rgb: rng.range_u64(0, 0xff_ffff) as u32,
+            deleted: chance(rng, 20),
+        };
+        s.markers.insert(eid(200 + i), m);
     }
     let mut tracks = vec![eid(MASTER)];
     for i in 0..rng.range_u64(0, 7) as u32 {

@@ -138,6 +138,7 @@ fn song(preset: &FactoryPreset) -> SongState {
             .collect(),
         automation_points: BTreeMap::new(),
         pad_samples: BTreeMap::new(),
+        markers: BTreeMap::new(),
         routes: BTreeMap::new(),
         notes: phrase(preset)
             .into_iter()

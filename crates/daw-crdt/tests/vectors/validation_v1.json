@@ -274,6 +274,36 @@
       "input_json": "{\"batch_id\":\"01900000-0000-7000-8000-0000000000ff\",\"group_id\":\"01900000-0000-7000-8000-000000000070\",\"hlc\":{\"wall_ms\":1735468800000,\"counter\":0,\"actor_id\":\"01900000-0000-7000-8000-0000000000aa\"},\"label\":\"Pad samples\",\"assets\":[],\"writes\":[[{\"table\":12,\"entity_id\":\"01900000-0000-7000-8000-000000000030\",\"field_id\":1},{\"type\":\"unset\"}]]}",
       "expect_ok": true,
       "expected_canonical_json": "{\"batch_id\":\"01900000-0000-7000-8000-0000000000ff\",\"group_id\":\"01900000-0000-7000-8000-000000000070\",\"hlc\":{\"wall_ms\":1735468800000,\"counter\":0,\"actor_id\":\"01900000-0000-7000-8000-0000000000aa\"},\"label\":\"Pad samples\",\"assets\":[],\"writes\":[[{\"table\":12,\"entity_id\":\"01900000-0000-7000-8000-000000000030\",\"field_id\":1},{\"type\":\"unset\"}]]}"
+    },
+    {
+      "name": "valid_create_marker",
+      "input_json": "{\"batch_id\":\"01900000-0000-7000-8000-0000000000ff\",\"hlc\":{\"wall_ms\":1735468800000,\"counter\":0,\"actor_id\":\"01900000-0000-7000-8000-0000000000aa\"},\"label\":\"Marker\",\"assets\":[],\"writes\":[[{\"table\":9,\"entity_id\":\"01900000-0000-7000-8000-000000000080\",\"field_id\":0},{\"type\":\"u64\",\"value\":3840}],[{\"table\":9,\"entity_id\":\"01900000-0000-7000-8000-000000000080\",\"field_id\":1},{\"type\":\"str\",\"value\":\"Chorus\"}],[{\"table\":9,\"entity_id\":\"01900000-0000-7000-8000-000000000080\",\"field_id\":2},{\"type\":\"u32\",\"value\":14263352}],[{\"table\":9,\"entity_id\":\"01900000-0000-7000-8000-000000000080\",\"field_id\":3},{\"type\":\"bool\",\"value\":false}]]}",
+      "expect_ok": true,
+      "expected_canonical_json": "{\"batch_id\":\"01900000-0000-7000-8000-0000000000ff\",\"hlc\":{\"wall_ms\":1735468800000,\"counter\":0,\"actor_id\":\"01900000-0000-7000-8000-0000000000aa\"},\"label\":\"Marker\",\"assets\":[],\"writes\":[[{\"table\":9,\"entity_id\":\"01900000-0000-7000-8000-000000000080\",\"field_id\":0},{\"type\":\"u64\",\"value\":3840}],[{\"table\":9,\"entity_id\":\"01900000-0000-7000-8000-000000000080\",\"field_id\":1},{\"type\":\"str\",\"value\":\"Chorus\"}],[{\"table\":9,\"entity_id\":\"01900000-0000-7000-8000-000000000080\",\"field_id\":2},{\"type\":\"u32\",\"value\":14263352}],[{\"table\":9,\"entity_id\":\"01900000-0000-7000-8000-000000000080\",\"field_id\":3},{\"type\":\"bool\",\"value\":false}]]}"
+    },
+    {
+      "name": "reject_empty_marker_name",
+      "input_json": "{\"batch_id\":\"01900000-0000-7000-8000-0000000000ff\",\"hlc\":{\"wall_ms\":1735468800000,\"counter\":0,\"actor_id\":\"01900000-0000-7000-8000-0000000000aa\"},\"label\":\"Marker\",\"assets\":[],\"writes\":[[{\"table\":9,\"entity_id\":\"01900000-0000-7000-8000-000000000080\",\"field_id\":1},{\"type\":\"str\",\"value\":\"\"}]]}",
+      "expect_ok": false,
+      "expected_error_code": "invalid_batch"
+    },
+    {
+      "name": "reject_marker_color_out_of_range",
+      "input_json": "{\"batch_id\":\"01900000-0000-7000-8000-0000000000ff\",\"hlc\":{\"wall_ms\":1735468800000,\"counter\":0,\"actor_id\":\"01900000-0000-7000-8000-0000000000aa\"},\"label\":\"Marker\",\"assets\":[],\"writes\":[[{\"table\":9,\"entity_id\":\"01900000-0000-7000-8000-000000000080\",\"field_id\":2},{\"type\":\"u32\",\"value\":16777216}]]}",
+      "expect_ok": false,
+      "expected_error_code": "invalid_batch"
+    },
+    {
+      "name": "reject_marker_tick_out_of_range",
+      "input_json": "{\"batch_id\":\"01900000-0000-7000-8000-0000000000ff\",\"hlc\":{\"wall_ms\":1735468800000,\"counter\":0,\"actor_id\":\"01900000-0000-7000-8000-0000000000aa\"},\"label\":\"Marker\",\"assets\":[],\"writes\":[[{\"table\":9,\"entity_id\":\"01900000-0000-7000-8000-000000000080\",\"field_id\":0},{\"type\":\"u64\",\"value\":23040001}]]}",
+      "expect_ok": false,
+      "expected_error_code": "invalid_batch"
+    },
+    {
+      "name": "reject_marker_unknown_field",
+      "input_json": "{\"batch_id\":\"01900000-0000-7000-8000-0000000000ff\",\"hlc\":{\"wall_ms\":1735468800000,\"counter\":0,\"actor_id\":\"01900000-0000-7000-8000-0000000000aa\"},\"label\":\"Marker\",\"assets\":[],\"writes\":[[{\"table\":9,\"entity_id\":\"01900000-0000-7000-8000-000000000080\",\"field_id\":4},{\"type\":\"bool\",\"value\":false}]]}",
+      "expect_ok": false,
+      "expected_error_code": "invalid_batch"
     }
   ]
 }

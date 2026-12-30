@@ -25,8 +25,8 @@ pub use types::{
     MAX_DELTA_FRAME_BYTES, MAX_EPHEMERAL_FRAME_BYTES, MAX_HISTORY_BATCHES, MAX_PEAKS_BYTES,
     MAX_SAFE_JS_INT, MAX_TOTAL_ASSETS, MAX_TOTAL_CELLS, MAX_WRITES_PER_BATCH, MAX_WRITES_PER_GROUP,
     MAX_WS_FRAME_BYTES, PeerInfo, Presence, PreviewTarget, Role, SyncErrorCode, TableId,
-    automation_field, clip_field, limits, merge_cell, note_field, plugin_field, route_field,
-    song_meta_field, tempo_event_field, track_field,
+    automation_field, clip_field, limits, marker_field, merge_cell, note_field, plugin_field,
+    route_field, song_meta_field, tempo_event_field, track_field,
 };
 pub use validate::{
     BatchValidationError, validate_batch, validate_batch_json, validate_cell_write,

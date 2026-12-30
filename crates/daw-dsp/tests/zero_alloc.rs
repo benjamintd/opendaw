@@ -517,6 +517,7 @@ fn build_rich_song(alt_topology: bool) -> (SongState, EntityId, EntityId, Entity
         plugins,
         plugin_params,
         pad_samples,
+        markers: BTreeMap::new(),
         automation_points,
         routes,
         notes,

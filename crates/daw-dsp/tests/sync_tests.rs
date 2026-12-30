@@ -258,6 +258,7 @@ fn song(uri: &str, params: &[(u32, f32)], tempo: &[(u64, u32, AutomationCurve)])
             .collect(),
         automation_points: BTreeMap::new(),
         pad_samples: BTreeMap::new(),
+        markers: BTreeMap::new(),
         routes: BTreeMap::new(),
         notes: BTreeMap::new(),
     }

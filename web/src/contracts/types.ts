@@ -30,6 +30,7 @@ export const MAX_CLIPS = 4_096;
 export const MAX_PLUGINS_PER_TRACK = 8;
 export const MAX_ROUTES = 256;
 export const MAX_TEMPO_EVENTS = 256;
+export const MAX_MARKERS = 128;
 export const MAX_TEMPO_SEGMENTS = 4_096;
 export const TEMPO_RAMP_STEP_TICKS = 120;
 export const MAX_TEMPO_RAMP_SEGMENTS = 256;
@@ -39,7 +40,7 @@ export const MAX_TRACK_GAIN_DB = 12;
 export const MAX_ROUTE_GAIN_DB = 12;
 export const MAX_CLIP_GAIN_DB = 24;
 export const MASTER_DEFAULT_COLOR_RGB = 0x7b8794;
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
 export const MAX_CLOCK_DRIFT_MS = 60_000;
 export const MAX_WRITES_PER_BATCH = 1_024;
 /** New clips that fit in one batch, next to the deletion of the old one. */
@@ -58,6 +59,7 @@ export const TableId = {
   Automation: 6,
   Route: 7,
   Note: 8,
+  Marker: 9,
   /** Field ids are pads, from 0. */
   PadSample: 12,
 } as const;
@@ -152,6 +154,13 @@ export const RouteField = {
   PreFader: 3,
   Mute: 4,
   Deleted: 5,
+} as const;
+
+export const MarkerField = {
+  Tick: 0,
+  Name: 1,
+  ColorRgb: 2,
+  Deleted: 3,
 } as const;
 
 // ─── CRDT Wire Types (matches `workers/sync-server/src/protocol.ts`) ──────────
@@ -566,6 +575,14 @@ export interface RouteDto {
   deleted: boolean;
 }
 
+export interface MarkerDto {
+  id: EntityId;
+  tick: number;
+  name: string;
+  color_rgb: number;
+  deleted: boolean;
+}
+
 export interface SongStateDto {
   meta: SongMetaDto;
   tempo_events: Record<EntityId, TempoEventDto>;
@@ -580,6 +597,7 @@ export interface SongStateDto {
   automation_points: Record<EntityId, AutomationPointDto>;
   routes: Record<EntityId, RouteDto>;
   notes: Record<EntityId, NoteDto>;
+  markers: Record<EntityId, MarkerDto>;
 }
 
 export function pluginParamKey(pluginId: EntityId, paramId: number): string {

@@ -177,6 +177,19 @@ pub fn summary(plan: &Plan) -> Value {
         |_| true,
     );
     let tempo = tempo.remove(&EntityId::NIL).map_or(Change::NONE, |c| c[0]);
+    let mut markers = ByTrack::new();
+    compare(
+        &mut markers,
+        0,
+        &old.markers,
+        &new.markers,
+        |_, _| no_track,
+        states,
+        |_| true,
+    );
+    let markers = markers
+        .remove(&EntityId::NIL)
+        .map_or(Change::NONE, |c| c[0]);
 
     let track = |id: &EntityId| new.tracks.get(id).or(old.tracks.get(id));
     let mut order: Vec<EntityId> = tracks.keys().copied().collect();
@@ -202,7 +215,7 @@ pub fn summary(plan: &Plan) -> Value {
         })
         .collect();
     json!({
-        "song": { "settings": song_settings, "tempo_events": tempo.json() },
+        "song": { "settings": song_settings, "tempo_events": tempo.json(), "markers": markers.json() },
         "tracks": rows,
     })
 }
@@ -227,6 +240,7 @@ pub fn lines(summary: &Value) -> Vec<String> {
     let parts: Vec<String> = settings(song)
         .into_iter()
         .chain(change(&song["tempo_events"]).text("tempo event"))
+        .chain(change(&song["markers"]).text("marker"))
         .collect();
     if !parts.is_empty() {
         out.push(format!("Song: {}", parts.join("; ")));

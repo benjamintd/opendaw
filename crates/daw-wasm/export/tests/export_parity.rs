@@ -517,6 +517,7 @@ fn stem_exporter_matches_plain_master_and_per_track_wavs_bit_for_bit() {
         plugins: BTreeMap::new(),
         plugin_params: BTreeMap::new(),
         pad_samples: BTreeMap::new(),
+        markers: BTreeMap::new(),
         automation_points: BTreeMap::new(),
         routes: BTreeMap::new(),
         notes: BTreeMap::new(),

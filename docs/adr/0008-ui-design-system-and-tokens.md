@@ -246,6 +246,7 @@ Every control exports both `uToValue(u)` and exact inverse `valueToU(v)` in `web
 | `L` | Toggle Loop |
 | `K` | Toggle Metronome |
 | `M` / `S` | Toggle Mute / Solo on selected track (`editor` only; `S` ignored on `Master`) |
+| `Shift+M` | Add arrangement marker at playhead (`editor` only) |
 | `Cmd/Ctrl+Z` / `Cmd/Ctrl+Shift+Z` / `Ctrl+Y` | Local Selective Undo / Redo (`editor` only) |
 | `Cmd/Ctrl+E` | Split selected clip at playhead (`editor` only) |
 | `T` | Next take of the selected clip (`editor` only) |

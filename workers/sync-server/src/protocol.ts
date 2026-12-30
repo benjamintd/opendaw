@@ -25,7 +25,9 @@ export const TableId = {
   Automation: 6,
   Route: 7,
   Note: 8,
-  /** The user's samples on the pads of a drum machine. Ids 9 to 11 are not in use. */
+  /** Arrangement markers / section dividers (PRD 0013 §2.4). */
+  Marker: 9,
+  /** The user's samples on the pads of a drum machine. Ids 10 and 11 are not in use. */
   PadSample: 12,
 } as const;
 export type TableId = (typeof TableId)[keyof typeof TableId];

@@ -6,6 +6,7 @@ import {
   PPQ,
   type ClipDto,
   type EntityId,
+  type MarkerDto,
   type SongStateDto,
   type TrackDto,
 } from "../contracts";
@@ -16,6 +17,7 @@ import { clampEffectiveFades } from "../state/sip";
 import { takeGroups, type TakePiece } from "../state/takes";
 import { layoutRows, rowAt, takesInRow, type AutomationRow, type RowLayout, type SubRow, type TakeRow } from "./rowLayout";
 import { createFaderTaper } from "./tapers";
+import { isMarkerLaneOpen, markerAt, type MarkerBox, type MarkerDraft } from "./markerLane";
 import { isTempoLaneOpen, tempoTickAt } from "./tempoLane";
 import type { AutomationDraft } from "./automationLane";
 import { LAYOUT } from "./tokens";
@@ -52,7 +54,11 @@ export interface TimelineView {
   /** Of the row with the clips; tracks can have more rows. */
   laneHeightPx: number;
   rows: RowLayout;
-  /** Top of the track lanes, below the ruler and the tempo lane. */
+  /** Top of the Markers lane (right below the ruler). */
+  markerLaneTopPx: number;
+  /** Top of the Tempo lane (below the ruler and optional Markers lane). */
+  tempoLaneTopPx: number;
+  /** Top of the track lanes, below the ruler, optional Markers lane, and optional Tempo lane. */
   lanesTopPx: number;
   pxPerTick: number;
   tempo: TempoLookup;
@@ -81,6 +87,7 @@ export interface TimelineDraft {
   marquee: { x1: number; y1: number; x2: number; y2: number } | null;
   /** Part of a take that is being chosen. */
   swipe: { row: TakeRow; startSample: number; endSample: number } | null;
+  marker: MarkerDraft | null;
   tempo: TempoChange | null;
   automation: AutomationDraft | null;
 }
@@ -95,6 +102,7 @@ export const EMPTY_DRAFT: TimelineDraft = {
   clipGain: null,
   marquee: null,
   swipe: null,
+  marker: null,
   tempo: null,
   automation: null,
 };
@@ -102,10 +110,15 @@ export const EMPTY_DRAFT: TimelineDraft = {
 export function createView(
   size: { widthPx: number; heightPx: number },
   scroll: { x: number; y: number },
-  snap: Pick<DawUiSnapshot, "zoomPxPerBeat" | "laneHeightMode" | "takeLaneTrackIds" | "automationLanes" | "tempoLane" | "song">,
+  snap: Pick<DawUiSnapshot, "zoomPxPerBeat" | "laneHeightMode" | "takeLaneTrackIds" | "automationLanes" | "tempoLane" | "song"> & {
+    markersLane?: boolean | null;
+  },
   tempo: TempoLookup,
 ): TimelineView {
   const laneHeightPx = LANE_HEIGHT_PX[snap.laneHeightMode];
+  const markerLaneTopPx = LAYOUT.rulerHeight;
+  const tempoLaneTopPx = markerLaneTopPx + (isMarkerLaneOpen(snap) ? LAYOUT.markerLaneHeight : 0);
+  const lanesTopPx = tempoLaneTopPx + (isTempoLaneOpen(snap) ? LAYOUT.tempoLaneHeight : 0);
   return {
     ...size,
     scrollX: scroll.x,
@@ -116,7 +129,9 @@ export function createView(
       takeLaneTrackIds: snap.takeLaneTrackIds,
       automationLanes: snap.automationLanes,
     }),
-    lanesTopPx: LAYOUT.rulerHeight + (isTempoLaneOpen(snap) ? LAYOUT.tempoLaneHeight : 0),
+    markerLaneTopPx,
+    tempoLaneTopPx,
+    lanesTopPx,
     pxPerTick: snap.zoomPxPerBeat / PPQ,
     tempo,
   };
@@ -307,6 +322,8 @@ export function maxAudioTrimLength(assetTotalSamples: number, assetOffsetSamples
 export type TimelineHit =
   | { kind: "loop"; part: "start" | "end" | "body" | "none" }
   | { kind: "ruler" }
+  /** `marker` & `box` are set when a marker flag is under the pointer. */
+  | { kind: "marker"; marker: MarkerDto | null; box: MarkerBox | null }
   /** `tick` is that of the change under the pointer, if any. */
   | { kind: "tempo"; tick: number | null }
   | { kind: "fade"; box: ClipBox; edge: "in" | "out" }
@@ -334,6 +351,10 @@ export function hitTest(
     return { kind: "loop", part: x > x1 && x < x2 ? "body" : "none" };
   }
   if (y < LAYOUT.rulerHeight) return { kind: "ruler" };
+  if (y < view.tempoLaneTopPx) {
+    const box = markerAt(view, song, x);
+    return { kind: "marker", marker: box?.marker ?? null, box };
+  }
   if (y < view.lanesTopPx) return { kind: "tempo", tick: tempoTickAt(view, song, x) };
 
   const subRow = subRowAtY(view, y);

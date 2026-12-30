@@ -1,6 +1,6 @@
 # PRD 0013: Core Timeline & Mixing Ergonomics (Trim, Clip Gain, Reorder, Copy/Paste & Markers)
 
-- **Status:** Proposed (v2 — Audited); Phase 3 (Global Tempo Lane) implemented
+- **Status:** Implemented (Phases 1, 2 & 3 complete)
 - **Date:** 2026-12-29
 - **Builds on:** ADR 0001 (`ClipKind::Audio`, `Rank`, `TempoEvent`), ADR 0005 (`daw-cli` TOML), ADR 0007 & ADR 0008 (Canvas timeline, keyboard shortcuts, zero-copy discipline), ADR 0009 (MIDI instruments & Piano Roll)
 
@@ -65,9 +65,9 @@ The DAW has strong bones—multi-track audio, MIDI piano roll, takes, fades, sen
 - **Notes (Piano Roll):** `Cmd/Ctrl+C/X/V` pastes selected notes anchored at playhead inside the focused instrument track (creating a clip if pasted outside existing clips, per ADR 0009 §2.6).
 - **Sequential `commitChunked` fix (`dawStore.ts:1503`):** Fix existing `commitChunked` to execute batches sequentially (`for..of await`, aborting on first error) instead of `Promise.all` so `> 1_024`-write pastes preserve causal HLC ordering. Note: split pastes (> 1 batch) undo per committed batch.
 
-### 2.4 Song Markers / Arrangement Sections (`TableId = 9`, Phase 2)
+### 2.4 Song Markers / Arrangement Sections (`TableId = 9`, Phase 2 — Implemented)
 
-A flat CRDT table `Marker = 9` in `daw-model` & `daw-crdt` (same pattern as `TempoEvent`, `MAX_MARKERS = 128`, bumped with `PROTOCOL_VERSION = 3`):
+A flat CRDT table `Marker = 9` in `daw-model` & `daw-crdt` (same pattern as `TempoEvent`, `MAX_MARKERS = 128`, bumped to `PROTOCOL_VERSION = 4`):
 
 ```rust
 pub enum MarkerField { Tick = 0, Name = 1, ColorRgb = 2, Deleted = 3 }
@@ -114,7 +114,7 @@ pub struct Marker {
 | # | Phase | Result | Done when |
 | :-- | :--- | :--- | :--- |
 | 1 | Audio edge trim (exact `Ticks`/`Samples` math), slip-edit (`Alt+Shift+Drag`), clip gain handle + visual waveform scaling + worklet-local `ClipGain` preview, exact base-62 `Rank` rebalancer + track/plugin drag-reorder (with MIDI instrument zone & `addPlugin` fix), `Cmd/Ctrl+C/X/V` for clips & notes + sequential `commitChunked` fix | Zero schema/WS-protocol changes; immediately feels like Logic/Ableton | All 5 edits undo cleanly in 1 `Cmd+Z` (for single-batch edits), pass `tokens.test.ts`, and survive concurrent edits |
-| 2 | `Marker` table (`TableId = 9`, `PROTOCOL_VERSION = 3`) + auto-collapsing `20 px` Markers lane + double-click section loop + `daw --section` CLI flag | Instant arrangement navigation for humans and agents | `daw pull` round-trips `[[markers]]` with 0 diff writes; `daw analyze --section` matches `--bars` bit-for-bit |
+| 2 *(Done)* | `Marker` table (`TableId = 9`, `PROTOCOL_VERSION = 4`) + auto-collapsing `20 px` Markers lane + double-click section loop + `daw --section` CLI flag | Instant arrangement navigation for humans and agents | `daw pull` round-trips `[[markers]]` with 0 diff writes; `daw analyze --section` matches `--bars` bit-for-bit |
 | 3 *(Done)* | Global Tempo Lane (`tempoLane.ts`, `tempoChanges.ts`, `TempoControls.tsx`) | Tempo changes editable visually in the browser | Already shipped and tested |
 
 **Out of scope:** Folder/track-stack nesting (keep flat tracks + Buses per ADR 0001), continuous tempo ramps (step tempo only in v1).

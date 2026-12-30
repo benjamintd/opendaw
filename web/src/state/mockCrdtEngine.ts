@@ -132,6 +132,11 @@ const ENTITY_TABLES = [
       f("deleted", "bool"),
     ],
   },
+  {
+    table: TableId.Marker,
+    collection: "markers",
+    fields: [f("tick", "u64"), f("name", "str"), f("color_rgb", "u32"), f("deleted", "bool")],
+  },
 ] as const satisfies ReadonlyArray<{
   table: TableId;
   collection: keyof SongStateDto;
@@ -254,6 +259,7 @@ export function createEmptySongState(): SongStateDto {
     automation_points: {},
     routes: {},
     notes: {},
+    markers: {},
   };
 }
 

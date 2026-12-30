@@ -70,11 +70,70 @@ pub fn diagnostics(state: &SongState, base: Option<&SongState>) -> Vec<Diagnosti
 }
 
 /// Half-open timeline range as given on the command line.
-#[derive(Copy, Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum RangeArg {
     Bars(u64, u64),
     Seconds(f64, f64),
     Samples(u64, u64),
+    Section(String),
+}
+
+/// Resolves `--section "<name>"` against active markers of `state`, returning
+/// `(start_tick, next_strictly_greater_tick)` (PRD 0013 §2.4).
+/// Rejects unknown names and ambiguous duplicate names (listing their ticks).
+pub fn resolve_section_ticks(state: &SongState, name: &str) -> Result<(u64, Option<u64>)> {
+    let v = project::view(state);
+    let mut active: Vec<(EntityId, &daw_model::Marker)> =
+        v.markers.iter().map(|(&id, m)| (id, m)).collect();
+    active.sort_by_key(|(id, m)| (m.tick, *id));
+
+    let matches: Vec<(EntityId, &daw_model::Marker)> =
+        active.iter().copied().filter(|(_, m)| m.name == name).collect();
+    match matches.as_slice() {
+        [] => {
+            if active.is_empty() {
+                return Err(CliError::invalid(
+                    "section_not_found",
+                    format!("unknown section {name:?}: the song has no markers"),
+                ));
+            }
+            let mut names: Vec<&str> = Vec::new();
+            for (_, m) in &active {
+                if !names.contains(&m.name.as_str()) {
+                    names.push(m.name.as_str());
+                }
+            }
+            let listed: Vec<String> = names.into_iter().map(|s| format!("{s:?}")).collect();
+            Err(CliError::invalid(
+                "section_not_found",
+                format!(
+                    "unknown section {name:?}; available sections: {}",
+                    listed.join(", ")
+                ),
+            ))
+        }
+        [(_, target)] => {
+            let next_tick = active
+                .iter()
+                .find(|(_, m)| m.tick > target.tick)
+                .map(|(_, m)| m.tick);
+            Ok((target.tick, next_tick))
+        }
+        many => {
+            let ticks: Vec<String> = many.iter().map(|(_, m)| m.tick.to_string()).collect();
+            Err(CliError::invalid(
+                "ambiguous_section",
+                format!(
+                    "ambiguous section {name:?}: multiple markers share this name at ticks {}",
+                    ticks.join(", ")
+                ),
+            )
+            .with_details(json!({
+                "section": name,
+                "ticks": many.iter().map(|(_, m)| m.tick).collect::<Vec<_>>(),
+            })))
+        }
+    }
 }
 
 pub fn ticks_per_bar(meta: &SongMeta) -> u64 {
@@ -132,21 +191,32 @@ pub fn song_end(state: &SongState) -> u64 {
 /// Resolves a range against one state's tempo map. `default_end` is used without a range.
 pub fn resolve_range(
     state: &SongState,
-    range: Option<RangeArg>,
+    range: Option<&RangeArg>,
+    default_end: u64,
+) -> Result<(u64, u64)> {
+    resolve_range_with_markers(state, state, range, default_end)
+}
+
+/// Resolves a range against `state`'s tempo map, reading `--section` markers from `marker_state`
+/// (so `daw compare --section` resolves section names from `local`).
+pub fn resolve_range_with_markers(
+    state: &SongState,
+    marker_state: &SongState,
+    range: Option<&RangeArg>,
     default_end: u64,
 ) -> Result<(u64, u64)> {
     let (start, end) = match range {
         None if default_end == 0 => {
             return Err(CliError::invalid(
                 "empty_song",
-                "the song has no clips; pass --bars, --seconds or --samples",
+                "the song has no clips; pass --bars, --seconds, --samples or --section",
             ));
         }
         None => (0, default_end),
-        Some(RangeArg::Samples(a, b)) => (a, b),
+        Some(RangeArg::Samples(a, b)) => (*a, *b),
         Some(RangeArg::Seconds(a, b)) => {
             let at = |s: f64| (s * f64::from(CANONICAL_SAMPLE_RATE_HZ)).round() as u64;
-            (at(a), at(b))
+            (at(*a), at(*b))
         }
         Some(RangeArg::Bars(a, b)) => {
             let tempo = TempoMap::from_events(&project::view(state).tempo_events);
@@ -155,7 +225,21 @@ pub fn resolve_range(
                     .tick_to_sample(bar_start_tick(&state.meta, bar)?)
                     .map_err(|_| past_end("the range"))
             };
-            (at(a)?, at(b)?)
+            (at(*a)?, at(*b)?)
+        }
+        Some(RangeArg::Section(name)) => {
+            let (start_tick, end_tick) = resolve_section_ticks(marker_state, name)?;
+            let tempo = TempoMap::from_events(&project::view(state).tempo_events);
+            let start = tempo
+                .tick_to_sample(start_tick)
+                .map_err(|_| past_end("the section"))?;
+            let end = match end_tick {
+                Some(t) => tempo
+                    .tick_to_sample(t)
+                    .map_err(|_| past_end("the section"))?,
+                None => default_end,
+            };
+            (start, end)
         }
     };
     if end <= start {

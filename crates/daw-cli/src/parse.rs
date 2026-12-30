@@ -12,7 +12,7 @@ use daw_model::drum_kit::pad_by_key;
 use daw_model::limits::MAX_COLOR_RGB;
 use daw_model::{
     AssetHash, AudioAsset, AutomationCurve, AutomationPoint, AutomationTarget, Clip, ClipKind,
-    EntityId, FiniteF32, Note, ParamUnit, PluginInstance, Rank, Route, SongMeta, SongState,
+    EntityId, FiniteF32, Marker, Note, ParamUnit, PluginInstance, Rank, Route, SongMeta, SongState,
     TempoEvent, TimelinePos, Track, TrackKind, find_builtin, takes_sidechain,
 };
 use serde_json::json;
@@ -322,6 +322,29 @@ impl<'a> Parser<'a> {
             e.finish()?;
             if self.view.tempo_events.insert(id, event).is_some() {
                 return Err(duplicate(&e, "tempo event", id));
+            }
+        }
+        for m in t.tables("markers")? {
+            let (id, _) = self.id(&m)?;
+            let new = !self.base.markers.contains_key(&id);
+            let tick = m.uint_or("tick", "bar", |v| {
+                shorthand::bar_position(&self.view.meta, v)
+            })?;
+            let color = m
+                .string("color_rgb")?
+                .map(|s| {
+                    parse_color(s).ok_or_else(|| m.err("color_rgb", "must look like \"#rrggbb\""))
+                })
+                .transpose()?;
+            let marker = Marker {
+                tick: m.or("tick", tick, None)?,
+                name: m.or("name", m.string("name")?.map(str::to_string), None)?,
+                color_rgb: m.or("color_rgb", color, new.then_some(DEFAULT_TRACK_COLOR_RGB))?,
+                deleted: false,
+            };
+            m.finish()?;
+            if self.view.markers.insert(id, marker).is_some() {
+                return Err(duplicate(&m, "marker", id));
             }
         }
         t.finish()
@@ -848,6 +871,7 @@ pub fn parse_workspace(
             automation_points: BTreeMap::new(),
             routes: BTreeMap::new(),
             notes: BTreeMap::new(),
+            markers: BTreeMap::new(),
         },
         minted: 0,
     };

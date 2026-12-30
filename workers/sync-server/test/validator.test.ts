@@ -1,7 +1,15 @@
 import { blake3 } from "@noble/hashes/blake3.js";
 import { describe, expect, it } from "vitest";
 import { bytesToHex, hexToBytes } from "../src/bytes";
-import { AutomationField, ClipField, PluginField, SongMetaField, TempoEventField, TrackField } from "../src/fields";
+import {
+  AutomationField,
+  ClipField,
+  MarkerField,
+  PluginField,
+  SongMetaField,
+  TempoEventField,
+  TrackField,
+} from "../src/fields";
 import * as L from "../src/limits";
 import { NIL_ENTITY_ID, ProtocolError, TableId, type CellValue, type CellWrite } from "../src/protocol";
 import { TsBatchValidator, computeAssetHash, mergeAsset, type BatchContext } from "../src/validator";
@@ -138,7 +146,16 @@ describe("cell values", () => {
     ["wrong type", TableId.Track, TrackField.Mute, { type: "u8", value: 1 }, "invalid_batch"],
     ["unknown field", TableId.Track, 99, { type: "bool", value: true }, "invalid_batch"],
     ["wrong type of note", 8, 0, { type: "bool", value: true }, "invalid_batch"],
-    ["reserved table", 9, 0, { type: "unset" }, "invalid_batch"],
+    ["marker tick", TableId.Marker, MarkerField.Tick, { type: "u64", value: 3_840 }, "accepted"],
+    ["marker tick over", TableId.Marker, MarkerField.Tick, { type: "u64", value: 23_040_001 }, "invalid_batch"],
+    ["marker name", TableId.Marker, MarkerField.Name, { type: "str", value: "Chorus" }, "accepted"],
+    ["marker name empty", TableId.Marker, MarkerField.Name, { type: "str", value: "" }, "invalid_batch"],
+    ["marker name too long", TableId.Marker, MarkerField.Name, { type: "str", value: "a".repeat(65) }, "invalid_batch"],
+    ["marker color max", TableId.Marker, MarkerField.ColorRgb, { type: "u32", value: 0xffffff }, "accepted"],
+    ["marker color over", TableId.Marker, MarkerField.ColorRgb, { type: "u32", value: 0x1000000 }, "invalid_batch"],
+    ["marker deleted", TableId.Marker, MarkerField.Deleted, { type: "bool", value: false }, "accepted"],
+    ["marker unknown field", TableId.Marker, 4, { type: "bool", value: false }, "invalid_batch"],
+    ["reserved table", 10, 0, { type: "unset" }, "invalid_batch"],
     ["unknown table", 13, 0, { type: "unset" }, "invalid_batch"],
     ["pad sample", TableId.PadSample, 15, { type: "asset_hash", value: "ab".repeat(32) }, "accepted"],
     ["cleared pad", TableId.PadSample, 0, { type: "unset" }, "accepted"],

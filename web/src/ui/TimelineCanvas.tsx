@@ -11,6 +11,7 @@ import {
   type ActorId,
   type AssetHash,
   type EntityId,
+  type MarkerDto,
   type TimelinePosDto,
 } from "../contracts";
 import { clampAutomationTick, sanitizeAutomationValue, type AutomationLaneMeta } from "../state/automation";
@@ -33,7 +34,8 @@ import { AudioQuantizePanel } from "./AudioQuantizePanel";
 import { useContextMenu } from "./ContextMenu";
 import { RenameInput } from "./InlineRename";
 import { LiveWaveform } from "./liveWaveform";
-import { addTrackItems, automationLaneMenuItems, automationMenuItems, clipMenuItems, rulerMenuItems, tempoMenuItems } from "./menus";
+import { addTrackItems, automationLaneMenuItems, automationMenuItems, clipMenuItems, markerMenuItems, rulerMenuItems, tempoMenuItems } from "./menus";
+import type { MarkerBox } from "./markerLane";
 import type { MeterRegistry } from "./meterRegistry";
 import { takesInRow, type TakeRow } from "./rowLayout";
 import { formatAudioLoad, formatPosition } from "./meters";
@@ -102,6 +104,7 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
 }) => {
   const openMenu = useContextMenu();
   const [renaming, setRenaming] = useState<{ clipId: EntityId; style: React.CSSProperties } | null>(null);
+  const [renamingMarker, setRenamingMarker] = useState<{ markerId: EntityId; style: React.CSSProperties } | null>(null);
   /** Points of one lane that get a typed value. */
   const [valueEdit, setValueEdit] = useState<{
     meta: AutomationLaneMeta;
@@ -120,6 +123,7 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
   const dragRef = useRef<Drag | null>(null);
   const draftRef = useRef<TimelineDraft>(EMPTY_DRAFT);
   const hoveredClipIdRef = useRef<EntityId | null>(null);
+  const hoveredMarkerIdRef = useRef<EntityId | null>(null);
   const hoveredTempoTickRef = useRef<number | null>(null);
   const hoveredAutoPointIdRef = useRef<EntityId | null>(null);
   const peerCursorStatesRef = useRef(new Map<ActorId, SmoothedCursor>());
@@ -254,6 +258,7 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
         liveNotes: controller.noteInput.liveNotes(),
         peerPresence: controller.getPeerPresence(),
         hoveredClipId: hoveredClipIdRef.current,
+        hoveredMarkerId: hoveredMarkerIdRef.current,
         hoveredTempoTick: hoveredTempoTickRef.current,
         hoveredAutomationPointId: hoveredAutoPointIdRef.current,
         automationIndex: controller.getAutomationIndex(),
@@ -274,6 +279,7 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
     if (!canvas) return;
     const onWheel = (e: WheelEvent) => {
       setRenaming(null);
+      setRenamingMarker(null);
       const dy = wheelTimeline(e, timeline, controller, e.clientX - canvas.getBoundingClientRect().left);
       if (trackHeadersScrollRef.current) trackHeadersScrollRef.current.scrollTop += dy;
     };
@@ -331,6 +337,34 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
         // Drawing a new range is asking for a loop; adjusting one is not.
         const enabled = part === "none" || snapshotRef.current.loopEnabled;
         controller.setLoopRange(range.startSample, range.endSample, enabled);
+      }
+    };
+    return { move, end };
+  };
+
+  /** Click jumps to the marker; dragging moves it (editor only). */
+  const beginMarkerDrag = (marker: MarkerDto | null, startX: number, bypassAtDown: boolean) => {
+    if (!marker) {
+      controller.seekToSample(sampleAt(startX, bypassAtDown));
+      return {
+        move: (px: number, _py: number, mods: TimelineDragMods) => controller.seekToSample(sampleAt(px, mods.bypassSnap)),
+        end: () => undefined,
+      };
+    }
+    const snap = snapshotRef.current;
+    const grabTick = xToTick(currentView(), startX);
+    let nextTick = marker.tick;
+    const move = (x: number, _y: number, mods: TimelineDragMods) => {
+      if (snap.role !== "editor") return;
+      const raw = Math.min(MAX_SONG_TICKS, Math.max(0, marker.tick + (xToTick(currentView(), x) - grabTick)));
+      nextTick = Math.min(MAX_SONG_TICKS, Math.max(0, resolveDragTick(controller, raw, mods.bypassSnap)));
+      setDraft({ marker: { markerId: marker.id, tick: nextTick } });
+    };
+    const end = (moved: boolean) => {
+      if (!moved) {
+        controller.jumpToMarker(marker.id);
+      } else if (snap.role === "editor" && nextTick !== marker.tick) {
+        void controller.moveMarker(marker.id, nextTick);
       }
     };
     return { move, end };
@@ -816,6 +850,15 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
     setRenaming({ clipId: box.clip.id, style: { left, top: box.y, width: Math.max(96, Math.min(240, box.x + box.w - left)) } });
   };
 
+  const renameMarker = (box: MarkerBox) => {
+    if (snapshotRef.current.role !== "editor") return;
+    const left = Math.max(0, Math.min(box.x, currentView().widthPx - 120));
+    setRenamingMarker({
+      markerId: box.marker.id,
+      style: { left, top: box.y, width: Math.max(96, Math.min(180, box.w + 32)) },
+    });
+  };
+
   const commitValueEdit = (text: string) => {
     const value = valueEdit?.meta.parseValue?.(text.trim());
     if (!valueEdit || value == null || !Number.isFinite(value)) return;
@@ -832,6 +875,20 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
     const at = sampleAt(x, false);
     if (hit.kind === "loop" || hit.kind === "ruler") {
       openMenu(e, rulerMenuItems(controller, snapshotRef.current, at));
+      return;
+    }
+    if (hit.kind === "marker") {
+      const tick = hit.marker?.tick ?? controller.snapTick(xToTick(currentView(), x));
+      openMenu(
+        e,
+        markerMenuItems(
+          controller,
+          snapshotRef.current,
+          hit.marker,
+          tick,
+          hit.box ? () => renameMarker(hit.box!) : null,
+        ),
+      );
       return;
     }
     if (hit.kind === "tempo") {
@@ -925,6 +982,8 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
           move: (px, _py, mods) => controller.seekToSample(sampleAt(px, mods.bypassSnap)),
           end: () => undefined,
         };
+      case "marker":
+        return beginMarkerDrag(hit.marker, x, bypassSnap);
       case "tempo":
         return beginTempoDrag(hit.tick, x, y, bypassSnap);
       case "auto-point":
@@ -997,7 +1056,8 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
     const drag = dragRef.current;
     if (!drag) {
       const hit = hitAt(view, x, y);
-      hoveredClipIdRef.current = "box" in hit ? hit.box.clip.id : null;
+      hoveredClipIdRef.current = "box" in hit && hit.kind !== "marker" ? hit.box.clip.id : null;
+      hoveredMarkerIdRef.current = hit.kind === "marker" ? (hit.marker?.id ?? null) : null;
       hoveredTempoTickRef.current = hit.kind === "tempo" ? hit.tick : null;
       hoveredAutoPointIdRef.current = hit.kind === "auto-point" ? hit.point.id : null;
       e.currentTarget.style.cursor = cursorFor(hit, snapshotRef.current.role === "editor");
@@ -1037,6 +1097,7 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
   };
 
   const renamedClip = renaming ? snapshot.song.clips[renaming.clipId] : undefined;
+  const renamedMarker = renamingMarker ? snapshot.song.markers[renamingMarker.markerId] : undefined;
   return (
     <div
       className="daw-timeline-column"
@@ -1060,7 +1121,12 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
             void controller.setClipGain(hit.box.clip.id, 0);
           } else if (hit.kind === "clip" && y < hit.box.bodyY) renameClip(hit.box);
           else if (hit.kind === "clip" && hit.box.clip.kind === "midi") controller.showDockTab("notes");
-          else if (hit.kind === "tempo" && hit.tick !== null) void controller.deleteTempoAt(hit.tick);
+          else if (hit.kind === "marker") {
+            if (hit.marker) controller.loopMarkerSection(hit.marker.id);
+            else if (snapshot.role === "editor") {
+              void controller.addMarkerAtTick(controller.snapTick(xToTick(currentView(), x)));
+            }
+          } else if (hit.kind === "tempo" && hit.tick !== null) void controller.deleteTempoAt(hit.tick);
           else if (hit.kind === "lane" && hit.track?.kind === "midi" && snapshot.role === "editor") {
             void controller.noteEditor.addClip(hit.track.id, xToTick(currentView(), x));
             controller.showDockTab("notes");
@@ -1073,6 +1139,7 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
         onLostPointerCapture={(e) => finishDrag(e, false)}
         onPointerLeave={() => {
           hoveredClipIdRef.current = null;
+          hoveredMarkerIdRef.current = null;
           hoveredTempoTickRef.current = null;
           hoveredAutoPointIdRef.current = null;
           controller.clearLocalCursor("timeline");
@@ -1087,6 +1154,17 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
           style={renaming!.style}
           onCommit={(name) => void controller.renameClip(renamedClip.id, name)}
           onClose={() => setRenaming(null)}
+        />
+      )}
+      {renamedMarker && !renamedMarker.deleted && (
+        <RenameInput
+          key={renamedMarker.id}
+          value={renamedMarker.name}
+          ariaLabel="Marker name"
+          className="daw-clip-rename"
+          style={renamingMarker!.style}
+          onCommit={(name) => void controller.renameMarker(renamedMarker.id, name)}
+          onClose={() => setRenamingMarker(null)}
         />
       )}
       {valueEdit && (
@@ -1126,6 +1204,7 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
 
 function cursorFor(hit: CanvasHit, isEditor: boolean): string {
   if (hit.kind === "loop") return hit.part === "start" || hit.part === "end" ? "ew-resize" : "pointer";
+  if (hit.kind === "marker") return hit.marker ? (isEditor ? "grab" : "pointer") : "default";
   if (hit.kind === "takes") return "pointer";
   if (hit.kind === "take-lane") return isEditor ? "crosshair" : "default";
   if (hit.kind === "tempo" && isEditor) return hit.tick === null ? "copy" : "ns-resize";

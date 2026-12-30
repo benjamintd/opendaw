@@ -81,6 +81,8 @@ fn song(ws: &Workspace, plan: &Plan, v: &SongState) -> Value {
         .collect();
     let mut tempo: Vec<_> = v.tempo_events.values().collect();
     tempo.sort_by_key(|e| e.tick);
+    let mut markers: Vec<_> = v.markers.iter().collect();
+    markers.sort_by_key(|(id, m)| (m.tick, **id));
     json!({
         "song_id": ws.config.song_id,
         "title": v.meta.title,
@@ -91,6 +93,15 @@ fn song(ws: &Workspace, plan: &Plan, v: &SongState) -> Value {
         "tempo_events": tempo
             .iter()
             .map(|e| json!({ "tick": e.tick, "bpm": f64::from(e.bpm_milli) / 1_000.0 }))
+            .collect::<Vec<_>>(),
+        "markers": markers
+            .iter()
+            .map(|(id, m)| json!({
+                "id": id,
+                "tick": m.tick,
+                "name": m.name,
+                "color_rgb": format!("#{:06x}", m.color_rgb),
+            }))
             .collect::<Vec<_>>(),
         "end_sample": end,
         "duration_seconds": end as f64 / f64::from(CANONICAL_SAMPLE_RATE_HZ),

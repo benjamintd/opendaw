@@ -1,6 +1,14 @@
 /** What each right-click menu offers. */
 
-import type { AutomationCurve, ClipDto, EntityId, PluginInstanceDto, PreviewTarget, TrackDto } from "../contracts";
+import type {
+  AutomationCurve,
+  ClipDto,
+  EntityId,
+  MarkerDto,
+  PluginInstanceDto,
+  PreviewTarget,
+  TrackDto,
+} from "../contracts";
 import type { AutomationLaneMeta } from "../state/automation";
 import type { DawController, DawUiSnapshot } from "../state/dawStore";
 import type { MidiMapTarget } from "../state/midiMap";
@@ -8,6 +16,7 @@ import { CURVES } from "../state/curves";
 import { alternativesOf } from "../state/takes";
 import { tempoChangeAt, tempoChanges, tempoMapOf } from "../state/tempoChanges";
 import type { MenuItem } from "./ContextMenu";
+import { isMarkerLaneOpen } from "./markerLane";
 import { isTempoLaneOpen } from "./tempoLane";
 import { TRACK_PALETTE } from "./tokens";
 
@@ -169,6 +178,7 @@ export function clipMenuItems(
 
 export function rulerMenuItems(controller: DawController, snapshot: DawUiSnapshot, sample: number): MenuItem[] {
   const { loopEnabled, loopStartSample, loopEndSample } = snapshot;
+  const tick = controller.crdt.sampleToTick(sample);
   return [
     { label: "Loop", shortcut: "L", checked: loopEnabled, onSelect: () => controller.toggleLoop() },
     {
@@ -183,9 +193,69 @@ export function rulerMenuItems(controller: DawController, snapshot: DawUiSnapsho
     },
     SEPARATOR,
     { label: "Move playhead here", onSelect: () => controller.seekToSample(sample) },
+    {
+      label: "Add marker here",
+      shortcut: "⇧M",
+      disabled: snapshot.role !== "editor",
+      onSelect: () => void controller.addMarkerAtTick(tick),
+    },
     SEPARATOR,
+    markersLaneItem(controller, snapshot),
     tempoLaneItem(controller, snapshot),
   ];
+}
+
+const markersLaneItem = (controller: DawController, snapshot: DawUiSnapshot): MenuItem => ({
+  label: "Markers lane",
+  checked: isMarkerLaneOpen(snapshot),
+  onSelect: () => controller.setMarkersLane(!isMarkerLaneOpen(snapshot)),
+});
+
+export function markerMenuItems(
+  controller: DawController,
+  snapshot: DawUiSnapshot,
+  marker: MarkerDto | null,
+  tick: number,
+  onRename: (() => void) | null,
+): MenuItem[] {
+  const disabled = snapshot.role !== "editor";
+  if (!marker) {
+    return [
+      {
+        label: "Add marker here",
+        shortcut: "⇧M",
+        disabled,
+        onSelect: () => void controller.addMarkerAtTick(tick),
+      },
+      SEPARATOR,
+      markersLaneItem(controller, snapshot),
+    ];
+  }
+  const items: MenuItem[] = [
+    { label: "Jump to marker", onSelect: () => controller.jumpToMarker(marker.id) },
+    { label: "Loop section", onSelect: () => controller.loopMarkerSection(marker.id) },
+    SEPARATOR,
+    ...(onRename ? [{ label: "Rename", disabled, onSelect: onRename }] : []),
+  ];
+  if (!disabled) {
+    items.push({
+      kind: "colors",
+      colors: PALETTE,
+      current: marker.color_rgb,
+      onPick: (color) => void controller.recolorMarker(marker.id, color),
+    });
+  }
+  items.push(
+    SEPARATOR,
+    {
+      label: "Delete marker",
+      disabled,
+      onSelect: () => void controller.deleteMarker(marker.id),
+    },
+    SEPARATOR,
+    markersLaneItem(controller, snapshot),
+  );
+  return items;
 }
 
 const tempoLaneItem = (controller: DawController, snapshot: DawUiSnapshot): MenuItem => ({

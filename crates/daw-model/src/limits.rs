@@ -122,6 +122,9 @@ pub const MAX_SAMPLE_PACK_BYTES: usize = 96 * 1024 * 1024;
 /// Maximum canonical tempo events per song.
 pub const MAX_TEMPO_EVENTS: usize = 256;
 
+/// Maximum active arrangement markers per song (PRD 0013 §2.4).
+pub const MAX_MARKERS: usize = 128;
+
 /// Maximum constant-tempo segments of a song, after ramps are divided into short ones.
 pub const MAX_TEMPO_SEGMENTS: usize = 4_096;
 

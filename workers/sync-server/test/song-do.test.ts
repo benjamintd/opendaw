@@ -1,6 +1,6 @@
 import { evictDurableObject, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { ClipField, PluginField, SongMetaField, TempoEventField, TrackField } from "../src/fields";
+import { ClipField, MarkerField, PluginField, SongMetaField, TempoEventField, TrackField } from "../src/fields";
 import * as L from "../src/limits";
 import {
   ClipKindTag,
@@ -419,6 +419,28 @@ describe("RevertBatch", () => {
     expect(cellValue(cells, plugin, 3)).toEqual({ type: "unset" });
   });
 
+  it("creates, edits and reverts song markers (TableId = 9)", async () => {
+    const songId = newSongId();
+    const { token, actor } = await httpActor(songId, "alice");
+    const markerId = newId();
+    const mk = (field_id: number, value: CellValue): CellWrite => [
+      { table: TableId.Marker, entity_id: markerId, field_id },
+      value,
+    ];
+    const create = actor.batch([
+      mk(MarkerField.Tick, { type: "u64", value: 3_840 }),
+      mk(MarkerField.Name, { type: "str", value: "Chorus" }),
+      mk(MarkerField.ColorRgb, { type: "u32", value: 0xd9a438 }),
+      mk(MarkerField.Deleted, { type: "bool", value: false }),
+    ]);
+    const ack = await pushBatch(songId, token, create);
+    expect(ack.applied_count).toBe(4);
+    const rev = await revert(songId, token, create.batch_id);
+    expect(rev.applied_count).toBe(1);
+    const { cells } = (await sync(songId, token)).delta;
+    expect(cellValue(cells, markerId, MarkerField.Deleted)).toEqual({ type: "bool", value: true });
+  });
+
   it("stamps past a target HLC that is ahead of the server clock", async () => {
     const songId = newSongId();
     const { token, actor } = await httpActor(songId);
@@ -531,6 +553,8 @@ describe("WebSocket", () => {
     const songId = newSongId();
     const alice = await connect(songId, await human(songId));
     alice.send("hello", { protocol_version: 1, since_seq: 0 });
+    expect((await alice.next("error")).code).toBe("unsupported_protocol");
+    alice.send("hello", { protocol_version: 3, since_seq: 0 });
     expect((await alice.next("error")).code).toBe("unsupported_protocol");
     alice.send("sync_pull", { since_seq: 99 });
     expect((await alice.next("error")).code).toBe("invalid_cursor");

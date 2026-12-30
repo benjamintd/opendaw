@@ -98,6 +98,7 @@ fn base_song() -> (SongState, EntityId) {
         plugins: BTreeMap::new(),
         plugin_params: BTreeMap::new(),
         pad_samples: BTreeMap::new(),
+        markers: BTreeMap::new(),
         automation_points: BTreeMap::new(),
         routes: BTreeMap::new(),
         notes: BTreeMap::new(),

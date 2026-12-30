@@ -154,6 +154,7 @@ fn build_eq4_song(bypass: bool, mid_gain_db: f32) -> (SongState, EntityId) {
             master_track_id: master_id,
         },
         tempo_events: BTreeMap::new(),
+        markers: BTreeMap::new(),
         tracks,
         audio_assets,
         clips,

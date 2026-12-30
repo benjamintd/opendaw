@@ -297,14 +297,18 @@ struct RangeArgs {
     seconds: Option<(f64, f64)>,
     #[arg(long, value_name = "A..B", value_parser = parse_uints)]
     samples: Option<(u64, u64)>,
+    /// Arrangement section name defined by a marker in song.toml
+    #[arg(long, value_name = "NAME")]
+    section: Option<String>,
 }
 
 impl RangeArgs {
     fn get(&self) -> Option<RangeArg> {
         self.bars
             .map(|(a, b)| RangeArg::Bars(a, b))
-            .or(self.seconds.map(|(a, b)| RangeArg::Seconds(a, b)))
-            .or(self.samples.map(|(a, b)| RangeArg::Samples(a, b)))
+            .or_else(|| self.seconds.map(|(a, b)| RangeArg::Seconds(a, b)))
+            .or_else(|| self.samples.map(|(a, b)| RangeArg::Samples(a, b)))
+            .or_else(|| self.section.clone().map(RangeArg::Section))
     }
 }
 
@@ -550,10 +554,11 @@ fn run(cli: &Cli) -> Result<Output> {
                 ));
             }
             let states = States::load(start)?;
+            let range = range.get();
             if let Some(stems_dir) = stems.as_deref() {
                 render_stems(
                     &states,
-                    range.get(),
+                    range.as_ref(),
                     stems_dir,
                     *format,
                     source,
@@ -562,7 +567,7 @@ fn run(cli: &Cli) -> Result<Output> {
             } else {
                 render(
                     &states,
-                    range.get(),
+                    range.as_ref(),
                     out.as_deref(),
                     track.as_deref(),
                     *format,
@@ -581,7 +586,9 @@ fn run(cli: &Cli) -> Result<Output> {
             let store = ChunkStore::new(&states.config, cache.offline)?;
             let state = states.pick(source);
             let end = audio::song_end(state);
-            let mut data = states.measure(state, range.get(), end, *per_track, &store)?;
+            let range = range.get();
+            let mut data =
+                states.measure(state, state, range.as_ref(), end, *per_track, &store)?;
             data["source"] = json!(source.name());
             Ok(Output::tree(data))
         }
@@ -594,7 +601,11 @@ fn run(cli: &Cli) -> Result<Output> {
             let store = ChunkStore::new(&states.config, cache.offline)?;
             // One default range, so deleting the last clip still compares like with like.
             let end = audio::song_end(&states.synced).max(audio::song_end(&states.local));
-            let measure = |state| states.measure(state, range.get(), end, *per_track, &store);
+            let range = range.get();
+            // Resolve `--section` from `local` so newly edited/added markers work in compare.
+            let measure = |state| {
+                states.measure(state, &states.local, range.as_ref(), end, *per_track, &store)
+            };
             let synced = measure(&states.synced)?;
             let local = measure(&states.local)?;
             let delta = telemetry::delta(&synced, &local);
@@ -673,12 +684,13 @@ impl States {
     fn measure(
         &self,
         state: &SongState,
-        range: Option<RangeArg>,
+        marker_state: &SongState,
+        range: Option<&RangeArg>,
         default_end: u64,
         per_track: bool,
         store: &ChunkStore,
     ) -> Result<Value> {
-        let range = audio::resolve_range(state, range, default_end)?;
+        let range = audio::resolve_range_with_markers(state, marker_state, range, default_end)?;
         let mut meters = per_track.then(Meters::default);
         let tap = meters.as_mut().map(|m| m as &mut dyn TrackTap);
         let rendered = audio::render(state, Some(&self.synced), range, store, tap)?;
@@ -696,7 +708,7 @@ fn format_name(format: WavFormat) -> &'static str {
 
 fn render(
     states: &States,
-    range: Option<RangeArg>,
+    range: Option<&RangeArg>,
     out: Option<&Path>,
     track: Option<&str>,
     format: WavFormat,
@@ -764,7 +776,7 @@ fn render(
 
 fn render_stems(
     states: &States,
-    range: Option<RangeArg>,
+    range: Option<&RangeArg>,
     dir: &Path,
     format: WavFormat,
     source: &SourceArgs,

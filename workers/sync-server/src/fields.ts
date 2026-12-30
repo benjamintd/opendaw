@@ -79,6 +79,12 @@ export const RouteField = {
   Mute: 4,
   Deleted: 5,
 } as const;
+export const MarkerField = {
+  Tick: 0,
+  Name: 1,
+  ColorRgb: 2,
+  Deleted: 3,
+} as const;
 
 type ValueOf<T extends CellValue["type"]> = Extract<CellValue, { type: T; value: unknown }>["value"];
 
@@ -184,6 +190,12 @@ export const TABLE_FIELDS: Record<TableId, readonly FieldSpec[] | null> = {
         inRange(1, L.MAX_MIDI_VALUE)(n.velocity),
     ),
   ],
+  [TableId.Marker]: [
+    field("u64", inRange(0, L.MAX_SONG_TICKS)),
+    text(1, L.MAX_NAME_BYTES),
+    field("u32", inRange(0, L.MAX_COLOR_RGB)),
+    bool,
+  ],
 };
 
 /** `Field::Deleted` per table; absent for tables without tombstones. A `Note` has its flag inside the value. */
@@ -194,4 +206,5 @@ export const DELETED_FIELD: Partial<Record<TableId, number>> = {
   [TableId.Plugin]: PluginField.Deleted,
   [TableId.Automation]: AutomationField.Deleted,
   [TableId.Route]: RouteField.Deleted,
+  [TableId.Marker]: MarkerField.Deleted,
 };

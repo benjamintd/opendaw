@@ -23,6 +23,7 @@ import { drawAutomationLanes } from "./automationLane";
 import type { LiveWaveform } from "./liveWaveform";
 import type { TakeRow } from "./rowLayout";
 import { formatDb } from "./meters";
+import { drawCollapsedRulerMarkerTicks, drawMarkerLane, isMarkerLaneOpen } from "./markerLane";
 import { drawQuantizeMarkers } from "./quantizeMarkers";
 import { drawTempoLane } from "./tempoLane";
 import {
@@ -185,6 +186,7 @@ export interface TimelineScene {
   liveNotes: readonly TakenNote[];
   peerPresence: ReadonlyMap<ActorId, { presence: PresenceDto; receivedAtMs: number }>;
   hoveredClipId: string | null;
+  hoveredMarkerId?: EntityId | null;
   hoveredTempoTick: number | null;
   hoveredAutomationPointId?: EntityId | null;
   automationIndex?: AutomationIndex;
@@ -236,11 +238,19 @@ export function drawTimeline(ctx: CanvasRenderingContext2D, scene: TimelineScene
   drawMarquee(ctx, scene);
   ctx.restore();
 
-  if (view.lanesTopPx > LAYOUT.rulerHeight) {
+  if (view.tempoLaneTopPx > view.markerLaneTopPx) {
     ctx.fillStyle = COLORS.surface.bg1;
-    ctx.fillRect(0, LAYOUT.rulerHeight, w, LAYOUT.tempoLaneHeight);
-    drawGrid(ctx, scene, LAYOUT.rulerHeight, view.lanesTopPx);
-    drawTempoLane(ctx, view, snap.song, scene.draft.tempo, scene.hoveredTempoTick);
+    ctx.fillRect(0, view.markerLaneTopPx, w, LAYOUT.markerLaneHeight);
+    drawGrid(ctx, scene, view.markerLaneTopPx, view.tempoLaneTopPx);
+    drawMarkerLane(ctx, view, snap.song, scene.draft.marker, scene.hoveredMarkerId ?? null);
+    ctx.fillStyle = hexWithAlpha(COLORS.surface.inkBright, ALPHAS.border);
+    ctx.fillRect(0, view.tempoLaneTopPx - 1, w, 1);
+  }
+  if (view.lanesTopPx > view.tempoLaneTopPx) {
+    ctx.fillStyle = COLORS.surface.bg1;
+    ctx.fillRect(0, view.tempoLaneTopPx, w, LAYOUT.tempoLaneHeight);
+    drawGrid(ctx, scene, view.tempoLaneTopPx, view.lanesTopPx);
+    drawTempoLane(ctx, view, snap.song, scene.draft.tempo, scene.hoveredTempoTick, view.tempoLaneTopPx);
     ctx.fillStyle = hexWithAlpha(COLORS.surface.inkBright, ALPHAS.border);
     ctx.fillRect(0, view.lanesTopPx - 1, w, 1);
   }
@@ -771,6 +781,9 @@ function drawRuler(ctx: CanvasRenderingContext2D, { view, snap, draft }: Timelin
     if (!showBeats) continue;
     ctx.strokeStyle = hexWithAlpha(COLORS.surface.inkBright, ALPHAS.borderStrong);
     for (let tick = beat; tick < bar; tick += beat) vline(ctx, x + tick * view.pxPerTick, h - 4, h);
+  }
+  if (!isMarkerLaneOpen(snap)) {
+    drawCollapsedRulerMarkerTicks(ctx, view, snap.song);
   }
   ctx.fillStyle = hexWithAlpha(COLORS.surface.inkBright, ALPHAS.border);
   ctx.fillRect(0, h - 1, view.widthPx, 1);

@@ -54,8 +54,8 @@ export function drawTempoLane(
   song: SongStateDto,
   draft: TempoChange | null,
   hoveredTick: number | null,
+  top: number = LAYOUT.rulerHeight,
 ): void {
-  const top = LAYOUT.rulerHeight;
   const bottom = top + LAYOUT.tempoLaneHeight - 1;
   const committed = tempoChanges(song);
   const changes = withDraft(committed, draft);

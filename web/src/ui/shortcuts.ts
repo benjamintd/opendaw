@@ -23,6 +23,7 @@ export interface ShortcutHandlers {
   toggleMetronome(): void;
   toggleMute(): void;
   toggleSolo(): void;
+  addMarker?(): void;
   toggleAutomation?(): void;
   undo(): void;
   redo(): void;
@@ -56,6 +57,7 @@ export type ShortcutAction =
   | "toggle_metronome"
   | "toggle_mute"
   | "toggle_solo"
+  | "add_marker"
   | "toggle_automation"
   | "undo"
   | "redo"
@@ -303,6 +305,13 @@ export function dispatchDawShortcut(
     e.preventDefault();
     handlers.quantize();
     return "quantize";
+  }
+
+  if (keyLower === "m" && e.shiftKey) {
+    if (ctx.role !== "editor" || !handlers.addMarker) return null;
+    e.preventDefault();
+    handlers.addMarker();
+    return "add_marker";
   }
 
   if (keyLower === "m" && !e.shiftKey) {

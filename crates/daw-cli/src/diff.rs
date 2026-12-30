@@ -8,25 +8,25 @@ use crate::parse::{Parsed, parse_workspace};
 use crate::project::{self, Files};
 use daw_crdt::{
     CLIP_KIND_AUDIO_TAG, CLIP_KIND_MIDI_TAG, CellEntry, CellKey, CellValue, CrdtStore, Hlc,
-    MAX_SAFE_JS_INT, TableId, automation_field as af, clip_field as cf, materialize, note_field,
-    plugin_field as pf, route_field as rf, song_meta_field as mf, tempo_event_field as ef,
-    track_field as tf,
+    MAX_SAFE_JS_INT, TableId, automation_field as af, clip_field as cf, marker_field as mkf,
+    materialize, note_field, plugin_field as pf, route_field as rf, song_meta_field as mf,
+    tempo_event_field as ef, track_field as tf,
 };
 use daw_model::drum_kit::{
     DRUM_PADS, MAX_PAD_SAMPLE_FRAMES, MAX_PAD_SAMPLES_BYTES, pad_sample_bytes,
 };
 use daw_model::limits::{
-    MAX_AUTOMATION_POINTS, MAX_CLIPS, MAX_NOTES, MAX_NOTES_PER_CLIP, MAX_PAN,
+    MAX_AUTOMATION_POINTS, MAX_CLIPS, MAX_MARKERS, MAX_NOTES, MAX_NOTES_PER_CLIP, MAX_PAN,
     MAX_PARAMS_PER_PLUGIN, MAX_PLUGINS_PER_TRACK, MAX_ROUTE_GAIN_DB, MAX_ROUTES, MAX_TEMPO_EVENTS,
     MAX_TRACK_GAIN_DB, MAX_TRACKS, MIN_PAN, MIN_ROUTE_GAIN_DB, MIN_TRACK_GAIN_DB,
 };
 use daw_model::plugins::URI_BUILTIN_DRUMS;
 use daw_model::{
     ActorId, AssetHash, AudioAsset, AutomationPoint, AutomationTarget, Clip, ClipKind, EntityId,
-    Note, PluginInstance, Route, SongMeta, SongState, TempoEvent, Track, TrackKind,
-    ValidationError, find_builtin, validate_automation_point, validate_clip, validate_note,
-    validate_plugin_instance, validate_route, validate_song_meta, validate_tempo_event,
-    validate_track,
+    Marker, Note, PluginInstance, Route, SongMeta, SongState, TempoEvent, Track, TrackKind,
+    ValidationError, find_builtin, validate_automation_point, validate_clip, validate_marker,
+    validate_note, validate_plugin_instance, validate_route, validate_song_meta,
+    validate_tempo_event, validate_track,
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -58,6 +58,15 @@ fn tempo_fields(e: &TempoEvent) -> Vec<CellValue> {
         CellValue::U32(e.bpm_milli),
         CellValue::Bool(e.deleted),
         CellValue::EnumTag(e.curve as u8),
+    ]
+}
+
+fn marker_fields(m: &Marker) -> Vec<CellValue> {
+    vec![
+        CellValue::U64(m.tick),
+        CellValue::Str(m.name.clone()),
+        CellValue::U32(m.color_rgb),
+        CellValue::Bool(m.deleted),
     ]
 }
 
@@ -228,6 +237,14 @@ pub fn diff(base: &SongState, base_view: &SongState, wanted: &SongState) -> Vec<
         &base_view.tempo_events,
         &wanted.tempo_events,
         numbered(tempo_fields),
+    );
+    diff_table(
+        &mut w,
+        TableId::Marker,
+        &base.markers,
+        &base_view.markers,
+        &wanted.markers,
+        numbered(marker_fields),
     );
     diff_table(
         &mut w,
@@ -430,6 +447,11 @@ fn problems(v: &SongState, assets: &BTreeMap<AssetHash, AudioAsset>) -> Problems
             add(format!("tempo event {id}"), describe(&e));
         }
     }
+    for (id, m) in &v.markers {
+        if let Err(e) = validate_marker(m) {
+            add(format!("marker {id}"), describe(&e));
+        }
+    }
     let master = v.meta.master_track_id;
     for (id, t) in &v.tracks {
         let label = || format!("track {id}");
@@ -606,8 +628,9 @@ fn cap_problems(base: &SongState, wanted: &SongState) -> Problems {
         }
     };
     type Count = fn(&SongState) -> usize;
-    let tables: [(&str, Count, usize); 6] = [
+    let tables: [(&str, Count, usize); 7] = [
         ("tempo events", |s| s.tempo_events.len(), MAX_TEMPO_EVENTS),
+        ("markers", |s| s.markers.len(), MAX_MARKERS),
         ("tracks", |s| s.tracks.len(), MAX_TRACKS),
         ("clips", |s| s.clips.len(), MAX_CLIPS),
         ("notes", |s| s.notes.len(), MAX_NOTES),
@@ -788,6 +811,7 @@ pub fn table_name(table: TableId) -> &'static str {
         TableId::Automation => "automation_point",
         TableId::Route => "route",
         TableId::Note => "note",
+        TableId::Marker => "marker",
         TableId::PadSample => "pad_sample",
     }
 }
@@ -811,12 +835,16 @@ pub fn field_name(key: &CellKey, state: &SongState) -> String {
         (TableId::SongMeta, mf::TIME_SIG_NUM) => "time_sig_num",
         (TableId::SongMeta, mf::TIME_SIG_DEN) => "time_sig_den",
         (TableId::SongMeta, mf::MASTER_TRACK_ID) => "master_track_id",
-        (TableId::TempoEvent, ef::TICK) | (TableId::Automation, af::TICK) => "tick",
+        (TableId::TempoEvent, ef::TICK)
+        | (TableId::Automation, af::TICK)
+        | (TableId::Marker, mkf::TICK) => "tick",
         (TableId::TempoEvent, ef::BPM_MILLI) => "bpm_milli",
-        (TableId::Track, tf::NAME) | (TableId::Clip, cf::NAME) => "name",
+        (TableId::Track, tf::NAME)
+        | (TableId::Clip, cf::NAME)
+        | (TableId::Marker, mkf::NAME) => "name",
         (TableId::Track, tf::KIND) | (TableId::Clip, cf::KIND_TAG) => "kind",
         (TableId::Track, tf::RANK) => "rank",
-        (TableId::Track, tf::COLOR_RGB) => "color_rgb",
+        (TableId::Track, tf::COLOR_RGB) | (TableId::Marker, mkf::COLOR_RGB) => "color_rgb",
         (TableId::Track, tf::GAIN_DB)
         | (TableId::Clip, cf::GAIN_DB)
         | (TableId::Route, rf::GAIN_DB) => "gain_db",
@@ -857,7 +885,9 @@ pub fn field_name(key: &CellKey, state: &SongState) -> String {
 pub fn plain_value(key: &CellKey, value: Option<&CellValue>) -> Value {
     match value {
         None | Some(CellValue::Unset) => Value::Null,
-        Some(CellValue::U32(c)) if key.table == TableId::Track => json!(format!("#{c:06x}")),
+        Some(CellValue::U32(c)) if matches!(key.table, TableId::Track | TableId::Marker) => {
+            json!(format!("#{c:06x}"))
+        }
         Some(CellValue::EnumTag(tag)) => match key.table {
             TableId::Track => TrackKind::from_u8(*tag).map_or(json!(tag), |k| json!(k)),
             TableId::Automation | TableId::TempoEvent => {
@@ -885,6 +915,7 @@ pub fn entity_name(key: &CellKey, states: [&SongState; 2]) -> String {
         let name = match key.table {
             TableId::Track => s.tracks.get(id).map(|t| t.name.clone()),
             TableId::Clip => s.clips.get(id).map(|c| c.name.clone()),
+            TableId::Marker => s.markers.get(id).map(|m| m.name.clone()),
             TableId::Plugin | TableId::PluginParam | TableId::PadSample => {
                 s.plugins.get(id).map(|p| p.plugin_uri.clone())
             }

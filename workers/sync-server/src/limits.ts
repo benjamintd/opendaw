@@ -20,6 +20,7 @@ export const MAX_CLIP_GAIN_DB = 24;
 export const MAX_COLOR_RGB = 0x00ff_ffff;
 export const MASTER_DEFAULT_COLOR_RGB = 0x7b_8794;
 export const MAX_TIME_SIG_NUM = 32;
+export const MAX_MARKERS = 128;
 export const MAX_MIDI_VALUE = 127;
 export const VALID_TIME_SIG_DENS: readonly number[] = [1, 2, 4, 8, 16, 32];
 /** Active instances per song, `daw_model::limits::max_plugin_instances`. */
@@ -35,7 +36,7 @@ export const MAX_PLUGIN_INSTANCES: Readonly<Record<string, number>> = {
 };
 
 // ADR 0002 (sync protocol)
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
 export const DRUM_PAD_COUNT = 16;
 export const MAX_CLOCK_DRIFT_MS = 60_000;
 export const MAX_WRITES_PER_BATCH = 1_024;

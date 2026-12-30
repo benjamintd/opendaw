@@ -16,6 +16,7 @@ function makeHandlers(): ShortcutHandlers {
     toggleMetronome: vi.fn(),
     toggleMute: vi.fn(),
     toggleSolo: vi.fn(),
+    addMarker: vi.fn(),
     toggleAutomation: vi.fn(),
     undo: vi.fn(),
     redo: vi.fn(),
@@ -211,5 +212,16 @@ describe("Keyboard Shortcuts Dispatcher (ADR 0008 §2.5)", () => {
     expect(dispatchDawShortcut(makeKey({ key: "m", metaKey: true, shiftKey: true }), EDITOR_CTX, handlers)).toBeNull();
     expect(dispatchDawShortcut(makeKey({ key: "m", metaKey: true }), { ...EDITOR_CTX, role: "viewer" }, handlers)).toBeNull();
     expect(handlers.toggleMidiMapMode).toHaveBeenCalledTimes(2);
+  });
+
+  it("adds a marker on Shift+M for editors only", () => {
+    const handlers = makeHandlers();
+    expect(dispatchDawShortcut(makeKey({ key: "M", shiftKey: true }), EDITOR_CTX, handlers)).toBe("add_marker");
+    expect(handlers.addMarker).toHaveBeenCalledTimes(1);
+    expect(handlers.toggleMute).not.toHaveBeenCalled();
+    expect(
+      dispatchDawShortcut(makeKey({ key: "M", shiftKey: true }), { ...EDITOR_CTX, role: "viewer" }, handlers),
+    ).toBeNull();
+    expect(handlers.addMarker).toHaveBeenCalledTimes(1);
   });
 });

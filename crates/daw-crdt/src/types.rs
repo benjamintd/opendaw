@@ -78,7 +78,7 @@ pub use limits::{
 };
 
 /// Frozen `#[repr(u8)]` CRDT table discriminants (ADR 0002 §2.1).
-/// Serializes on the wire as a numeric `u8`. 9 to 11 are reserved.
+/// Serializes on the wire as a numeric `u8`. 10 and 11 are reserved.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u8)]
 pub enum TableId {
@@ -92,6 +92,8 @@ pub enum TableId {
     Route = 7,
     /// One cell per note, tombstone included (ADR 0009 §2.1).
     Note = 8,
+    /// Arrangement markers / section dividers (PRD 0013 §2.4).
+    Marker = 9,
     /// Samples on the pads of a drum machine: the entity is the plugin and the field the index of
     /// the pad (ADR 0016 §2.2.A).
     PadSample = 12,
@@ -109,6 +111,7 @@ impl TableId {
             6 => Some(Self::Automation),
             7 => Some(Self::Route),
             8 => Some(Self::Note),
+            9 => Some(Self::Marker),
             12 => Some(Self::PadSample),
             _ => None,
         }
@@ -125,6 +128,7 @@ impl TableId {
             Self::Plugin => Some(plugin_field::DELETED),
             Self::Automation => Some(automation_field::DELETED),
             Self::Route => Some(route_field::DELETED),
+            Self::Marker => Some(marker_field::DELETED),
         }
     }
 
@@ -140,6 +144,7 @@ impl TableId {
             Self::Automation => Some(automation_field::COUNT),
             Self::Route => Some(route_field::COUNT),
             Self::Note => Some(note_field::COUNT),
+            Self::Marker => Some(marker_field::COUNT),
         }
     }
 }
@@ -251,6 +256,15 @@ pub mod route_field {
 pub mod note_field {
     pub const NOTE: u32 = 0;
     pub const COUNT: usize = 1;
+}
+
+/// Canonical `FieldId` constants for `TableId::Marker` (PRD 0013 §2.4).
+pub mod marker_field {
+    pub const TICK: u32 = 0;
+    pub const NAME: u32 = 1;
+    pub const COLOR_RGB: u32 = 2;
+    pub const DELETED: u32 = 3;
+    pub const COUNT: usize = 4;
 }
 
 /// Frozen `#[repr(u8)]` wire tag for `ClipField::KIND_TAG`.

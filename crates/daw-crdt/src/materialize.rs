@@ -3,14 +3,14 @@
 
 use crate::store::CrdtStore;
 use crate::types::{
-    CellKey, CellValue, ClipKindTag, TableId, automation_field, clip_field, note_field,
-    plugin_field, route_field, song_meta_field, tempo_event_field, track_field,
+    CellKey, CellValue, ClipKindTag, TableId, automation_field, clip_field, marker_field,
+    note_field, plugin_field, route_field, song_meta_field, tempo_event_field, track_field,
 };
 use daw_model::limits::{CANONICAL_SAMPLE_RATE_HZ, PPQ};
 use daw_model::{
     AssetHash, AutomationCurve, AutomationPoint, AutomationTarget, Clip, ClipKind, EntityId,
-    FiniteF32, PluginInstance, Rank, Route, SongMeta, SongState, TempoEvent, TimelinePos, Track,
-    TrackKind,
+    FiniteF32, Marker, PluginInstance, Rank, Route, SongMeta, SongState, TempoEvent, TimelinePos,
+    Track, TrackKind,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -365,6 +365,25 @@ pub fn materialize(store: &CrdtStore) -> (SongState, Vec<MaterializeDiagnostic>)
         }
     }
 
+    // 11. Marker
+    let mut markers = BTreeMap::new();
+    for (entity_id, fields) in group_table(store, TableId::Marker) {
+        let marker = (|| {
+            Some(Marker {
+                tick: get_u64(&fields, marker_field::TICK)?,
+                name: get_str(&fields, marker_field::NAME)?.to_string(),
+                color_rgb: get_u32(&fields, marker_field::COLOR_RGB)?,
+                deleted: get_bool(&fields, marker_field::DELETED)?,
+            })
+        })();
+        match marker {
+            Some(v) => {
+                markers.insert(entity_id, v);
+            }
+            None => diagnostics.push(MaterializeDiagnostic::IncompleteEntity(entity_id)),
+        }
+    }
+
     let state = SongState {
         meta,
         tempo_events,
@@ -377,6 +396,7 @@ pub fn materialize(store: &CrdtStore) -> (SongState, Vec<MaterializeDiagnostic>)
         routes,
         notes,
         pad_samples,
+        markers,
     };
 
     (state, diagnostics)

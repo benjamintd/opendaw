@@ -173,6 +173,7 @@ export const TYPOGRAPHY = {
 export const LAYOUT = {
   transportBarHeight: 44,
   rulerHeight: 24,
+  markerLaneHeight: 20,
   tempoLaneHeight: 32,
   headerWidthDefault: 240,
   headerWidthMin: 200,
@@ -414,6 +415,7 @@ export const CSS_TOKEN_MAP: Readonly<Record<string, string>> = {
   // Frozen layout dimensions
   "--layout-transport-h": `${LAYOUT.transportBarHeight}px`,
   "--layout-ruler-h": `${LAYOUT.rulerHeight}px`,
+  "--layout-marker-lane-h": `${LAYOUT.markerLaneHeight}px`,
   "--layout-tempo-lane-h": `${LAYOUT.tempoLaneHeight}px`,
   "--layout-header-w": `${LAYOUT.headerWidthDefault}px`,
   "--layout-header-min-w": `${LAYOUT.headerWidthMin}px`,

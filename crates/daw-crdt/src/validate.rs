@@ -4,8 +4,8 @@ use crate::asset::compute_asset_hash;
 use crate::types::{
     CellKey, CellValue, ChangeBatch, ClipKindTag, MAX_ASSETS_PER_BATCH, MAX_BATCH_JSON_BYTES,
     MAX_CLOCK_DRIFT_MS, MAX_SAFE_JS_INT, MAX_WRITES_PER_BATCH, SyncErrorCode, TableId,
-    automation_field, clip_field, note_field, plugin_field, route_field, song_meta_field,
-    tempo_event_field, track_field,
+    automation_field, clip_field, marker_field, note_field, plugin_field, route_field,
+    song_meta_field, tempo_event_field, track_field,
 };
 use daw_model::limits::{
     MAX_ASSET_SAMPLES, MAX_BPM_MILLI, MAX_CLIP_GAIN_DB, MAX_COLOR_RGB, MAX_NAME_BYTES, MAX_PAN,
@@ -790,6 +790,46 @@ pub fn validate_cell_write(
                     expected: "note",
                 });
             }
+            _ => return Err(BatchValidationError::UnknownFieldId(key)),
+        },
+
+        TableId::Marker => match key.field_id {
+            marker_field::TICK => match value {
+                CellValue::U64(v) => check_u64_range(*v, "marker.tick", 0, MAX_SONG_TICKS)?,
+                _ => {
+                    return Err(BatchValidationError::TypeMismatch {
+                        key,
+                        expected: "u64",
+                    });
+                }
+            },
+            marker_field::NAME => match value {
+                CellValue::Str(s) => check_string(s, "marker.name", MAX_NAME_BYTES, false)?,
+                _ => {
+                    return Err(BatchValidationError::TypeMismatch {
+                        key,
+                        expected: "str",
+                    });
+                }
+            },
+            marker_field::COLOR_RGB => match value {
+                CellValue::U32(c) => check_u32_range(*c, "marker.color_rgb", 0, MAX_COLOR_RGB)?,
+                _ => {
+                    return Err(BatchValidationError::TypeMismatch {
+                        key,
+                        expected: "u32",
+                    });
+                }
+            },
+            marker_field::DELETED => match value {
+                CellValue::Bool(_) => {}
+                _ => {
+                    return Err(BatchValidationError::TypeMismatch {
+                        key,
+                        expected: "bool",
+                    });
+                }
+            },
             _ => return Err(BatchValidationError::UnknownFieldId(key)),
         },
     }

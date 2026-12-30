@@ -28,6 +28,15 @@ pub struct TempoEvent {
     pub deleted: bool,
 }
 
+/// Arrangement marker / section divider anchored at a musical tick (PRD 0013 §2.4).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Marker {
+    pub tick: Tick,
+    pub name: String,
+    pub color_rgb: u32,
+    pub deleted: bool,
+}
+
 fn step() -> AutomationCurve {
     AutomationCurve::Step
 }
@@ -172,6 +181,9 @@ pub struct SongState {
     /// (ADR 0016 §2.2.A). Absent in snapshots written before it.
     #[serde(default, with = "plugin_params_serde")]
     pub pad_samples: BTreeMap<(EntityId, u32), AssetHash>,
+    /// Arrangement markers / section dividers (PRD 0013 §2.4). Absent in snapshots written before it.
+    #[serde(default)]
+    pub markers: BTreeMap<EntityId, Marker>,
 }
 
 /// Maps by plugin and number, with `<uuid>:<u32>` keys in JSON.

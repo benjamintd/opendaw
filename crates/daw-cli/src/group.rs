@@ -109,6 +109,7 @@ fn order(table: TableId) -> u8 {
         TableId::Route => 7,
         TableId::Note => 8,
         TableId::Automation => 9,
+        TableId::Marker => 10,
     }
 }
 

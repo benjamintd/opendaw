@@ -25,6 +25,7 @@
 }
 
 .daw-header-spacer,
+.daw-marker-header,
 .daw-tempo-header {
   display: flex;
   flex: none;
@@ -37,6 +38,13 @@
 .daw-header-spacer {
   height: var(--layout-ruler-h);
   padding-left: var(--sp-2);
+}
+
+.daw-marker-header {
+  height: var(--layout-marker-lane-h);
+  background: var(--surface-lane);
+  color: var(--ink-2);
+  font-size: var(--type-caption);
 }
 
 .daw-tempo-header {

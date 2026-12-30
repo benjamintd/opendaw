@@ -19,7 +19,8 @@ use crate::store::{CrdtStore, UndoRecord};
 use crate::types::{
     ActorKind, BatchAck, CellEntry, CellKey, CellValue, ChangeBatch, ClipKindTag, Delta,
     MAX_CLOCK_DRIFT_MS, MAX_HISTORY_BATCHES, SyncErrorCode, TableId, automation_field, clip_field,
-    note_field, plugin_field, route_field, song_meta_field, tempo_event_field, track_field,
+    marker_field, note_field, plugin_field, route_field, song_meta_field, tempo_event_field,
+    track_field,
 };
 use crate::validate::validate_batch;
 use daw_model::limits::{ASSET_CHUNK_SAMPLES, CANONICAL_SAMPLE_RATE_HZ, MAX_COLOR_RGB};
@@ -1049,6 +1050,7 @@ impl SimWorld {
         let clips = self.known_entities(peer, TableId::Clip);
         let plugins = self.known_entities(peer, TableId::Plugin);
         let routes = self.known_entities(peer, TableId::Route);
+        let markers = self.known_entities(peer, TableId::Marker);
 
         let notes: Vec<(EntityId, Note)> = self.peers[peer]
             .store
@@ -1060,7 +1062,7 @@ impl SimWorld {
             })
             .collect();
 
-        let action = self.rng.range_usize(0, 13);
+        let action = self.rng.range_usize(0, 15);
         match action {
             // 0: Create a new Audio or Bus track
             0 => {
@@ -1519,7 +1521,64 @@ impl SimWorld {
                 }
                 label = "Trim MIDI clip".to_string();
             }
-            // 12 (and fallthrough): Edit mutable SongMeta.title & Master.gain_db
+            // 12: Create a Song Marker
+            12 => {
+                let mid = self.rng.next_entity_id();
+                let tick = self.rng.range_u64(0, 30_720);
+                let color = self.rng.range_u64(0, u64::from(MAX_COLOR_RGB)) as u32;
+                writes.push((
+                    CellKey::new(TableId::Marker, mid, marker_field::TICK),
+                    CellValue::U64(tick),
+                ));
+                writes.push((
+                    CellKey::new(TableId::Marker, mid, marker_field::NAME),
+                    CellValue::Str(format!("Section {}", self.tick)),
+                ));
+                writes.push((
+                    CellKey::new(TableId::Marker, mid, marker_field::COLOR_RGB),
+                    CellValue::U32(color),
+                ));
+                writes.push((
+                    CellKey::new(TableId::Marker, mid, marker_field::DELETED),
+                    CellValue::Bool(false),
+                ));
+                label = "Add marker".to_string();
+            }
+            // 13: Move, rename, recolor, or toggle delete on an existing Marker
+            13 if !markers.is_empty() => {
+                let mid = markers[self.rng.range_usize(0, markers.len())];
+                match self.rng.range_usize(0, 4) {
+                    0 => {
+                        writes.push((
+                            CellKey::new(TableId::Marker, mid, marker_field::TICK),
+                            CellValue::U64(self.rng.range_u64(0, 30_720)),
+                        ));
+                        label = "Move marker".to_string();
+                    }
+                    1 => {
+                        writes.push((
+                            CellKey::new(TableId::Marker, mid, marker_field::NAME),
+                            CellValue::Str(format!("Part {}", self.tick)),
+                        ));
+                        label = "Rename marker".to_string();
+                    }
+                    2 => {
+                        writes.push((
+                            CellKey::new(TableId::Marker, mid, marker_field::COLOR_RGB),
+                            CellValue::U32(self.rng.range_u64(0, u64::from(MAX_COLOR_RGB)) as u32),
+                        ));
+                        label = "Recolor marker".to_string();
+                    }
+                    _ => {
+                        writes.push((
+                            CellKey::new(TableId::Marker, mid, marker_field::DELETED),
+                            CellValue::Bool(self.rng.chance(1, 2)),
+                        ));
+                        label = "Delete marker".to_string();
+                    }
+                }
+            }
+            // 14 (and fallthrough): Edit mutable SongMeta.title & Master.gain_db
             _ => {
                 writes.push((
                     CellKey::new(TableId::SongMeta, EntityId::NIL, song_meta_field::TITLE),
