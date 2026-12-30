@@ -39,7 +39,7 @@ export interface DragValueOptions {
   jumpToPress?: boolean;
   sink: DragSink;
   /** Draws position `u` in [0, 1]. Has to be stable, as it runs again when it changes. */
-  paint(u: number, text: string): void;
+  paint(u: number, text: string, value: number): void;
 }
 
 export interface DragValue {
@@ -77,7 +77,7 @@ export function useDragValue(options: DragValueOptions): DragValue {
     (val: number) => {
       latestValueRef.current = val;
       const text = formatValue(val);
-      paint(taper.valueToU(val), text);
+      paint(taper.valueToU(val), text, val);
       sliderRef.current?.setAttribute("aria-valuenow", String(Number(val.toFixed(3))));
       sliderRef.current?.setAttribute("aria-valuetext", text);
     },

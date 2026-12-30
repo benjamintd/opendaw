@@ -285,9 +285,16 @@ export function automationLaneMenuItems(controller: DawController, lane: Automat
 }
 
 /** For any knob, fader or switch. Empty if there is nothing to offer. */
-export function controlMenuItems(controller: DawController, target: PreviewTarget): MenuItem[] {
+export function controlMenuItems(
+  controller: DawController,
+  target: PreviewTarget,
+  onSetValue?: () => void,
+): MenuItem[] {
   // One list per topic; what else a control can do goes in a list of its own.
-  const sections = [controlAutomationItems(controller, target)];
+  const sections: MenuItem[][] = [
+    onSetValue ? [{ label: "Set value…", onSelect: onSetValue }] : [],
+    controlAutomationItems(controller, target),
+  ];
   return sections
     .filter((items) => items.length > 0)
     .flatMap((items, i) => (i === 0 ? items : [SEPARATOR, ...items]));

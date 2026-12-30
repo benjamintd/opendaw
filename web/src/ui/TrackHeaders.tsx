@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import type { InputChannelMode, PeerStateDto, TrackDto } from "../contracts";
+import type { PeerStateDto, TrackDto } from "../contracts";
 import { trackAutomationTargets } from "../state/automation";
 import type { DawController, DawUiSnapshot } from "../state/dawStore";
 import {
@@ -16,11 +16,15 @@ import {
 import { isPresetLoaded } from "../state/presets";
 import { orderedTracks, trackAudibility } from "../state/tracks";
 import { keepsNativeMenu, useContextMenu } from "./ContextMenu";
+import { IconButton } from "./controls/Button";
+import { MenuButton } from "./controls/MenuButton";
+import { PanKnob } from "./controls/PanKnob";
+import { Select, type SelectOption } from "./controls/Select";
 import { FaderControl, ParamReadout } from "./FaderControl";
 import { Renamable } from "./InlineRename";
-import { addInstrumentItems, addTrackItems, automationLaneMenuItems, trackMenuItems } from "./menus";
+import { addTrackItems, automationLaneMenuItems, trackMenuItems } from "./menus";
 import type { MeterRegistry } from "./meterRegistry";
-import { formatDb, formatPan } from "./meters";
+import { formatDb, formatDbValue } from "./meters";
 import { peerColor } from "./timelineRenderer";
 import { layoutRows, takesInRow, type AutomationRow, type TakeRow } from "./rowLayout";
 import { LANE_HEIGHT_PX } from "./timelineView";
@@ -30,23 +34,20 @@ import {
   AutomationModeSelect,
   NoteInputPopover,
   OutputSelect,
-  PAN_TAPER,
   SendsPopover,
   TRACK_FADER_TAPER,
   TrackToggles,
 } from "./trackControls";
-
-export const INPUT_MODE_LABEL: Record<InputChannelMode, string> = {
-  mono_ch0: "Ch1",
-  mono_ch1: "Ch2",
-  stereo: "St",
-};
+import { TransportIcon } from "./TransportIcons";
 
 const LANE_MODES = [
-  ["compact", "S"],
-  ["default", "M"],
-  ["expanded", "L"],
+  ["compact", "Small"],
+  ["default", "Medium"],
+  ["expanded", "Large"],
 ] as const;
+
+/** Below this width the second row of a header moves closer together. */
+const NARROW_PX = 225;
 
 export interface TrackHeadersProps {
   controller: DawController;
@@ -139,82 +140,65 @@ export const TrackHeaders: React.FC<TrackHeadersProps> = ({
     <aside
       className="daw-tracks-column"
       style={{ width: snapshot.headerWidthPx }}
+      data-narrow={snapshot.headerWidthPx < NARROW_PX || undefined}
       data-testid="track-headers"
       onContextMenu={(e) => !e.defaultPrevented && !keepsNativeMenu(e.target) && openMenu(e, addTrackItems(controller, snapshot))}
     >
       <div className="daw-header-spacer">
+        <MenuButton
+          size="sm"
+          quiet
+          className="daw-add-track"
+          tip="Add Track"
+          testId="add-track"
+          disabled={!isEditor}
+          items={() => addTrackItems(controller, snapshot)}
+        >
+          <TransportIcon name="plus" sizePx={12} />
+          Add track
+        </MenuButton>
         <div className="daw-group">
-          <button
-            type="button"
-            className="daw-btn daw-btn--xs"
-            data-tip="Add Audio Track"
-            disabled={!isEditor}
-            onClick={() => void controller.addTrack("audio")}
-          >
-            + Track
-          </button>
-          <button
-            type="button"
-            className="daw-btn daw-btn--xs"
-            data-tip="Add Instrument"
-            aria-haspopup="menu"
-            disabled={!isEditor}
-            onClick={(e) => {
-              const { left, bottom } = e.currentTarget.getBoundingClientRect();
-              openMenu({ clientX: left, clientY: bottom }, addInstrumentItems(controller, snapshot));
-            }}
-          >
-            + Inst
-          </button>
-          <button
-            type="button"
-            className="daw-btn daw-btn--xs"
-            data-tip="Add Bus"
-            disabled={!isEditor}
-            onClick={() => void controller.addTrack("bus")}
-          >
-            + Bus
-          </button>
-        </div>
-        <div className="daw-group" role="group" aria-label="Lane height">
-          <button
-            type="button"
-            className={`daw-btn daw-btn--xs daw-auto-toggle ${automationLanes.size > 0 ? "daw-btn--tab-active" : ""}`}
-            data-tip="Automation (A)"
-            aria-label="Toggle Automation"
-            aria-pressed={automationLanes.size > 0}
-            data-testid="toggle-automation"
+          <IconButton
+            size="sm"
+            quiet
+            on={automationLanes.size > 0}
+            label="Toggle Automation"
+            tip="Automation (A)"
+            testId="toggle-automation"
             onClick={() => controller.toggleAllAutomationLanes()}
           >
-            A
-          </button>
-          {LANE_MODES.map(([mode, label]) => (
-            <button
-              key={mode}
-              type="button"
-              className={`daw-btn daw-btn--xs ${snapshot.laneHeightMode === mode ? "daw-btn--tab-active" : ""}`}
-              data-tip={`Lane height ${LANE_HEIGHT_PX[mode]} px`}
-              aria-label={`Lane height ${label}`}
-              aria-pressed={snapshot.laneHeightMode === mode}
-              onClick={() => controller.setLaneHeightMode(mode)}
-            >
-              {label}
-            </button>
-          ))}
+            <TransportIcon name="automation" />
+          </IconButton>
+          <MenuButton
+            size="sm"
+            quiet
+            className="ctl-btn--icon"
+            aria-label="Track height"
+            tip="Track Height"
+            items={() =>
+              LANE_MODES.map(([mode, label]) => ({
+                label,
+                checked: laneHeightMode === mode,
+                onSelect: () => controller.setLaneHeightMode(mode),
+              }))
+            }
+          >
+            <TransportIcon name="rows" />
+          </MenuButton>
         </div>
       </div>
       {isTempoLaneOpen(snapshot) && (
         <div className="daw-tempo-header" data-testid="tempo-lane-header">
           <span>Tempo</span>
-          <button
-            type="button"
-            className="daw-btn daw-btn--xs"
-            data-tip="Hide Tempo Lane"
-            aria-label="Hide tempo lane"
+          <IconButton
+            size="sm"
+            quiet
+            label="Hide tempo lane"
+            tip="Hide Tempo Lane"
             onClick={() => controller.setTempoLane(false)}
           >
-            ×
-          </button>
+            <TransportIcon name="close" sizePx={12} />
+          </IconButton>
         </div>
       )}
       <div
@@ -350,15 +334,15 @@ const TakeLaneHeader: React.FC<{ controller: DawController; snapshot: DawUiSnaps
       <span className="daw-take-header__number">{takeNumber}</span>
       <span className="daw-take-header__name">{[...names].join(", ")}</span>
       {takeNumber === 1 && (
-        <button
-          type="button"
-          className="daw-btn daw-btn--xs"
-          data-tip="Hide Take Lanes (⇧T)"
-          aria-label={`Hide ${track.name} take lanes`}
+        <IconButton
+          size="sm"
+          quiet
+          label={`Hide ${track.name} take lanes`}
+          tip="Hide Take Lanes (⇧T)"
           onClick={() => controller.toggleTakeLanes(track.id)}
         >
-          ×
-        </button>
+          <TransportIcon name="close" sizePx={12} />
+        </IconButton>
       )}
     </div>
   );
@@ -375,14 +359,10 @@ const AutomationLaneHeader: React.FC<{
   const { automatedKeys } = controller.getAutomationIndex();
   const targets = trackAutomationTargets(snapshot.song, track.id, controller.crdt.getBuiltinPlugins(), automatedKeys);
   const shown = new Set(snapshot.automationLanes.get(track.id)?.map((l) => l.key));
-  const options = (keys: (key: string) => boolean) =>
+  const optionsOf = (keys: (key: string) => boolean): SelectOption<string>[] =>
     targets
       .filter((t) => keys(t.key))
-      .map((t) => (
-        <option key={t.key} value={t.key}>
-          {t.hasPoints ? `• ${t.label}` : t.label}
-        </option>
-      ));
+      .map((t) => ({ value: t.key, label: t.label, hint: t.hasPoints ? "Automated" : undefined }));
   const focus = () => {
     controller.selectTrack(track.id);
     controller.focusAutomationLane(lane.key);
@@ -408,34 +388,31 @@ const AutomationLaneHeader: React.FC<{
         <div className="daw-auto-header__row">
           {snapshot.automationWritingKeys.has(lane.key) && (
             <span
-              className="daw-auto-dot"
-              style={{ backgroundColor: COLORS.sem.record }}
+              className="daw-auto-header__writing"
               role="img"
               aria-label="Writing automation"
               data-testid={`auto-lane-writing-${lane.key}`}
             />
           )}
-          <select
-            className="daw-select daw-auto-select"
-            aria-label={`${track.name} automation parameter`}
-            data-testid={`auto-lane-select-${lane.key}`}
+          <Select
+            className="daw-auto-select"
+            label={`${track.name} automation parameter`}
+            testId={`auto-lane-select-${lane.key}`}
+            options={optionsOf((key) => key === lane.key || !shown.has(key))}
             value={lane.key}
-            onChange={(e) => controller.replaceAutomationLane(track.id, lane.key, e.target.value)}
-          >
-            {options((key) => key === lane.key || !shown.has(key))}
-          </select>
-          <button
-            type="button"
-            className="daw-btn daw-btn--xs"
-            data-tip="Hide Lane"
-            aria-label={`Hide ${track.name} ${lane.label} lane`}
+            onChange={(key) => controller.replaceAutomationLane(track.id, lane.key, key)}
+          />
+          <IconButton
+            quiet
+            label={`Hide ${track.name} ${lane.label} lane`}
+            tip="Hide Lane"
             onClick={(e) => {
               e.stopPropagation();
               controller.hideAutomationLane(track.id, lane.key);
             }}
           >
-            ×
-          </button>
+            <TransportIcon name="close" sizePx={12} />
+          </IconButton>
         </div>
         <div className="daw-auto-header__row">
           <ParamReadout
@@ -452,21 +429,21 @@ const AutomationLaneHeader: React.FC<{
             testId={`auto-lane-readout-${lane.key}`}
           />
           {isLast && (
-            <select
-              className="daw-select daw-auto-add"
-              aria-label={`Add ${track.name} automation lane`}
-              data-tip="Add Lane"
-              data-testid={`auto-lane-add-${track.id}`}
-              value=""
-              onClick={(e) => e.stopPropagation()}
-              onChange={(e) => {
-                const added = targets.find((t) => t.key === e.target.value);
+            <Select
+              className="daw-auto-add"
+              quiet
+              arrow={false}
+              label={`Add ${track.name} automation lane`}
+              tip="Add Lane"
+              testId={`auto-lane-add-${track.id}`}
+              options={optionsOf((key) => !shown.has(key))}
+              value={null}
+              display={<TransportIcon name="plus" />}
+              onChange={(key) => {
+                const added = targets.find((t) => t.key === key);
                 if (added) controller.showAutomationLane(added.previewTarget);
               }}
-            >
-              <option value="">+</option>
-              {options((key) => !shown.has(key))}
-            </select>
+            />
           )}
         </div>
       </div>
@@ -502,6 +479,7 @@ const TrackHeaderRow: React.FC<{
   onClearDrop,
 }) => {
   const isEditor = snapshot.role === "editor";
+  const isCompact = snapshot.laneHeightMode === "compact";
   const dimmed = trackAudibility(snapshot.song).soloDimmedByTrackId.get(track.id) ?? false;
   const armedBy = snapshot.peers.filter(
     (p) => p.actor_id !== snapshot.assignedActorId && p.presence?.armed_track_id === track.id,
@@ -518,7 +496,6 @@ const TrackHeaderRow: React.FC<{
     () => mixRgb24(track.color_rgb, COLORS.surface.inkBright, 0.25),
     [track.color_rgb],
   );
-  const lanesOpen = snapshot.automationLanes.has(track.id);
   const gainAutoColor = controller.isTargetAutomated(gainTarget) ? autoAccent : null;
   const panAutoColor = controller.isTargetAutomated(panTarget) ? autoAccent : null;
 
@@ -618,20 +595,6 @@ const TrackHeaderRow: React.FC<{
       <div className="daw-track-header__color" style={{ backgroundColor: rgb24ToHex(track.color_rgb) }} />
       <div className="daw-track-header__body">
         <div className="daw-track-header__row">
-          <button
-            type="button"
-            className="daw-auto-chevron"
-            data-tip={lanesOpen ? "Hide Automation" : "Show Automation"}
-            aria-label={`${track.name} automation lanes`}
-            aria-expanded={lanesOpen}
-            data-testid={`toggle-auto-lanes-${track.id}`}
-            onClick={(e) => {
-              e.stopPropagation();
-              controller.toggleAutomationLanes(track.id);
-            }}
-          >
-            {lanesOpen ? "▾" : "▸"}
-          </button>
           <Renamable
             name={track.name}
             ariaLabel={`Rename ${track.name}`}
@@ -657,68 +620,64 @@ const TrackHeaderRow: React.FC<{
           {armedBy.map((peer) => (
             <PeerArmed key={peer.actor_id} peer={peer} />
           ))}
-          <div className="daw-track-header__toggles">
-            <AutomationModeSelect {...controls} />
+          <div className="daw-track-header__toggles" onClick={(e) => e.stopPropagation()}>
+            {isCompact && <AutomationModeSelect {...controls} />}
             <TrackToggles {...controls} />
+            {snapshot.armedTrackId === track.id && track.kind === "midi" && (
+              <NoteInputPopover controller={controller} snapshot={snapshot} />
+            )}
           </div>
         </div>
 
-        {snapshot.laneHeightMode !== "compact" && (
-          <div className="daw-track-header__row daw-dimmable">
-            <FaderControl
-              controller={controller}
-              target={gainTarget}
-              taper={TRACK_FADER_TAPER}
-              value={track.gain_db}
-              defaultValue={0}
-              formatValue={formatDb}
-              ariaLabel={`${track.name} Gain`}
-              disabled={!isEditor}
-              testId={`header-gain-${track.id}`}
-              automatedColor={gainAutoColor}
-            />
-            <div className="daw-header-pan">
+        {!isCompact && (
+          <div className="daw-track-header__row daw-track-header__mix">
+            <div className="daw-track-header__levels">
               <FaderControl
                 controller={controller}
-                target={panTarget}
-                taper={PAN_TAPER}
-                value={track.pan}
+                target={gainTarget}
+                taper={TRACK_FADER_TAPER}
+                value={track.gain_db}
                 defaultValue={0}
-                formatValue={formatPan}
-                ariaLabel={`${track.name} Pan`}
+                formatValue={formatDb}
+                formatReadout={formatDbValue}
+                ariaLabel={`${track.name} Gain`}
+                disabled={!isEditor}
+                testId={`header-gain-${track.id}`}
+                automatedColor={gainAutoColor}
+              />
+              <PanKnob
+                controller={controller}
+                target={panTarget}
+                value={track.pan}
+                label={`${track.name} Pan`}
+                sizePx={22}
+                showReadout="hover"
                 disabled={!isEditor}
                 testId={`header-pan-${track.id}`}
                 automatedColor={panAutoColor}
               />
             </div>
-            {snapshot.armedTrackId === track.id && track.kind === "midi" && (
-              <NoteInputPopover controller={controller} snapshot={snapshot} />
-            )}
-            {snapshot.armedTrackId === track.id && track.kind === "audio" && (
-              <span className="daw-ch-badge" data-tip="Input channel">
-                {INPUT_MODE_LABEL[snapshot.inputChannelMode]}
-              </span>
-            )}
+            <AutomationModeSelect {...controls} />
           </div>
         )}
 
         {snapshot.laneHeightMode === "expanded" && track.kind !== "master" && (
-          <div className="daw-track-header__row daw-dimmable">
+          <div className="daw-track-header__row">
             <OutputSelect {...controls} />
             <SendsPopover {...controls} />
-            <button
-              type="button"
-              className="daw-btn daw-btn--xs"
-              data-tip="Delete Track"
-              aria-label={`Delete ${track.name}`}
+            <IconButton
+              size="sm"
+              quiet
+              label={`Delete ${track.name}`}
+              tip="Delete Track"
               disabled={!isEditor}
               onClick={(e) => {
                 e.stopPropagation();
                 void controller.deleteTrack(track.id);
               }}
             >
-              ×
-            </button>
+              <TransportIcon name="close" sizePx={12} />
+            </IconButton>
           </div>
         )}
       </div>
@@ -730,7 +689,7 @@ const TrackHeaderRow: React.FC<{
             kind: "mini",
             trackId: track.id,
             widthPx: LAYOUT.miniMeterChannelWidth * 2 + 1,
-            heightPx: laneHeightPx - 9,
+            heightPx: laneHeightPx - 17,
           })
         }
         onClick={(e) => {

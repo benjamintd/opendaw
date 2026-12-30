@@ -1,7 +1,7 @@
 /** Automation that is written while the song plays, and copied (PRD 0012 §3.5). */
 
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { join, readHealth, serverSong, uniqueSong } from "./helpers.ts";
+import { addTrack, chooseOption, join, readHealth, serverSong, uniqueSong } from "./helpers.ts";
 
 const AUTOMATION_TABLE = 6;
 const AutomationField = { Tick: 1, Value: 2, Deleted: 4 };
@@ -31,7 +31,7 @@ async function serverPoints(song: string): Promise<Point[]> {
 
 /** A song with one audio track, whose gain lane is open. */
 async function openGainLane(page: Page) {
-  await page.locator('[data-tip="Add Audio Track"]').click();
+  await addTrack(page, "audio track");
   const header = page.locator("[data-testid^=track-header-][data-track-kind=audio]");
   await expect(header).toHaveCount(1);
   const fader = header.getByRole("slider", { name: /gain/i });
@@ -62,7 +62,7 @@ test("Touch writes a fader ride while the hand is on it, as one undo step", asyn
   const { fader, lane, mode } = await openGainLane(page);
   const writing = lane.getByRole("img", { name: "Writing automation" });
   const staticGain = await gainOf(fader);
-  await mode.selectOption("touch");
+  await chooseOption(mode, "Touch");
 
   await page.getByRole("button", { name: "Play", exact: true }).click();
   await page.waitForTimeout(1_000);
@@ -100,7 +100,7 @@ test("Latch goes on writing after the fader is let go, until Stop", async ({ bro
   const page = await join(browser, song, "Alice");
   const { fader, lane, mode } = await openGainLane(page);
   const writing = lane.getByRole("img", { name: "Writing automation" });
-  await mode.selectOption("latch");
+  await chooseOption(mode, "Latch");
 
   await page.getByRole("button", { name: "Play", exact: true }).click();
   await page.waitForTimeout(500);

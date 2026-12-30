@@ -8,11 +8,13 @@ import { controlMenuItems } from "./menus";
 export function useControlMenu(
   controller: DawController,
   target: PreviewTarget,
+  /** Opens a field to type a value, for a control that shows none to click on. */
+  onSetValue?: () => void,
 ): (e: React.MouseEvent) => void {
   const openMenu = useContextMenu();
   return (e) => {
     if (keepsNativeMenu(e.target)) return;
-    const items = controlMenuItems(controller, target);
+    const items = controlMenuItems(controller, target, onSetValue);
     // The menu of what the control is on, such as the plugin, is still of use.
     if (items.length === 0) return;
     e.preventDefault();

@@ -189,7 +189,7 @@ export const LAYOUT = {
   rightDrawerWidth: 280,
   presetBrowserWidth: 220,
   trackToggleSize: 20,
-  miniMeterChannelWidth: 4,
+  miniMeterChannelWidth: 3,
 } as const;
 
 // ─── Color Math Utilities ────────────────────────────────────────────────────

@@ -31,6 +31,12 @@ export async function visit(page: Page, songId: string, name: string): Promise<P
 export const trackHeader = (page: Page, name: string) =>
   page.locator("[data-testid^=track-header-]").filter({ has: page.getByText(name, { exact: true }) });
 
+/** From the "Add track" menu: "audio track", "synth", "piano", "drums" or "bus". */
+export async function addTrack(page: Page, kind: string): Promise<void> {
+  await page.getByTestId("add-track").click();
+  await page.getByTestId("context-menu").getByText(`Add ${kind}`).click();
+}
+
 /** Picks from one of the app's own dropdowns, on which `selectOption` does not work. Its text is the choice. */
 export async function chooseOption(select: Locator, label: string): Promise<void> {
   await select.click();

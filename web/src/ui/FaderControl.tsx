@@ -25,6 +25,8 @@ export interface EditableReadoutProps {
   editableClassName: string;
   inputClassName: string;
   testId?: string;
+  /** Gets a function that opens the input, for a menu item that does. */
+  startEditingRef?: React.RefObject<(() => void) | null>;
   onCommit: (nextValue: number) => void;
 }
 
@@ -46,6 +48,7 @@ export const EditableReadout: React.FC<EditableReadoutProps> = ({
   editableClassName,
   inputClassName,
   testId,
+  startEditingRef,
   onCommit,
 }) => {
   const [editing, setEditing] = useState(false);
@@ -70,13 +73,15 @@ export const EditableReadout: React.FC<EditableReadoutProps> = ({
     }
   }, [editing, spanRef, valueRef, formatValue]);
 
-  const startEditing = (e: React.MouseEvent<HTMLSpanElement>) => {
-    e.stopPropagation();
+  const startEditing = () => {
     if (!editable) return;
     initialTextRef.current = formatValue(valueRef.current);
     doneRef.current = false;
     setEditing(true);
   };
+  useLayoutEffect(() => {
+    if (startEditingRef) startEditingRef.current = startEditing;
+  });
 
   const finish = (commit: boolean) => {
     if (doneRef.current) return;
@@ -136,7 +141,14 @@ export const EditableReadout: React.FC<EditableReadoutProps> = ({
       ref={spanRef}
       className={editable ? `${className} ${editableClassName}` : className}
       data-testid={testId}
-      onClick={editable ? startEditing : undefined}
+      onClick={
+        editable
+          ? (e) => {
+              e.stopPropagation();
+              startEditing();
+            }
+          : undefined
+      }
       onPointerDown={editable ? (e) => e.stopPropagation() : undefined}
       onMouseDown={editable ? (e) => e.stopPropagation() : undefined}
       onDoubleClick={editable ? (e) => e.stopPropagation() : undefined}
@@ -157,6 +169,8 @@ export interface FaderControlProps {
   value: number;
   defaultValue: number;
   formatValue: (v: number) => string;
+  /** The text beside the fader, where there is no room for that of `formatValue`. */
+  formatReadout?: (v: number) => string;
   parseValue?: (text: string) => number | null;
   step?: number | null;
   orientation?: "horizontal" | "vertical";
@@ -175,6 +189,7 @@ export const FaderControl: React.FC<FaderControlProps> = ({
   value,
   defaultValue,
   formatValue,
+  formatReadout = formatValue,
   parseValue,
   step = null,
   orientation = "horizontal",
@@ -204,10 +219,13 @@ export const FaderControl: React.FC<FaderControlProps> = ({
     return (text: string) => parseParamValue("linear", text, taper.min);
   }, [parseValue, formatValue, target.kind, taper.kind, taper.min]);
 
-  const paint = useCallback((u: number, text: string) => {
-    trackRef.current?.style.setProperty("--fader-pos", `${(u * 100).toFixed(2)}%`);
-    if (readoutRef.current) readoutRef.current.textContent = text;
-  }, []);
+  const paint = useCallback(
+    (u: number, _text: string, shown: number) => {
+      trackRef.current?.style.setProperty("--fader-pos", `${(u * 100).toFixed(2)}%`);
+      if (readoutRef.current) readoutRef.current.textContent = formatReadout(shown);
+    },
+    [formatReadout],
+  );
   const { sliderRef, latestValueRef, sliderProps, set } = useDragValue({
     taper,
     value,
@@ -252,7 +270,7 @@ export const FaderControl: React.FC<FaderControlProps> = ({
         <EditableReadout
           spanRef={readoutRef}
           valueRef={latestValueRef}
-          formatValue={formatValue}
+          formatValue={formatReadout}
           parseValue={effectiveParse}
           min={taper.min}
           max={taper.max}

@@ -8,6 +8,7 @@ import { TEST_SESSION, bootHarness, createHarness } from "../state/testHarness";
 import { canvasCalls, type RecordedCall } from "../../vitest.setup";
 import { generateUuidV7 } from "../state/id";
 import { valueToLaneY, visibleAutomationLanes } from "./automationLane";
+import { chooseOption } from "./controls/testing";
 import { DawApp } from "./DawApp";
 import { LiveWaveform } from "./liveWaveform";
 import { drawTempoLane, isTempoLaneOpen } from "./tempoLane";
@@ -414,7 +415,7 @@ describe("timeline interaction", () => {
     expect(chevron.getAttribute("aria-expanded")).toBe("true");
     expect(m.controller.getSnapshot().automationLanes.size).toBe(1);
 
-    fireEvent.change(screen.getByTestId(`auto-lane-add-${drums}`), { target: { value: `track_pan:${drums}` } });
+    chooseOption(screen.getByTestId(`auto-lane-add-${drums}`), "Pan");
     expect(lanes()).toEqual(["Gain", "Pan"]);
     const pan = screen.getByTestId(`auto-lane-track_pan:${drums}`);
     expect(pan.className).toContain("daw-auto-header--focused");
@@ -501,7 +502,7 @@ describe("take lanes", () => {
     const m = await mount();
     const bassId = m.track("Bass").id;
     m.pressBadge();
-    expect([1, 2, 3].map((n) => screen.getByTestId(`take-header-${bassId}-${n}`).textContent)).toEqual(["1Take 1×", "2Take 2", "3Take 3"]);
+    expect([1, 2, 3].map((n) => screen.getByTestId(`take-header-${bassId}-${n}`).textContent)).toEqual(["1Take 1", "2Take 2", "3Take 3"]);
     expect(m.sync.appliedBatches).toHaveLength(0);
     const scroller = screen.getByTestId(`take-header-${bassId}-1`).parentElement!;
     const heights = [...scroller.children].map((el) => parseFloat((el as HTMLElement).style.height));

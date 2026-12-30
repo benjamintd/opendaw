@@ -114,6 +114,11 @@ export function formatDb(db: number): string {
   return `${sign}${rounded.toFixed(1)} dB`;
 }
 
+/** For where the unit goes without saying, as beside a track's volume. */
+export function formatDbValue(db: number): string {
+  return formatDb(db).slice(0, -" dB".length);
+}
+
 export function formatHz(hz: number): string {
   if (!Number.isFinite(hz)) return "0 Hz";
   if (hz >= 1000) {

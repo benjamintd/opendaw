@@ -18,6 +18,7 @@ import "./tokens.css";
 import "./styles.css";
 import "./controls/controls.css";
 import "./transportBar.css";
+import "./trackHeaders.css";
 
 export interface DawAppProps {
   controller: DawController;
