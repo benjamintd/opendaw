@@ -26,6 +26,7 @@ import { ModEditor } from "./ModEditor";
 import { PluginGraph } from "./PluginGraph";
 import { REVERB_GRAPH } from "./reverbGraph";
 import { SamplerEditor } from "./SamplerEditor";
+import { SpectrumEditor } from "./SpectrumEditor";
 import { SynthEditor } from "./SynthEditor";
 import { TAPE_GRAPH } from "./tapeGraph";
 import { TapeEditor } from "./TapeEditor";
@@ -61,9 +62,11 @@ const EDITORS: Readonly<Record<string, React.FC<EditorProps>>> = {
   "daw://builtin/utility": UtilityEditor,
   "daw://builtin/filter": FilterEditor,
   "daw://builtin/tape": TapeEditor,
+  "daw://builtin/spectrum": SpectrumEditor,
 };
 
 const INSTRUMENT_EDITORS = new Set(["daw://builtin/synth", "daw://builtin/drums", "daw://builtin/sampler"]);
+const STANDALONE_EDITORS = new Set(["daw://builtin/spectrum"]);
 
 /** `null` for a plugin without an effect graph, or one whose parameters it does not know. */
 export function graphFor(descriptor: PluginDescriptorDto | null): GraphSpec<string> | null {
@@ -75,7 +78,7 @@ export function graphFor(descriptor: PluginDescriptorDto | null): GraphSpec<stri
 export function hasStudioEditor(descriptor: PluginDescriptorDto | null): boolean {
   if (!descriptor) return false;
   if (graphFor(descriptor) !== null) return true;
-  return INSTRUMENT_EDITORS.has(descriptor.uri);
+  return INSTRUMENT_EDITORS.has(descriptor.uri) || STANDALONE_EDITORS.has(descriptor.uri);
 }
 
 export interface PluginEditorProps {

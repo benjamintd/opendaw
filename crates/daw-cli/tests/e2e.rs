@@ -694,7 +694,7 @@ fn inspect_topics() {
     let (mock, sandbox) = (Mock::start(), Sandbox::new());
     let plugins = sandbox.ok(&["inspect", "plugins"]);
     let available = plugins["available"].as_array().unwrap();
-    assert_eq!(available.len(), 14);
+    assert_eq!(available.len(), 15);
     let drive = available
         .iter()
         .find(|p| p["plugin_uri"] == "daw://builtin/drive")
@@ -748,7 +748,12 @@ fn presets_are_listed_and_loaded() {
     assert!(all["presets"].as_array().unwrap().len() > names.len());
     let plugins = sandbox.ok(&["inspect", "plugins"]);
     for plugin in plugins["available"].as_array().unwrap() {
-        assert!(!plugin["presets"].as_array().unwrap().is_empty());
+        // A plugin without parameters, such as Spectrum, has nothing to preset.
+        let has_params = !plugin["params"].as_array().unwrap().is_empty();
+        assert_eq!(
+            !plugin["presets"].as_array().unwrap().is_empty(),
+            has_params
+        );
     }
 
     let lead = with_track(&mock, &sandbox);

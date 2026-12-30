@@ -416,7 +416,12 @@ const DeviceCard: React.FC<{
   const bypassMidi = useMidiMapControl(controller, bypassTarget);
   const onBypassMenu = useMidiTargetMenu(controller, bypassTarget);
   const menuItems = () =>
-    pluginMenuItems(controller, plugin, isEditor, descriptor ? () => setSaving(true) : undefined);
+    pluginMenuItems(
+      controller,
+      plugin,
+      isEditor,
+      descriptor && descriptor.params.length > 0 ? () => setSaving(true) : undefined,
+    );
   return (
     <article
       className={`daw-device-card ${studio ? "daw-device-card--visual" : ""} ${diagnostic ? "daw-device-card--diag" : ""} ${plugin.bypass ? "daw-device-card--bypassed" : ""} ${focused ? "daw-device-card--focused" : ""} ${peerFocus.length > 0 ? "daw-device-card--peer-focused" : ""} ${dropClass}`}

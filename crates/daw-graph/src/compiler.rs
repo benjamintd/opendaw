@@ -27,8 +27,8 @@ use daw_model::limits::{
 use daw_model::plugins::{
     LIMITER_LATENCY_SAMPLES, URI_BUILTIN_COMP, URI_BUILTIN_DELAY, URI_BUILTIN_DRIVE,
     URI_BUILTIN_DRUMS, URI_BUILTIN_EQ4, URI_BUILTIN_FILTER, URI_BUILTIN_GATE, URI_BUILTIN_LIMITER,
-    URI_BUILTIN_MOD, URI_BUILTIN_REVERB, URI_BUILTIN_SAMPLER, URI_BUILTIN_SYNTH, URI_BUILTIN_TAPE,
-    URI_BUILTIN_UTILITY, drum_pad, takes_sidechain,
+    URI_BUILTIN_MOD, URI_BUILTIN_REVERB, URI_BUILTIN_SAMPLER, URI_BUILTIN_SPECTRUM,
+    URI_BUILTIN_SYNTH, URI_BUILTIN_TAPE, URI_BUILTIN_UTILITY, drum_pad, takes_sidechain,
 };
 use daw_model::{
     AutomationCurve, AutomationTarget, ClipKind, EntityId, PluginDescriptor, PluginInstance, Rank,
@@ -155,6 +155,7 @@ fn classify_plugin(uri: &str) -> (BuiltinPluginKind, Option<&'static PluginDescr
         URI_BUILTIN_UTILITY => (BuiltinPluginKind::Utility, find_builtin(uri), 0),
         URI_BUILTIN_FILTER => (BuiltinPluginKind::Filter, find_builtin(uri), 0),
         URI_BUILTIN_TAPE => (BuiltinPluginKind::Tape, find_builtin(uri), 0),
+        URI_BUILTIN_SPECTRUM => (BuiltinPluginKind::Spectrum, find_builtin(uri), 0),
         #[cfg(feature = "test-plugins")]
         URI_TEST_FIXED_LATENCY_64 => (BuiltinPluginKind::TestFixedLatency64, None, 64),
         _ => (BuiltinPluginKind::Unavailable, None, 0),

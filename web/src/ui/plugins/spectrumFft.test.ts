@@ -4,14 +4,22 @@ import {
   Radix2Fft,
   SPECTRUM_FLOOR_DB,
   SpectrumAnalyzer,
+  THIRD_OCTAVE_BANDS,
+  THIRD_OCTAVE_BAND_COUNT,
+  aggregateThirdOctaveBands,
+  captureSpectrumSnapshot,
   dbToNormY,
+  encodeMidSide,
   findPeakFrequencyHz,
+  findPeakThirdOctaveBand,
   formatCursorReadout,
   formatFreqNote,
   hzToMusicalNote,
   hzToNormX,
+  mixStereoToMono,
   normXToHz,
   normYToDb,
+  sampleCurveAtNormX,
 } from "./spectrumFft";
 
 const SR = 48_000;
@@ -126,5 +134,166 @@ describe("spectrumFft", () => {
     expect(analyzer.peakHoldDb[col440]).toBe(SPECTRUM_FLOOR_DB);
     // Further silence steps report no change so the canvas stops redrawing.
     expect(analyzer.pushSamples(silence, 0.016)).toBe(false);
+  });
+
+  it("separates mono center (L == R) from stereo sides (L == -R) accurately in Mid/Side mode", () => {
+    const size = 4096;
+    const fft = new Radix2Fft(size);
+    const mid = new Float32Array(size);
+    const side = new Float32Array(size);
+    const mono = new Float32Array(size);
+
+    // 1. Mono center (L == R @ 440 Hz): Mid has full peak at 440 Hz, Side is pure floor (-90 dBFS).
+    const tone440 = sineBuffer(size, 440, 0.5);
+    encodeMidSide(tone440, tone440, mid, side);
+    mixStereoToMono(tone440, tone440, mono);
+    expect(mid).toEqual(mono);
+
+    const midBins = new Float32Array(fft.binCount);
+    const sideBins = new Float32Array(fft.binCount);
+    fft.computeMagnitudesDb(mid, midBins);
+    fft.computeMagnitudesDb(side, sideBins);
+
+    const midPeak = findPeakFrequencyHz(midBins, SR, size);
+    expect(midPeak).not.toBeNull();
+    expect(Math.abs(midPeak!.hz - 440)).toBeLessThan(1.0);
+    expect(midPeak!.db).toBeGreaterThan(-8);
+    expect(findPeakFrequencyHz(sideBins, SR, size)).toBeNull();
+    for (let k = 0; k < sideBins.length; k++) expect(sideBins[k]).toBe(SPECTRUM_FLOOR_DB);
+
+    // 2. Inverted stereo (L == -R @ 1000 Hz): Side peaks at 1000 Hz, Mid is pure floor (-90 dBFS).
+    const tone1k = sineBuffer(size, 1_000, 0.5);
+    const tone1kInv = new Float32Array(size);
+    for (let i = 0; i < size; i++) tone1kInv[i] = -tone1k[i];
+
+    encodeMidSide(tone1k, tone1kInv, mid, side);
+    fft.computeMagnitudesDb(mid, midBins);
+    fft.computeMagnitudesDb(side, sideBins);
+
+    expect(findPeakFrequencyHz(midBins, SR, size)).toBeNull();
+    for (let k = 0; k < midBins.length; k++) expect(midBins[k]).toBe(SPECTRUM_FLOOR_DB);
+    const sidePeak = findPeakFrequencyHz(sideBins, SR, size);
+    expect(sidePeak).not.toBeNull();
+    expect(Math.abs(sidePeak!.hz - 1_000)).toBeLessThan(1.0);
+    expect(sidePeak!.db).toBeGreaterThan(-8);
+
+    // 3. Mixed stereo: L = 440 + 1000, R = 440 - 1000 -> Mid peaks at 440 Hz, Side peaks at 1000 Hz.
+    const mixL = new Float32Array(size);
+    const mixR = new Float32Array(size);
+    for (let i = 0; i < size; i++) {
+      mixL[i] = 0.4 * tone440[i] + 0.4 * tone1k[i];
+      mixR[i] = 0.4 * tone440[i] - 0.4 * tone1k[i];
+    }
+    encodeMidSide(mixL, mixR, mid, side);
+    fft.computeMagnitudesDb(mid, midBins);
+    fft.computeMagnitudesDb(side, sideBins);
+    expect(Math.abs(findPeakFrequencyHz(midBins, SR, size)!.hz - 440)).toBeLessThan(1.0);
+    expect(Math.abs(findPeakFrequencyHz(sideBins, SR, size)!.hz - 1_000)).toBeLessThan(1.0);
+  });
+
+  it.each([2048, 4096] as const)(
+    "aggregates 31 ISO 1/3-octave bands accurately for 440 Hz and 1 kHz tones (%i-pt FFT)",
+    (size) => {
+      expect(THIRD_OCTAVE_BAND_COUNT).toBe(31);
+      expect(THIRD_OCTAVE_BANDS[0].nominalHz).toBe(20);
+      expect(THIRD_OCTAVE_BANDS[17].nominalHz).toBe(1_000);
+      expect(THIRD_OCTAVE_BANDS[30].nominalHz).toBe(20_000);
+
+      const fft = new Radix2Fft(size);
+      const bands = new Float32Array(THIRD_OCTAVE_BAND_COUNT);
+
+      // 1 kHz full-scale sine -> peaks cleanly in the 1000 Hz band (~0 dBFS).
+      const bins1k = fft.computeMagnitudesDb(sineBuffer(size, 1_000, 1.0));
+      aggregateThirdOctaveBands(bins1k, SR, size, 0, bands);
+      const peak1k = findPeakThirdOctaveBand(bands);
+      expect(peak1k).not.toBeNull();
+      expect(peak1k!.band.nominalHz).toBe(1_000);
+      expect(peak1k!.db).toBeGreaterThan(-1.5);
+      expect(peak1k!.db).toBeLessThanOrEqual(0.1);
+      // Distant bands remain near floor.
+      expect(bands[5]).toBeLessThan(-60);
+
+      // 440 Hz half-scale sine -> peaks cleanly in the 400 Hz band ([353.55, 445.45] Hz) at ~-6 dBFS.
+      const bins440 = fft.computeMagnitudesDb(sineBuffer(size, 440, 0.5));
+      aggregateThirdOctaveBands(bins440, SR, size, 0, bands);
+      const peak440 = findPeakThirdOctaveBand(bands);
+      expect(peak440).not.toBeNull();
+      expect(peak440!.band.nominalHz).toBe(400);
+      expect(peak440!.db).toBeGreaterThan(-7.5);
+      expect(peak440!.db).toBeLessThan(-5.0);
+    },
+  );
+
+  it("supports persistent Hold and immutable Freeze A/B snapshots with zero idle redraws", () => {
+    const analyzer = new SpectrumAnalyzer({
+      fftSize: 4096,
+      sampleRateHz: SR,
+      columns: 384,
+      tiltDbPerOct: 0,
+      peakHoldSec: 0.1,
+      peakDecayDbPerSec: 120,
+      peakHoldInfinite: true,
+    });
+
+    const sine440 = sineBuffer(4096, 440, 0.5);
+    const col440 = Math.round(hzToNormX(440) * (384 - 1));
+    for (let i = 0; i < 15; i++) analyzer.pushSamples(sine440, 0.016);
+
+    const snapshot = captureSpectrumSnapshot("lr_sum", analyzer, null);
+    const frozenAt440 = sampleCurveAtNormX(snapshot.primaryDb, hzToNormX(440));
+    expect(frozenAt440).toBeGreaterThan(-10);
+
+    // Silence: smoothed curve decays to floor, persistent peak hold stays locked, and settles to no-op.
+    const silence = new Float32Array(4096);
+    for (let i = 0; i < 120; i++) analyzer.pushSamples(silence, 0.05);
+    expect(analyzer.smoothedDb[col440]).toBe(SPECTRUM_FLOOR_DB);
+    expect(analyzer.peakHoldDb[col440]).toBeGreaterThan(-10);
+    expect(analyzer.isSettled()).toBe(true);
+    expect(analyzer.pushSamples(silence, 0.016)).toBe(false);
+
+    // Snapshot remains immutable even after resetting the live analyzer.
+    analyzer.reset();
+    expect(sampleCurveAtNormX(snapshot.primaryDb, hzToNormX(440))).toBeCloseTo(frozenAt440, 5);
+
+    // Releasing infinite hold decays held peaks smoothly to floor.
+    for (let i = 0; i < 15; i++) analyzer.pushSamples(sine440, 0.016);
+    for (let i = 0; i < 120; i++) analyzer.pushSamples(silence, 0.05);
+    analyzer.setPeakHoldInfinite(false);
+    expect(analyzer.isSettled()).toBe(false);
+    for (let i = 0; i < 60; i++) analyzer.pushSamples(silence, 0.05);
+    expect(analyzer.isAtFloor()).toBe(true);
+    expect(analyzer.peakHoldDb[col440]).toBe(SPECTRUM_FLOOR_DB);
+  });
+
+  it("reads exact levels where the slope lifts the curve above 0 dBFS", () => {
+    const options = { fftSize: 4096, sampleRateHz: SR, columns: 384, tiltDbPerOct: 4.5 } as const;
+    const analyzer = new SpectrumAnalyzer({ ...options, keepTiltHeadroom: true });
+    // 853 bins, right in the middle of one.
+    const hz = (853 * SR) / 4096;
+    const loud = sineBuffer(4096, hz, 0.5);
+    for (let i = 0; i < 30; i++) analyzer.pushSamples(loud, 0.016);
+    expect(analyzer.levelDbAtHz(hz)).toBeCloseTo(-6, 0);
+    expect(analyzer.thirdOctaveLevelDbAtHz(hz)).toBeCloseTo(-6, 0);
+  });
+
+  it("moves held peaks to a new slope, width and FFT size", () => {
+    const make = (columns: number, fftSize: 2048 | 4096) =>
+      new SpectrumAnalyzer({ fftSize, sampleRateHz: SR, columns, tiltDbPerOct: 0, peakHoldInfinite: true, keepTiltHeadroom: true });
+    const analyzer = make(384, 4096);
+    const tone = sineBuffer(4096, 250, 0.5);
+    for (let i = 0; i < 30; i++) analyzer.pushSamples(tone, 0.016);
+    const u = hzToNormX(250);
+    const before = sampleCurveAtNormX(analyzer.peakHoldDb, u);
+
+    analyzer.setTilt(3); // two octaves below 1 kHz
+    expect(sampleCurveAtNormX(analyzer.peakHoldDb, u)).toBeCloseTo(before - 6, 1);
+    analyzer.setTilt(0);
+    expect(sampleCurveAtNormX(analyzer.peakHoldDb, u)).toBeCloseTo(before, 1);
+
+    const wide = make(640, 2048);
+    wide.adoptCurves(analyzer);
+    expect(sampleCurveAtNormX(wide.peakHoldDb, u)).toBeCloseTo(before, 0);
+    expect(wide.thirdOctPeakHoldDb).toEqual(analyzer.thirdOctPeakHoldDb);
+    expect(wide.isAtFloor()).toBe(false);
   });
 });

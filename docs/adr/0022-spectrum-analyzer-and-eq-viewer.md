@@ -1,6 +1,6 @@
 # PRD 0022: Real-Time Spectrum Analyzer — EQ4 Overlay & Standalone `Spectrum` Utility
 
-- **Status:** Proposed
+- **Status:** Implemented
 - **Date:** 2026-12-30
 - **Builds on:** ADR 0003 (zero-alloc audio thread, SAB ring buffers), ADR 0004 (`PluginCategory::Utility`), ADR 0008 (dark-studio Canvas graphs & tokens), PRD 0014 (`tunerRing.ts` lock-free analysis ring pattern), PRD 0016 (`EQ4` & `Utility` studio editors), PRD 0018 (drag-and-drop FX chain placement)
 

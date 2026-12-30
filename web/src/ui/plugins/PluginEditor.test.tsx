@@ -7,7 +7,7 @@ import { createDemoSongState } from "../../state/demoSong";
 import { TEST_SESSION, createHarness, type HarnessOptions } from "../../state/testHarness";
 import { DawApp } from "../DawApp";
 import { EQ4_GRAPH } from "./eq4Graph";
-import { graphFor } from "./PluginEditor";
+import { graphFor, hasStudioEditor } from "./PluginEditor";
 
 const EQ = "01940000-0000-7000-8000-000000000101";
 const COMP = "01940000-0000-7000-8000-000000000102";
@@ -175,8 +175,10 @@ describe("visual plugin editors", () => {
   });
 
   it("covers the built-in effects, and leaves descriptors it does not know to the generic card", () => {
-    const effects = BUILTIN_PLUGINS.filter((d) => d.category !== "instrument");
+    const effects = BUILTIN_PLUGINS.filter((d) => d.category !== "instrument" && d.params.length > 0);
     for (const descriptor of effects) expect(graphFor(descriptor), descriptor.uri).not.toBeNull();
+    const spectrum = BUILTIN_PLUGINS.find((d) => d.uri === "daw://builtin/spectrum")!;
+    expect(hasStudioEditor(spectrum)).toBe(true);
     const eq4 = BUILTIN_PLUGINS.find((d) => d.uri === "daw://builtin/eq4")!;
     expect(graphFor(eq4)).toBe(EQ4_GRAPH);
     expect(graphFor({ ...eq4, uri: "daw://builtin/eq5" })).toBeNull();

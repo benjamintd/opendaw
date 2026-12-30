@@ -1993,5 +1993,12 @@
         "step": null
       }
     ]
+  },
+  {
+    "uri": "daw://builtin/spectrum",
+    "name": "Spectrum",
+    "category": "utility",
+    "latency_samples": 0,
+    "params": []
   }
 ]

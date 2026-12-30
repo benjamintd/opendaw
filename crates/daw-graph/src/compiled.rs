@@ -95,6 +95,8 @@ pub enum BuiltinPluginKind {
     Filter = 14,
     /// `daw://builtin/tape` (consumes 1 slot from `MAX_TAPE_INSTANCES`)
     Tape = 15,
+    /// `daw://builtin/spectrum` (zero-latency, zero-pool pass-through analyzer)
+    Spectrum = 16,
 }
 
 impl BuiltinPluginKind {
@@ -117,6 +119,7 @@ impl BuiltinPluginKind {
             13 => Some(Self::Sampler),
             14 => Some(Self::Filter),
             15 => Some(Self::Tape),
+            16 => Some(Self::Spectrum),
             _ => None,
         }
     }

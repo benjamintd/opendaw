@@ -13,8 +13,9 @@ use daw_model::limits::{CANONICAL_SAMPLE_RATE_HZ, RENDER_QUANTUM_SAMPLES};
 use daw_model::plugins::{
     URI_BUILTIN_COMP, URI_BUILTIN_DELAY, URI_BUILTIN_DRIVE, URI_BUILTIN_DRUMS, URI_BUILTIN_EQ4,
     URI_BUILTIN_FILTER, URI_BUILTIN_GATE, URI_BUILTIN_LIMITER, URI_BUILTIN_MOD, URI_BUILTIN_REVERB,
-    URI_BUILTIN_SAMPLER, URI_BUILTIN_SYNTH, URI_BUILTIN_TAPE, URI_BUILTIN_UTILITY, delay_params,
-    drive_params, drum_params, eq4_params, filter_params, mod_params, tape_params, utility_params,
+    URI_BUILTIN_SAMPLER, URI_BUILTIN_SPECTRUM, URI_BUILTIN_SYNTH, URI_BUILTIN_TAPE,
+    URI_BUILTIN_UTILITY, delay_params, drive_params, drum_params, eq4_params, filter_params,
+    mod_params, tape_params, utility_params,
 };
 use daw_model::{
     AssetHash, AudioAsset, AudioCodec, AutomationCurve, AutomationPoint, AutomationTarget, Clip,
@@ -289,8 +290,8 @@ fn build_rich_song(alt_topology: bool) -> (SongState, EntityId, EntityId, Entity
         },
     );
 
-    // The effects of PRD 0016, on Master so that they always have a signal. Swaps bypass them,
-    // and change the models and modes.
+    // The effects of PRD 0016 + standalone Spectrum (PRD 0022), on Master so that they always have
+    // a signal. Swaps bypass them, and change the models and modes.
     let fx = [
         (URI_BUILTIN_GATE, "A"),
         (URI_BUILTIN_DRIVE, "B"),
@@ -299,6 +300,7 @@ fn build_rich_song(alt_topology: bool) -> (SongState, EntityId, EntityId, Entity
         (URI_BUILTIN_LIMITER, "E"),
         (URI_BUILTIN_FILTER, "F"),
         (URI_BUILTIN_TAPE, "G"),
+        (URI_BUILTIN_SPECTRUM, "H"),
     ];
     for (n, (uri, rank)) in (80u8..).zip(fx) {
         plugins.insert(
@@ -606,7 +608,8 @@ fn main() {
                 2.0,
             );
             engine.set_param_override(ParamOverrideTarget::RouteGain(route_id), -9.0);
-            engine.set_analysis_tap(Some(eq_id), (q / 16) % 2 == 0);
+            let tap_target = if (q / 16) % 3 == 0 { id(87) } else { eq_id };
+            engine.set_analysis_tap(Some(tap_target), (q / 16) % 2 == 0);
         } else if q % 16 == 8 {
             engine.clear_param_override(ParamOverrideTarget::TrackGain(track1_id));
             engine.set_analysis_tap(None, false);

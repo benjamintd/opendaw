@@ -53,7 +53,7 @@ pub const MAX_PARAM_OVERRIDES: usize = 256;
 pub const MAX_NOTE_ONS_PER_QUANTUM: usize = 64;
 
 /// One more than the highest `BuiltinPluginKind`.
-const PLUGIN_KINDS: usize = 16;
+const PLUGIN_KINDS: usize = 17;
 
 #[cfg(feature = "test-plugins")]
 const MAX_TEST_FIXED_LATENCY_INSTANCES: usize = 16;
@@ -327,7 +327,7 @@ macro_rules! with_pool {
                 let $pool = &mut *$engine.fixed_lat64_pool;
                 $body
             }
-            BuiltinPluginKind::Unavailable => $unavailable,
+            BuiltinPluginKind::Spectrum | BuiltinPluginKind::Unavailable => $unavailable,
         }
     };
 }
@@ -1008,7 +1008,10 @@ impl AudioEngine {
         // Pass 1: match existing pool slots and determine bypass transitions.
         for p_idx in 0..p_len {
             let plugin = self.graphs[g_idx].plugins[p_idx];
-            if plugin.builtin_kind == BuiltinPluginKind::Unavailable {
+            if matches!(
+                plugin.builtin_kind,
+                BuiltinPluginKind::Unavailable | BuiltinPluginKind::Spectrum
+            ) {
                 self.plugin_transitions[p_idx] = PluginTransition::SteadyBypassed;
                 continue;
             }

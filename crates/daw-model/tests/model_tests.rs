@@ -452,13 +452,14 @@ fn validate_song_catches_invariants() {
 
 #[test]
 fn builtin_plugins_self_validate_and_match_vector_file() {
-    assert_eq!(BUILTIN_PLUGINS.len(), 14);
+    assert_eq!(BUILTIN_PLUGINS.len(), 15);
     assert!(find_builtin(URI_BUILTIN_EQ4).is_some());
     assert!(find_builtin(URI_BUILTIN_COMP).is_some());
     assert!(find_builtin(URI_BUILTIN_DELAY).is_some());
     assert!(find_builtin(URI_BUILTIN_REVERB).is_some());
     assert!(find_builtin(daw_model::plugins::URI_BUILTIN_SYNTH).is_some());
     assert!(find_builtin(daw_model::plugins::URI_BUILTIN_DRUMS).is_some());
+    assert!(find_builtin(daw_model::plugins::URI_BUILTIN_SPECTRUM).is_some());
     assert!(find_builtin("daw://builtin/nonexistent").is_none());
 
     let mut seen_uris = BTreeSet::new();
@@ -877,7 +878,8 @@ fn factory_presets_are_valid_and_match_the_web_registry() {
         }
         assert_eq!(preset.values(plugin).len(), plugin.params.len());
     }
-    for plugin in BUILTIN_PLUGINS {
+    // A plugin without parameters, such as Spectrum, has nothing to preset.
+    for plugin in BUILTIN_PLUGINS.iter().filter(|p| !p.params.is_empty()) {
         assert!(
             presets.iter().any(|p| p.plugin_uri == plugin.uri),
             "{} has no presets",

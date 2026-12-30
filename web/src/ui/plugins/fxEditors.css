@@ -234,3 +234,123 @@
   padding: 0 var(--sp-1-5);
   font-size: var(--type-caption);
 }
+
+/* ─── Standalone Spectrum Analyzer (PRD 0022 §3.2) ───────────────────────── */
+
+.daw-spectrum {
+  display: flex;
+  align-items: stretch;
+  gap: var(--sp-3);
+}
+
+.daw-spectrum__screen {
+  position: relative;
+  flex-shrink: 0;
+  background: var(--surface-canvas);
+  border-radius: var(--rad-control-md);
+  overflow: hidden;
+  cursor: crosshair;
+}
+
+.daw-spectrum__canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.daw-spectrum__cursor {
+  position: absolute;
+  top: var(--sp-1);
+  left: var(--sp-1-5);
+  z-index: 2;
+  padding: 0 var(--sp-1);
+  border-radius: var(--rad-xs);
+  background: var(--surface-panel);
+  color: var(--ink-1);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-xs);
+  line-height: var(--lh-xs);
+  pointer-events: none;
+  opacity: var(--alpha-92);
+}
+
+.daw-spectrum__cursor:empty {
+  display: none;
+}
+
+.daw-spectrum__legend {
+  position: absolute;
+  top: var(--sp-1);
+  right: var(--sp-1-5);
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1-5);
+  padding: 0 var(--sp-1);
+  border-radius: var(--rad-xs);
+  background: var(--surface-panel);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: var(--lh-xs);
+  pointer-events: none;
+  opacity: var(--alpha-92);
+}
+
+.daw-spectrum__legend-item {
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.daw-spectrum__legend-item--primary {
+  color: var(--role-select);
+}
+
+.daw-spectrum__legend-item--right {
+  color: var(--role-signal);
+}
+
+.daw-spectrum__legend-item--side {
+  color: var(--role-agent);
+}
+
+.daw-spectrum__legend-item--frozen {
+  color: var(--role-solo);
+}
+
+.daw-spectrum__controls {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: var(--sp-1);
+}
+
+.daw-spectrum__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.daw-spectrum__row-label {
+  color: var(--ink-3);
+  font-size: var(--type-caption);
+  line-height: var(--type-caption-lh);
+  white-space: nowrap;
+}
+
+.daw-spectrum__controls .ctl-segment {
+  padding: 0 var(--sp-1-5);
+  font-size: var(--type-caption);
+}
+
+.daw-spectrum__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.daw-spectrum__actions .ctl-btn {
+  flex: 1 1 0;
+}

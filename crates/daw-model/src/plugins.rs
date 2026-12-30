@@ -104,6 +104,7 @@ pub const URI_BUILTIN_MOD: &str = "daw://builtin/mod";
 pub const URI_BUILTIN_UTILITY: &str = "daw://builtin/utility";
 pub const URI_BUILTIN_FILTER: &str = "daw://builtin/filter";
 pub const URI_BUILTIN_TAPE: &str = "daw://builtin/tape";
+pub const URI_BUILTIN_SPECTRUM: &str = "daw://builtin/spectrum";
 
 /// Exact delay of `daw://builtin/limiter`: its lookahead.
 pub const LIMITER_LATENCY_SAMPLES: u32 = 64;
@@ -1639,6 +1640,13 @@ pub const BUILTIN_PLUGINS: &[PluginDescriptor] = &[
         category: PluginCategory::Dynamics,
         latency_samples: 0,
         params: Cow::Borrowed(TAPE_PARAMS),
+    },
+    PluginDescriptor {
+        uri: Cow::Borrowed(URI_BUILTIN_SPECTRUM),
+        name: Cow::Borrowed("Spectrum"),
+        category: PluginCategory::Utility,
+        latency_samples: 0,
+        params: Cow::Borrowed(&[]),
     },
 ];
 
