@@ -800,6 +800,7 @@ test("adds the studio effects, picks a mode, and plays through them", async ({ b
 });
 
 test("works the sampler's keys and the studio editors by hand", async ({ browser }, info) => {
+  test.setTimeout(120_000); // Takes about 50 s on a CI machine, and more on a slow one.
   const song = uniqueSong();
   // The recordings are not on this server; what counts here is that the keys send and show notes.
   const page = await join(browser, song, "Alice", () => {
@@ -888,6 +889,7 @@ test("works the sampler's keys and the studio editors by hand", async ({ browser
 });
 
 test("ducks a synth under a muted kick, syncs an echo, and adds the filter and the tape", async ({ browser }, info) => {
+  test.setTimeout(120_000); // Takes about 50 s on a CI machine, and more on a slow one.
   const song = uniqueSong();
   const page = await join(browser, song, "Alice");
   for (const name of ["Add drums", "Add synth"]) {
