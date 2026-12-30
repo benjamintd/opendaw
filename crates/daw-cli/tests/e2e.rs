@@ -823,6 +823,76 @@ fn presets_are_listed_and_loaded() {
 }
 
 #[test]
+fn patches_replace_the_whole_chain_and_round_trip() {
+    let (mock, sandbox) = (Mock::start(), Sandbox::new());
+    let shipped = daw_model::factory_patches();
+    let count = |args: &[&str]| sandbox.ok(args)["patches"].as_array().unwrap().len();
+    assert_eq!(count(&["patch", "list"]), shipped.len());
+    let keys = shipped.iter().filter(|p| p.category == "Keys").count();
+    assert_eq!(count(&["patch", "list", "--category", "keys"]), keys);
+
+    let lead = with_track(&mock, &sandbox);
+    let chain = "[[plugins]]\nplugin_uri = \"daw://builtin/drums\"\n\n[[plugins]]\nplugin_uri = \"daw://builtin/eq4\"\n";
+    let track = format!("name = \"Keys\"\nkind = \"midi\"\n\n{chain}");
+    sandbox.write("tracks/keys.toml", &track);
+    sandbox.ok(&["push", "-m", "Add keys"]);
+    let before = mock.song().head;
+
+    let args = |name| ["patch", "apply", name, "--track", "Keys", "--push"];
+    let applied = sandbox.ok(&args("dusty lo-fi rhodes"));
+    assert_eq!(applied["patch"], "Dusty Lo-Fi Rhodes");
+    assert_eq!(applied["removed_plugins"], 2);
+    assert_eq!(applied["push"]["pushed"], true);
+    // One batch, so one undo for everybody.
+    assert_eq!(mock.song().head, before + 1);
+    clean(&sandbox);
+
+    let patch = shipped
+        .iter()
+        .find(|p| p.name == "Dusty Lo-Fi Rhodes")
+        .unwrap();
+    let on_track = || sandbox.ok(&["inspect", "track", "Keys"])["plugins"].clone();
+    let is_patch = |plugins: &Value| {
+        let plugins = plugins.as_array().unwrap();
+        assert_eq!(plugins.len(), patch.devices.len());
+        for (plugin, device) in plugins.iter().zip(&patch.devices) {
+            assert_eq!(plugin["plugin_uri"], device.plugin_uri);
+            for (key, value) in device.params.iter() {
+                let is = plugin["params"][*key].as_f64().unwrap() as f32;
+                assert!((is - value).abs() < 1e-3, "{key}: {is} is not {value}");
+            }
+        }
+    };
+    is_patch(&on_track());
+    let (state, _) = materialize(&mock.song().store);
+    let live = state.plugins.values().filter(|p| !p.deleted).count();
+    assert_eq!(live, patch.devices.len());
+    // The same again, after a pull too, changes nothing.
+    sandbox.ok(&["pull"]);
+    is_patch(&on_track());
+    clean(&sandbox);
+    let again = sandbox.ok(&["patch", "apply", patch.name, "--track", "Keys"]);
+    assert_eq!(
+        (&again["write_count"], &again["removed_plugins"]),
+        (&json!(0), &json!(0))
+    );
+    sandbox.ok(&args("Ballad Grand"));
+    clean(&sandbox);
+
+    let file = sandbox.read(&lead);
+    let code = |args: &[&str]| sandbox.fails(2, args)["code"].clone();
+    let args = |name, track| ["patch", "apply", name, "--track", track];
+    assert_eq!(code(&args("Ballad Grand", "Lead")), "not_a_midi_track");
+    assert_eq!(code(&args("Nope", "Keys")), "patch_not_found");
+    assert_eq!(code(&args("Ballad Grand", "Nope")), "track_not_found");
+    assert_eq!(
+        code(&["patch", "list", "--category", "nope"]),
+        "category_not_found"
+    );
+    assert_eq!(sandbox.read(&lead), file);
+}
+
+#[test]
 fn concurrent_commands_serialize_on_the_lock() {
     let (mock, sandbox) = (Mock::start(), Sandbox::new());
     with_track(&mock, &sandbox);

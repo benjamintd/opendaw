@@ -220,15 +220,11 @@ export const DawApp: React.FC<DawAppProps> = ({ controller, session }) => {
                   }}
                   onDrop={(e) => {
                     const payload = readDragPayload(e.dataTransfer);
-                    if (
-                      !payload ||
-                      payload.kind !== "browser_item" ||
-                      !canDropToSpawnTrack(snapshot.song, payload, snapshot.role)
-                    ) {
-                      return;
-                    }
+                    if (!payload || !canDropToSpawnTrack(snapshot.song, payload, snapshot.role)) return;
                     e.preventDefault();
                     endDrag();
+                    if (payload.kind === "patch") return void controller.patches.load(payload, null);
+                    if (payload.kind !== "browser_item") return;
                     void controller.createMidiTrackWithPlugin(
                       payload.pluginUri,
                       payload.presetParams,

@@ -16,20 +16,17 @@ import initExportWasm, {
   compileSelectedTrackGraph,
 } from "../../wasm/daw_export/daw_export.js";
 import { BlobClient } from "../io/blobClient";
-import { decodeFlac16 } from "../io/flac";
 import { readFromOpfsReadOnly } from "../io/opfsRead";
 import { RENDER_QUANTUM_SAMPLES } from "../../contracts";
-import { ALL_PACKS } from "../shared/packs";
-import { ChunkWindow, computeExportZoneNeeds, wavFileByteSize } from "./exportJob";
+import { ChunkWindow, wavFileByteSize } from "./exportJob";
 import type { ExportChunkNeed, ExportWorkerRequest, ExportWorkerResponse } from "./exportJob";
 import { ZipArchiveWriter, planZipArchive } from "./zip";
+import { loadZones } from "./zones";
 
 const QUANTA_PER_BATCH = 128; // ~340 ms of audio per step for responsive cancel & progress
 const STEMS_QUANTA_PER_BATCH = 64; // ~170 ms per step -> <= 4.2 MB batch buffer even at 64 tracks wavf32
 const EXPORT_TMP_DIR = "export-tmp";
 const OPFS_CHUNKS_DIR = "chunks";
-const OPFS_PACKS_DIR = "packs";
-const MAX_ZONE_LOADS = 6;
 
 interface OpfsSyncHandle {
   write(buf: Uint8Array, opts?: { at: number }): number;
@@ -69,23 +66,6 @@ async function fetchChunkBytes(need: ExportChunkNeed, client: BlobClient): Promi
     (await readFromOpfsReadOnly(OPFS_CHUNKS_DIR, need.chunkHash)) ?? (await client.get("chunks", need.chunkHash));
   if (!bytes) throw new Error("Missing audio chunk — retry");
   return bytes;
-}
-
-/** One recording of a sample pack, from the cache or the server. */
-async function loadZone(
-  exporter: { load_zone(pack: number, zone: number, pcm: Int16Array): void },
-  pack: number,
-  index: number,
-  client: BlobClient,
-): Promise<void> {
-  const zone = ALL_PACKS[pack].zones[index];
-  let bytes = await readFromOpfsReadOnly(OPFS_PACKS_DIR, zone.flac_hash);
-  // Missing, or cut short by a crash.
-  if (bytes?.byteLength !== zone.flac_bytes) bytes = await client.get("packs", zone.flac_hash);
-  if (!bytes) throw new Error("Missing sample — retry");
-  const pcm = new Int16Array(zone.frames * 2);
-  if (decodeFlac16(bytes, pcm) !== zone.frames) throw new Error("Damaged sample — retry");
-  exporter.load_zone(pack, index, pcm);
 }
 
 interface SpoolSink {
@@ -222,14 +202,7 @@ async function runSingleExport(req: ExportWorkerRequest): Promise<void> {
       (need) => exporter!.drop_chunk(need.assetHash, need.chunkIndex),
     );
 
-    // The recordings that the notes play, a few at a time.
-    const zones = computeExportZoneNeeds(graphBytes);
-    const loadNext = async (): Promise<void> => {
-      for (let next = zones.pop(); next !== undefined && !cancelled; next = zones.pop()) {
-        await loadZone(exporter!, next.pack, next.zone, client);
-      }
-    };
-    await Promise.all(Array.from({ length: MAX_ZONE_LOADS }, loadNext));
+    await loadZones(exporter, graphBytes, client, () => cancelled);
 
     // 2. Spool RIFF/WAVE header + streamed quantum batches to OPFS `/export-tmp/<jobId>/output.wav`.
     sink = await createSpoolSink(req.jobId);
@@ -341,13 +314,7 @@ async function runStemsExport(req: ExportWorkerRequest): Promise<void> {
       (need) => exporter!.drop_chunk(need.assetHash, need.chunkIndex),
     );
 
-    const zones = computeExportZoneNeeds(req.graphBytes);
-    const loadNext = async (): Promise<void> => {
-      for (let next = zones.pop(); next !== undefined && !cancelled; next = zones.pop()) {
-        await loadZone(exporter!, next.pack, next.zone, client);
-      }
-    };
-    await Promise.all(Array.from({ length: MAX_ZONE_LOADS }, loadNext));
+    await loadZones(exporter, req.graphBytes, client, () => cancelled);
     if (cancelled) {
       await abortOpfs();
       post({ type: "cancelled" });

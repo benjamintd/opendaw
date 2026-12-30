@@ -9,6 +9,7 @@ import {
   type SongStateDto,
 } from "../contracts";
 import { compareByRankAndId } from "./id";
+import type { PatchItem } from "./patches";
 import { DRUMS_URI, SAMPLER_URI, SYNTH_URI } from "./notes";
 import type { UserPreset } from "./presetStore";
 
@@ -17,18 +18,23 @@ export interface PresetItem {
   pluginUri: string;
   name: string;
   params: Readonly<Record<string, number>>;
+  /** The folder of a factory preset among those of its plugin. */
+  category?: string;
   /** Only of a user's own presets. */
   userId?: string;
 }
+
+export type SoundItem = PresetItem | PatchItem;
+export const isPatch = (item: SoundItem): item is PatchItem => "devices" in item;
 
 export interface PresetFolder {
   key: string;
   label: string;
   folders: PresetFolder[];
-  items: PresetItem[];
+  items: SoundItem[];
 }
 
-const factoryKey = (uri: string, name: string) => `${uri}#${name}`;
+export const factoryKey = (uri: string, name: string) => `${uri}#${name}`;
 export const userPresetKey = (id: string) => `user#${id}`;
 
 /** The presets of one plugin: those that ship with it by category, then the user's own. */
@@ -55,7 +61,7 @@ export function presetsOf(uri: string, userPresets: readonly UserPreset[]): Arra
 }
 
 export const USER_FOLDER_KEY = "user";
-const INSTRUMENT_LABELS: Readonly<Record<string, string>> = {
+export const INSTRUMENT_LABELS: Readonly<Record<string, string>> = {
   [SYNTH_URI]: "Synth",
   [DRUMS_URI]: "Drums",
   [SAMPLER_URI]: "Sampler",
@@ -88,7 +94,7 @@ export function buildPresetTree(
       (isInstrument && INSTRUMENT_LABELS[uri]) || plugin.name,
     );
     const folder = category ? childFolder(home, `${uri}/${category}`, category) : home;
-    folder.items.push({ key: factoryKey(uri, name), pluginUri: uri, name, params });
+    folder.items.push({ key: factoryKey(uri, name), pluginUri: uri, name, params, category });
   }
   instruments.sort((a, b) => order(a.key) - order(b.key));
 
@@ -111,7 +117,12 @@ export function buildPresetTree(
 
 export type PresetRow =
   | { kind: "folder"; key: string; label: string; depth: number; open: boolean; count: number; parent: string | null }
-  | { kind: "preset"; key: string; depth: number; item: PresetItem; parent: string };
+  | { kind: "preset"; key: string; depth: number; item: PresetItem; parent: string }
+  | { kind: "patch"; key: string; depth: number; item: PatchItem; parent: string };
+
+/** What a sound is found by, besides its name and its folders: the type, and the folder in the other view. */
+const keywords = (item: SoundItem) =>
+  isPatch(item) ? "patch" : `${INSTRUMENT_LABELS[item.pluginUri] ?? ""} ${item.category ?? ""}`;
 
 /** The visible rows, top to bottom. With a query, everything that has all its words, unfolded. */
 export function presetRows(tree: readonly PresetFolder[], openKeys: ReadonlySet<string>, query: string): PresetRow[] {
@@ -123,7 +134,7 @@ export function presetRows(tree: readonly PresetFolder[], openKeys: ReadonlySet<
   const visit = (folder: PresetFolder, depth: number, path: string, parent: string | null): number => {
     const text = `${path} ${folder.label}`.toLowerCase();
     const items = folder.items.filter((i) => {
-      const all = `${text} ${i.name}`.toLowerCase();
+      const all = `${text} ${i.name} ${keywords(i)}`.toLowerCase();
       return words.every((w) => all.includes(w));
     });
     const at = rows.length;
@@ -132,7 +143,10 @@ export function presetRows(tree: readonly PresetFolder[], openKeys: ReadonlySet<
     rows.push(row);
     row.count = items.length;
     for (const child of folder.folders) row.count += visit(child, depth + 1, text, folder.key);
-    for (const item of items) rows.push({ kind: "preset", key: item.key, depth: depth + 1, item, parent: folder.key });
+    for (const item of items) {
+      const at = { key: item.key, depth: depth + 1, parent: folder.key };
+      rows.push(isPatch(item) ? { kind: "patch", ...at, item } : { kind: "preset", ...at, item });
+    }
     if (searching && row.count === 0) rows.length = at;
     else if (!open) rows.length = at + 1;
     return row.count;

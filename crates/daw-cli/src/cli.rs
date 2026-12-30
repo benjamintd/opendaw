@@ -8,6 +8,7 @@ use crate::import::{ImportArgs, ImportAt, import, truncate_bytes};
 use crate::inspect::{Topic, inspect};
 use crate::output::{Output, safe};
 use crate::parse::find_track;
+use crate::patch;
 use crate::preset::{self, ApplyArgs};
 use crate::project;
 use crate::sync::{self, PullArgs};
@@ -129,6 +130,11 @@ enum Command {
         #[command(subcommand)]
         action: PresetAction,
     },
+    /// List the factory patches (an instrument with its effects), or load one onto a track
+    Patch {
+        #[command(subcommand)]
+        action: PatchAction,
+    },
     /// Render to WAV and print the SHA-256 of the samples
     Render {
         #[command(flatten)]
@@ -239,6 +245,26 @@ enum PresetAction {
         /// Needed when the track has several plugins of that kind
         #[arg(long)]
         plugin_id: Option<String>,
+        #[command(flatten)]
+        push: PushArgs,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum PatchAction {
+    /// All patches, or those of one category
+    List {
+        /// e.g. Keys
+        #[arg(long)]
+        category: Option<String>,
+    },
+    /// Put a patch in place of the instrument and all effects of a track
+    Apply {
+        /// Patch name, e.g. "Dusty Lo-Fi Rhodes"
+        name: String,
+        /// Track name or id
+        #[arg(long)]
+        track: String,
         #[command(flatten)]
         push: PushArgs,
     },
@@ -537,6 +563,16 @@ fn run(cli: &Cli) -> Result<Output> {
                     push: label.as_deref(),
                 },
             )
+        }
+        Command::Patch {
+            action: PatchAction::List { category },
+        } => patch::list(category.as_deref()),
+        Command::Patch {
+            action: PatchAction::Apply { name, track, push },
+        } => {
+            let label = push.label(&format!("Patch {name}"));
+            let push = label.as_deref();
+            patch::apply(start, &patch::ApplyArgs { name, track, push })
         }
         Command::Render {
             range,

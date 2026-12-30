@@ -45,7 +45,7 @@ import { PianoRoll } from "./PianoRoll";
 import { useLiveChoice } from "./plugins/editorKit";
 import { PluginEditor, hasStudioEditor } from "./plugins/PluginEditor";
 import { PresetSelect } from "./plugins/PresetSelect";
-import { SavePreset } from "./plugins/SavePreset";
+import { SavePatch, SavePreset } from "./plugins/SavePreset";
 import type { TimelineLink } from "./timelineLink";
 import { peerColor } from "./timelineRenderer";
 import { createParamTaper } from "./tapers";
@@ -97,6 +97,7 @@ export const BottomDock: React.FC<BottomDockProps> = (props) => {
           onChange={(tab) => controller.showDockTab(tab)}
         />
         {snapshot.dockTab !== "mixer" && track && <span className="daw-dock__context daw-ellipsis">{track.name}</span>}
+        {snapshot.dockTab === "fx" && track?.kind === "midi" && <SavePatch controller={controller} trackId={track.id} />}
       </div>
       <div className="daw-dock__content">
         {snapshot.dockTab === "mixer" && <Mixer {...props} />}
@@ -185,6 +186,7 @@ const DeviceChain: React.FC<BottomDockProps & { track: TrackDto }> = ({ controll
   const commitChainDrop = (payload: DragPayload, clampedIdx: number, altKey: boolean) => {
     const res = canDropInChain(snapshot.song, payload, track.id, altKey, snapshot.role);
     if (!res.ok) return;
+    if (payload.kind === "patch") return void controller.patches.load(payload, track.id);
     if (payload.kind === "browser_item") {
       const desc = descriptors.find((d) => d.uri === payload.pluginUri);
       const label = payload.presetName ? `Add ${desc?.name ?? payload.pluginUri} · ${payload.presetName}` : undefined;
@@ -225,7 +227,8 @@ const DeviceChain: React.FC<BottomDockProps & { track: TrackDto }> = ({ controll
         }
         e.preventDefault();
         if (e.dataTransfer) e.dataTransfer.dropEffect = res.action === "move" ? "move" : "copy";
-        if (chain.length === 0) {
+        // A patch replaces the chain, wherever it is dropped.
+        if (chain.length === 0 || payload.kind === "patch") {
           setDropSlot(null);
           setChainDrop({ valid: true });
         } else {
@@ -276,7 +279,7 @@ const DeviceChain: React.FC<BottomDockProps & { track: TrackDto }> = ({ controll
             dropPos={dropSlot?.pluginId === plugin.id ? dropSlot.pos : null}
             onDragOverCard={(e, pos) => {
               const payload = readDragPayload(e.dataTransfer);
-              if (!payload || payload.kind === "track") return;
+              if (!payload || payload.kind === "track" || payload.kind === "patch") return;
               e.stopPropagation();
               const res = canDropInChain(snapshot.song, payload, track.id, e.altKey, snapshot.role);
               if (!res.ok) {
@@ -305,7 +308,7 @@ const DeviceChain: React.FC<BottomDockProps & { track: TrackDto }> = ({ controll
             }}
             onDropCard={(e, pos) => {
               const payload = readDragPayload(e.dataTransfer);
-              if (!payload || payload.kind === "track") return;
+              if (!payload || payload.kind === "track" || payload.kind === "patch") return;
               e.preventDefault();
               e.stopPropagation();
               clearDrops();

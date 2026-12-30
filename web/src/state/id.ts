@@ -220,6 +220,9 @@ export function compareByRankAndId<T extends { rank: string; id: EntityId }>(a: 
 }
 
 /** Longest prefix of `text` that fits in `maxBytes` of UTF-8 without splitting a character. */
+/** Of a track, preset or patch. */
+export const MAX_NAME_BYTES = 64;
+
 export function truncateUtf8(text: string, maxBytes: number): string {
   const { read } = new TextEncoder().encodeInto(text, new Uint8Array(maxBytes));
   return text.slice(0, read);

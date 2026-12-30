@@ -38,6 +38,12 @@ const PATHS = {
       <circle className="daw-icon__solid" cx="6" cy="6" r="1.2" />
     </>
   ),
+  speaker: (
+    <>
+      <path className="daw-icon__solid" d="M2.5 6v4H5l3.5 3V3L5 6z" />
+      <path d="M10.7 6a2.8 2.8 0 0 1 0 4M12.4 4a5.6 5.6 0 0 1 0 8" />
+    </>
+  ),
   rows: <path d="M3 4.5h10M3 8h10M3 11.5h10" />,
   microphone: <path d="M8 2a2 2 0 0 1 2 2v3a2 2 0 0 1-4 0V4a2 2 0 0 1 2-2zM3.5 7.5a4.5 4.5 0 0 0 9 0M8 12v2" />,
   more: (

@@ -16,6 +16,13 @@
   padding: var(--sp-2) var(--sp-2) var(--sp-1);
 }
 
+.daw-presets__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 var(--sp-2) var(--sp-1);
+}
+
 .daw-presets__tree {
   flex: 1 1 0;
   min-height: 0;
@@ -89,7 +96,8 @@
   transform: rotate(-90deg);
 }
 
-.daw-presets__count {
+.daw-presets__count,
+.daw-presets__kind {
   color: var(--text-muted);
   font-size: var(--text-xs);
 }

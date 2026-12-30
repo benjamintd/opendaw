@@ -12,6 +12,7 @@ import {
   type AudioAssetDto,
   type AudioCommand,
   type AudioEnginePort,
+  type AuditionRequest,
   type BatchAckDto,
   type ChangeBatchDto,
   type CompileDiagnosticDto,
@@ -207,6 +208,19 @@ export class MockAudioEngine implements AudioEnginePort {
   async importAudioFile(_file: File, maxFrames = Infinity): Promise<AudioAssetDto> {
     if (this.importFrames > maxFrames) throw new AudioTooLongError();
     return fakeAsset(this.importFrames, 2);
+  }
+
+  readonly auditions: AuditionRequest[] = [];
+  /** The one that would be heard now. */
+  sounding: AuditionRequest | null = null;
+
+  audition(request: AuditionRequest): void {
+    this.auditions.push(request);
+    this.sounding = request;
+  }
+
+  stopAudition(): void {
+    this.sounding = null;
   }
 
   applyCompiledGraph(binaryGraph: Uint8Array, writeSeq: number): void {

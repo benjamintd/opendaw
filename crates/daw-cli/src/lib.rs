@@ -14,6 +14,7 @@ pub mod import;
 pub mod inspect;
 pub mod output;
 pub mod parse;
+pub mod patch;
 pub mod preset;
 pub mod project;
 pub mod shorthand;

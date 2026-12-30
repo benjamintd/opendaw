@@ -10,6 +10,8 @@ const COMMANDS = `- \`daw pull\`: fetch the song and rewrite the files. Run it a
   to the sound, the synth's engines, the names of the drums, how many can play at once, and the presets
 - \`daw preset list [--plugin synth]\` and \`daw preset apply "FM E-Piano" --track <name>\`: ready-made sounds and
   effect settings, matched in loudness. The best place to start. Adds the plugin if the track has none
+- \`daw patch list [--category Keys]\` and \`daw patch apply "Dusty Lo-Fi Rhodes" --track <name>\`: an instrument
+  with its effects. It takes the place of every plugin on the track
 - \`daw duplicate --bars 1..9 --to 9 [--transpose 2] [--track <name>]\`: copy a section, with its notes and
   automation, in your files. It changes nothing if something is in the way there
 - \`daw diff\`: what you changed since the last pull or push, per track. \`--cells\` lists every single write

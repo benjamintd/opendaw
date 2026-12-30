@@ -906,6 +906,58 @@ fn factory_presets_are_valid_and_match_the_web_registry() {
     }
 }
 
+#[test]
+fn factory_patches_are_valid_and_match_the_web_registry() {
+    use daw_model::PluginCategory;
+    use daw_model::limits::MAX_PLUGINS_PER_TRACK;
+    use daw_model::patches::{PATCH_CATEGORIES, chain_zone, factory_patches};
+
+    let patches = factory_patches();
+    let mut names = BTreeSet::new();
+    for patch in &patches {
+        let name = patch.name;
+        assert!(!name.is_empty() && name.len() <= MAX_NAME_BYTES);
+        assert!(names.insert(name.to_lowercase()), "two patches: {name}");
+        assert!(PATCH_CATEGORIES.contains(&patch.category), "{name}");
+        assert!((2..=MAX_PLUGINS_PER_TRACK).contains(&patch.devices.len()));
+        let mut categories = Vec::new();
+        for device in &patch.devices {
+            let plugin = find_builtin(device.plugin_uri).expect("a built-in plugin");
+            categories.push(plugin.category);
+            for (key, value) in device.params.iter() {
+                let p = plugin
+                    .param_by_key(key)
+                    .unwrap_or_else(|| panic!("{name}: {} has no parameter {key}", plugin.name));
+                assert!((p.min..=p.max).contains(value), "{name}: {key} = {value}");
+            }
+        }
+        assert!(
+            categories.is_sorted_by_key(|c| chain_zone(*c)),
+            "{name}: devices in the wrong order"
+        );
+        let instruments = categories
+            .iter()
+            .filter(|c| **c == PluginCategory::Instrument);
+        assert_eq!(instruments.count(), 1, "{name}");
+    }
+    for category in PATCH_CATEGORIES {
+        assert!(patches.iter().any(|p| p.category == category), "{category}");
+    }
+
+    let rendered = format!("{}\n", serde_json::to_string_pretty(&patches).unwrap());
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/vectors/factory_patches_v1.json");
+    if std::env::var("UPDATE_VECTORS").as_deref() == Ok("1") {
+        std::fs::write(&path, &rendered).unwrap();
+    } else {
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            rendered,
+            "factory_patches_v1.json drifted; run UPDATE_VECTORS=1 cargo test -p daw-model"
+        );
+    }
+}
+
 /// Events and their segments, which the web app's `TempoMap` must reproduce.
 #[test]
 fn tempo_ramps_match_their_vectors() {

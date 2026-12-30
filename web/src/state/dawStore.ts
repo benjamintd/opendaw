@@ -100,6 +100,7 @@ import { DRUM_PADS, MAX_PAD_SAMPLES_BYTES, MAX_PAD_SAMPLE_FRAMES } from "../audi
 import { padSampleBytes, padSampleKey, padSampleWrite } from "./padSamples";
 import { clipEndSample, clipStartSample, clipStartTick, notesByClip } from "./clips";
 import {
+  MAX_NAME_BYTES,
   compareByRankAndId,
   generateUuidV7,
   planReorderRanks,
@@ -130,6 +131,9 @@ import { MIN_SWIPE_SAMPLES, crossfadeOf, fragmentWrites, planSwipe } from "./com
 import { alternativesOf, areAlternatives, isWholeTakes, takeGroups, type TakeGroup } from "./takes";
 import { curveTag } from "./curves";
 import { LocalPresetStore, PresetStoreError, type PresetStore, type PresetStoreProblem } from "./presetStore";
+import { Auditioner } from "./audition";
+import { PatchLoader } from "./patchLoader";
+import { LocalPatchStore, type PatchStore } from "./patchStore";
 import { LoadedPresets, type LoadedPreset } from "./loadedPresets";
 import { isPresetLoaded, presetTarget, presetValues, userPresetKey, type PresetItem } from "./presets";
 import { MAX_TOTAL_PLUGINS, planInsertRank } from "./dragSession";
@@ -296,6 +300,8 @@ export interface DawUiSnapshot {
   rightDrawerOpen: boolean;
   rightDrawerTab: RightDrawerTab;
   browserOpen: boolean;
+  /** Sounds of the browser are not heard when they are picked. */
+  auditionMuted: boolean;
   /** The plugin card last used. Presets go there while its track is selected. */
   focusedPluginId: EntityId | null;
   activitySubTab: ActivitySubTab;
@@ -342,6 +348,7 @@ export interface DawControllerOptions {
   storage?: Pick<Storage, "getItem" | "setItem"> | null;
   /** Defaults to one in `storage`. */
   presetStore?: PresetStore;
+  patchStore?: PatchStore;
   /** Defaults to one in `storage`. */
   midiMapStore?: MidiMapStore;
   /** Optional hook for Phase 2 live automation recording observers. */
@@ -389,7 +396,6 @@ const UNCALIBRATED_RTL_SAMPLES = -1;
 const MIN_LOOPBACK_SNR_RATIO = 5.0;
 const SNR_TOO_LOW = "Loopback SNR too low — check input";
 const MAX_COPY_WORDS = 8;
-const MAX_NAME_BYTES = 64;
 export const MAX_TIME_SIG_NUM = 32;
 export const TIME_SIG_DENS: readonly number[] = [1, 2, 4, 8, 16, 32];
 
@@ -430,6 +436,8 @@ export class DawController {
   private readonly liveAutomation: LiveAutomation;
   private readonly drawKeyHold = new DrawKeyHold();
   readonly presetStore: PresetStore;
+  readonly patches: PatchLoader;
+  readonly auditioner: Auditioner;
   private readonly loadedPresets: LoadedPresets;
 
   private readonly checkCrossOriginIsolated: () => boolean;
@@ -544,6 +552,22 @@ export class DawController {
       getUserPresets: () => this.presetStore.getAll(),
     });
     this.subscribe(() => this.loadedPresets.observe());
+    this.patches = new PatchLoader(
+      {
+        ...host,
+        commit: (label, writes) => this.commit(label, writes),
+        newTrack: (patch) => this.buildTrack({ patch }),
+        focus: (trackId, pluginId, show) => {
+          if (this.state.selectedTrackId !== trackId) this.selectTrack(trackId);
+          this.focusPlugin(pluginId);
+          if (show) this.showDockTab("fx");
+        },
+        changeStore: (change) => this.changePresets(change),
+      },
+      opts.patchStore ?? new LocalPatchStore(this.storage),
+    );
+    this.auditioner = new Auditioner({ ...host, audio: this.audio, storage: this.storage });
+    this.subscribe(() => this.auditioner.sync());
     this.liveAutomation = new LiveAutomation({
       ...host,
       getIndex: () => this.automationIndex,
@@ -720,6 +744,7 @@ export class DawController {
       rightDrawerOpen: false,
       rightDrawerTab: "activity",
       browserOpen: this.loadBrowserOpen(),
+      auditionMuted: this.auditioner.loadMuted(),
       focusedPluginId: null,
       tunerOpen: false,
       tunerA4Hz: this.loadTunerA4Hz(),
@@ -1238,6 +1263,7 @@ export class DawController {
 
   dispose(): void {
     this.bootEpoch += 1;
+    this.auditioner.stop();
     this.controllerDeadlines.clear();
     if (this.controllerFlushTimer !== null) clearTimeout(this.controllerFlushTimer);
     this.controllerFlushTimer = null;
@@ -2816,26 +2842,36 @@ export class DawController {
     await committed;
   }
 
-  /** A track of a kind, or one for the plugin of an instrument preset. */
+  /** A track of a kind, one for the plugin of an instrument preset, or one that a patch is to fill. */
   private buildTrack(
-    of: NewTrackKind | { plugin: PluginDescriptorDto; preset: string },
+    of: NewTrackKind | { plugin: PluginDescriptorDto; preset: string } | { patch: string },
   ): { id: EntityId; name: string; writes: CellWriteDto[]; pluginId: EntityId | null } {
     const { song } = this.state;
     const others = orderedTracks(song).filter((t) => t.kind !== "master");
     const id = generateUuidV7();
     const uri =
       typeof of === "object"
-        ? of.plugin.uri
+        ? "patch" in of
+          ? null
+          : of.plugin.uri
         : { audio: null, bus: null, synth: SYNTH_URI, piano: SAMPLER_URI, drums: DRUMS_URI }[of];
-    const alike = others.filter((t) => (uri ? instrumentUri(song, t.id) === uri : t.kind === of));
+    const alike = others.filter((t) =>
+      uri
+        ? instrumentUri(song, t.id) === uri
+        : typeof of === "string"
+          ? t.kind === of
+          : "patch" in of && t.name.startsWith(`${truncateUtf8(of.patch, MAX_NAME_BYTES - 4)} `),
+    );
     const base =
       typeof of === "string"
         ? { audio: "Track", bus: "Bus", synth: "Synth", piano: "Piano", drums: "Drums" }[of]
-        : ({ [SYNTH_URI]: "Synth", [DRUMS_URI]: "Drums" }[of.plugin.uri] ?? of.preset);
+        : "patch" in of
+          ? of.patch
+          : ({ [SYNTH_URI]: "Synth", [DRUMS_URI]: "Drums" }[of.plugin.uri] ?? of.preset);
     const name = `${truncateUtf8(base, MAX_NAME_BYTES - 4)} ${alike.length + 1}`;
     const writes = newTrackWrites(id, {
       name,
-      kind: uri ? "midi" : (of as "audio" | "bus"),
+      kind: of === "audio" || of === "bus" ? of : "midi",
       rank: rankAfter(others[others.length - 1]?.rank ?? null),
       // The last palette entry, Slate, is Master's.
       colorRgb: TRACK_PALETTE[others.length % (TRACK_PALETTE.length - 1)].rgb24,

@@ -14,7 +14,9 @@ import {
   type PluginInstanceDto,
   type Role,
   type SongStateDto,
+  type TrackDto,
 } from "../contracts";
+import type { PatchDevice } from "./patches";
 import { compareByRankAndId, evenlySpacedRanks, rankAfterChecked, rankBefore, rankBetween } from "./id";
 
 export const MAX_TOTAL_PLUGINS = MAX_TRACKS * MAX_PLUGINS_PER_TRACK;
@@ -38,9 +40,10 @@ export type DragPayload =
       category: PluginCategory;
       presetParams?: Readonly<Record<string, number>>;
       presetName?: string;
-    };
+    }
+  | { kind: "patch"; name: string; devices: readonly PatchDevice[] };
 
-export type DropAction = "move" | "copy" | "insert" | "apply_preset" | "reorder_track";
+export type DropAction = "move" | "copy" | "insert" | "apply_preset" | "load_patch" | "reorder_track";
 export type DropRejectReason =
   | "read_only"
   | "incompatible_track"
@@ -68,6 +71,7 @@ function mimeFor(kind: DragPayload["kind"]): string {
     case "plugin":
       return MIME_PLUGIN;
     case "browser_item":
+    case "patch":
       return MIME_BROWSER_ITEM;
   }
 }
@@ -80,6 +84,8 @@ function fallbackTextFor(payload: DragPayload): string {
       return payload.pluginId;
     case "browser_item":
       return payload.pluginUri;
+    case "patch":
+      return payload.name;
   }
 }
 
@@ -149,6 +155,22 @@ function countLivePlugins(song: SongStateDto): number {
   return count;
 }
 
+/** Whether the song has room for a patch in place of what is on the track. `null` is for a new track. */
+export function hasRoomForPatch(song: SongStateDto, devices: readonly PatchDevice[], trackId: EntityId | null): boolean {
+  const replaced = trackId === null ? 0 : sortedTrackPlugins(song, trackId).length;
+  return (
+    devices.length <= MAX_PLUGINS_PER_TRACK &&
+    countLivePlugins(song) - replaced + devices.length <= MAX_TOTAL_PLUGINS
+  );
+}
+
+/** A patch takes the place of the whole chain, so it may be dropped anywhere on an instrument track. */
+function canDropPatch(song: SongStateDto, devices: readonly PatchDevice[], track: TrackDto): DropValidation {
+  if (track.kind !== "midi") return { ok: false, reason: "incompatible_track" };
+  if (!hasRoomForPatch(song, devices, track.id)) return { ok: false, reason: "track_full" };
+  return { ok: true, action: "load_patch" };
+}
+
 /**
  * Validates dropping a drag payload onto a track header or mixer strip (PRD 0018 §2.3).
  *
@@ -178,6 +200,8 @@ export function canDropOnTrack(
     }
     return { ok: true, action: "reorder_track" };
   }
+
+  if (payload.kind === "patch") return canDropPatch(song, payload.devices, targetTrack);
 
   const targetPlugins = sortedTrackPlugins(song, targetTrackId);
 
@@ -240,6 +264,8 @@ export function canDropInChain(
   const targetTrack = song.tracks[targetTrackId];
   if (!targetTrack || targetTrack.deleted) return { ok: false, reason: "invalid_target" };
 
+  if (payload.kind === "patch") return canDropPatch(song, payload.devices, targetTrack);
+
   const targetPlugins = sortedTrackPlugins(song, targetTrackId);
 
   if (payload.kind === "browser_item") {
@@ -271,14 +297,16 @@ export function canDropInChain(
 
 /** Whether dropping `payload` onto empty space below tracks / empty timeline spawns a new MIDI track. */
 export function canDropToSpawnTrack(song: SongStateDto, payload: DragPayload | null, role: Role = "editor"): boolean {
-  if (role !== "editor" || !payload || payload.kind !== "browser_item" || payload.category !== "instrument") {
-    return false;
-  }
+  if (role !== "editor" || !payload) return false;
+  if (payload.kind !== "patch" && (payload.kind !== "browser_item" || payload.category !== "instrument")) return false;
   let liveTracks = 0;
   for (const t of Object.values(song.tracks)) {
     if (!t.deleted) liveTracks += 1;
   }
-  return liveTracks < MAX_TRACKS && countLivePlugins(song) < MAX_TOTAL_PLUGINS;
+  if (liveTracks >= MAX_TRACKS) return false;
+  return payload.kind === "patch"
+    ? hasRoomForPatch(song, payload.devices, null)
+    : countLivePlugins(song) < MAX_TOTAL_PLUGINS;
 }
 
 /**

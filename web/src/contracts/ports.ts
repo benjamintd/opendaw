@@ -34,6 +34,13 @@ import type {
   TelemetryView,
 } from "./types";
 
+/** A few notes on a track of a song of their own, which is not the user's (PRD 0024 §3). */
+export interface AuditionRequest {
+  song: SongStateDto;
+  trackId: EntityId;
+  lengthSamples: number;
+}
+
 /** A file has more audio than its place in the song allows. */
 export class AudioTooLongError extends Error {}
 
@@ -72,6 +79,12 @@ export interface AudioEnginePort {
    * silence or no clear pitch. The tuner costs nothing while nobody listens.
    */
   listenToTuner(cb: (hz: number | null) => void): () => void;
+  /**
+   * Renders the request apart from the engine and plays the result beside it, in place of the
+   * one before. Nothing sounds if it fails, or if `stopAudition` comes first.
+   */
+  audition(request: AuditionRequest): void;
+  stopAudition(): void;
   /** Lock-free reader for the active plugin analysis tap (PRD 0022), or `null` before `init()`. */
   getSpectrumTapReader(): SpectrumTapReader | null;
   /** Reads part of an asset in the background and finds its transients. */

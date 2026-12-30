@@ -1,4 +1,7 @@
-/** The preset browser (PRD 0016 §2.2): a searchable tree. Clicking or stepping loads a preset. */
+/**
+ * The sound browser (PRD 0016 §2.2, 0024 §3): a searchable tree of patches and presets, by musical role or by
+ * plugin. Clicking one loads it and lets it be heard. Stepping loads presets, but only plays patches.
+ */
 
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { PluginDescriptorDto } from "../contracts";
@@ -6,17 +9,24 @@ import type { DawController, DawUiSnapshot } from "../state/dawStore";
 import {
   USER_FOLDER_KEY,
   buildPresetTree,
+  isPatch,
   isPresetLoaded,
   presetRows,
   presetTarget,
   type PresetItem,
   type PresetRow,
+  type SoundItem,
 } from "../state/presets";
+import { isPatchLoaded, patchTarget } from "../state/patches";
+import { buildCategoryTree } from "../state/soundCategories";
 import { endDrag, startDrag } from "../state/dragSession";
 import { SYNTH_URI } from "../state/notes";
 import { useContextMenu } from "./ContextMenu";
 import { Icon } from "./controls";
+import { IconButton } from "./controls/Button";
+import { SegmentedControl } from "./controls/SegmentedControl";
 import { RenameInput } from "./InlineRename";
+import { TransportIcon } from "./TransportIcons";
 import "./leftPane.css";
 
 interface LeftPaneProps {
@@ -24,11 +34,18 @@ interface LeftPaneProps {
   snapshot: DawUiSnapshot;
 }
 
+type View = "category" | "plugin";
+const VIEWS = [
+  { value: "category", label: "Category" },
+  { value: "plugin", label: "By Plugin" },
+] as const;
+
 const rowId = (key: string) => `preset-row-${key}`;
 
 export const LeftPane: React.FC<LeftPaneProps> = (props) => {
   // Kept here, so that closing the pane does not fold everything again.
   const [openKeys, setOpenKeys] = useState<ReadonlySet<string>>(() => new Set([SYNTH_URI]));
+  const [view, setView] = useState<View>("category");
   const [query, setQuery] = useState("");
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const { browserOpen } = props.snapshot;
@@ -39,10 +56,12 @@ export const LeftPane: React.FC<LeftPaneProps> = (props) => {
     wasOpen.current = browserOpen;
   }, [browserOpen]);
   if (!browserOpen) return null;
-  return <Browser {...props} {...{ openKeys, setOpenKeys, query, setQuery, activeKey, setActiveKey, takeFocus }} />;
+  return <Browser {...props} {...{ view, setView, openKeys, setOpenKeys, query, setQuery, activeKey, setActiveKey, takeFocus }} />;
 };
 
 interface BrowserProps extends LeftPaneProps {
+  view: View;
+  setView(view: View): void;
   openKeys: ReadonlySet<string>;
   setOpenKeys(keys: ReadonlySet<string>): void;
   query: string;
@@ -55,6 +74,8 @@ interface BrowserProps extends LeftPaneProps {
 const Browser: React.FC<BrowserProps> = ({
   controller,
   snapshot,
+  view,
+  setView,
   openKeys,
   setOpenKeys,
   query,
@@ -63,21 +84,31 @@ const Browser: React.FC<BrowserProps> = ({
   setActiveKey,
   takeFocus,
 }) => {
-  const { presetStore } = controller;
+  const { presetStore, patches, auditioner } = controller;
   const { song, selectedTrackId, focusedPluginId } = snapshot;
   const isEditor = snapshot.role === "editor";
   const openMenu = useContextMenu();
   const treeRef = useRef<HTMLDivElement | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
-  /** Reached by holding an arrow key; loaded when it is released. */
-  const passing = useRef<PresetItem | null>(null);
+  /** Reached by holding an arrow key; loaded or played when it is released. */
+  const passing = useRef<SoundItem | null>(null);
 
   const userPresets = useSyncExternalStore(
     (cb) => presetStore.subscribe(cb),
     () => presetStore.getAll(),
   );
+  const userPatches = useSyncExternalStore(
+    (cb) => patches.store.subscribe(cb),
+    () => patches.store.getAll(),
+  );
   const plugins = useMemo(() => new Map(controller.crdt.getBuiltinPlugins().map((d) => [d.uri, d])), [controller]);
-  const tree = useMemo(() => buildPresetTree([...plugins.values()], userPresets), [plugins, userPresets]);
+  const tree = useMemo(
+    () =>
+      view === "category"
+        ? buildCategoryTree([...plugins.values()], userPresets, userPatches)
+        : buildPresetTree([...plugins.values()], userPresets),
+    [view, plugins, userPresets, userPatches],
+  );
   const rows = useMemo(() => presetRows(tree, openKeys, query), [tree, openKeys, query]);
   const activeIdx = rows.findIndex((r) => r.key === activeKey);
   const active: PresetRow | undefined = rows[activeIdx];
@@ -97,9 +128,26 @@ const Browser: React.FC<BrowserProps> = ({
     if (activeKey) document.getElementById(rowId(activeKey))?.scrollIntoView?.({ block: "nearest" });
   }, [activeKey]);
 
-  const load = (item: PresetItem) => {
+  const forPatch = patchTarget(song, selectedTrackId);
+
+  const load = (item: SoundItem) => {
     passing.current = null;
-    if (isEditor) void controller.loadPreset(item);
+    auditioner.play(item);
+    if (!isEditor) return;
+    if (isPatch(item)) void patches.load(item);
+    else void controller.loadPreset(item);
+  };
+  const isSwap = (item: SoundItem) => !isPatch(item) && targets.get(item.pluginUri)?.kind === "plugin";
+  const pass = (item: SoundItem) => {
+    passing.current = null;
+    if (isSwap(item)) load(item);
+    else auditioner.play(item);
+  };
+  const isPresetOn = (item: PresetItem) => {
+    const target = targets.get(item.pluginUri);
+    return (
+      target?.kind === "plugin" && isPresetLoaded(song, target.pluginId, plugins.get(item.pluginUri)!, item.params)
+    );
   };
   const setOpen = (key: string, open: boolean) => {
     const next = new Set(openKeys);
@@ -108,18 +156,21 @@ const Browser: React.FC<BrowserProps> = ({
     setOpenKeys(next);
   };
 
-  /** Stepping swaps the sound of a plugin in focus, but never adds one: that takes Enter or a click. */
+  /**
+   * Stepping swaps the sound of a plugin in focus, but never adds or removes one: that takes Enter or a
+   * click. Other sounds are only heard.
+   */
   const step = (to: number, held: boolean) => {
     const row = rows[Math.max(0, Math.min(rows.length - 1, to))];
     if (!row) return;
     setActiveKey(row.key);
     passing.current = null;
-    if (row.kind !== "preset" || row.key === activeKey || targets.get(row.item.pluginUri)?.kind !== "plugin") return;
+    if (row.kind === "folder" || row.key === activeKey) return;
     if (held) passing.current = row.item;
-    else load(row.item);
+    else pass(row.item);
   };
   const loadPassed = () => {
-    if (passing.current) load(passing.current);
+    if (passing.current) pass(passing.current);
   };
 
   const onTreeKeyDown = (e: React.KeyboardEvent) => {
@@ -128,8 +179,8 @@ const Browser: React.FC<BrowserProps> = ({
     if (move !== undefined) {
       step(move, e.repeat);
     } else if (e.key === "Enter") {
-      if (active?.kind === "preset") load(active.item);
-      else if (active) setOpen(active.key, !active.open);
+      if (active?.kind === "folder") setOpen(active.key, !active.open);
+      else if (active) load(active.item);
     } else if (e.key === "ArrowRight") {
       if (active?.kind === "folder") {
         if (active.open) step(activeIdx + 1, false);
@@ -139,7 +190,7 @@ const Browser: React.FC<BrowserProps> = ({
       if (active?.kind === "folder" && active.open && !query) setOpen(active.key, false);
       else if (active?.parent) setActiveKey(active.parent);
     } else if (e.key === "F2") {
-      if (active?.kind === "preset" && active.item.userId) setRenamingId(active.item.userId);
+      if (active && active.kind !== "folder" && active.item.userId) setRenamingId(active.item.userId);
     } else {
       return;
     }
@@ -148,7 +199,7 @@ const Browser: React.FC<BrowserProps> = ({
     e.stopPropagation();
   };
 
-  const openUserMenu = (at: { clientX: number; clientY: number }, item: PresetItem) => {
+  const openUserMenu = (at: { clientX: number; clientY: number }, item: SoundItem) => {
     const id = item.userId!;
     openMenu({ clientX: at.clientX, clientY: at.clientY }, [
       { label: "Rename", shortcut: "F2", onSelect: () => setRenamingId(id) },
@@ -158,7 +209,7 @@ const Browser: React.FC<BrowserProps> = ({
         onSelect: () =>
           openMenu({ clientX: at.clientX, clientY: at.clientY }, [
             { kind: "heading", label: `Delete ${item.name}?` },
-            { label: "Delete", onSelect: () => void controller.deletePreset(id) },
+            { label: "Delete", onSelect: () => void (isPatch(item) ? patches.remove(id) : controller.deletePreset(id)) },
             { label: "Keep", onSelect: () => undefined },
           ]),
       },
@@ -184,7 +235,7 @@ const Browser: React.FC<BrowserProps> = ({
               if (query) setQuery("");
               else treeRef.current?.focus();
             } else if (e.key === "ArrowDown" || e.key === "Enter") {
-              const first = rows.find((r) => r.kind === "preset") ?? rows[0];
+              const first = rows.find((r) => r.kind !== "folder") ?? rows[0];
               if (first && activeIdx < 0) setActiveKey(first.key);
               treeRef.current?.focus();
             } else {
@@ -193,6 +244,27 @@ const Browser: React.FC<BrowserProps> = ({
             e.preventDefault();
           }}
         />
+      </div>
+      <div className="daw-presets__bar">
+        <SegmentedControl
+          label="Browse"
+          size="sm"
+          segments={VIEWS}
+          value={view}
+          onChange={(next) => {
+            setView(next);
+            setActiveKey(null);
+          }}
+        />
+        <IconButton
+          size="sm"
+          label="Preview sounds"
+          tip={snapshot.auditionMuted ? "Sounds are not played when picked" : "Plays a sound when you pick it"}
+          on={!snapshot.auditionMuted}
+          onClick={() => auditioner.toggleMuted()}
+        >
+          <TransportIcon name="speaker" />
+        </IconButton>
       </div>
       <div
         ref={treeRef}
@@ -260,9 +332,9 @@ const Browser: React.FC<BrowserProps> = ({
             );
           }
           const { item } = row;
-          const target = targets.get(item.pluginUri);
-          const plugin = plugins.get(item.pluginUri)!;
-          const isLoaded = target?.kind === "plugin" && isPresetLoaded(song, target.pluginId, plugin, item.params);
+          const isLoaded = isPatch(item)
+            ? forPatch.kind === "track" && isPatchLoaded(song, forPatch.trackId, item.devices, [...plugins.values()])
+            : isPresetOn(item);
           if (item.userId && renamingId === item.userId) {
             return (
               <div key={row.key} {...common} className="daw-presets__row">
@@ -271,7 +343,9 @@ const Browser: React.FC<BrowserProps> = ({
                   ariaLabel={`Rename ${item.name}`}
                   className="daw-presets__rename"
                   onCommit={(name) => {
-                    if (name.trim() !== item.name) void controller.renamePreset(item.userId!, name);
+                    if (name.trim() === item.name) return;
+                    if (isPatch(item)) void patches.rename(item.userId!, name);
+                    else void controller.renamePreset(item.userId!, name);
                   }}
                   onClose={() => {
                     setRenamingId(null);
@@ -287,7 +361,8 @@ const Browser: React.FC<BrowserProps> = ({
               {...common}
               className={`daw-presets__row ${isActive ? "daw-presets__row--active" : ""} ${isLoaded ? "daw-presets__row--loaded" : ""}`}
               aria-current={isLoaded || undefined}
-              aria-disabled={!isEditor}
+              // A viewer can still hear an instrument.
+              aria-disabled={!isEditor && !isPatch(item) && plugins.get(item.pluginUri)!.category !== "instrument"}
               draggable={isEditor}
               onDragStart={
                 isEditor
@@ -300,13 +375,15 @@ const Browser: React.FC<BrowserProps> = ({
                       }
                       if (e.dataTransfer) e.dataTransfer.effectAllowed = "copy";
                       startDrag(
-                        {
-                          kind: "browser_item",
-                          pluginUri: item.pluginUri,
-                          category: plugin.category,
-                          presetParams: item.params,
-                          presetName: item.name,
-                        },
+                        isPatch(item)
+                          ? { kind: "patch", name: item.name, devices: item.devices }
+                          : {
+                              kind: "browser_item",
+                              pluginUri: item.pluginUri,
+                              category: plugins.get(item.pluginUri)!.category,
+                              presetParams: item.params,
+                              presetName: item.name,
+                            },
                         e.dataTransfer,
                       );
                     }
@@ -327,6 +404,7 @@ const Browser: React.FC<BrowserProps> = ({
               <span className="daw-presets__name daw-ellipsis" data-tip={item.name.length > 24 ? item.name : undefined}>
                 {item.name}
               </span>
+              {isPatch(item) && !item.userId && <span className="daw-presets__kind">Patch</span>}
               {item.userId && (
                 <button
                   type="button"
@@ -348,6 +426,7 @@ const Browser: React.FC<BrowserProps> = ({
       </div>
       <Target
         snapshot={snapshot}
+        patchTarget={active?.kind === "patch" ? forPatch : undefined}
         target={active?.kind === "preset" ? targets.get(active.item.pluginUri) : undefined}
         plugin={active?.kind === "preset" ? plugins.get(active.item.pluginUri) : undefined}
       />
@@ -355,15 +434,18 @@ const Browser: React.FC<BrowserProps> = ({
   );
 };
 
-/** Says where the marked preset goes, before it does. */
+/** Says where the marked sound goes, before it does. */
 const Target: React.FC<{
   snapshot: DawUiSnapshot;
+  patchTarget: ReturnType<typeof patchTarget> | undefined;
   target: ReturnType<typeof presetTarget> | undefined;
   plugin: PluginDescriptorDto | undefined;
-}> = ({ snapshot: { role, song }, target, plugin }) => {
+}> = ({ snapshot: { role, song }, patchTarget: forPatch, target, plugin }) => {
   let text = "";
   if (role !== "editor") text = "View only";
-  else if (target && plugin) {
+  else if (forPatch) {
+    text = forPatch.kind === "track" ? `Replaces all on ${song.tracks[forPatch.trackId].name}` : "Makes a new track";
+  } else if (target && plugin) {
     if (target.kind === "plugin") text = `${song.tracks[target.trackId].name} · ${plugin.name}`;
     else if (target.kind === "add") text = `Adds ${plugin.name} to ${song.tracks[target.trackId].name}`;
     else if (target.kind === "new_track") text = "Makes a new track";

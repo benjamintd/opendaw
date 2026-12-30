@@ -9,6 +9,7 @@ pub mod drum_kit;
 pub mod entities;
 pub mod limits;
 pub mod packs;
+pub mod patches;
 pub mod plugins;
 pub mod presets;
 pub mod quantize;
@@ -20,6 +21,7 @@ pub use entities::{
     AudioAsset, AutomationPoint, AutomationTarget, Clip, ClipKind, Marker, Note, PluginInstance,
     Route, SongMeta, SongState, TempoEvent, Track,
 };
+pub use patches::{FactoryPatch, factory_patches};
 pub use plugins::{
     BUILTIN_PLUGINS, ParamDescriptor, ParamUnit, PluginCategory, PluginDescriptor, find_builtin,
     takes_sidechain,

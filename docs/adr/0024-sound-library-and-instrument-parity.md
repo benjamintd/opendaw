@@ -1,6 +1,6 @@
 # PRD 0024: Sound Library & Instrument Parity (Ableton Live Lite & GarageBand Bar)
 
-- **Status:** In Progress (Phase 2 shipped)
+- **Status:** In Progress (Phases 2 & 3 shipped)
 - **Date:** 2026-12-30
 - **Builds on:** ADR 0003 (`<= 100 MiB` WASM RAM, `SharedArrayBuffer` sample packs), ADR 0004 (`PluginDescriptor`), ADR 0009 (MIDI instruments & open-source licensing rules), PRD 0014 (`daw-analysis` onset detector & YIN pitch tracker), PRD 0016 (Built-in FX, `LeftPane` browser, `daw://builtin/sampler`, `tools/packs/`), PRD 0018 (DnD FX), PRD 0019 (MIDI FX), PRD 0022 (Spectrum)
 
@@ -73,7 +73,7 @@ Upgrade `daw://builtin/synth` with additive, backward-compatible parameters (def
   - **Pads & Strings (20+):** Warm Juno, Lush Supersaw Pad, Solina Strings, Lo-Fi Tape Pad, Shimmer Swell, Dark Cinema Drone...
   - **Keys, Plucks, Brass & FX/Risers (40+):** Classic Organ, Clavinet Synth, Harp Pluck, Mallet Bell, White Noise Riser, Downlifter, Sub Drop, Sweep Impact...
 
-### Phase 3 — Category-First Sound Browser & Multi-Plugin Channel-Strip "Patches"
+### Phase 3 — Category-First Sound Browser & Multi-Plugin Channel-Strip "Patches" *(Built — BEN-86)*
 
 Close the UX gap with GarageBand's Library and Ableton's Instrument Racks with **zero CRDT schema changes**:
 - **Musical Category Browser in `LeftPane`:** Top-level musical categories (`Bass`, `Drums`, `Keys`, `Strings`, `Brass`, `Guitars`, `Leads`, `Pads`, `Plucks`, `FX & Risers`, `Audio Effects`, `MIDI Effects`, `Grooves`) alongside `By Plugin` view.
@@ -83,6 +83,14 @@ Close the UX gap with GarageBand's Library and Ableton's Instrument Racks with *
   - **`Save Patch`** button on a track header/FX chain saves the track's full instrument + FX chain to local `PresetStore` (and D1 once PRD 0010 ships).
   - **`daw patch list` & `daw patch apply <name> --track <t> [--push]`** in `daw-cli`.
 - **Click-to-Audition Preview:** Selecting/hovering a sound in `LeftPane` can trigger a brief deterministic preview note/chord on the focused instrument so users hear sounds immediately while browsing.
+
+**As built:**
+
+- 30 factory patches, from the plugins and sample packs of today: the guitars start from `Acoustic Guitar` and the strings and brass from the synth. Phase 1's packs can take their place. A patch names a factory preset for each device and the values it changes. `factory_presets.rs` holds each whole patch to `-19 LUFS` within 1.5 dB, below `-1 dBTP`.
+- Presets keep their own category; `web/src/state/soundCategories.ts` maps it to a role. A category with nothing in it is not shown, so `MIDI Effects` and `Grooves` appear with their first entry.
+- A click replaces every plugin of the selected instrument track, or makes a track. Plugins are marked deleted, not reused, so undo brings back their automation too. Stepping with the arrow keys only plays patches; presets are still swapped in.
+- `Save Patch…` is in the FX panel's header. User patches are in the browser's storage under a key of their own (`garageblood:patches:v1`), as an open tab of an older version would drop them from the presets' key. Samples on drum pads and sidechain sources are not saved.
+- A preview is a few notes in a one-track song of its own, which a worker renders with the exporter's engine and the page plays beside the worklet. It never reaches the song. It is silent while the song plays or records, for effects, and when turned off.
 
 ### Phase 4 — Chromatic & Slicing User Sampler (`daw://builtin/simpler`, Ableton Simpler Parity)
 

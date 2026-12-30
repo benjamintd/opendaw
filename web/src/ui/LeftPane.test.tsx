@@ -200,6 +200,7 @@ describe("preset browser", () => {
 
   it("searches all words, and unfolds and folds with the arrow keys", async () => {
     const { row, key, tree } = await mount();
+    fireEvent.click(screen.getByRole("button", { name: "By Plugin" }));
     const names = () => within(tree()).queryAllByRole("treeitem").map((r) => r.querySelector(".daw-ellipsis")!.textContent);
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "synth BELL tine" } });
     expect(names()).toEqual(["Synth", "Keys & Bells", "DX Tine Bell"]);

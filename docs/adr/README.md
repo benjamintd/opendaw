@@ -46,7 +46,7 @@ We design **TigerStyle**: safety, performance, and developer experience—in tha
 | [0021](./0021-midi-mapping-and-automation-recording.md) | PRD: MIDI Controller Mapping (MIDI Learn) & Hardware Automation Recording | **Implemented** |
 | [0022](./0022-spectrum-analyzer-and-eq-viewer.md) | PRD: Real-Time Spectrum Analyzer — EQ4 Overlay & Standalone `Spectrum` Utility | **Implemented** |
 | [0023](./0023-multiplayer-presence-and-follow.md) | PRD: Multiplayer Presence, Collaborator Cursors & Follow Mode | **Implemented** |
-| [0024](./0024-sound-library-and-instrument-parity.md) | PRD: Sound Library & Instrument Parity (Ableton Live Lite & GarageBand Bar) | **Phase 2 implemented** (Synth v2 + 104 presets); phases 1, 3–5 proposed |
+| [0024](./0024-sound-library-and-instrument-parity.md) | PRD: Sound Library & Instrument Parity (Ableton Live Lite & GarageBand Bar) | **Phases 2 & 3 implemented** (Synth v2 + 104 presets; sound browser & patches); phases 1, 4–5 proposed |
 
 ---
 

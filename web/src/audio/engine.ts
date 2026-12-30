@@ -14,8 +14,9 @@ import {
   type SpectrumTapReader,
   type TelemetryView,
 } from "../contracts/types.ts";
-import { AudioTooLongError, type AudioEnginePort } from "../contracts/ports.ts";
+import { AudioTooLongError, type AudioEnginePort, type AuditionRequest } from "../contracts/ports.ts";
 import { decodeTo48k } from "./decode.ts";
+import { AuditionPlayer } from "./audition/auditionPlayer.ts";
 import { startOnsetAnalysis, type AssetRange } from "./onsets/onsetJob.ts";
 import type { FromIo, IoCall, IoResults, ToIo } from "./io/messages.ts";
 import { CommandProducer, encodeCommand } from "./shared/commands.ts";
@@ -100,6 +101,7 @@ export class BrowserAudioEngine implements AudioEnginePort {
   private runtime: Runtime | null = null;
   private getAuthToken: () => string = () => "";
   private server = { apiBaseUrl: "", songId: "" };
+  private auditions: AuditionPlayer | null = null;
   private input: OpenInput | null = null;
   /** Bumped by every open/close, so a slow permission prompt cannot reopen a closed input. */
   private inputGeneration = 0;
@@ -535,6 +537,17 @@ export class BrowserAudioEngine implements AudioEnginePort {
     return startOnsetAnalysis({ ...range, ...this.server, token: this.getAuthToken() }, onProgress);
   }
 
+  audition(request: AuditionRequest): void {
+    if (!this.runtime) return;
+    this.auditions ??= new AuditionPlayer(this.runtime.ctx);
+    void this.resume().catch(() => undefined);
+    this.auditions.play({ ...request, ...this.server, token: this.getAuthToken() });
+  }
+
+  stopAudition(): void {
+    this.auditions?.stop();
+  }
+
   onPackProgress(cb: (progress: PackProgress) => void): () => void {
     this.packListeners.add(cb);
     for (const progress of this.packProgress.values()) cb(progress);
@@ -756,6 +769,8 @@ export class BrowserAudioEngine implements AudioEnginePort {
       this.flushTimer = null;
     }
     const { ctx, node, worker } = this.runtime;
+    this.auditions?.dispose();
+    this.auditions = null;
     this.runtime = null;
     this.suspendedByIdle = false;
     this.hiddenAtWallMs = null;
