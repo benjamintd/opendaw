@@ -231,7 +231,7 @@ describe("sampler editor", () => {
         descriptor={changes.descriptor ?? descriptor("sampler")}
         valueOf={(p) => p.default}
         isEditor
-        autoAccent={null}
+        autoAccent="#fff"
         packProgress={{}}
         timeline={timeline}
         packs={changes.packs}

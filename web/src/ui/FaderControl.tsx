@@ -6,6 +6,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { PreviewTarget } from "../contracts";
 import type { DawController } from "../state/dawStore";
+import { useControlMenu } from "./controlMenu";
 import { formatDb, formatPan, parseDb, parsePan, parseParamValue } from "./meters";
 import { clamp01, stepDragNorm, type TaperCurve } from "./tapers";
 
@@ -166,7 +167,7 @@ export interface FaderControlProps {
   disabled?: boolean;
   showReadout?: boolean;
   testId?: string;
-  /** Non-null when this control has active automation points and Automation View is off. */
+  /** Set when this control has automation points. */
   automatedColor?: string | null;
 }
 
@@ -194,6 +195,7 @@ export const FaderControl: React.FC<FaderControlProps> = ({
   const pointerRef = useRef<{ id: number; coord: number } | null>(null);
   const keyDragRef = useRef(false);
   const vertical = orientation === "vertical";
+  const onContextMenu = useControlMenu(controller, target);
 
   const effectiveParse = useMemo(() => {
     if (parseValue) return parseValue;
@@ -328,6 +330,7 @@ export const FaderControl: React.FC<FaderControlProps> = ({
         e.stopPropagation();
       }}
       onClick={(e) => e.stopPropagation()}
+      onContextMenu={onContextMenu}
     >
       {automatedColor && (
         <span

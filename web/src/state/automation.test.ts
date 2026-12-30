@@ -167,13 +167,12 @@ describe("Automation indexing, evaluation, and controller mutations (PRD 0012 Ph
     expect(seen.at(-1)).toBeCloseTo(0, 4);
   });
 
-  it("allows viewer to toggle automation view and switch lanes, but blocks edits", async () => {
+  it("allows viewer to open automation lanes and switch them, but blocks edits", async () => {
     const { controller, sync, track } = await bootHarness({ sync: { role: "viewer" } });
     const drums = track("Drums");
-    controller.toggleAutomationView();
-    expect(controller.getSnapshot().automationViewOpen).toBe(true);
-    controller.setTrackAutomationLane(drums.id, `track_pan:${drums.id}`);
-    expect(controller.getSnapshot().automationLaneByTrack[drums.id]).toBe(`track_pan:${drums.id}`);
+    controller.toggleAllAutomationLanes();
+    controller.replaceAutomationLane(drums.id, `track_gain:${drums.id}`, `track_pan:${drums.id}`);
+    expect(controller.getSnapshot().automationLanes.get(drums.id)!.map((l) => l.key)).toEqual([`track_pan:${drums.id}`]);
 
     const created = await controller.addAutomationPoint({ type: "track_gain", value: drums.id }, 0, -6);
     expect(created).toBeNull();
@@ -196,6 +195,6 @@ describe("Automation indexing, evaluation, and controller mutations (PRD 0012 Ph
       shiftKey: false,
     });
     expect(consumed).toBe(true);
-    expect(controller.getSnapshot().automationViewOpen).toBe(false);
+    expect(controller.getSnapshot().automationLanes.size).toBe(0);
   });
 });

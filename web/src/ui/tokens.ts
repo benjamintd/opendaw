@@ -107,6 +107,7 @@ export const LAYOUT = {
   laneHeightDefault: 72,
   laneHeightExpanded: 120,
   takeLaneHeight: 40,
+  automationLaneHeight: 56,
   clipHeaderHeight: 16,
   bottomDockHeight: 260,
   bottomDockNotesHeight: 340,

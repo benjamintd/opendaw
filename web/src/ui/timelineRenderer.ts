@@ -9,7 +9,6 @@ import {
   type CursorSurface,
   type EntityId,
   type PeerStateDto,
-  type PluginDescriptorDto,
   type PresenceDto,
   type SongStateDto,
   type TelemetryView,
@@ -21,7 +20,7 @@ import type { TakenNote } from "../state/notes";
 import { trackAudibility } from "../state/tracks";
 import { drawAutomationLanes } from "./automationLane";
 import type { LiveWaveform } from "./liveWaveform";
-import type { SubRow } from "./rowLayout";
+import type { TakeRow } from "./rowLayout";
 import { formatDb } from "./meters";
 import { drawQuantizeMarkers } from "./quantizeMarkers";
 import { drawTempoLane } from "./tempoLane";
@@ -185,7 +184,6 @@ export interface TimelineScene {
   hoveredTempoTick: number | null;
   hoveredAutomationPointId?: EntityId | null;
   automationIndex?: AutomationIndex;
-  pluginDescriptors?: readonly PluginDescriptorDto[];
   nowMs: number;
   dtSec?: number;
   cursorStates?: Map<ActorId, SmoothedCursor>;
@@ -213,14 +211,13 @@ export function drawTimeline(ctx: CanvasRenderingContext2D, scene: TimelineScene
   drawGrid(ctx, scene, view.lanesTopPx, h);
   const samplesAtPx = sampleColumns(view);
   for (const box of layoutClips(view, snap.song, scene.draft)) drawClip(ctx, scene, box, samplesAtPx);
-  for (const { subRows } of view.rows.tracks) for (const row of subRows) drawTakeRow(ctx, scene, row, samplesAtPx);
+  for (const { subRows } of view.rows.tracks) {
+    for (const row of subRows) if (row.kind === "take") drawTakeRow(ctx, scene, row, samplesAtPx);
+  }
   drawLiveTake(ctx, scene, samplesAtPx);
-  if (snap.automationViewOpen && scene.automationIndex && scene.pluginDescriptors) {
+  if (scene.automationIndex) {
     drawAutomationLanes(ctx, {
       view,
-      song: snap.song,
-      laneByTrack: snap.automationLaneByTrack,
-      descriptors: scene.pluginDescriptors,
       index: scene.automationIndex,
       selectedIds: snap.selectedAutomationIds,
       draft: scene.draft.automation,
@@ -325,7 +322,7 @@ function drawClip(
     ctx.fillStyle = COLORS.surface.bg1;
     ctx.fillRect(x, y, w, h);
   }
-  if (clip.mute || soloDimmed || snap.automationViewOpen) ctx.globalAlpha = ALPHAS.muted;
+  if (clip.mute || soloDimmed) ctx.globalAlpha = ALPHAS.muted;
   ctx.beginPath();
   ctx.rect(x, y, w, h);
   ctx.clip();
@@ -361,7 +358,6 @@ function drawClip(
     drawFade(ctx, x + w, box.fadeOutX, bodyY, bodyH);
   }
   if (
-    !snap.automationViewOpen &&
     hasClipGainLine(box) &&
     (isSelected || scene.hoveredClipId === clip.id || Math.abs(box.gainDb) > 0.05 || scene.draft.clipGain?.clipId === clip.id)
   ) {
@@ -448,7 +444,7 @@ function drawClip(
 function drawTakeRow(
   ctx: CanvasRenderingContext2D,
   scene: TimelineScene,
-  row: SubRow,
+  row: TakeRow,
   samplesAtPx: Float64Array,
 ): void {
   const { snap, view, draft } = scene;
