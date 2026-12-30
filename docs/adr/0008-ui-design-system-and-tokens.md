@@ -27,7 +27,7 @@ Every component in `web/src/ui/**` MUST obey these hard copy rules:
 1. **Zero explanatory prose in persistent chrome.** Never render helper sentences, welcome copy, or instructional subtitles (`"Drag clips here"`, `"Click Record to start overdubbing"`, `"Adjust EQ bands below"`).
 2. **Universal DAW micro-abbreviations & icons only:**
    - Track toggles: **`M`** (Mute), **`S`** (Solo), **`R`** (Record Arm), **`I`** (Input Monitor).
-   - Transport buttons: pure vector glyphs (`|<`, `■`, `▶`, `●`, Loop arrows, Metronome icon + gain chevron, `1234` count-in cycle `0|1|2`) — **zero text labels**.
+   - Transport buttons: pure vector glyphs (`|<`, `■`, `▶`, `●`, Loop arrows, Metronome icon joined with a menu for its volume and the count-in) — **zero text labels**, except `Auto` and `Keys`.
    - Inline numeric readouts carry physical units directly:
      - `Db`: `-3.5 dB` (`<= -96.0 dB` displays `-∞ dB`)
      - `Hz`: `100 Hz` (`>= 1000 Hz` displays `1.20 kHz`)
@@ -55,8 +55,8 @@ The viewport is locked to `100vw × 100vh; overflow: hidden` on a strict **`4 px
 
 ```text
 ┌────────────────────────────────────────────────────────────────────────────────────────┐
-│ TOP TRANSPORT BAR (40 px fixed; [Title] has min-width: 0; text-overflow: ellipsis)     │
-│ [Title][↩ ↪] │ [|< ■ ▶ ●] [005.1.000 | 120.00 | 4/4] [1234 ▲▾ ⟳ LL] [1/16] │ [Peers][● 1.2ms|N/A][Mix FX Act ⚙]
+│ TOP TRANSPORT BAR (44 px fixed; [Title] has min-width: 0; text-overflow: ellipsis)     │
+│ [Title][↩ ↪] │ [|< ■ ▶ ● Auto] 5.1.000 120.00 4/4 [▲▾][⟳][C3▾][1/16▾] │ [LL][Peers][● 1.2 ms][▁ ▕ ⇪ …]
 ├────────────────────┬────────────────────────────────────────────────────┬──────────────┤
 │ HEADER BAR (24 px) │ TIME RULER (24 px; top 8 px loop brace)            │ RIGHT DRAWER │
 │ [+ Track] [S M L]  │   1        2        3        4        5            │ (0 | 280 px) │
@@ -81,7 +81,7 @@ The viewport is locked to `100vw × 100vh; overflow: hidden` on a strict **`4 px
 #### Frozen Layout Dimensions & Pixel-Sync Rules
 | Region / Control | Dimension | Notes |
 | :--- | :--- | :--- |
-| Top Transport Bar | `40 px` height | Single dense row; `[Title]` truncates with ellipsis (`min-width: 0`) so bar never wraps at `1024 px`. |
+| Top Transport Bar | `44 px` height | Single row of `28 px` controls: how to play in the middle, what is on screen at the right. One toggle per panel; the tabs are in the panels. `…` holds what is seldom changed (low latency, cursors, audio setup). A mode that changes the sound, such as `LL`, still shows in the bar while it is on. `[Title]` truncates with ellipsis (`min-width: 0`) so bar never wraps at `1024 px`. |
 | Top-Left Header Spacer | `24 px` height | Matches Time Ruler height (`24 px`) pixel-for-pixel; houses `+ Track` and lane-height toggle `S/M/L` (`44/72/120 px`). |
 | Track Header Column | `240 px` default (`200–320 px` resizable) | Left `3 px` track-color strip; synchronized vertical `scrollTop` read inside single `rAF` loop (zero frame shear). |
 | Track Lane Height | `72 px` default (`44 px` compact / `120 px` expanded) | `44 px` = 1 row (Name + `M/S/R/I` + mini meter); `72 px` = 2 rows (Row 1: Name + `M/S/R/I`; Row 2: Fader + dB + Pan + `Ch1` badge if `R`-armed); `120 px` adds Output Bus & Sends. |
@@ -97,8 +97,8 @@ The viewport is locked to `100vw × 100vh; overflow: hidden` on a strict **`4 px
 | Mini Track Meter (Header) | `4 px` × 2 channels (`1 px` gap) | Right-aligned inside track header; driven by shared 60 Hz `rAF` loop. |
 
 **Transport LCD & Count-In Formatting:**
-- Displays `BBB.b.ttt` (`PPQ = 960`, ticks `000..959`, bars/beats adaptive to `SongMeta.time_sig_num / time_sig_den`).
-- During Count-In (`captureState === 1`, `transportSample < 0`), displays negative bar countdown (`-001.1.000`) plus a clean centered Canvas beat overlay (`1 — 2 — 3 — 4`).
+- Displays `B.b.ttt` without zeros in front (`PPQ = 960`, ticks `000..959`, bars/beats adaptive to `SongMeta.time_sig_num / time_sig_den`).
+- During Count-In (`captureState === 1`, `transportSample < 0`), displays negative bar countdown (`-1.1.000`) plus a clean centered Canvas beat overlay (`1 — 2 — 3 — 4`).
 
 ---
 
@@ -169,7 +169,7 @@ Numeric base tokens (`--alpha-06`..`--alpha-92`) with semantic aliases; every CS
 #### F. Shared Controls (`web/src/ui/controls/`)
 
 1. No native `<select>` or `<input type="range">`. Use `Select`, `Slider`, `FaderControl` for a shared parameter, and `PanKnob` for every pan.
-2. One set of states: rest, hover, pressed, focus, on, disabled. **On is a light fill** (or the color with that meaning), never a blue outline: blue outlines are focus.
+2. One set of states: rest, hover, pressed, focus, on, disabled. **On is a light fill** (or the color with that meaning), never a blue outline: blue outlines are focus. The toggles that show or hide a panel get a quiet fill instead, since they do not change the song.
 3. Things that are used together share one shape: `ButtonGroup`, `SplitButton` (a button and its settings), `SegmentedControl` (one of a few).
 4. The gestures of all sliders are in `useDragValue`: drag, `Shift` for fine, arrows, Page Up/Down, Home/End, double-click to reset. A drag reads the layout once, on the press, and renders nothing through React.
 5. A list closes on a choice, `Escape`, a press elsewhere or a scroll, and its keys never reach the app's shortcuts.

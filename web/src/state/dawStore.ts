@@ -107,7 +107,7 @@ import {
 import { historyLabel } from "./historyLabel";
 import { audioTakeWrites, droppedNotice, heardTick, takeLoopAt, type TakeLoop } from "./loopTakes";
 import { NoteEditor } from "./noteEditor";
-import { ALL_MIDI_INPUTS, DEFAULT_KEYS_OCTAVE, NoteInput, type MidiInputInfo, type MidiStatus } from "./noteInput";
+import { ALL_MIDI_INPUTS, DEFAULT_KEYS_OCTAVE, DEFAULT_KEYS_VELOCITY, NoteInput, type MidiInputInfo, type MidiStatus } from "./noteInput";
 import { DRUMS_URI, SAMPLER_URI, SYNTH_URI, instrumentUri, pitchRangeOf, trackNotes } from "./notes";
 import { AudioQuantizer, type AudioQuantizePreview } from "./audioQuantize";
 import { MIN_SWIPE_SAMPLES, crossfadeOf, fragmentWrites, planSwipe } from "./comp";
@@ -136,6 +136,7 @@ export type DockTab = "mixer" | "fx" | "notes";
 /** What the `+` buttons add. An instrument is a MIDI track with its plugin. */
 export type NewTrackKind = "audio" | "bus" | "synth" | "piano" | "drums";
 export type RightDrawerTab = "activity" | "audio" | "export";
+export type CountInBars = 0 | 1 | 2;
 export type ActivitySubTab = "history" | "tokens";
 
 /**
@@ -183,7 +184,7 @@ export interface DawUiSnapshot {
   takeLoop: TakeLoop | null;
   /** Track that shows the live waveform, until the take's clip replaces it. */
   liveTakeTrackId: EntityId | null;
-  countInBars: 0 | 1 | 2;
+  countInBars: CountInBars;
   loopEnabled: boolean;
   loopStartSample: number;
   loopEndSample: number;
@@ -565,7 +566,7 @@ export class DawController {
       audioQuantize: null,
       keysEnabled: false,
       keysOctave: DEFAULT_KEYS_OCTAVE,
-      keysVelocity: 100,
+      keysVelocity: DEFAULT_KEYS_VELOCITY,
       midiStatus: "off",
       midiInputs: [],
       midiInputId: ALL_MIDI_INPUTS,
@@ -1579,10 +1580,8 @@ export class DawController {
     this.updateState({ metronomeGain: clamped });
   }
 
-  cycleCountInBars(): void {
-    const next: 0 | 1 | 2 =
-      this.state.countInBars === 0 ? 1 : this.state.countInBars === 1 ? 2 : 0;
-    this.updateState({ countInBars: next });
+  setCountInBars(countInBars: CountInBars): void {
+    this.updateState({ countInBars });
   }
 
   setSnapGrid(snapGrid: SnapGrid): void {

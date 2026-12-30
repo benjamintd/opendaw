@@ -28,7 +28,7 @@ import { LiveWaveform } from "./liveWaveform";
 import { addTrackItems, automationLaneMenuItems, automationMenuItems, clipMenuItems, rulerMenuItems, tempoMenuItems } from "./menus";
 import type { MeterRegistry } from "./meterRegistry";
 import { takesInRow, type TakeRow } from "./rowLayout";
-import { formatAudioLoad, formatLcdTime } from "./meters";
+import { formatAudioLoad, formatPosition } from "./meters";
 import { tempoChangeAt, tempoMapOf } from "../state/tempoChanges";
 import { stepDragNorm } from "./tapers";
 import { draggedBpmMilli } from "./tempoLane";
@@ -180,7 +180,7 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
         // Count in to the punch-in point, wherever in the song that is.
         const origin = telemetry.captureState === 1 ? controller.crdt.sampleToTick(snap.punchInSample) : 0;
         const { time_sig_num, time_sig_den } = snap.song.meta;
-        lcdTimeRef.current.textContent = formatLcdTime(tick - origin, time_sig_num, time_sig_den);
+        lcdTimeRef.current.textContent = formatPosition(tick - origin, time_sig_num, time_sig_den);
       }
       if (audioLoadRef.current) {
         audioLoadRef.current.textContent = formatAudioLoad(snap.hasPerfTimer ? telemetry.quantumUsMax : -1);

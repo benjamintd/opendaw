@@ -1,11 +1,12 @@
-/** Tempo and time signature pickers in the transport LCD. */
+/** Tempo and time signature pickers in the top bar. */
 
 import React, { useEffect, useRef, useState } from "react";
 import { MAX_BPM_MILLI, MIN_BPM_MILLI } from "../contracts";
 import { MAX_TIME_SIG_NUM, TIME_SIG_DENS, type DawController, type DawUiSnapshot } from "../state/dawStore";
 import { tempoChangeAt } from "../state/tempoChanges";
-import { Popover } from "./controls";
 import { isTempoLaneOpen } from "./tempoLane";
+import { Button, IconButton } from "./controls/Button";
+import { PopoverButton } from "./controls/PopoverButton";
 import { Select } from "./controls/Select";
 
 const TAP_RESET_MS = 2_000;
@@ -37,20 +38,21 @@ export function tappedBpmMilli(tapsMs: readonly number[]): number | null {
 export const TempoPicker: React.FC<TempoControlsProps> = ({ controller, snapshot }) => {
   const { tick, bpmMilli } = tempoChangeAt(snapshot.song, snapshot.tempoTick);
   const text = (bpmMilli / 1000).toFixed(2);
-  if (snapshot.role !== "editor") return <span className="daw-lcd__meta">{text}</span>;
+  if (snapshot.role !== "editor") return <span className="daw-position__tempo">{text}</span>;
   const laneOpen = isTempoLaneOpen(snapshot);
   return (
-    <Popover label={text} tip="Tempo" className="daw-lcd__btn" testId="tempo-picker">
+    <PopoverButton
+      quiet
+      label="Tempo"
+      display={<span className="daw-position__tempo">{text}</span>}
+      className="daw-position__btn"
+      testId="tempo-picker"
+    >
       <TempoEditor controller={controller} tick={tick} locked={snapshot.recordingPhase !== "idle"} />
-      <button
-        type="button"
-        className={`daw-btn ${laneOpen ? "daw-btn--tab-active" : ""}`}
-        aria-pressed={laneOpen}
-        onClick={() => controller.setTempoLane(!laneOpen)}
-      >
+      <Button on={laneOpen} onClick={() => controller.setTempoLane(!laneOpen)}>
         Tempo lane
-      </button>
-    </Popover>
+      </Button>
+    </PopoverButton>
   );
 };
 
@@ -103,9 +105,9 @@ const TempoEditor: React.FC<{ controller: DawController; tick: number; locked: b
 
   return (
     <div className="daw-group">
-      <button type="button" className="daw-btn daw-btn--icon" aria-label="Slower" disabled={locked} onClick={() => nudge(-1000)}>
+      <IconButton label="Slower" disabled={locked} onClick={() => nudge(-1000)}>
         −
-      </button>
+      </IconButton>
       <input
         ref={inputRef}
         className="daw-input daw-mono daw-tempo-input"
@@ -130,13 +132,11 @@ const TempoEditor: React.FC<{ controller: DawController; tick: number; locked: b
           }
         }}
       />
-      <button type="button" className="daw-btn daw-btn--icon" aria-label="Faster" disabled={locked} onClick={() => nudge(1000)}>
+      <IconButton label="Faster" disabled={locked} onClick={() => nudge(1000)}>
         +
-      </button>
-      <button
-        type="button"
-        className="daw-btn"
-        data-tip="Tap tempo"
+      </IconButton>
+      <Button
+        tip="Tap tempo"
         disabled={locked}
         // On the press, not the release: that is when the beat is.
         onPointerDown={(e) => tap(e.timeStamp)}
@@ -145,7 +145,7 @@ const TempoEditor: React.FC<{ controller: DawController; tick: number; locked: b
         }}
       >
         Tap
-      </button>
+      </Button>
     </div>
   );
 };
@@ -153,22 +153,26 @@ const TempoEditor: React.FC<{ controller: DawController; tick: number; locked: b
 export const TimeSignaturePicker: React.FC<TempoControlsProps> = ({ controller, snapshot }) => {
   const { time_sig_num: num, time_sig_den: den } = snapshot.song.meta;
   const text = `${num}/${den}`;
-  if (snapshot.role !== "editor") return <span className="daw-lcd__meta">{text}</span>;
+  if (snapshot.role !== "editor") return <span className="daw-position__meta">{text}</span>;
   const locked = snapshot.recordingPhase !== "idle";
   return (
-    <Popover label={text} tip="Time Signature" className="daw-lcd__btn" testId="time-signature-picker">
+    <PopoverButton
+      quiet
+      label="Time Signature"
+      display={text}
+      className="daw-position__btn"
+      testId="time-signature-picker"
+    >
       <div className="daw-signatures">
         {COMMON_SIGNATURES.map(([n, d]) => (
-          <button
+          <Button
             key={`${n}/${d}`}
-            type="button"
-            className={`daw-btn daw-mono ${n === num && d === den ? "daw-btn--tab-active" : ""}`}
-            aria-pressed={n === num && d === den}
+            on={n === num && d === den}
             disabled={locked}
             onClick={() => void controller.setTimeSignature(n, d)}
           >
             {n}/{d}
-          </button>
+          </Button>
         ))}
       </div>
       <div className="daw-group">
@@ -188,6 +192,6 @@ export const TimeSignaturePicker: React.FC<TempoControlsProps> = ({ controller, 
           options={TIME_SIG_DENS.map((d) => ({ value: d, label: String(d) }))}
         />
       </div>
-    </Popover>
+    </PopoverButton>
   );
 };

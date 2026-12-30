@@ -299,8 +299,12 @@ export function parseParamValue(unit: ParamUnit, text: string, min: number): num
 
 /** Longest render quantum, or `N/A` when the engine has no timer (it reports -1). */
 export function formatAudioLoad(quantumUsMax: number): string {
-  return quantumUsMax < 0 ? "N/A" : `${(quantumUsMax / 1000).toFixed(1)}ms`;
+  return quantumUsMax < 0 ? "N/A" : `${(quantumUsMax / 1000).toFixed(1)} ms`;
 }
+
+/** The same without the zeros in front, for the top bar. */
+export const formatPosition = (...at: Parameters<typeof formatLcdTime>): string =>
+  formatLcdTime(...at).replace(/^(-?)0+/, "$1");
 
 /**
  * Formats musical time as `BBB.b.ttt` (or `-BBB.b.ttt` during negative count-in).

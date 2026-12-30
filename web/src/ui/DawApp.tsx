@@ -17,6 +17,7 @@ import { TransportBar, rateMismatchText } from "./TransportBar";
 import "./tokens.css";
 import "./styles.css";
 import "./controls/controls.css";
+import "./transportBar.css";
 
 export interface DawAppProps {
   controller: DawController;

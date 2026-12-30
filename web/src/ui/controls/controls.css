@@ -357,3 +357,8 @@
   visibility: hidden;
   content: attr(data-widest);
 }
+
+.ctl-popover-root {
+  display: inline-flex;
+  flex: none;
+}

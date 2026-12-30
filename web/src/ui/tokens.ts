@@ -161,7 +161,7 @@ export const TYPOGRAPHY = {
 } as const;
 
 export const LAYOUT = {
-  transportBarHeight: 40,
+  transportBarHeight: 44,
   rulerHeight: 24,
   tempoLaneHeight: 32,
   headerWidthDefault: 240,

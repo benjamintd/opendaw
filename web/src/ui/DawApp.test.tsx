@@ -98,7 +98,7 @@ describe("DawApp (ADR 0007 & ADR 0008)", () => {
     }
     expect(screen.getByText("+ Track")).toBeDisabled();
     expect(screen.getByTestId(`mixer-gain-${track("Drums").id}`)).toHaveAttribute("aria-disabled", "true");
-    fireEvent.click(screen.getByLabelText("Activity"));
+    fireEvent.click(screen.getByLabelText("Right panel"));
     expect(screen.queryByTestId("agent-tokens-tab")).toBeNull();
   });
 
@@ -167,7 +167,7 @@ describe("DawApp (ADR 0007 & ADR 0008)", () => {
     fireEvent.keyDown(window, { key: "z", metaKey: true, shiftKey: true });
     await waitFor(() => expect(track("Bass").mute).toBe(true));
 
-    fireEvent.click(screen.getByLabelText("Activity"));
+    fireEvent.click(screen.getByLabelText("Right panel"));
     const redone = sync.appliedBatches.at(-1)!;
     fireEvent.click(await screen.findByTestId(`revert-btn-${redone.batch_id}`));
     await waitFor(() => expect(track("Bass").mute).toBe(false));
@@ -185,7 +185,7 @@ describe("DawApp (ADR 0007 & ADR 0008)", () => {
     ]);
     const revert = vi.spyOn(sync, "revertBatch");
     fireEvent.click(screen.getByLabelText("Mute Bass"));
-    fireEvent.click(screen.getByLabelText("Activity"));
+    fireEvent.click(screen.getByLabelText("Right panel"));
     await waitFor(() => expect(screen.getByTestId("history-list")).toHaveTextContent("Whole song"));
     const button = within(screen.getByTestId("history-list")).getByRole("button");
     fireEvent.click(button);
@@ -195,7 +195,7 @@ describe("DawApp (ADR 0007 & ADR 0008)", () => {
 
   it("mints an agent token once and revokes it", async () => {
     await mount();
-    fireEvent.click(screen.getByLabelText("Activity"));
+    fireEvent.click(screen.getByLabelText("Right panel"));
     fireEvent.click(screen.getByTestId("agent-tokens-tab"));
     fireEvent.change(screen.getByLabelText("Token label"), { target: { value: "CLI Bot" } });
     fireEvent.click(screen.getByText("+ Token"));

@@ -89,7 +89,7 @@ test("a daw push shows up live, with audio, and can be reverted from the browser
   const gain = header.getByRole("slider", { name: /gain/i });
   await expect(gain).toHaveAttribute("aria-valuenow", "-17.5");
 
-  await page.getByRole("button", { name: "Activity" }).click();
+  await page.getByRole("button", { name: "Right panel" }).click();
   await page.getByRole("button", { name: "Revert Turn it down" }).click();
   await expect(gain).toHaveAttribute("aria-valuenow", "0");
   await expect(trackHeader(page, name)).toHaveCount(1);
@@ -303,7 +303,7 @@ test("a song of 7,774 writes goes in with one daw push and out with one Revert",
   expect([pushed.write_count, pushed.batch_count]).toEqual([7_774, 8]);
   await expect(trackHeader(page, "Whole")).toHaveCount(1);
 
-  await page.getByRole("button", { name: "Activity" }).click();
+  await page.getByRole("button", { name: "Right panel" }).click();
   const revert = page.getByRole("button", { name: "Revert Whole song" });
   await expect(revert).toHaveCount(1);
   await revert.click();
@@ -342,7 +342,7 @@ test("a beat and a bass line written by an agent show up and play", async ({ bro
   expect((await readHealth(page)).nanFaults).toBe(0);
 
   // One undo step for the agent's push takes all of it away again.
-  await page.getByRole("button", { name: "Activity" }).click();
+  await page.getByRole("button", { name: "Right panel" }).click();
   await page.getByRole("button", { name: "Revert Add a groove" }).click();
   await expect(trackHeader(page, "Beat")).toHaveCount(0);
 });
@@ -1014,7 +1014,7 @@ test("makes a track from a preset, steps through others, and keeps a preset of o
   await page.keyboard.press("Enter");
   await expect(page.getByLabel("Preset name")).toHaveCount(0);
   await page.setViewportSize({ width: 1280, height: 800 });
-  await page.getByRole("button", { name: "Activity" }).click();
+  await page.getByRole("button", { name: "Right panel" }).click();
   await pane.getByRole("searchbox").fill("drive");
   await row("Edge of Breakup").click();
   await expect(card).toHaveCount(2);

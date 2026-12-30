@@ -47,12 +47,12 @@ describe("automation recording in the UI (PRD 0012 §3.5)", () => {
     expect(screen.getByTestId(`auto-lane-writing-${key}`)).toBeInTheDocument();
     expect(mode).toHaveClass("daw-auto-mode--writing");
     expect(other).not.toHaveClass("daw-auto-mode--writing");
-    expect(arm).toHaveClass("daw-btn--record-active");
+    expect(arm).toHaveAttribute("data-tone", "record");
 
     await act(() => m.controller.endParamDrag(m.gain));
     expect(screen.queryByTestId(`auto-lane-writing-${key}`)).toBeNull();
     expect(mode).toHaveClass("daw-auto-mode--on");
-    expect(arm).not.toHaveClass("daw-btn--record-active");
+    expect(arm).not.toHaveAttribute("data-tone");
     expect(m.points().length).toBeGreaterThan(0);
   });
 

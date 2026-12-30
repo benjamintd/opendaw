@@ -1,21 +1,38 @@
 import React, { useState } from "react";
 import { CANONICAL_SAMPLE_RATE_HZ } from "../contracts";
-import type { DawController, DawUiSnapshot, SnapGrid } from "../state/dawStore";
-import { MAX_KEYS_OCTAVE } from "../state/noteInput";
-import { Icon, Popover } from "./controls";
+import type { CountInBars, DawController, DawUiSnapshot, SnapGrid } from "../state/dawStore";
+import { DEFAULT_KEYS_OCTAVE, DEFAULT_KEYS_VELOCITY, MAX_KEYS_OCTAVE } from "../state/noteInput";
+import type { MenuItem } from "./ContextMenu";
+import { Button, IconButton } from "./controls/Button";
+import { ButtonGroup } from "./controls/ButtonGroup";
+import { MenuButton } from "./controls/MenuButton";
+import { PopoverButton } from "./controls/PopoverButton";
+import { SegmentedControl, type Segment } from "./controls/SegmentedControl";
+import { Select, type SelectOption } from "./controls/Select";
+import { Slider } from "./controls/Slider";
+import { SplitButton } from "./controls/SplitButton";
 import { diagnosticLabel, diagnosticSubject } from "./diagnostics";
 import { Renamable } from "./InlineRename";
 import { formatPercent } from "./meters";
 import { TempoPicker, TimeSignaturePicker } from "./TempoControls";
 import { peerColor } from "./timelineRenderer";
+import { TransportIcon } from "./TransportIcons";
 
-const SNAP_OPTIONS: ReadonlyArray<[SnapGrid, string]> = [
-  ["off", "Off"],
-  ["1bar", "1 bar"],
-  ["1/4", "1/4"],
-  ["1/8", "1/8"],
-  ["1/16", "1/16"],
+const SNAP_OPTIONS: ReadonlyArray<SelectOption<SnapGrid>> = [
+  { value: "off", label: "Off" },
+  { value: "1bar", label: "1 bar" },
+  { value: "1/4", label: "1/4" },
+  { value: "1/8", label: "1/8" },
+  { value: "1/16", label: "1/16" },
 ];
+const COUNT_IN_SEGMENTS: ReadonlyArray<Segment<CountInBars>> = [
+  { value: 0, label: "Off" },
+  { value: 1, label: "1 bar" },
+  { value: 2, label: "2 bars" },
+];
+const DEFAULT_METRONOME_PERCENT = 50;
+const LOW_LATENCY_LABEL = "Low-Latency Record Mode";
+const octaveName = (octave: number) => `C${octave}`;
 const STATUS_LABEL = { synced: "Synced", syncing: "Syncing", offline: "Offline" } as const;
 const MAX_PEER_BADGES = 4;
 
@@ -40,16 +57,17 @@ export const TransportBar: React.FC<TransportBarProps> = ({ controller, snapshot
   return (
     <header className="daw-transport" data-testid="transport-bar">
       <div className="daw-transport__left">
-        <button
-          type="button"
-          className={`daw-btn daw-btn--icon ${snapshot.browserOpen ? "daw-btn--tab-active" : ""}`}
-          data-tip="Presets (Cmd+Opt+B)"
-          aria-label="Presets"
-          aria-pressed={snapshot.browserOpen}
+        <IconButton
+          size="lg"
+          quiet
+          className="daw-transport__view"
+          on={snapshot.browserOpen}
+          label="Presets"
+          tip="Presets (Cmd+Opt+B)"
           onClick={() => controller.toggleBrowser()}
         >
-          <Icon name="browser" />
-        </button>
+          <TransportIcon name="sounds" />
+        </IconButton>
         <Renamable
           name={song.meta.title}
           ariaLabel="Song title"
@@ -59,178 +77,149 @@ export const TransportBar: React.FC<TransportBarProps> = ({ controller, snapshot
           onEditingChange={setRenaming}
           onCommit={(title) => void controller.renameSong(title)}
         />
-        <button
-          type="button"
-          className="daw-btn daw-btn--icon"
-          data-tip="Undo (Cmd+Z)"
-          aria-label="Undo"
+        <IconButton
+          size="lg"
+          quiet
+          label="Undo"
+          tip="Undo (Cmd+Z)"
           disabled={!controller.sync.canUndo()}
           onClick={() => void controller.undo()}
         >
-          <Icon name="undo" />
-        </button>
-        <button
-          type="button"
-          className="daw-btn daw-btn--icon"
-          data-tip="Redo (Cmd+Shift+Z)"
-          aria-label="Redo"
+          <TransportIcon name="undo" />
+        </IconButton>
+        <IconButton
+          size="lg"
+          quiet
+          label="Redo"
+          tip="Redo (Cmd+Shift+Z)"
           disabled={!controller.sync.canRedo()}
           onClick={() => void controller.redo()}
         >
-          <Icon name="redo" />
-        </button>
+          <TransportIcon name="redo" />
+        </IconButton>
       </div>
 
       <div className="daw-transport__center">
-        <div className="daw-group">
-          <button
-            type="button"
-            className="daw-btn daw-btn--icon"
-            data-tip="Return to Start (Enter)"
-            aria-label="Return to Start"
+        <ButtonGroup label="Transport" size="lg">
+          <IconButton
+            size="lg"
+            label="Return to Start"
+            tip="Return to Start (Enter)"
             onClick={() => controller.returnToStart()}
           >
-            <Icon name="start" />
-          </button>
-          <button
-            type="button"
-            className="daw-btn daw-btn--icon"
-            data-tip="Stop (Space)"
-            aria-label="Stop"
+            <TransportIcon name="start" />
+          </IconButton>
+          <IconButton
+            size="lg"
+            label="Stop"
+            tip="Stop (Space)"
             onClick={() => isPlaying && controller.togglePlayStop()}
           >
-            <Icon name="stop" />
-          </button>
-          <button
-            type="button"
-            className={`daw-btn daw-btn--icon ${isPlaying ? "daw-btn--play-active" : ""}`}
-            data-tip="Play (Space)"
-            aria-label="Play"
-            aria-pressed={isPlaying}
+            <TransportIcon name="stop" />
+          </IconButton>
+          <IconButton
+            size="lg"
+            className="daw-transport__play"
+            on={isPlaying}
+            label="Play"
+            tip="Play (Space)"
             onClick={() => controller.togglePlayStop()}
           >
-            <Icon name="play" />
-          </button>
-          <button
-            type="button"
-            className={`daw-btn daw-btn--icon daw-btn--record ${isRecording ? "daw-btn--record-active" : ""}`}
-            data-tip={rateMismatch ?? "Record (R)"}
-            aria-label="Record"
-            aria-pressed={isRecording}
+            <TransportIcon name="play" />
+          </IconButton>
+          <IconButton
+            size="lg"
+            tone="record"
+            toned
+            on={isRecording}
+            label="Record"
+            tip={rateMismatch ?? "Record (R)"}
             disabled={!controller.canRecord() || recordingPhase === "finalizing"}
-            data-testid="transport-record-btn"
+            testId="transport-record-btn"
             onClick={() => void controller.toggleRecord()}
           >
-            <Icon name="record" />
-          </button>
-          <button
-            type="button"
-            className={`daw-btn daw-btn--sm ${
-              snapshot.automationWritingKeys.size > 0
-                ? "daw-btn--record-active"
-                : snapshot.automationArmed
-                  ? "daw-btn--tab-active"
-                  : ""
-            }`}
-            data-tip="Write Automation While Recording"
+            <TransportIcon name="record" />
+          </IconButton>
+          <Button
+            size="lg"
+            className="daw-transport__auto"
+            tone={snapshot.automationWritingKeys.size > 0 ? "record" : undefined}
+            on={snapshot.automationArmed}
             aria-label="Automation Arm"
-            aria-pressed={snapshot.automationArmed}
+            tip="Write Automation While Recording"
             disabled={snapshot.role !== "editor"}
-            data-testid="transport-automation-arm-btn"
+            testId="transport-automation-arm-btn"
             onClick={() => controller.toggleAutomationArm()}
           >
             Auto
-          </button>
-        </div>
+          </Button>
+        </ButtonGroup>
 
-        <div className="daw-lcd" data-testid="transport-lcd">
-          <span ref={lcdTimeRef} className="daw-lcd__time" data-testid="lcd-time">
-            001.1.000
+        <div className="daw-position" data-testid="transport-lcd">
+          <span ref={lcdTimeRef} className="daw-position__time" data-testid="lcd-time">
+            1.1.000
           </span>
           <TempoPicker controller={controller} snapshot={snapshot} />
           <TimeSignaturePicker controller={controller} snapshot={snapshot} />
         </div>
 
-        <div className="daw-group">
-          <button
-            type="button"
-            className={`daw-btn daw-btn--sm daw-mono ${snapshot.countInBars > 0 ? "daw-btn--tab-active" : ""}`}
-            data-tip="Count-in bars"
-            aria-label={`Count-in ${snapshot.countInBars} bars`}
-            onClick={() => controller.cycleCountInBars()}
-          >
-            1234 {snapshot.countInBars}
-          </button>
-          <button
-            type="button"
-            className={`daw-btn daw-btn--icon ${snapshot.metronomeEnabled ? "daw-btn--tab-active" : ""}`}
-            data-tip="Metronome (K)"
-            aria-label="Metronome"
-            aria-pressed={snapshot.metronomeEnabled}
-            onClick={() => controller.toggleMetronome()}
-          >
-            <Icon name="metronome" />
-          </button>
-          <Popover label={<Icon name="chevron" />} tip="Metronome Gain" className="daw-btn daw-btn--chevron">
-            <label className="daw-row">
-              <input
-                type="range"
-                min={0}
-                max={100}
-                aria-label="Metronome Gain"
-                value={Math.round(snapshot.metronomeGain * 100)}
-                onChange={(e) => controller.setMetronomeGain(Number(e.target.value) / 100)}
-              />
-              <span className="daw-mono daw-readout-percent">{formatPercent(snapshot.metronomeGain * 100)}</span>
-            </label>
-          </Popover>
-          <button
-            type="button"
-            className={`daw-btn daw-btn--icon ${snapshot.loopEnabled ? "daw-btn--loop-active" : ""}`}
-            data-tip="Loop (L)"
-            aria-label="Loop"
-            aria-pressed={snapshot.loopEnabled}
-            onClick={() => controller.toggleLoop()}
-          >
-            <Icon name="loop" />
-          </button>
-          <button
-            type="button"
-            className={`daw-btn daw-btn--sm ${snapshot.lowLatencyMode ? "daw-btn--monitor-active" : ""}`}
-            data-tip="Low-Latency Record Mode"
-            aria-label="Low-Latency Record Mode"
-            aria-pressed={snapshot.lowLatencyMode}
-            onClick={() => controller.toggleLowLatencyMode()}
-          >
-            LL
-          </button>
-          {controller.hasArmedAudioTrack() && (
-            <button
-              type="button"
-              className={`daw-btn daw-btn--icon ${controller.isTunerShowing() ? "daw-btn--tab-active" : ""}`}
-              data-tip="Tuner"
-              aria-label="Tuner"
-              aria-pressed={controller.isTunerShowing()}
-              onClick={() => controller.toggleTuner()}
-            >
-              <Icon name="tuner" />
-            </button>
-          )}
-          <KeysControl controller={controller} snapshot={snapshot} />
-          <select
-            className="daw-select daw-mono daw-snap-select"
-            aria-label="Snap grid"
-            data-tip="Snap Grid"
-            value={snapshot.snapGrid}
-            onChange={(e) => controller.setSnapGrid(e.target.value as SnapGrid)}
-          >
-            {SNAP_OPTIONS.map(([value, label]) => (
-              <option key={value} value={value}>
-                Snap: {label}
-              </option>
-            ))}
-          </select>
-        </div>
+        <SplitButton
+          size="lg"
+          className="ctl-btn--icon"
+          on={snapshot.metronomeEnabled}
+          aria-label="Metronome"
+          tip="Metronome (K)"
+          onClick={() => controller.toggleMetronome()}
+          menuLabel="Metronome Settings"
+          menu={
+            <>
+              <div className="daw-row daw-transport__setting">
+                <span>Volume</span>
+                <Slider
+                  label="Metronome Gain"
+                  value={Math.round(snapshot.metronomeGain * 100)}
+                  min={0}
+                  max={100}
+                  step={1}
+                  defaultValue={DEFAULT_METRONOME_PERCENT}
+                  formatValue={formatPercent}
+                  showValue
+                  onChange={(percent) => controller.setMetronomeGain(percent / 100)}
+                />
+              </div>
+              <div className="daw-row daw-transport__setting">
+                <span>Count-in</span>
+                <SegmentedControl<CountInBars>
+                  label="Count-in"
+                  segments={COUNT_IN_SEGMENTS}
+                  value={snapshot.countInBars}
+                  onChange={(bars) => controller.setCountInBars(bars)}
+                />
+              </div>
+            </>
+          }
+        >
+          <TransportIcon name="metronome" />
+        </SplitButton>
+        <IconButton
+          size="lg"
+          on={snapshot.loopEnabled}
+          label="Loop"
+          tip="Loop (L)"
+          onClick={() => controller.toggleLoop()}
+        >
+          <TransportIcon name="loop" />
+        </IconButton>
+        <KeysControl controller={controller} snapshot={snapshot} />
+        <Select<SnapGrid>
+          size="lg"
+          label="Snap grid"
+          tip="Snap Grid"
+          icon={<TransportIcon name="grid" />}
+          options={SNAP_OPTIONS}
+          value={snapshot.snapGrid}
+          onChange={(grid) => controller.setSnapGrid(grid)}
+        />
       </div>
 
       <div className="daw-transport__right">
@@ -239,70 +228,85 @@ export const TransportBar: React.FC<TransportBarProps> = ({ controller, snapshot
             View
           </span>
         )}
-        <button
-          type="button"
-          className={`daw-btn daw-btn--icon ${snapshot.showPeerCursors ? "daw-btn--tab-active" : ""}`}
-          data-tip={snapshot.showPeerCursors ? "Hide collaborator cursors" : "Show collaborator cursors"}
-          aria-label="Show cursors"
-          aria-pressed={snapshot.showPeerCursors}
-          data-testid="toggle-peer-cursors"
-          onClick={() => controller.toggleShowPeerCursors()}
-        >
-          <svg className="daw-icon" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-            <path d="M2.5 1.5v8l2.3-2.2 1.8 3.2 1.3-.7-1.8-3.2h3.2z" />
-          </svg>
-        </button>
+        {snapshot.lowLatencyMode && (
+          <Button
+            size="lg"
+            on
+            tone="monitor"
+            className="daw-transport__ll"
+            aria-label={LOW_LATENCY_LABEL}
+            tip="Low-Latency Record Mode is on. Click to turn it off."
+            onClick={() => controller.toggleLowLatencyMode()}
+          >
+            LL
+          </Button>
+        )}
+        {controller.hasArmedAudioTrack() && (
+          <IconButton size="lg" on={controller.isTunerShowing()} label="Tuner" onClick={() => controller.toggleTuner()}>
+            <TransportIcon name="tuner" />
+          </IconButton>
+        )}
         <Peers controller={controller} snapshot={snapshot} />
         <HealthPill snapshot={snapshot} audioLoadRef={audioLoadRef} />
+        <span className="daw-transport__line" />
         <PanelToggles controller={controller} snapshot={snapshot} />
       </div>
     </header>
   );
 };
 
-/** The computer keyboard as an instrument. */
+/** The laptop's keyboard as an instrument: on shows the octave that the keys play. */
 const KeysControl: React.FC<{ controller: DawController; snapshot: DawUiSnapshot }> = ({ controller, snapshot }) => {
   const { noteInput } = controller;
   const { keysEnabled, keysOctave, keysVelocity } = snapshot;
   return (
-    <>
-      <button
-        type="button"
-        className={`daw-btn daw-btn--sm ${keysEnabled ? "daw-btn--play-active" : ""}`}
-        data-tip="Play with computer keys (Shift+K)"
-        aria-label="Computer keys"
-        aria-pressed={keysEnabled}
-        onClick={() => noteInput.toggleKeys()}
-      >
-        Keys
-      </button>
-      <Popover label={<Icon name="chevron" />} tip="Keys Settings" className="daw-btn daw-btn--chevron">
-        <label className="daw-row">
-          <span>Octave (Z X)</span>
-          <input
-            type="range"
-            min={0}
-            max={MAX_KEYS_OCTAVE}
-            aria-label="Keys octave"
-            value={keysOctave}
-            onChange={(e) => noteInput.setKeysOctave(Number(e.target.value))}
-          />
-          <span className="daw-mono daw-readout-percent">C{keysOctave}</span>
-        </label>
-        <label className="daw-row">
-          <span>Velocity (C V)</span>
-          <input
-            type="range"
-            min={1}
-            max={127}
-            aria-label="Keys velocity"
-            value={keysVelocity}
-            onChange={(e) => noteInput.setKeysVelocity(Number(e.target.value))}
-          />
-          <span className="daw-mono daw-readout-percent">{keysVelocity}</span>
-        </label>
-      </Popover>
-    </>
+    <SplitButton
+      size="lg"
+      className="daw-transport__keys"
+      on={keysEnabled}
+      aria-label="Computer keys"
+      tip="Play with laptop keys (Shift+K)"
+      onClick={() => noteInput.toggleKeys()}
+      menuLabel="Keys Settings"
+      menu={
+        <>
+          <div className="daw-row daw-transport__setting">
+            <span>
+              Octave <kbd>Z X</kbd>
+            </span>
+            <Slider
+              label="Keys octave"
+              value={keysOctave}
+              min={0}
+              max={MAX_KEYS_OCTAVE}
+              step={1}
+              defaultValue={DEFAULT_KEYS_OCTAVE}
+              formatValue={octaveName}
+              showValue
+              onChange={(octave) => noteInput.setKeysOctave(octave)}
+            />
+          </div>
+          <div className="daw-row daw-transport__setting">
+            <span>
+              Velocity <kbd>C V</kbd>
+            </span>
+            <Slider
+              label="Keys velocity"
+              value={keysVelocity}
+              min={1}
+              max={127}
+              step={1}
+              defaultValue={DEFAULT_KEYS_VELOCITY}
+              showValue
+              onChange={(velocity) => noteInput.setKeysVelocity(velocity)}
+            />
+          </div>
+        </>
+      }
+    >
+      <TransportIcon name="keys" />
+      <span className="daw-transport__keys-label">{keysEnabled ? octaveName(keysOctave) : "Keys"}</span>
+    </SplitButton>
   );
 };
 
@@ -314,7 +318,7 @@ const Peers: React.FC<{ controller: DawController; snapshot: DawUiSnapshot }> = 
   if (others.length === 0) return null;
   const hidden = others.slice(MAX_PEER_BADGES);
   return (
-    <div className="daw-group" role="group" aria-label="Peers">
+    <div className="daw-peers" role="group" aria-label="Peers">
       {followers.length > 0 && (
         <span
           className="daw-follower-badge"
@@ -327,34 +331,28 @@ const Peers: React.FC<{ controller: DawController; snapshot: DawUiSnapshot }> = 
       )}
       {others.slice(0, MAX_PEER_BADGES).map((peer) => {
         const isFollowing = snapshot.followingActorId === peer.actor_id;
-        const color = peerColor(peer);
         return (
           <button
             key={peer.actor_id}
             type="button"
-            className={`daw-peer-badge daw-peer-badge--clickable ${peer.actor_kind === "agent" ? "daw-peer-badge--agent" : ""} ${isFollowing ? "daw-peer-badge--following" : ""}`}
-            style={
-              {
-                ...(peer.actor_kind === "agent" ? {} : { borderColor: color }),
-                "--peer-color": color,
-              } as React.CSSProperties
-            }
+            className={`daw-avatar ${isFollowing ? "daw-avatar--following" : ""}`}
+            style={{ "--peer-color": peerColor(peer) } as React.CSSProperties}
             data-testid={`peer-avatar-${peer.actor_id}`}
             aria-label={isFollowing ? `Unfollow ${peer.display_name}` : `Follow ${peer.display_name}`}
             aria-pressed={isFollowing}
             data-tip={
               isFollowing
                 ? `Following ${peer.display_name} — click to unfollow`
-                : `Follow ${peer.display_name} (${peer.role})`
+                : `Follow ${peer.display_name} (${peer.actor_kind === "agent" ? "agent, " : ""}${peer.role})`
             }
             onClick={() => controller.toggleFollowPeer(peer.actor_id)}
           >
-            {peer.actor_kind === "agent" ? "[A]" : peer.display_name.slice(0, 2).toUpperCase()}
+            {[...peer.display_name][0]?.toUpperCase()}
           </button>
         );
       })}
       {hidden.length > 0 && (
-        <span className="daw-peer-badge" data-tip={hidden.map((p) => p.display_name).join(", ")}>
+        <span className="daw-avatar daw-avatar--more" data-tip={hidden.map((p) => p.display_name).join(", ")}>
           +{hidden.length}
         </span>
       )}
@@ -370,16 +368,22 @@ const HealthPill: React.FC<{ snapshot: DawUiSnapshot; audioLoadRef: React.RefObj
   const { connectionStatus, diagnostics, xrunCount, nanGuardFaults, song } = snapshot;
   const faults = diagnostics.length + (xrunCount > 0 ? 1 : 0) + (nanGuardFaults > 0 ? 1 : 0);
   return (
-    <Popover
-      tip="Health"
-      className="daw-pill daw-mono"
+    <PopoverButton
+      size="lg"
+      quiet
+      align="end"
+      label="Health"
+      className="daw-status"
       testId="diagnostics-pill"
-      label={
+      display={
         <>
           <span className={`daw-dot daw-dot--${connectionStatus}`} />
-          <span className="daw-pill__status">{STATUS_LABEL[connectionStatus]}</span>
-          <span ref={audioLoadRef} className="daw-pill__load" data-testid="audio-load-readout">
-            {snapshot.hasPerfTimer ? "0.0ms" : "N/A"}
+          {/* All is well needs no word: only the other states are written out. */}
+          <span className={connectionStatus === "synced" ? "daw-status__hidden" : undefined}>
+            {STATUS_LABEL[connectionStatus]}
+          </span>
+          <span ref={audioLoadRef} className="daw-status__load" data-testid="audio-load-readout">
+            {snapshot.hasPerfTimer ? "0.0 ms" : "N/A"}
           </span>
           {faults > 0 && (
             <span className="daw-diag-badge" data-testid="diagnostics-count">
@@ -403,39 +407,67 @@ const HealthPill: React.FC<{ snapshot: DawUiSnapshot; audioLoadRef: React.RefObj
           </React.Fragment>
         ))}
       </div>
-    </Popover>
+    </PopoverButton>
   );
 };
 
+/** What is on screen, and the menu for what is seldom changed. */
 const PanelToggles: React.FC<{ controller: DawController; snapshot: DawUiSnapshot }> = ({ controller, snapshot }) => {
   const { dockOpen, dockTab, rightDrawerOpen, rightDrawerTab } = snapshot;
-  const button = (label: React.ReactNode, tip: string, open: boolean, onClick: () => void) => (
-    <button
-      type="button"
-      className={`daw-btn daw-btn--sm ${open ? "daw-btn--tab-active" : ""}`}
-      data-tip={tip}
-      aria-label={tip}
-      aria-pressed={open}
-      onClick={onClick}
-    >
-      {label}
-    </button>
-  );
+  const isEditor = snapshot.role === "editor";
+  const showsAudio = rightDrawerOpen && rightDrawerTab === "audio";
+  const items = (): MenuItem[] => [
+    {
+      label: LOW_LATENCY_LABEL,
+      checked: snapshot.lowLatencyMode,
+      onSelect: () => controller.toggleLowLatencyMode(),
+    },
+    { label: "Show Cursors", checked: snapshot.showPeerCursors, onSelect: () => controller.toggleShowPeerCursors() },
+    { kind: "separator" },
+    { label: "Audio Setup", checked: showsAudio, onSelect: () => controller.toggleRightDrawerTab("audio") },
+  ];
   return (
-    <div className="daw-group">
-      {button("Mix", "Mixer (1)", dockOpen && dockTab === "mixer", () => controller.toggleDockTab("mixer"))}
-      {button("FX", "FX Device Chain (2)", dockOpen && dockTab === "fx", () => controller.toggleDockTab("fx"))}
-      {button("Notes", "Notes (3)", dockOpen && dockTab === "notes", () => controller.toggleDockTab("notes"))}
-      {button("Act", "Activity", rightDrawerOpen && rightDrawerTab === "activity", () =>
-        controller.toggleRightDrawerTab("activity"),
+    <>
+      <IconButton
+        size="lg"
+        quiet
+        className="daw-transport__view"
+        on={dockOpen}
+        label="Bottom panel"
+        tip="Mixer, Effects and Notes (1, 2, 3)"
+        testId="toggle-bottom-panel"
+        onClick={() => controller.toggleDockTab(dockTab)}
+      >
+        <TransportIcon name="bottomPanel" />
+      </IconButton>
+      <IconButton
+        size="lg"
+        quiet
+        className="daw-transport__view"
+        on={rightDrawerOpen}
+        label="Right panel"
+        tip={isEditor ? "Activity, Export and Audio" : "Activity and Audio"}
+        testId="toggle-right-panel"
+        // A viewer has no Export tab to come back to.
+        onClick={() => controller.toggleRightDrawerTab(rightDrawerTab === "export" && !isEditor ? "activity" : rightDrawerTab)}
+      >
+        <TransportIcon name="rightPanel" />
+      </IconButton>
+      {isEditor && (
+        <IconButton
+          size="lg"
+          quiet
+          className="daw-transport__view"
+          on={rightDrawerOpen && rightDrawerTab === "export"}
+          label="Export (Cmd+Shift+E)"
+          onClick={() => controller.toggleRightDrawerTab("export")}
+        >
+          <TransportIcon name="export" />
+        </IconButton>
       )}
-      {snapshot.role === "editor" &&
-        button(<Icon name="export" />, "Export (Cmd+Shift+E)", rightDrawerOpen && rightDrawerTab === "export", () =>
-          controller.toggleRightDrawerTab("export"),
-        )}
-      {button(<Icon name="gear" />, "Audio Setup", rightDrawerOpen && rightDrawerTab === "audio", () =>
-        controller.toggleRightDrawerTab("audio"),
-      )}
-    </div>
+      <MenuButton size="lg" quiet className="ctl-btn--icon" aria-label="More" tip="More" items={items}>
+        <TransportIcon name="more" />
+      </MenuButton>
+    </>
   );
 };

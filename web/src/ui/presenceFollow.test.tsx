@@ -212,10 +212,14 @@ describe("Multiplayer Presence, Collaborator Cursors & Follow Mode (BEN-81, BEN-
     expect(h.sync.presenceSent.at(-1)?.cursor).toBeNull();
 
     // Show cursors toggle button works in TransportBar.
-    const toggleBtn = screen.getByTestId("toggle-peer-cursors");
-    expect(toggleBtn).toHaveAttribute("aria-pressed", "true");
-    fireEvent.click(toggleBtn);
-    expect(toggleBtn).toHaveAttribute("aria-pressed", "false");
+    const showCursors = () => {
+      fireEvent.click(screen.getByRole("button", { name: "More" }));
+      return screen.getByRole("menuitemcheckbox", { name: "Show Cursors" });
+    };
+    const item = showCursors();
+    expect(item).toBeChecked();
+    fireEvent.click(item);
+    expect(showCursors()).not.toBeChecked();
   });
 
   it("renders Track Header & DeviceCard focus dots and full Follow Mode lifecycle in DawApp", async () => {

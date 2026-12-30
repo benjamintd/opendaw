@@ -7,6 +7,7 @@ import {
   formatDb,
   formatHz,
   formatLcdTime,
+  formatPosition,
   formatMs,
   formatPan,
   linearPeakToMeterNorm,
@@ -95,6 +96,9 @@ describe("Peak Meter Math & Ballistics (ADR 0008 §2.4.1)", () => {
     expect(formatLcdTime(3840, 4, 4)).toBe("002.1.000");
     expect(formatLcdTime(-3840, 4, 4)).toBe("-001.1.000");
     expect(formatLcdTime(-960, 4, 4)).toBe("-001.4.000");
+    expect(formatPosition(0, 4, 4)).toBe("1.1.000");
+    expect(formatPosition(-960, 4, 4)).toBe("-1.4.000");
+    expect(formatPosition(99 * 3840, 4, 4)).toBe("100.1.000");
   });
 
   it("parses decibel strings including infinity forms and rejects invalid input", () => {

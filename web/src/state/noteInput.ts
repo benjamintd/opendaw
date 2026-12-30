@@ -41,6 +41,7 @@ export interface PianoKeyEvent {
 export const ALL_MIDI_INPUTS = "all";
 /** C4, middle C, on the `A` key. */
 export const DEFAULT_KEYS_OCTAVE = 4;
+export const DEFAULT_KEYS_VELOCITY = 100;
 export const MAX_KEYS_OCTAVE = 8;
 const VELOCITY_STEP = 20;
 

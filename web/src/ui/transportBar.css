@@ -1,0 +1,300 @@
+/* The top bar (ADR 0008 §2.2): one row, 28 px controls. Loaded after controls.css. */
+
+.daw-transport {
+  display: grid;
+  /* The middle stays in the middle until the right side needs the room; then the title gets shorter. */
+  grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
+  align-items: center;
+  gap: var(--sp-2);
+  height: var(--layout-transport-h);
+  min-height: var(--layout-transport-h);
+  padding: 0 10px;
+  background: var(--surface-panel);
+  border-bottom: 1px solid var(--edge-line);
+}
+
+.daw-transport__left,
+.daw-transport__center,
+.daw-transport__right {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+/* Never under the buttons beside it, whatever the window. The margin is for focus rings. */
+.daw-transport__left {
+  overflow: clip;
+  overflow-clip-margin: 4px;
+}
+
+.daw-transport__center {
+  gap: var(--sp-2);
+}
+
+.daw-transport__right {
+  justify-content: flex-end;
+}
+
+.daw-title {
+  padding: 0 var(--sp-2);
+  font-size: var(--type-title);
+  font-weight: 600;
+}
+
+.daw-icon--bar {
+  flex: none;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* What is in view is not an action that is on: a quiet fill, not the light one. */
+.daw-transport .daw-transport__view[aria-pressed="true"]:not(:disabled) {
+  background: var(--surface-control);
+  color: var(--ink-1);
+}
+
+.daw-transport .daw-transport__view[aria-pressed="true"]:hover {
+  background: var(--surface-hover);
+}
+
+.daw-transport__play[aria-pressed="false"] {
+  color: var(--ink-1);
+}
+
+.daw-transport .daw-transport__auto {
+  padding: 0 9px;
+  font-weight: 600;
+}
+
+.daw-transport .daw-transport__ll {
+  padding: 0 var(--sp-2);
+  font-weight: 600;
+}
+
+.daw-transport .daw-transport__keys {
+  padding: 0 var(--sp-2);
+}
+
+/* "Keys" and "C8" take the same room. */
+.daw-transport__keys-label {
+  min-width: 28px;
+  text-align: center;
+}
+
+.daw-transport__line {
+  width: 1px;
+  height: 16px;
+  margin: 0 var(--sp-1);
+  background: var(--edge-strong);
+}
+
+.daw-transport__setting {
+  gap: var(--sp-4);
+  width: 256px;
+}
+
+.daw-transport__setting > :first-child {
+  flex: none;
+  width: 76px;
+}
+
+.daw-transport__setting > .ctl-slider {
+  gap: 10px;
+}
+
+.daw-transport__setting kbd {
+  margin-left: var(--sp-1);
+  color: var(--ink-3);
+  font: inherit;
+  font-size: var(--type-caption);
+}
+
+/* ─── Position, tempo and time signature ─────────────────────────────────── */
+
+.daw-position {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: 0 var(--sp-1);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Room for 99 bars, so that the bar does not move while a song plays. */
+.daw-position__time {
+  min-width: 76px;
+  color: var(--ink-1);
+  font-size: var(--type-position);
+  line-height: 24px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  text-align: right;
+}
+
+.daw-position .daw-position__btn {
+  padding: 0 6px;
+  color: var(--ink-1);
+}
+
+.daw-position__tempo,
+.daw-position__meta {
+  color: var(--ink-1);
+  font-size: var(--type-label);
+  font-weight: 500;
+}
+
+.daw-position__tempo::after {
+  color: var(--ink-2);
+  font-weight: 400;
+  content: " BPM";
+}
+
+.daw-position > .daw-position__tempo,
+.daw-position > .daw-position__meta {
+  padding: 0 6px;
+}
+
+.daw-tempo-input {
+  flex: 0 0 auto;
+  width: 72px;
+  text-align: center;
+}
+
+.daw-signatures {
+  display: grid;
+  grid-template-columns: repeat(4, 44px);
+  gap: var(--sp-0-5);
+}
+
+.daw-position .ctl-popover {
+  gap: var(--sp-2);
+  padding: var(--sp-2);
+}
+
+/* The fill at rest is that of the popover, almost. */
+.daw-position .ctl-popover .ctl-btn:not([aria-pressed="true"], :active) {
+  background: var(--surface-hover);
+}
+
+/* ─── People and health ──────────────────────────────────────────────────── */
+
+.daw-peers {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.daw-avatar {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--peer-color);
+  color: var(--surface-canvas);
+  font-family: var(--font-sans);
+  font-size: var(--type-caption);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.daw-avatar:focus-visible {
+  outline: 2px solid var(--role-select);
+  outline-offset: 2px;
+}
+
+/* A ring with a gap. */
+.daw-avatar--following {
+  margin: 0 var(--sp-0-5);
+  box-shadow:
+    0 0 0 2px var(--surface-panel),
+    0 0 0 4px var(--peer-color);
+}
+
+.daw-avatar--more {
+  background: var(--surface-control);
+  color: var(--ink-2);
+  cursor: default;
+}
+
+.daw-follower-badge,
+.daw-viewer-pill {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--rad-control-sm);
+  background: var(--surface-control);
+  color: var(--ink-2);
+  font-size: var(--type-caption);
+  line-height: var(--type-caption-lh);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.daw-transport .daw-status {
+  padding: 0 var(--sp-2);
+}
+
+.daw-status__load {
+  min-width: 38px;
+  text-align: right;
+}
+
+.daw-status__hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.daw-health {
+  padding: var(--sp-1) var(--sp-2);
+  color: var(--ink-2);
+}
+
+/* ─── Narrow windows ─────────────────────────────────────────────────────── */
+
+@media (max-width: 1200px) {
+  .daw-transport__center {
+    gap: 6px;
+  }
+
+  .daw-position__tempo::after {
+    content: none;
+  }
+}
+
+@media (max-width: 1100px) {
+  .daw-transport__center {
+    gap: var(--sp-1);
+  }
+
+  .daw-title {
+    padding: 0 var(--sp-1);
+  }
+
+  .daw-position {
+    gap: 0;
+    padding: 0;
+  }
+
+  .daw-position__time {
+    min-width: 66px;
+  }
+
+  .daw-transport .ctl-select__button .daw-icon--bar,
+  .daw-transport__line {
+    display: none;
+  }
+}
