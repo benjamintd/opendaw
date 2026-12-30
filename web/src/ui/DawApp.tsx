@@ -10,6 +10,7 @@ import { MeterRegistry } from "./meterRegistry";
 import { RightDrawer } from "./RightDrawer";
 import { dispatchDawShortcut, isTextInputTarget, type ShortcutHandlers } from "./shortcuts";
 import { createTimelineLink } from "./timelineLink";
+import { peerColor } from "./timelineRenderer";
 import { TimelineCanvas } from "./TimelineCanvas";
 import { TrackHeaders } from "./TrackHeaders";
 import { TransportBar, rateMismatchText } from "./TransportBar";
@@ -78,6 +79,16 @@ export const DawApp: React.FC<DawAppProps> = ({ controller, session }) => {
       toggleDockTab: (tab) => controller.toggleDockTab(tab),
     };
     const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        !e.defaultPrevented &&
+        e.key === "Escape" &&
+        !isTextInputTarget(e.target) &&
+        controller.getSnapshot().followingActorId !== null
+      ) {
+        e.preventDefault();
+        controller.unfollowPeer();
+        return;
+      }
       if (!isTextInputTarget(e.target) && controller.noteInput.keyDown(e)) {
         e.preventDefault();
         return;
@@ -129,9 +140,13 @@ export const DawApp: React.FC<DawAppProps> = ({ controller, session }) => {
   }
 
   const common = { controller, snapshot, meterRegistry };
+  const followedLeader = snapshot.followingActorId
+    ? snapshot.peers.find((p) => p.actor_id === snapshot.followingActorId) ?? null
+    : null;
   return (
     <div
-      className="daw-shell"
+      className={`daw-shell ${followedLeader ? "daw-following-frame" : ""}`}
+      style={followedLeader ? ({ "--follow-color": peerColor(followedLeader) } as React.CSSProperties) : undefined}
       data-testid="daw-shell"
       // A clicked button must not keep the focus, or Space would press it again instead of playing.
       onMouseDown={(e) => {
@@ -201,10 +216,30 @@ export const DawApp: React.FC<DawAppProps> = ({ controller, session }) => {
 
 /** Faults and safety warnings, floating so that they never move the layout. */
 const Banners: React.FC<{ controller: DawController }> = ({ controller }) => {
-  const { inputMonitorEnabled, lastTakeOverrun, notice, sampleRateHz } = controller.getSnapshot();
+  const { inputMonitorEnabled, lastTakeOverrun, notice, sampleRateHz, followingActorId, peers } =
+    controller.getSnapshot();
   const mismatch = rateMismatchText(sampleRateHz);
+  const followedLeader = followingActorId ? peers.find((p) => p.actor_id === followingActorId) ?? null : null;
   return (
     <div className="daw-banners" role="status">
+      {followedLeader && (
+        <div
+          className="daw-follow-banner"
+          style={{ "--follow-color": peerColor(followedLeader) } as React.CSSProperties}
+          data-testid="follow-banner"
+        >
+          <span className="daw-follow-banner__dot" aria-hidden="true" />
+          <span>Following {followedLeader.display_name}</span>
+          <button
+            type="button"
+            className="daw-btn daw-btn--xs"
+            data-testid="unfollow-btn"
+            onClick={() => controller.unfollowPeer()}
+          >
+            Unfollow (Esc)
+          </button>
+        </div>
+      )}
       {mismatch && (
         <span className="daw-banner daw-banner--caution" data-testid="rate-mismatch-banner">
           {mismatch}

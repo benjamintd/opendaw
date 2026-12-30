@@ -435,4 +435,247 @@ describe("DawController & Three-Tier Client State (ADR 0007 §2.1–2.4)", () =>
     expect(aud.audibleByTrackId.get(bass.id)).toBe(false);
     expect(aud.soloDimmedByTrackId.get(bass.id)).toBe(true);
   });
+
+  describe("multiplayer presence throttling & Follow Mode (PRD 0023)", () => {
+    const LEADER_ID = "01940000-0000-4000-8000-0000000000cc";
+    const basePresence = (overrides: Partial<import("../contracts").PresenceDto> = {}): import("../contracts").PresenceDto => ({
+      playhead_sample: 0,
+      is_playing: false,
+      is_recording: false,
+      armed_track_id: null,
+      recording_range: null,
+      cursor: null,
+      ...overrides,
+    });
+
+    it("throttles cursor broadcasts to <= 15 Hz, sends 0 when idle, clears on leave, and flushes immediately on transport transitions", async () => {
+      vi.useFakeTimers();
+      const { sync, controller, track } = await bootHarness();
+      const drumsId = track("Drums").id;
+      sync.presenceSent.length = 0;
+
+      // Idle: 0 packets sent even as time passes.
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(sync.presenceSent).toHaveLength(0);
+
+      // Rapid 60 Hz pointer moves over 320 ms should be capped at <= 15 Hz (<= 6 packets).
+      for (let i = 0; i < 20; i += 1) {
+        controller.setLocalCursor({ track_id: drumsId, sample: i * 1_000, surface: "timeline" });
+        await vi.advanceTimersByTimeAsync(16);
+      }
+      await vi.advanceTimersByTimeAsync(80);
+      expect(sync.presenceSent.length).toBeLessThanOrEqual(7);
+      expect(sync.presenceSent.at(-1)?.cursor).toEqual({
+        track_id: drumsId,
+        sample: 19_000,
+        surface: "timeline",
+      });
+
+      // Idle again after trailing flush: 0 additional packets.
+      const countAfterTrail = sync.presenceSent.length;
+      await vi.advanceTimersByTimeAsync(500);
+      expect(sync.presenceSent).toHaveLength(countAfterTrail);
+
+      // Pointer leave flushes cursor: null immediately.
+      controller.clearLocalCursor("timeline");
+      expect(sync.presenceSent).toHaveLength(countAfterTrail + 1);
+      expect(sync.presenceSent.at(-1)?.cursor).toBeNull();
+
+      // Immediate flush on Play, Seek, Loop toggle, and Stop even right after a cursor update.
+      controller.setLocalCursor({ track_id: drumsId, sample: 5_000, surface: "timeline" });
+      const beforeTransport = sync.presenceSent.length;
+      controller.togglePlayStop();
+      expect(sync.presenceSent).toHaveLength(beforeTransport + 1);
+      expect(sync.presenceSent.at(-1)?.is_playing).toBe(true);
+
+      controller.seekToSample(48_000);
+      expect(sync.presenceSent).toHaveLength(beforeTransport + 2);
+      expect(sync.presenceSent.at(-1)?.playhead_sample).toBe(48_000);
+
+      controller.toggleLoop();
+      expect(sync.presenceSent).toHaveLength(beforeTransport + 3);
+      expect(sync.presenceSent.at(-1)?.loop?.enabled).toBe(true);
+
+      controller.togglePlayStop();
+      expect(sync.presenceSent).toHaveLength(beforeTransport + 4);
+      expect(sync.presenceSent.at(-1)?.is_playing).toBe(false);
+      controller.dispose();
+    });
+
+    it("mirrors leader playback, loop wrap, > 150 ms drift guard, scrub debounce, and view state", async () => {
+      vi.useFakeTimers();
+      const { audio, sync, controller, track } = await bootHarness();
+      const resumeSpy = vi.spyOn(audio, "resume");
+      const bassId = track("Bass").id;
+      const eqId = Object.keys(controller.getSnapshot().song.plugins)[0];
+      const selfId = sync.getAssignedActorId()!;
+      const viewportEvents: Array<{ sample: number; mode: string }> = [];
+      controller.subscribeFollowViewport((req) => viewportEvents.push(req));
+
+      const emitLeader = (presence: import("../contracts").PresenceDto) => {
+        sync.emitPeers([
+          { actor_id: selfId, actor_kind: "human", display_name: "You", role: "editor" },
+          { actor_id: LEADER_ID, actor_kind: "human", display_name: "Alex", role: "editor", presence },
+        ]);
+      };
+
+      // Leader is playing near end of loop [48_000, 96_000]
+      emitLeader(
+        basePresence({
+          playhead_sample: 94_000,
+          is_playing: true,
+          loop: { enabled: true, start_sample: 48_000, end_sample: 96_000 },
+          selected_track_id: bassId,
+          dock_tab: "fx",
+          focused_plugin_id: eqId,
+        }),
+      );
+
+      // 100 ms elapses before follower clicks Follow -> 4_800 samples elapsed -> wraps 94_000 + 4_800 = 98_800 -> 50_800
+      await vi.advanceTimersByTimeAsync(100);
+      audio.commands.length = 0;
+
+      expect(controller.followPeer(LEADER_ID)).toBe(true);
+      expect(resumeSpy).toHaveBeenCalled();
+      expect(controller.getSnapshot()).toMatchObject({
+        followingActorId: LEADER_ID,
+        isPlaying: true,
+        loopEnabled: true,
+        loopStartSample: 48_000,
+        loopEndSample: 96_000,
+        selectedTrackId: bassId,
+        dockOpen: true,
+        dockTab: "fx",
+        focusedPluginId: eqId,
+      });
+      expect(audio.commands).toEqual([
+        { kind: "set_loop", enabled: true, startSample: 48_000, endSample: 96_000 },
+        { kind: "seek", sample: 50_800 },
+        { kind: "play" },
+      ]);
+      expect(viewportEvents.at(-1)).toEqual({ sample: 50_800, mode: "center" });
+
+      // Small jitter (100 ms = 4,800 samples <= 7,200 drift guard) MUST NOT trigger a seek.
+      audio.commands.length = 0;
+      controller.onTelemetrySample(telemetryWith({ isPlaying: true, transportSample: 55_000 }));
+      emitLeader(
+        basePresence({
+          playhead_sample: 59_800,
+          is_playing: true,
+          loop: { enabled: true, start_sample: 48_000, end_sample: 96_000 },
+        }),
+      );
+      expect(audio.commands.filter((c) => c.kind === "seek")).toHaveLength(0);
+
+      // Large drift (> 150 ms = 7,200 samples) triggers seek; rapid scrubs within 60 ms are debounced.
+      await vi.advanceTimersByTimeAsync(80);
+      emitLeader(
+        basePresence({
+          playhead_sample: 80_000,
+          is_playing: true,
+          loop: { enabled: true, start_sample: 48_000, end_sample: 192_000 },
+        }),
+      );
+      emitLeader(
+        basePresence({
+          playhead_sample: 110_000,
+          is_playing: true,
+          loop: { enabled: true, start_sample: 48_000, end_sample: 192_000 },
+        }),
+      );
+      emitLeader(
+        basePresence({
+          playhead_sample: 140_000,
+          is_playing: true,
+          loop: { enabled: true, start_sample: 48_000, end_sample: 192_000 },
+        }),
+      );
+      expect(audio.commands.filter((c) => c.kind === "seek")).toEqual([{ kind: "seek", sample: 80_000 }]);
+      await vi.advanceTimersByTimeAsync(70);
+      expect(audio.commands.filter((c) => c.kind === "seek")).toEqual([
+        { kind: "seek", sample: 80_000 },
+        { kind: "seek", sample: 140_000 },
+      ]);
+
+      // Leader stops -> follower stops and lands on leader's stopped playhead.
+      audio.commands.length = 0;
+      emitLeader(basePresence({ playhead_sample: 88_000, is_playing: false }));
+      expect(controller.getSnapshot().isPlaying).toBe(false);
+      expect(audio.commands).toEqual([
+        { kind: "stop" },
+        { kind: "seek", sample: 88_000 },
+      ]);
+      controller.dispose();
+    });
+
+    it("prevents circular follow and exits cleanly on local transport or leader disconnect", async () => {
+      const { sync, controller } = await bootHarness();
+      const selfId = sync.getAssignedActorId()!;
+
+      // Peer is already following us -> refuse follow to prevent cycle.
+      sync.emitPeers([
+        { actor_id: selfId, actor_kind: "human", display_name: "You", role: "editor" },
+        {
+          actor_id: LEADER_ID,
+          actor_kind: "human",
+          display_name: "Alex",
+          role: "editor",
+          presence: basePresence({ following_actor_id: selfId }),
+        },
+      ]);
+      expect(controller.followPeer(LEADER_ID)).toBe(false);
+      expect(controller.getSnapshot().followingActorId).toBeNull();
+
+      // Peer stops following us -> now we can follow them.
+      sync.emitPeers([
+        { actor_id: selfId, actor_kind: "human", display_name: "You", role: "editor" },
+        {
+          actor_id: LEADER_ID,
+          actor_kind: "human",
+          display_name: "Alex",
+          role: "editor",
+          presence: basePresence({ is_playing: true, playhead_sample: 12_000 }),
+        },
+      ]);
+      expect(controller.followPeer(LEADER_ID)).toBe(true);
+      expect(controller.getSnapshot().followingActorId).toBe(LEADER_ID);
+
+      // Simultaneous race: leader starts following us -> cycle broken automatically.
+      sync.emitPeers([
+        { actor_id: selfId, actor_kind: "human", display_name: "You", role: "editor" },
+        {
+          actor_id: LEADER_ID,
+          actor_kind: "human",
+          display_name: "Alex",
+          role: "editor",
+          presence: basePresence({ following_actor_id: selfId }),
+        },
+      ]);
+      expect(controller.getSnapshot().followingActorId).toBeNull();
+
+      // Re-follow, then local seek exits Follow Mode cleanly.
+      sync.emitPeers([
+        { actor_id: selfId, actor_kind: "human", display_name: "You", role: "editor" },
+        {
+          actor_id: LEADER_ID,
+          actor_kind: "human",
+          display_name: "Alex",
+          role: "editor",
+          presence: basePresence({ is_playing: true, playhead_sample: 24_000 }),
+        },
+      ]);
+      expect(controller.followPeer(LEADER_ID)).toBe(true);
+      controller.seekToSample(0);
+      expect(controller.getSnapshot().followingActorId).toBeNull();
+
+      // Re-follow, then leader disconnects -> pauses transport and notifies "<Name> left".
+      expect(controller.followPeer(LEADER_ID)).toBe(true);
+      expect(controller.getSnapshot().isPlaying).toBe(true);
+      sync.emitPeers([{ actor_id: selfId, actor_kind: "human", display_name: "You", role: "editor" }]);
+      expect(controller.getSnapshot().followingActorId).toBeNull();
+      expect(controller.getSnapshot().isPlaying).toBe(false);
+      expect(controller.getSnapshot().notice?.text).toBe("Alex left");
+      controller.dispose();
+    });
+  });
 });

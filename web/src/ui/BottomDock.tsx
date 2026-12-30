@@ -6,6 +6,7 @@ import {
   type CompileDiagnosticDto,
   type PackProgress,
   type ParamDescriptorDto,
+  type PeerStateDto,
   type PluginDescriptorDto,
   type PluginInstanceDto,
   type TrackDto,
@@ -38,6 +39,7 @@ import { PluginEditor, hasStudioEditor } from "./plugins/PluginEditor";
 import { PresetSelect } from "./plugins/PresetSelect";
 import { SavePreset } from "./plugins/SavePreset";
 import type { TimelineLink } from "./timelineLink";
+import { peerColor } from "./timelineRenderer";
 import { createParamTaper } from "./tapers";
 import { COLORS, mixRgb24, rgb24ToHex } from "./tokens";
 import { OutputSelect, PAN_TAPER, SendsPopover, TRACK_FADER_TAPER, TrackToggles } from "./trackControls";
@@ -563,6 +565,9 @@ const DeviceChain: React.FC<BottomDockProps & { track: TrackDto }> = ({ controll
             timeline={timeline}
             isEditor={isEditor}
             focused={snapshot.browserOpen && snapshot.focusedPluginId === plugin.id}
+            peerFocus={snapshot.peers.filter(
+              (p) => p.actor_id !== snapshot.assignedActorId && p.presence?.focused_plugin_id === plugin.id,
+            )}
             lowLatency={lowLatency}
             showAutoDots={!snapshot.automationViewOpen}
             dropPos={dropSlot?.pluginId === plugin.id ? dropSlot.pos : null}
@@ -655,6 +660,7 @@ const DeviceCard: React.FC<{
   isEditor: boolean;
   /** Presets of the browser go here. */
   focused: boolean;
+  peerFocus: readonly PeerStateDto[];
   lowLatency: boolean;
   showAutoDots: boolean;
   dropPos?: "before" | "after" | null;
@@ -673,6 +679,7 @@ const DeviceCard: React.FC<{
   timeline,
   isEditor,
   focused,
+  peerFocus,
   lowLatency,
   showAutoDots,
   dropPos = null,
@@ -710,8 +717,15 @@ const DeviceCard: React.FC<{
   const tag = descriptor ? CATEGORY_TAG[descriptor.category] : null;
   return (
     <article
-      className={`daw-device-card ${studio ? "daw-device-card--visual" : ""} ${diagnostic ? "daw-device-card--diag" : ""} ${plugin.bypass ? "daw-device-card--bypassed" : ""} ${focused ? "daw-device-card--focused" : ""} ${dropClass}`}
-      style={studio ? ({ "--plugin-color": autoAccent } as React.CSSProperties) : undefined}
+      className={`daw-device-card ${studio ? "daw-device-card--visual" : ""} ${diagnostic ? "daw-device-card--diag" : ""} ${plugin.bypass ? "daw-device-card--bypassed" : ""} ${focused ? "daw-device-card--focused" : ""} ${peerFocus.length > 0 ? "daw-device-card--peer-focused" : ""} ${dropClass}`}
+      style={
+        studio || peerFocus.length > 0
+          ? ({
+              ...(studio ? { "--plugin-color": autoAccent } : {}),
+              ...(peerFocus.length > 0 ? { "--peer-focus-color": peerColor(peerFocus[0]) } : {}),
+            } as React.CSSProperties)
+          : undefined
+      }
       data-testid={`device-card-${plugin.id}`}
       onClickCapture={() => controller.focusPlugin(plugin.id)}
       draggable={isEditor}
@@ -771,6 +785,19 @@ const DeviceCard: React.FC<{
         >
           {name}
         </span>
+        {peerFocus.length > 0 && (
+          <span className="daw-peer-focus-dots" aria-label={`Focused by ${peerFocus.map((p) => p.display_name).join(", ")}`}>
+            {peerFocus.map((peer) => (
+              <span
+                key={peer.actor_id}
+                className="daw-peer-focus-dot"
+                style={{ backgroundColor: peerColor(peer) }}
+                data-tip={`${peer.display_name} editing`}
+                data-testid={`plugin-peer-focus-${plugin.id}-${peer.actor_id}`}
+              />
+            ))}
+          </span>
+        )}
         {loading && loading.loaded < loading.total && (
           <span className="daw-device-card__loading" role="status">
             {`Loading ${Math.floor((loading.loaded / loading.total) * 100)}%`}

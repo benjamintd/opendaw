@@ -364,6 +364,9 @@ const TrackHeaderRow: React.FC<{
   const armedBy = snapshot.peers.filter(
     (p) => p.actor_id !== snapshot.assignedActorId && p.presence?.armed_track_id === track.id,
   );
+  const focusedBy = snapshot.peers.filter(
+    (p) => p.actor_id !== snapshot.assignedActorId && p.presence?.selected_track_id === track.id,
+  );
   const gainTarget = useMemo(() => ({ kind: "track_gain" as const, trackId: track.id }), [track.id]);
   const panTarget = useMemo(() => ({ kind: "track_pan" as const, trackId: track.id }), [track.id]);
   const controls = { controller, snapshot, track };
@@ -424,8 +427,13 @@ const TrackHeaderRow: React.FC<{
           : "";
   return (
     <div
-      className={`daw-track-header ${snapshot.selectedTrackId === track.id ? "daw-track-header--selected" : ""} ${dimmed ? "daw-dimmed" : ""} ${dropClass}`}
-      style={{ height: laneHeightPx }}
+      className={`daw-track-header ${snapshot.selectedTrackId === track.id ? "daw-track-header--selected" : ""} ${focusedBy.length > 0 ? "daw-track-header--peer-focused" : ""} ${dimmed ? "daw-dimmed" : ""} ${dropClass}`}
+      style={
+        {
+          height: laneHeightPx,
+          ...(focusedBy.length > 0 ? { "--peer-focus-color": peerColor(focusedBy[0]) } : {}),
+        } as React.CSSProperties
+      }
       data-testid={`track-header-${track.id}`}
       data-track-kind={track.kind}
       draggable={canDrag}
@@ -526,6 +534,19 @@ const TrackHeaderRow: React.FC<{
                 </option>
               ))}
             </select>
+          )}
+          {focusedBy.length > 0 && (
+            <span className="daw-peer-focus-dots" aria-label={`Viewed by ${focusedBy.map((p) => p.display_name).join(", ")}`}>
+              {focusedBy.map((peer) => (
+                <span
+                  key={peer.actor_id}
+                  className="daw-peer-focus-dot"
+                  style={{ backgroundColor: peerColor(peer) }}
+                  data-tip={`${peer.display_name} viewing`}
+                  data-testid={`track-peer-focus-${track.id}-${peer.actor_id}`}
+                />
+              ))}
+            </span>
           )}
           {armedBy.map((peer) => (
             <PeerArmed key={peer.actor_id} peer={peer} />

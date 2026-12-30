@@ -1,8 +1,8 @@
 /** Draws the piano roll (ADR 0009 §2.6). Pure: everything it needs is in `RollScene`. */
 
-import type { EntityId, SongStateDto } from "../contracts";
+import type { ActorId, EntityId, PeerStateDto, PresenceDto, SongStateDto } from "../contracts";
 import { PAD_NAMES, FIRST_PAD_PITCH, isBlackKey, pitchName, type TakenNote, type TrackNotes } from "../state/notes";
-import { gridLines } from "./timelineRenderer";
+import { drawPeerCursor, gridLines, peerColor, stepSmoothedCursor, type SmoothedCursor } from "./timelineRenderer";
 import {
   KEYS_W_PX,
   noteBox,
@@ -40,6 +40,15 @@ export interface RollScene {
   live: readonly TakenNote[];
   heldPitches: ReadonlySet<number>;
   playheadTick: number;
+  trackId?: EntityId;
+  peers?: readonly PeerStateDto[];
+  assignedActorId?: ActorId | null;
+  peerPresence?: ReadonlyMap<ActorId, { presence: PresenceDto; receivedAtMs: number }>;
+  showPeerCursors?: boolean;
+  sampleToTick?: (sample: number) => number;
+  nowMs?: number;
+  dtSec?: number;
+  cursorStates?: Map<ActorId, SmoothedCursor>;
 }
 
 export function drawPianoRoll(ctx: CanvasRenderingContext2D, scene: RollScene): void {
@@ -112,9 +121,52 @@ export function drawPianoRoll(ctx: CanvasRenderingContext2D, scene: RollScene): 
   }
   ctx.fillStyle = COLORS.sem.playhead;
   ctx.fillRect(Math.floor(tickToX(view, scene.playheadTick)), 0, 1, h);
+  drawRollPeerCursors(ctx, scene);
   ctx.restore();
 
   drawKeys(ctx, scene);
+}
+
+function drawRollPeerCursors(ctx: CanvasRenderingContext2D, scene: RollScene): void {
+  const { view, peers, peerPresence, trackId, sampleToTick, cursorStates } = scene;
+  if (scene.showPeerCursors === false || !peers || !peerPresence || !trackId || !sampleToTick) {
+    cursorStates?.clear();
+    return;
+  }
+  const nowMs = scene.nowMs ?? performance.now();
+  const dtSec = scene.dtSec ?? 0;
+  const activeActors = new Set<ActorId>();
+
+  for (const peer of peers) {
+    if (peer.actor_id === scene.assignedActorId) continue;
+    const known = peerPresence.get(peer.actor_id);
+    const cursor = known?.presence.cursor;
+    if (!known || !cursor || cursor.surface !== "piano_roll" || cursor.track_id !== trackId || cursor.pitch === undefined) {
+      continue;
+    }
+    activeActors.add(peer.actor_id);
+    const targetX = tickToX(view, sampleToTick(cursor.sample));
+    const targetY = pitchToY(view, cursor.pitch) + view.rowH * 0.5;
+    const smooth = stepSmoothedCursor(
+      cursorStates,
+      peer.actor_id,
+      cursor,
+      targetX,
+      targetY,
+      known.receivedAtMs,
+      nowMs,
+      dtSec,
+    );
+    if (smooth.x >= KEYS_W_PX - 16 && smooth.x <= view.widthPx + 16 && smooth.y >= -16 && smooth.y <= view.notesH + 16) {
+      drawPeerCursor(ctx, smooth.x, smooth.y, peerColor(peer), peer.display_name, smooth.fade, view.widthPx);
+    }
+  }
+
+  if (cursorStates) {
+    for (const actorId of cursorStates.keys()) {
+      if (!activeActors.has(actorId)) cursorStates.delete(actorId);
+    }
+  }
 }
 
 function visiblePitches(view: RollView): number[] {

@@ -4,7 +4,7 @@
  */
 
 import React, { useEffect, useRef, useState } from "react";
-import { createTelemetryView, type AssetHash, type EntityId, type TimelinePosDto } from "../contracts";
+import { createTelemetryView, type ActorId, type AssetHash, type EntityId, type TimelinePosDto } from "../contracts";
 import { clampAutomationTick, sanitizeAutomationValue } from "../state/automation";
 import type { ClipMove, DawController, DawUiSnapshot } from "../state/dawStore";
 import { MIN_SWIPE_SAMPLES } from "../state/comp";
@@ -32,8 +32,8 @@ import { formatAudioLoad, formatLcdTime } from "./meters";
 import { tempoChangeAt, tempoMapOf } from "../state/tempoChanges";
 import { stepDragNorm } from "./tapers";
 import { draggedBpmMilli } from "./tempoLane";
-import { wheelTimeline, type TimelineLink } from "./timelineLink";
-import { drawTimeline } from "./timelineRenderer";
+import { applyFollowScrollX, wheelTimeline, type TimelineLink } from "./timelineLink";
+import { drawTimeline, type SmoothedCursor } from "./timelineRenderer";
 import {
   CLIP_GAIN_TAPER,
   EMPTY_DRAFT,
@@ -98,6 +98,9 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
   const hoveredClipIdRef = useRef<EntityId | null>(null);
   const hoveredTempoTickRef = useRef<number | null>(null);
   const hoveredAutoPointIdRef = useRef<EntityId | null>(null);
+  const peerCursorStatesRef = useRef(new Map<ActorId, SmoothedCursor>());
+  const lastReportedScrollXRef = useRef<number | null>(null);
+  const lastReportedZoomRef = useRef<number | null>(null);
 
   const currentView = (): TimelineView => {
     const canvas = canvasRef.current;
@@ -134,6 +137,17 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
   useEffect(() => {
     if (!snapshot.liveTakeTrackId) liveRef.current.clear();
   }, [snapshot.liveTakeTrackId]);
+
+  useEffect(
+    () =>
+      controller.subscribeFollowViewport((req) => {
+        const view = currentView();
+        const absX = sampleToX({ ...view, scrollX: 0 }, req.sample);
+        applyFollowScrollX(timeline, absX, view.widthPx, req.mode);
+        lastReportedScrollXRef.current = timeline.scrollX;
+      }),
+    [controller, timeline],
+  );
 
   useEffect(() => {
     const telemetry = createTelemetryView();
@@ -189,6 +203,15 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
         view = currentView();
       }
 
+      if (
+        lastReportedScrollXRef.current !== timeline.scrollX ||
+        lastReportedZoomRef.current !== snap.zoomPxPerBeat
+      ) {
+        lastReportedScrollXRef.current = timeline.scrollX;
+        lastReportedZoomRef.current = snap.zoomPxPerBeat;
+        controller.setLocalViewport(xToSample(view, 0), view.pxPerTick);
+      }
+
       const dpr = Math.max(1, globalThis.devicePixelRatio || 1);
       const pxW = Math.round(view.widthPx * dpr);
       const pxH = Math.round(view.heightPx * dpr);
@@ -212,6 +235,8 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
         automationIndex: controller.getAutomationIndex(),
         pluginDescriptors: controller.crdt.getBuiltinPlugins(),
         nowMs: performance.now(),
+        dtSec,
+        cursorStates: peerCursorStatesRef.current,
       });
       for (const listener of timeline.frameListeners) listener(telemetry);
     };
@@ -913,9 +938,16 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const [x, y] = localPoint(e);
+    const view = currentView();
+    const pointerTrack = trackAtY(view, y);
+    controller.setLocalCursor({
+      track_id: pointerTrack?.id ?? null,
+      sample: Math.max(0, Math.round(xToSample(view, x))),
+      surface: "timeline",
+    });
     const drag = dragRef.current;
     if (!drag) {
-      const hit = hitAt(currentView(), x, y);
+      const hit = hitAt(view, x, y);
       hoveredClipIdRef.current = "box" in hit ? hit.box.clip.id : null;
       hoveredTempoTickRef.current = hit.kind === "tempo" ? hit.tick : null;
       hoveredAutoPointIdRef.current = hit.kind === "auto-point" ? hit.point.id : null;
@@ -994,6 +1026,7 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
           hoveredClipIdRef.current = null;
           hoveredTempoTickRef.current = null;
           hoveredAutoPointIdRef.current = null;
+          controller.clearLocalCursor("timeline");
         }}
       />
       {renamedClip && !renamedClip.deleted && (

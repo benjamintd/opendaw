@@ -1,13 +1,14 @@
 /** The `Notes` tab: edits the notes of the selected instrument track (ADR 0009 §2.6). */
 
 import React, { useEffect, useRef } from "react";
-import { PPQ, type EntityId, type TelemetryView, type TrackDto } from "../contracts";
+import { PPQ, type ActorId, type EntityId, type TelemetryView, type TrackDto } from "../contracts";
 import type { DawController, DawUiSnapshot } from "../state/dawStore";
 import { clampShift, isDrumTrack, pitchRangeOf, trackNotes, type PlacedNote } from "../state/notes";
 import { useContextMenu } from "./ContextMenu";
 import { noteMenuItems } from "./menus";
 import { formatPercent } from "./meters";
 import { EMPTY_ROLL_DRAFT, drawPianoRoll, type RollDraft } from "./pianoRollRenderer";
+import type { SmoothedCursor } from "./timelineRenderer";
 import {
   KEYS_W_PX,
   createRollView,
@@ -94,6 +95,8 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ controller, snapshot, trac
   const pianoKeyActiveRef = useRef(false);
   const auditionKeysRef = useRef<Set<string>>(new Set());
   const auditionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const peerCursorStatesRef = useRef(new Map<ActorId, SmoothedCursor>());
+  const lastFrameMsRef = useRef(performance.now());
 
   const content = () => trackNotes(crdt.getSongState(), latest.current.track.id, crdt);
   const range = () => pitchRangeOf(crdt.getSongState(), latest.current.track.id);
@@ -214,6 +217,9 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ controller, snapshot, trac
         canvas.width = pxW;
         canvas.height = pxH;
       }
+      const nowMs = performance.now();
+      const dtSec = Math.max(0, (nowMs - lastFrameMsRef.current) / 1000);
+      lastFrameMsRef.current = nowMs;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       drawPianoRoll(ctx, {
         view,
@@ -226,6 +232,15 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ controller, snapshot, trac
         live: snap.liveTakeTrackId === trk.id ? noteInput.liveNotes() : [],
         heldPitches: noteInput.heldPitches(trk.id),
         playheadTick: crdt.sampleToTick(Math.max(0, telemetry.transportSample)),
+        trackId: trk.id,
+        peers: snap.peers,
+        assignedActorId: snap.assignedActorId,
+        peerPresence: controller.getPeerPresence(),
+        showPeerCursors: snap.showPeerCursors,
+        sampleToTick: (sample) => crdt.sampleToTick(sample),
+        nowMs,
+        dtSec,
+        cursorStates: peerCursorStatesRef.current,
       });
     };
     timeline.frameListeners.add(draw);
@@ -520,6 +535,19 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ controller, snapshot, trac
         }}
         onPointerMove={(e) => {
           const [x, y] = localPoint(e);
+          const view = currentView();
+          if (x >= KEYS_W_PX && y < view.notesH) {
+            const sample = Math.max(0, Math.round(crdt.tickToSample(xToTick(view, x))));
+            const pitch = yToPitch(view, y);
+            controller.setLocalCursor({
+              track_id: latest.current.track.id,
+              sample,
+              surface: "piano_roll",
+              pitch,
+            });
+          } else {
+            controller.clearLocalCursor("piano_roll");
+          }
           const drag = dragRef.current;
           if (!drag) {
             e.currentTarget.style.cursor = cursorFor(hitAt(x, y), isEditor);
@@ -529,6 +557,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ controller, snapshot, trac
           drag.moved ||= Math.hypot(x - drag.startX, y - drag.startY) >= DRAG_THRESHOLD_PX;
           if (drag.moved) drag.move(x, y);
         }}
+        onPointerLeave={() => controller.clearLocalCursor("piano_roll")}
         onPointerUp={(e) => finishDrag(e, true)}
         onPointerCancel={(e) => finishDrag(e, false)}
         onLostPointerCapture={(e) => finishDrag(e, false)}

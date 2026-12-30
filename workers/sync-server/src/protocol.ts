@@ -130,13 +130,40 @@ export type PreviewTarget =
   | { type: "route_gain"; value: { route_id: EntityId } }
   | { type: "plugin_param"; value: { plugin_id: EntityId; param_id: number } };
 
+export type CursorSurface = "timeline" | "piano_roll";
+export type PresenceDockTab = "mixer" | "fx" | "notes";
+
+export interface CursorPos {
+  track_id: EntityId | null;
+  sample: number;
+  surface?: CursorSurface;
+  pitch?: number;
+}
+
+export interface PresenceLoop {
+  enabled: boolean;
+  start_sample: number;
+  end_sample: number;
+}
+
+export interface PresenceViewport {
+  scroll_sample: number;
+  px_per_tick: number;
+}
+
 export interface Presence {
   playhead_sample: number;
   is_playing: boolean;
   is_recording: boolean;
   armed_track_id: EntityId | null;
   recording_range: [number, number] | null;
-  cursor: { track_id: EntityId | null; sample: number } | null;
+  cursor: CursorPos | null;
+  loop?: PresenceLoop | null;
+  selected_track_id?: EntityId | null;
+  dock_tab?: PresenceDockTab | null;
+  focused_plugin_id?: EntityId | null;
+  viewport?: PresenceViewport | null;
+  following_actor_id?: ActorId | null;
 }
 
 export interface LivePreview {

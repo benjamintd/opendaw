@@ -471,6 +471,58 @@ describe("SyncClient (ADR 0002 §2.5)", () => {
       expect(of("track_pan").length).toBeGreaterThanOrEqual(5);
       expect([of("track_gain").at(-1), of("track_pan").at(-1)]).toEqual([-19, 0.19]);
     });
+
+    it("serializes extended PRD 0023 presence fields and stays under the 512 B ephemeral limit", async () => {
+      const { client, ws } = await connected();
+      const pluginId = "01940000-0000-7000-8000-000000000101";
+      client.sendPresence({
+        playhead_sample: 48_000.4,
+        is_playing: true,
+        is_recording: false,
+        armed_track_id: null,
+        recording_range: null,
+        cursor: { track_id: BASS, sample: 96_000.6, surface: "piano_roll", pitch: 60.4 },
+        loop: { enabled: true, start_sample: 0, end_sample: 192_000.2 },
+        selected_track_id: BASS,
+        dock_tab: "notes",
+        focused_plugin_id: null,
+        viewport: { scroll_sample: 24_000.7, px_per_tick: 0.050000000000000003 },
+        following_actor_id: null,
+      });
+      const sent = ws.messages("presence")[0].value as PresenceDto;
+      expect(sent).toEqual({
+        playhead_sample: 48_000,
+        is_playing: true,
+        is_recording: false,
+        armed_track_id: null,
+        recording_range: null,
+        cursor: { track_id: BASS, sample: 96_001, surface: "piano_roll", pitch: 60 },
+        loop: { enabled: true, start_sample: 0, end_sample: 192_000 },
+        selected_track_id: BASS,
+        dock_tab: "notes",
+        viewport: { scroll_sample: 24_001, px_per_tick: 0.05 },
+      });
+
+      // Even with every UUID field populated simultaneously, the frame is trimmed to fit <= 512 B rather than dropped.
+      client.sendPresence({
+        playhead_sample: 172_800_000,
+        is_playing: true,
+        is_recording: true,
+        armed_track_id: BASS,
+        recording_range: [0, 172_800_000],
+        cursor: { track_id: BASS, sample: 172_800_000, surface: "piano_roll", pitch: 127 },
+        loop: { enabled: true, start_sample: 0, end_sample: 172_800_000 },
+        selected_track_id: BASS,
+        dock_tab: "fx",
+        focused_plugin_id: pluginId,
+        viewport: { scroll_sample: 172_800_000, px_per_tick: 0.1234 },
+        following_actor_id: actor(9),
+      });
+      expect(ws.messages("presence")).toHaveLength(2);
+      const rawFrame = ws.sent.at(-1)!;
+      expect(rawFrame.length).toBeLessThanOrEqual(512);
+      expect((JSON.parse(rawFrame).value as PresenceDto).following_actor_id).toBe(actor(9));
+    });
   });
 
   it("holds viewers back from everything that edits", async () => {

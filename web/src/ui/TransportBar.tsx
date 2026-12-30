@@ -221,7 +221,20 @@ export const TransportBar: React.FC<TransportBarProps> = ({ controller, snapshot
             View
           </span>
         )}
-        <Peers snapshot={snapshot} />
+        <button
+          type="button"
+          className={`daw-btn daw-btn--icon ${snapshot.showPeerCursors ? "daw-btn--tab-active" : ""}`}
+          data-tip={snapshot.showPeerCursors ? "Hide collaborator cursors" : "Show collaborator cursors"}
+          aria-label="Show cursors"
+          aria-pressed={snapshot.showPeerCursors}
+          data-testid="toggle-peer-cursors"
+          onClick={() => controller.toggleShowPeerCursors()}
+        >
+          <svg className="daw-icon" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+            <path d="M2.5 1.5v8l2.3-2.2 1.8 3.2 1.3-.7-1.8-3.2h3.2z" />
+          </svg>
+        </button>
+        <Peers controller={controller} snapshot={snapshot} />
         <HealthPill snapshot={snapshot} audioLoadRef={audioLoadRef} />
         <PanelToggles controller={controller} snapshot={snapshot} />
       </div>
@@ -275,22 +288,53 @@ const KeysControl: React.FC<{ controller: DawController; snapshot: DawUiSnapshot
   );
 };
 
-const Peers: React.FC<{ snapshot: DawUiSnapshot }> = ({ snapshot }) => {
+const Peers: React.FC<{ controller: DawController; snapshot: DawUiSnapshot }> = ({ controller, snapshot }) => {
   const others = snapshot.peers.filter((p) => p.actor_id !== snapshot.assignedActorId);
+  const followers = snapshot.assignedActorId
+    ? others.filter((p) => p.presence?.following_actor_id === snapshot.assignedActorId)
+    : [];
   if (others.length === 0) return null;
   const hidden = others.slice(MAX_PEER_BADGES);
   return (
     <div className="daw-group" role="group" aria-label="Peers">
-      {others.slice(0, MAX_PEER_BADGES).map((peer) => (
+      {followers.length > 0 && (
         <span
-          key={peer.actor_id}
-          className={`daw-peer-badge ${peer.actor_kind === "agent" ? "daw-peer-badge--agent" : ""}`}
-          style={peer.actor_kind === "agent" ? undefined : { borderColor: peerColor(peer) }}
-          data-tip={`${peer.display_name} (${peer.role})`}
+          className="daw-follower-badge"
+          data-testid="follower-count-badge"
+          data-tip={`Followed by ${followers.map((p) => p.display_name).join(", ")}`}
+          aria-label={`${followers.length} following you`}
         >
-          {peer.actor_kind === "agent" ? "[A]" : peer.display_name.slice(0, 2).toUpperCase()}
+          {followers.length} following
         </span>
-      ))}
+      )}
+      {others.slice(0, MAX_PEER_BADGES).map((peer) => {
+        const isFollowing = snapshot.followingActorId === peer.actor_id;
+        const color = peerColor(peer);
+        return (
+          <button
+            key={peer.actor_id}
+            type="button"
+            className={`daw-peer-badge daw-peer-badge--clickable ${peer.actor_kind === "agent" ? "daw-peer-badge--agent" : ""} ${isFollowing ? "daw-peer-badge--following" : ""}`}
+            style={
+              {
+                ...(peer.actor_kind === "agent" ? {} : { borderColor: color }),
+                "--peer-color": color,
+              } as React.CSSProperties
+            }
+            data-testid={`peer-avatar-${peer.actor_id}`}
+            aria-label={isFollowing ? `Unfollow ${peer.display_name}` : `Follow ${peer.display_name}`}
+            aria-pressed={isFollowing}
+            data-tip={
+              isFollowing
+                ? `Following ${peer.display_name} — click to unfollow`
+                : `Follow ${peer.display_name} (${peer.role})`
+            }
+            onClick={() => controller.toggleFollowPeer(peer.actor_id)}
+          >
+            {peer.actor_kind === "agent" ? "[A]" : peer.display_name.slice(0, 2).toUpperCase()}
+          </button>
+        );
+      })}
       {hidden.length > 0 && (
         <span className="daw-peer-badge" data-tip={hidden.map((p) => p.display_name).join(", ")}>
           +{hidden.length}

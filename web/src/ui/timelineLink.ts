@@ -20,6 +20,24 @@ export const createTimelineLink = (): TimelineLink => ({
   frameListeners: new Set(),
 });
 
+/** Updates `link.scrollX` to frame `targetAbsX` (unscrolled x) cleanly for Follow Mode. */
+export function applyFollowScrollX(
+  link: TimelineLink,
+  targetAbsX: number,
+  widthPx: number,
+  mode: "center" | "left" | "ensure-visible",
+): void {
+  if (mode === "left") {
+    link.scrollX = Math.max(0, targetAbsX);
+    return;
+  }
+  if (mode === "ensure-visible") {
+    const viewX = targetAbsX - link.scrollX;
+    if (viewX >= widthPx * 0.15 && viewX <= widthPx * 0.85) return;
+  }
+  link.scrollX = Math.max(0, targetAbsX - widthPx / 2);
+}
+
 /** Zooms or scrolls in time, and returns what is left to scroll vertically. */
 export function wheelTimeline(e: WheelEvent, link: TimelineLink, controller: DawController, anchorX: number): number {
   e.preventDefault();

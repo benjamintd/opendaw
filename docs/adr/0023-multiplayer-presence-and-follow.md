@@ -1,6 +1,6 @@
 # PRD 0023: Multiplayer Presence, Collaborator Cursors & Follow Mode
 
-- **Status:** Proposed
+- **Status:** Implemented (Phases 1 & 2; Phase 2b live MIDI audition deferred)
 - **Date:** 2026-12-30
 - **Builds on:** ADR 0002 (WebSocket `presence` & `live_preview` messages), ADR 0007 & ADR 0008 (`TimelineCanvas` 60 Hz `rAF`, `TransportBar` peer avatars, `peerColor` tokens), ADR 0009 (live MIDI notes), PRD 0010 (accounts & listener roles)
 
@@ -104,3 +104,19 @@ Clicking any collaborator's avatar in `TransportBar` enters **Follow Mode** for 
 | 2 | One-click **Follow Mode** on `TransportBar` peer avatars (synced play/stop/seek/loop with `> 150 ms` drift guard, synced track/dock/viewport, `Following <Name>` banner & `Esc`/local-transport auto-unfollow, leader follower badge) + ephemeral live MIDI note audition for followers | Click a collaborator to immediately see and hear what they hear in real time | 2-tab Playwright E2E verifies Tab B follows Tab A's Play, Loop, Seek, Stop, and live knob previews in lockstep, and cleanly unfollows on `Space` or `Esc` |
 
 **Out of scope:** Peer-to-peer WebRTC live microphone/guitar monitoring or voice chat (separate future PRD if needed; CRDT audio takes continue to sync on take finish per ADR 0003).
+
+---
+
+## 5. As-Built Notes
+
+- **Wire & validation (`web/src/contracts/types.ts`, `workers/sync-server/src/protocol.ts`, `workers/sync-server/src/validator.ts`, `web/src/sync/syncClient.ts`):**
+  - Extended `CursorPosDto` with optional `surface?: "timeline" | "piano_roll"` and `pitch?: number` (`0..127`), and extended `PresenceDto` with optional `loop`, `selected_track_id`, `dock_tab`, `focused_plugin_id`, `viewport`, and `following_actor_id` without bumping `PROTOCOL_VERSION`.
+  - `parsePresence` preserves exact backward compatibility by omitting unspecified optional keys; `SyncClient.sendPresence` omits `null`/`undefined` optional keys and trims lower-priority hints (`viewport`, `focused_plugin_id`, `cursor`) only if a maximally populated frame would exceed `MAX_EPHEMERAL_FRAME_BYTES` (512 B).
+- **Cursor throttling & 60 Hz Canvas rendering (`web/src/state/dawStore.ts`, `web/src/ui/TimelineCanvas.tsx`, `web/src/ui/timelineRenderer.ts`, `web/src/ui/PianoRoll.tsx`, `web/src/ui/pianoRollRenderer.ts`):**
+  - Cursor broadcasts are capped at `<= 15 Hz` (`67 ms`) with trailing flush, `0` packets when idle, immediate `cursor: null` flush on pointer leave, and immediate flush on Play, Stop, Seek, Loop toggle/range, track/dock/plugin focus, and follow state transitions.
+  - Peer cursors interpolate exponentially inside the existing 60 Hz `rAF` loop (zero React re-renders), draw vector pointer arrows with `peerColor(peer)` name pills, stay visible for 8 s of inactivity before fading smoothly over 1.5 s, and respect the `Show cursors` toggle in `TransportBar`.
+  - Track Headers and FX `DeviceCard`s render peer-colored focus dots and subtle outlines when a collaborator has that track or plugin focused.
+- **Follow Mode (`web/src/state/dawStore.ts`, `web/src/ui/TransportBar.tsx`, `web/src/ui/DawApp.tsx`, `web/src/ui/timelineLink.ts`):**
+  - Clicking any remote peer avatar calls `audio.resume()`, draws a `2 px` `--follow-color` workspace border (`daw-following-frame`) plus top `Following <Name>` banner with `Unfollow (Esc)`, and mirrors leader loop, transport (with latency compensation + loop wrap, `> 150 ms` / `7,200` sample drift guard, and `60 ms` scrub debounce), selected track, dock tab, focused plugin, and horizontal timeline scroll via `TimelineLink`.
+  - Local Play/Stop (`Space`), local seek, `Esc`, clicking the avatar again, `Unfollow`, circular follow detection, or leader disconnect (`<Name> left` notice) exit Follow Mode cleanly. A follower-count badge (`N following`) displays in `TransportBar` when remote peers follow you.
+  - Phase 2b (ephemeral `live_note` MIDI audition) remains deferred to a follow-up ticket.

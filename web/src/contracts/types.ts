@@ -271,9 +271,25 @@ export interface PeerInfoDto {
   role: Role;
 }
 
+export type CursorSurface = "timeline" | "piano_roll";
+export type PresenceDockTab = "mixer" | "fx" | "notes";
+
 export interface CursorPosDto {
   track_id: EntityId | null;
   sample: number;
+  surface?: CursorSurface;
+  pitch?: number;
+}
+
+export interface PresenceLoopDto {
+  enabled: boolean;
+  start_sample: number;
+  end_sample: number;
+}
+
+export interface PresenceViewportDto {
+  scroll_sample: number;
+  px_per_tick: number;
 }
 
 export interface PresenceDto {
@@ -283,6 +299,12 @@ export interface PresenceDto {
   armed_track_id: EntityId | null;
   recording_range: [number, number] | null;
   cursor: CursorPosDto | null;
+  loop?: PresenceLoopDto | null;
+  selected_track_id?: EntityId | null;
+  dock_tab?: PresenceDockTab | null;
+  focused_plugin_id?: EntityId | null;
+  viewport?: PresenceViewportDto | null;
+  following_actor_id?: ActorId | null;
 }
 
 export interface PeerStateDto extends PeerInfoDto {

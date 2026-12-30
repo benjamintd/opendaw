@@ -5,6 +5,8 @@ import {
   PPQ,
   type ActorId,
   type AssetHash,
+  type CursorPosDto,
+  type CursorSurface,
   type EntityId,
   type PeerStateDto,
   type PluginDescriptorDto,
@@ -62,6 +64,113 @@ const FONT_NAME = `${TYPOGRAPHY.textXs.sizePx}px ${TYPOGRAPHY.fontSans}`;
 const FONT_RULER = `${TYPOGRAPHY.textXs.sizePx}px ${TYPOGRAPHY.fontMono}`;
 const FONT_COUNT_IN = `${TYPOGRAPHY.textLcd.sizePx}px ${TYPOGRAPHY.fontMono}`;
 
+/** Collaborator cursors stay fully visible for 8 s of inactivity, then fade out smoothly (PRD 0023 §2.2). */
+export const CURSOR_IDLE_MS = 8_000;
+export const CURSOR_FADE_MS = 1_500;
+const CURSOR_LERP_RATE = 18;
+
+export interface SmoothedCursor {
+  x: number;
+  y: number;
+  lastMoveMs: number;
+  targetSample: number;
+  targetTrackId: EntityId | null;
+  targetPitch?: number;
+  targetSurface?: CursorSurface;
+}
+
+export function cursorFade(idleMs: number): number {
+  if (idleMs <= CURSOR_IDLE_MS) return 1;
+  if (idleMs >= CURSOR_IDLE_MS + CURSOR_FADE_MS) return 0;
+  return 1 - (idleMs - CURSOR_IDLE_MS) / CURSOR_FADE_MS;
+}
+
+export function stepSmoothedCursor(
+  states: Map<ActorId, SmoothedCursor> | undefined,
+  actorId: ActorId,
+  cursor: CursorPosDto,
+  targetX: number,
+  targetY: number,
+  receivedAtMs: number,
+  nowMs: number,
+  dtSec: number,
+): { x: number; y: number; fade: number } {
+  if (!states) {
+    return { x: targetX, y: targetY, fade: cursorFade(Math.max(0, nowMs - receivedAtMs)) };
+  }
+  const prev = states.get(actorId);
+  if (!prev || prev.targetSurface !== cursor.surface) {
+    states.set(actorId, {
+      x: targetX,
+      y: targetY,
+      lastMoveMs: receivedAtMs,
+      targetSample: cursor.sample,
+      targetTrackId: cursor.track_id,
+      targetPitch: cursor.pitch,
+      targetSurface: cursor.surface,
+    });
+    return { x: targetX, y: targetY, fade: cursorFade(Math.max(0, nowMs - receivedAtMs)) };
+  }
+  if (
+    prev.targetSample !== cursor.sample ||
+    prev.targetTrackId !== cursor.track_id ||
+    prev.targetPitch !== cursor.pitch
+  ) {
+    prev.targetSample = cursor.sample;
+    prev.targetTrackId = cursor.track_id;
+    prev.targetPitch = cursor.pitch;
+    prev.lastMoveMs = receivedAtMs;
+  }
+  const alpha = dtSec > 0 ? 1 - Math.exp(-Math.min(0.1, dtSec) * CURSOR_LERP_RATE) : 1;
+  prev.x += (targetX - prev.x) * alpha;
+  prev.y += (targetY - prev.y) * alpha;
+  return { x: prev.x, y: prev.y, fade: cursorFade(Math.max(0, nowMs - prev.lastMoveMs)) };
+}
+
+/** Draws a crisp Figma-style vector pointer arrow with a peer-colored name pill. */
+export function drawPeerCursor(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  color: string,
+  displayName: string,
+  fade: number,
+  maxX: number,
+): void {
+  if (fade <= 0) return;
+  ctx.save();
+  ctx.globalAlpha = ALPHAS.primary * fade;
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.lineTo(x, y + 13);
+  ctx.lineTo(x + 3.5, y + 9.8);
+  ctx.lineTo(x + 6.2, y + 14.5);
+  ctx.lineTo(x + 8.0, y + 13.5);
+  ctx.lineTo(x + 5.3, y + 8.8);
+  ctx.lineTo(x + 9.8, y + 8.8);
+  ctx.closePath();
+  ctx.fillStyle = color;
+  ctx.fill();
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = COLORS.surface.bg0;
+  ctx.stroke();
+
+  const label = displayName.trim().slice(0, 18) || "Peer";
+  ctx.font = FONT_NAME;
+  const textW = Math.ceil(ctx.measureText(label).width);
+  const pillW = textW + 8;
+  const pillH = 14;
+  const pillX = Math.max(2, Math.min(maxX - pillW - 2, Math.round(x + 10)));
+  const pillY = Math.round(y + 10);
+  ctx.fillStyle = color;
+  ctx.fillRect(pillX, pillY, pillW, pillH);
+  ctx.fillStyle = COLORS.surface.inkOnAccent;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  ctx.fillText(label, pillX + 4, pillY + pillH / 2 + 0.5);
+  ctx.restore();
+}
+
 export interface TimelineScene {
   snap: DawUiSnapshot;
   view: TimelineView;
@@ -78,6 +187,8 @@ export interface TimelineScene {
   automationIndex?: AutomationIndex;
   pluginDescriptors?: readonly PluginDescriptorDto[];
   nowMs: number;
+  dtSec?: number;
+  cursorStates?: Map<ActorId, SmoothedCursor>;
 }
 
 /** Stable per actor. Red is left out: on the timeline it means recording. */
@@ -532,32 +643,85 @@ function drawLiveTake(ctx: CanvasRenderingContext2D, scene: TimelineScene, sampl
 }
 
 function drawPeers(ctx: CanvasRenderingContext2D, scene: TimelineScene): void {
-  const { snap, view, peerPresence, nowMs } = scene;
+  const { snap, view, peerPresence, nowMs, cursorStates } = scene;
+  const dtSec = scene.dtSec ?? 0;
+  const activeCursorActors = new Set<ActorId>();
+
   for (const peer of snap.peers) {
     if (peer.actor_id === snap.assignedActorId) continue;
     const known = peerPresence.get(peer.actor_id);
     if (!known) continue;
     const { presence, receivedAtMs } = known;
+    const color = peerColor(peer);
     // Presence comes about twice a second; keep the playhead moving in between.
     const elapsed = presence.is_playing ? ((nowMs - receivedAtMs) / 1000) * CANONICAL_SAMPLE_RATE_HZ : 0;
     const x = sampleToX(view, presence.playhead_sample + elapsed);
     if (x >= 0 && x <= view.widthPx) {
-      ctx.strokeStyle = hexWithAlpha(peerColor(peer), ALPHAS.secondary);
+      ctx.strokeStyle = hexWithAlpha(color, ALPHAS.secondary);
       ctx.lineWidth = 1;
       vline(ctx, x, view.lanesTopPx, view.heightPx);
+      if (presence.is_playing) {
+        const tag = peer.display_name.trim().slice(0, 14) || "Peer";
+        ctx.font = FONT_NAME;
+        const flagW = Math.ceil(ctx.measureText(tag).width) + 6;
+        const flagX = Math.max(0, Math.min(view.widthPx - flagW, Math.floor(x) + 1));
+        ctx.fillStyle = hexWithAlpha(color, ALPHAS.primary);
+        ctx.fillRect(flagX, view.lanesTopPx, flagW, 13);
+        ctx.fillStyle = COLORS.surface.inkOnAccent;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillText(tag, flagX + 3, view.lanesTopPx + 7);
+      }
     }
-    if (!presence.is_recording || !presence.armed_track_id || !presence.recording_range) continue;
-    const [start, end] = presence.recording_range;
-    const box = recordingBox(scene, presence.armed_track_id, start, end + elapsed);
-    if (!box) continue;
-    ctx.save();
-    ctx.fillStyle = hexWithAlpha(COLORS.sem.record, ALPHAS.tint);
-    ctx.fillRect(box.x, box.y, box.w, box.h);
-    ctx.setLineDash([4, 3]);
-    ctx.lineWidth = 1;
-    ctx.strokeStyle = hexWithAlpha(COLORS.sem.record, ALPHAS.secondary);
-    ctx.strokeRect(Math.floor(box.x) + 0.5, Math.floor(box.y) + 0.5, box.w, box.h - 1);
-    ctx.restore();
+    if (presence.is_recording && presence.armed_track_id && presence.recording_range) {
+      const [start, end] = presence.recording_range;
+      const box = recordingBox(scene, presence.armed_track_id, start, end + elapsed);
+      if (box) {
+        ctx.save();
+        ctx.fillStyle = hexWithAlpha(COLORS.sem.record, ALPHAS.tint);
+        ctx.fillRect(box.x, box.y, box.w, box.h);
+        ctx.setLineDash([4, 3]);
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = hexWithAlpha(COLORS.sem.record, ALPHAS.secondary);
+        ctx.strokeRect(Math.floor(box.x) + 0.5, Math.floor(box.y) + 0.5, box.w, box.h - 1);
+        ctx.restore();
+      }
+    }
+
+    if (snap.showPeerCursors && presence.cursor && presence.cursor.surface !== "piano_roll") {
+      activeCursorActors.add(peer.actor_id);
+      const targetX = sampleToX(view, presence.cursor.sample);
+      const row = presence.cursor.track_id
+        ? view.rows.tracks.find((r) => r.track.id === presence.cursor!.track_id)
+        : undefined;
+      const targetY = row
+        ? rowY(view, row.topPx) + Math.min(24, row.heightPx * 0.45)
+        : view.lanesTopPx + 14;
+      const smooth = stepSmoothedCursor(
+        cursorStates,
+        peer.actor_id,
+        presence.cursor,
+        targetX,
+        targetY,
+        receivedAtMs,
+        nowMs,
+        dtSec,
+      );
+      if (
+        smooth.x >= -16 &&
+        smooth.x <= view.widthPx + 16 &&
+        smooth.y >= view.lanesTopPx - 16 &&
+        smooth.y <= view.heightPx + 16
+      ) {
+        drawPeerCursor(ctx, smooth.x, smooth.y, color, peer.display_name, smooth.fade, view.widthPx);
+      }
+    }
+  }
+
+  if (cursorStates) {
+    for (const actorId of cursorStates.keys()) {
+      if (!activeCursorActors.has(actorId)) cursorStates.delete(actorId);
+    }
   }
 }
 

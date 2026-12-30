@@ -45,6 +45,8 @@ import {
   type CompileDiagnosticDto,
   type ConnectionStatus,
   type CrdtEnginePort,
+  type CursorPosDto,
+  type CursorSurface,
   type EntityId,
   type PackProgress,
   type HistoryEntryDto,
@@ -54,6 +56,7 @@ import {
   type PeerStateDto,
   type PluginDescriptorDto,
   type PresenceDto,
+  type PresenceViewportDto,
   type PreviewTarget,
   type RecordingFinalizedEvent,
   type Role,
@@ -231,6 +234,10 @@ export interface DawUiSnapshot {
   /** The plugin card last used. Presets go there while its track is selected. */
   focusedPluginId: EntityId | null;
   activitySubTab: ActivitySubTab;
+  /** Whether collaborator cursors are drawn on Timeline & Piano Roll (PRD 0023). */
+  showPeerCursors: boolean;
+  /** Remote actor currently being followed, or `null` when not following (PRD 0023). */
+  followingActorId: ActorId | null;
 
   // History & Agent Tokens
   history: HistoryEntryDto[];
@@ -249,6 +256,12 @@ export interface ClipMove {
   clipId: EntityId;
   start: TimelinePosDto;
   trackId: EntityId;
+}
+
+/** Viewport scroll sync request emitted to the timeline when Follow Mode tracks a leader. */
+export interface FollowViewportRequest {
+  sample: number;
+  mode: "center" | "left" | "ensure-visible";
 }
 
 function clampA4(hz: number): number {
@@ -282,6 +295,12 @@ export const MAX_TUNER_A4_HZ = 448;
 const DEFAULT_TUNER_A4_HZ = 440;
 const DEFAULT_HISTORY_DEBOUNCE_MS = 250;
 const PRESENCE_INTERVAL_MS = 500;
+/** Cap cursor presence broadcasts at <= 15 Hz (~67 ms) (PRD 0023 §2.1). */
+export const CURSOR_PRESENCE_INTERVAL_MS = 67;
+/** Re-seek while following only when drift exceeds > 150 ms (7,200 samples at 48 kHz) (PRD 0023 §2.3). */
+export const FOLLOW_DRIFT_GUARD_SAMPLES = 7_200;
+/** Debounce window for rapid leader scrubs while following (PRD 0023 §3). */
+export const FOLLOW_SCRUB_DEBOUNCE_MS = 60;
 /** Commands take a few quanta to reach the worklet; only then can telemetry disagree with us. */
 const TRANSPORT_SETTLE_MS = 300;
 const CAPTURE_START_TIMEOUT_MS = 2_000;
@@ -338,6 +357,7 @@ export class DawController {
   private listeners = new Set<() => void>();
   private livePeaksListeners = new Set<(pkt: LivePeaksPacket) => void>();
   private previewTargetListeners = new Map<string, Set<(value: number) => void>>();
+  private followViewportListeners = new Set<(req: FollowViewportRequest) => void>();
   private unsubscribers: Array<() => void> = [];
 
   /** Bumped by boot/dispose; an older boot that is still awaiting must not subscribe. */
@@ -353,6 +373,16 @@ export class DawController {
   private peerPresence = new Map<ActorId, { presence: PresenceDto; receivedAtMs: number }>();
   private remotePreviewTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private lastPresenceSentMs = -Infinity;
+  private lastCursorSentMs = -Infinity;
+  private cursorFlushTimer: ReturnType<typeof setTimeout> | null = null;
+  private localCursor: CursorPosDto | null = null;
+  private localViewport: PresenceViewportDto | null = null;
+  private followSeekTimer: ReturnType<typeof setTimeout> | null = null;
+  private followPendingSeekSample: number | null = null;
+  private lastFollowSeekSentMs = -Infinity;
+  private followLeaderName: string | null = null;
+  private followLastAppliedPresence: PresenceDto | null = null;
+  private followLastLeaderViewportSample: number | null = null;
   private transportSample = 0;
   private lastTransportCommandMs = -Infinity;
   /** The engine has confirmed the start of the current take. */
@@ -499,6 +529,8 @@ export class DawController {
       tunerOpen: false,
       tunerA4Hz: this.loadTunerA4Hz(),
       activitySubTab: "history",
+      showPeerCursors: true,
+      followingActorId: null,
 
       history: [],
       agentTokens: [],
@@ -547,6 +579,327 @@ export class DawController {
   /** Latest presence per remote peer, read by the canvas without a React render. */
   getPeerPresence(): ReadonlyMap<ActorId, { presence: PresenceDto; receivedAtMs: number }> {
     return this.peerPresence;
+  }
+
+  /** Subscribes to Follow Mode viewport scroll requests (imperative, zero React re-renders). */
+  subscribeFollowViewport(cb: (req: FollowViewportRequest) => void): () => void {
+    this.followViewportListeners.add(cb);
+    return () => {
+      this.followViewportListeners.delete(cb);
+    };
+  }
+
+  toggleShowPeerCursors(): void {
+    this.updateState({ showPeerCursors: !this.state.showPeerCursors });
+  }
+
+  /** Updates local pointer cursor and schedules a throttled (<= 15 Hz) presence broadcast. */
+  setLocalCursor(cursor: CursorPosDto): void {
+    const sample = Math.max(0, Math.round(cursor.sample));
+    const pitch = cursor.pitch !== undefined ? Math.max(0, Math.min(127, Math.round(cursor.pitch))) : undefined;
+    const prev = this.localCursor;
+    if (
+      prev &&
+      prev.track_id === cursor.track_id &&
+      prev.sample === sample &&
+      prev.surface === cursor.surface &&
+      prev.pitch === pitch
+    ) {
+      return;
+    }
+    this.localCursor = {
+      track_id: cursor.track_id,
+      sample,
+      ...(cursor.surface !== undefined ? { surface: cursor.surface } : {}),
+      ...(pitch !== undefined ? { pitch } : {}),
+    };
+    this.scheduleThrottledPresence();
+  }
+
+  /** Clears local pointer cursor on pointer leave and flushes immediately (no-op if already null). */
+  clearLocalCursor(surface?: CursorSurface): void {
+    if (!this.localCursor) return;
+    if (surface !== undefined && this.localCursor.surface !== surface) return;
+    this.localCursor = null;
+    if (this.state.booted) this.broadcastPresence();
+  }
+
+  /** Tracks current timeline viewport for presence; broadcasts throttled updates when followed. */
+  setLocalViewport(scrollSample: number, pxPerTick: number): void {
+    if (!Number.isFinite(pxPerTick) || pxPerTick <= 0) return;
+    const next: PresenceViewportDto = {
+      scroll_sample: Math.max(0, Math.round(scrollSample)),
+      px_per_tick: pxPerTick,
+    };
+    const prev = this.localViewport;
+    if (prev && prev.scroll_sample === next.scroll_sample && Math.abs(prev.px_per_tick - next.px_per_tick) < 1e-6) {
+      return;
+    }
+    this.localViewport = next;
+    if (this.hasFollowers()) this.scheduleThrottledPresence();
+  }
+
+  /** Enters Follow Mode for `actorId`, mirroring their playback, loop, track, dock, and viewport. */
+  followPeer(actorId: ActorId): boolean {
+    if (actorId === this.state.assignedActorId) return false;
+    if (this.state.recordingPhase !== "idle") return false;
+    const peer = this.state.peers.find((p) => p.actor_id === actorId);
+    if (!peer) return false;
+    if (this.wouldCreateFollowCycle(actorId)) {
+      this.notify("info", `${peer.display_name} is already following you`);
+      return false;
+    }
+    // Clicking a peer avatar is a user gesture: resume audio cleanly so followers hear immediately.
+    void this.audio.resume().catch(() => this.notify("error", "Audio engine failed — reload"));
+    this.clearFollowSeekTimer();
+    this.followLeaderName = peer.display_name;
+    this.followLastAppliedPresence = null;
+    this.followLastLeaderViewportSample = null;
+    this.updateState({ followingActorId: actorId });
+    const entry = this.peerPresence.get(actorId);
+    if (entry) {
+      this.followLastAppliedPresence = entry.presence;
+      this.syncFromLeader(entry, true);
+    }
+    this.broadcastPresence();
+    return true;
+  }
+
+  /** Toggles Follow Mode for `actorId`. */
+  toggleFollowPeer(actorId: ActorId): boolean {
+    if (this.state.followingActorId === actorId) {
+      this.unfollowPeer();
+      return false;
+    }
+    return this.followPeer(actorId);
+  }
+
+  /** Exits Follow Mode cleanly without affecting the leader. */
+  unfollowPeer(opts?: { notice?: string; pauseTransport?: boolean }): void {
+    if (this.state.followingActorId === null) return;
+    this.clearFollowSeekTimer();
+    this.followLeaderName = null;
+    this.followLastAppliedPresence = null;
+    this.followLastLeaderViewportSample = null;
+    if (opts?.pauseTransport && this.state.isPlaying) {
+      this.sendTransport({ kind: "stop" });
+      this.updateState({ followingActorId: null, isPlaying: false });
+    } else {
+      this.updateState({ followingActorId: null });
+    }
+    if (opts?.notice) this.notify("info", opts.notice);
+    this.broadcastPresence();
+  }
+
+  private hasFollowers(): boolean {
+    const selfId = this.state.assignedActorId;
+    if (!selfId) return false;
+    return this.state.peers.some(
+      (p) => p.actor_id !== selfId && p.presence?.following_actor_id === selfId,
+    );
+  }
+
+  private wouldCreateFollowCycle(targetActorId: ActorId): boolean {
+    const selfId = this.state.assignedActorId;
+    if (!selfId) return false;
+    const visited = new Set<ActorId>([selfId]);
+    let cur: ActorId | null | undefined = targetActorId;
+    while (cur) {
+      if (visited.has(cur)) return true;
+      visited.add(cur);
+      const actorId: ActorId = cur;
+      const presence: PresenceDto | undefined =
+        this.peerPresence.get(actorId)?.presence ?? this.state.peers.find((p) => p.actor_id === actorId)?.presence;
+      cur = presence?.following_actor_id ?? null;
+    }
+    return false;
+  }
+
+  private clearFollowSeekTimer(): void {
+    if (this.followSeekTimer !== null) {
+      clearTimeout(this.followSeekTimer);
+      this.followSeekTimer = null;
+    }
+    this.followPendingSeekSample = null;
+  }
+
+  private emitFollowViewport(req: FollowViewportRequest): void {
+    for (const cb of this.followViewportListeners) cb(req);
+  }
+
+  private applyFollowSeek(sample: number): void {
+    const clamped = Math.min(MAX_SONG_SAMPLES, Math.max(0, Math.round(sample)));
+    this.transportSample = clamped;
+    this.lastFollowSeekSentMs = performance.now();
+    this.sendTransport({ kind: "seek", sample: clamped });
+  }
+
+  private scheduleFollowSeek(sample: number, viewportMode: FollowViewportRequest["mode"] = "center"): void {
+    const clamped = Math.min(MAX_SONG_SAMPLES, Math.max(0, Math.round(sample)));
+    const elapsed = performance.now() - this.lastFollowSeekSentMs;
+    if (elapsed >= FOLLOW_SCRUB_DEBOUNCE_MS) {
+      this.clearFollowSeekTimer();
+      this.applyFollowSeek(clamped);
+      this.emitFollowViewport({ sample: clamped, mode: viewportMode });
+      return;
+    }
+    this.followPendingSeekSample = clamped;
+    if (this.followSeekTimer === null) {
+      this.followSeekTimer = setTimeout(() => {
+        this.followSeekTimer = null;
+        const pending = this.followPendingSeekSample;
+        this.followPendingSeekSample = null;
+        if (pending !== null && this.state.followingActorId !== null) {
+          this.applyFollowSeek(pending);
+          this.emitFollowViewport({ sample: pending, mode: viewportMode });
+        }
+      }, FOLLOW_SCRUB_DEBOUNCE_MS - elapsed);
+    }
+  }
+
+  private syncFromLeader(entry: { presence: PresenceDto; receivedAtMs: number }, initial: boolean): void {
+    const { presence, receivedAtMs } = entry;
+    const statePatch: Partial<DawUiSnapshot> = {};
+
+    // 1. Mirror loop region
+    if (presence.loop) {
+      const start = Math.max(0, Math.round(presence.loop.start_sample));
+      const end = Math.max(start + RENDER_QUANTUM_SAMPLES, Math.round(presence.loop.end_sample));
+      const enabled = presence.loop.enabled;
+      if (
+        enabled !== this.state.loopEnabled ||
+        start !== this.state.loopStartSample ||
+        end !== this.state.loopEndSample
+      ) {
+        this.audio.sendCommand({ kind: "set_loop", enabled, startSample: start, endSample: end });
+        statePatch.loopEnabled = enabled;
+        statePatch.loopStartSample = start;
+        statePatch.loopEndSample = end;
+      }
+    }
+
+    // 2. Compute latency-compensated target sample (wrapped inside active loop)
+    const nowMs = performance.now();
+    const elapsedMs = presence.is_playing ? Math.max(0, nowMs - receivedAtMs) : 0;
+    const elapsedSamples = Math.round((elapsedMs / 1000) * CANONICAL_SAMPLE_RATE_HZ);
+    let targetSample = Math.max(0, Math.round(presence.playhead_sample + elapsedSamples));
+    const effectiveLoop =
+      presence.loop ??
+      (this.state.loopEnabled
+        ? { enabled: true, start_sample: this.state.loopStartSample, end_sample: this.state.loopEndSample }
+        : null);
+    if (
+      effectiveLoop &&
+      effectiveLoop.enabled &&
+      effectiveLoop.end_sample > effectiveLoop.start_sample &&
+      targetSample >= effectiveLoop.end_sample
+    ) {
+      const loopLen = effectiveLoop.end_sample - effectiveLoop.start_sample;
+      targetSample = effectiveLoop.start_sample + ((targetSample - effectiveLoop.start_sample) % loopLen);
+    }
+    targetSample = Math.min(MAX_SONG_SAMPLES, Math.max(0, targetSample));
+
+    // 3. Mirror transport with > 150 ms drift guard & ~60 ms scrub debounce
+    let viewportReq: FollowViewportRequest | null = null;
+    if (presence.is_playing) {
+      if (initial || !this.state.isPlaying) {
+        this.clearFollowSeekTimer();
+        void this.audio.resume().catch(() => this.notify("error", "Audio engine failed — reload"));
+        this.applyFollowSeek(targetSample);
+        this.sendTransport({ kind: "play" });
+        statePatch.isPlaying = true;
+        viewportReq = { sample: targetSample, mode: "center" };
+      } else {
+        let drift = Math.abs(targetSample - this.transportSample);
+        if (effectiveLoop && effectiveLoop.enabled && effectiveLoop.end_sample > effectiveLoop.start_sample) {
+          const loopLen = effectiveLoop.end_sample - effectiveLoop.start_sample;
+          if (
+            this.transportSample >= effectiveLoop.start_sample &&
+            this.transportSample < effectiveLoop.end_sample &&
+            targetSample >= effectiveLoop.start_sample &&
+            targetSample < effectiveLoop.end_sample
+          ) {
+            drift = Math.min(drift, loopLen - drift);
+          }
+        }
+        if (drift > FOLLOW_DRIFT_GUARD_SAMPLES) {
+          this.scheduleFollowSeek(targetSample, "center");
+        } else {
+          viewportReq = { sample: targetSample, mode: "ensure-visible" };
+        }
+      }
+    } else {
+      if (this.state.isPlaying) {
+        this.clearFollowSeekTimer();
+        this.sendTransport({ kind: "stop" });
+        statePatch.isPlaying = false;
+        if (targetSample !== this.transportSample) this.applyFollowSeek(targetSample);
+        viewportReq = { sample: targetSample, mode: "ensure-visible" };
+      } else if (initial) {
+        this.clearFollowSeekTimer();
+        if (targetSample !== this.transportSample) this.applyFollowSeek(targetSample);
+        viewportReq =
+          presence.viewport && presence.viewport.scroll_sample > 0
+            ? { sample: presence.viewport.scroll_sample, mode: "left" }
+            : { sample: targetSample, mode: "center" };
+      } else if (targetSample !== this.transportSample) {
+        this.scheduleFollowSeek(targetSample, "center");
+      }
+    }
+
+    // 4. Mirror view: selected track, dock tab, focused plugin, horizontal scroll
+    if (
+      presence.selected_track_id &&
+      this.state.song.tracks[presence.selected_track_id] &&
+      !this.state.song.tracks[presence.selected_track_id].deleted &&
+      presence.selected_track_id !== this.state.selectedTrackId
+    ) {
+      statePatch.selectedTrackId = presence.selected_track_id;
+      statePatch.selectedNoteIds = new Set();
+    }
+    if (presence.dock_tab === "mixer" || presence.dock_tab === "fx" || presence.dock_tab === "notes") {
+      if (!this.state.dockOpen || this.state.dockTab !== presence.dock_tab) {
+        statePatch.dockOpen = true;
+        statePatch.dockTab = presence.dock_tab;
+      }
+    }
+    if (
+      presence.focused_plugin_id &&
+      this.state.song.plugins[presence.focused_plugin_id] &&
+      !this.state.song.plugins[presence.focused_plugin_id].deleted &&
+      presence.focused_plugin_id !== this.state.focusedPluginId
+    ) {
+      statePatch.focusedPluginId = presence.focused_plugin_id;
+    }
+
+    if (Object.keys(statePatch).length > 0) this.updateState(statePatch);
+
+    if (
+      !presence.is_playing &&
+      presence.viewport &&
+      presence.viewport.scroll_sample !== this.followLastLeaderViewportSample
+    ) {
+      this.followLastLeaderViewportSample = presence.viewport.scroll_sample;
+      if (!viewportReq) {
+        viewportReq = { sample: presence.viewport.scroll_sample, mode: "left" };
+      }
+    }
+    if (viewportReq) this.emitFollowViewport(viewportReq);
+  }
+
+  private scheduleThrottledPresence(): void {
+    if (!this.state.booted) return;
+    const elapsed = performance.now() - this.lastCursorSentMs;
+    if (elapsed >= CURSOR_PRESENCE_INTERVAL_MS) {
+      this.broadcastPresence();
+      return;
+    }
+    if (this.cursorFlushTimer === null) {
+      this.cursorFlushTimer = setTimeout(() => {
+        this.cursorFlushTimer = null;
+        if (this.state.booted) this.broadcastPresence();
+      }, CURSOR_PRESENCE_INTERVAL_MS - elapsed);
+    }
   }
 
   /** Cached sorted/deduplicated automation lanes for the current song. */
@@ -679,6 +1032,12 @@ export class DawController {
     this.historyDebounceTimer = null;
     if (this.noticeTimer !== null) clearTimeout(this.noticeTimer);
     this.noticeTimer = null;
+    if (this.cursorFlushTimer !== null) clearTimeout(this.cursorFlushTimer);
+    this.cursorFlushTimer = null;
+    this.clearFollowSeekTimer();
+    this.followLastAppliedPresence = null;
+    this.followLeaderName = null;
+    this.followLastLeaderViewportSample = null;
     for (const timer of this.remotePreviewTimers.values()) clearTimeout(timer);
     this.remotePreviewTimers.clear();
     if (this.unsubscribers.length === 0) return;
@@ -708,10 +1067,42 @@ export class DawController {
       next.set(actor_id, known?.presence === presence ? known : { presence, receivedAtMs: nowMs });
     }
     this.peerPresence = next;
-    // Playheads move at frame rate; React only needs to know who is here and who is armed.
+    // Playheads & cursors move at frame rate; React only updates on roster or discrete focus/follow changes.
     const summary = (list: readonly PeerStateDto[]) =>
-      JSON.stringify(list.map((p) => [p.actor_id, p.display_name, p.role, p.presence?.armed_track_id, p.presence?.is_recording]));
+      JSON.stringify(
+        list.map((p) => [
+          p.actor_id,
+          p.display_name,
+          p.role,
+          p.presence?.armed_track_id ?? null,
+          p.presence?.is_recording ?? false,
+          p.presence?.selected_track_id ?? null,
+          p.presence?.focused_plugin_id ?? null,
+          p.presence?.following_actor_id ?? null,
+          p.presence?.is_playing ?? false,
+        ]),
+      );
     if (summary(peers) !== summary(this.state.peers)) this.updateState({ peers: [...peers] });
+
+    if (this.state.followingActorId !== null) {
+      const leaderId = this.state.followingActorId;
+      const leader = peers.find((p) => p.actor_id === leaderId);
+      if (!leader) {
+        const name = this.followLeaderName ?? "Peer";
+        this.unfollowPeer({ notice: `${name} left`, pauseTransport: true });
+        return;
+      }
+      this.followLeaderName = leader.display_name;
+      if (this.wouldCreateFollowCycle(leaderId)) {
+        this.unfollowPeer({ notice: `${leader.display_name} is following you` });
+        return;
+      }
+      const entry = next.get(leaderId);
+      if (entry && entry.presence !== this.followLastAppliedPresence) {
+        this.followLastAppliedPresence = entry.presence;
+        this.syncFromLeader(entry, false);
+      }
+    }
   }
 
   /** Called from the shared rAF loop. */
@@ -758,8 +1149,27 @@ export class DawController {
   }
 
   private broadcastPresence(): void {
-    this.lastPresenceSentMs = performance.now();
-    const { isPlaying, recordingPhase, armedTrackId, punchInSample } = this.state;
+    if (this.cursorFlushTimer !== null) {
+      clearTimeout(this.cursorFlushTimer);
+      this.cursorFlushTimer = null;
+    }
+    const nowMs = performance.now();
+    this.lastPresenceSentMs = nowMs;
+    this.lastCursorSentMs = nowMs;
+    const {
+      isPlaying,
+      recordingPhase,
+      armedTrackId,
+      punchInSample,
+      loopEnabled,
+      loopStartSample,
+      loopEndSample,
+      selectedTrackId,
+      dockOpen,
+      dockTab,
+      focusedPluginId,
+      followingActorId,
+    } = this.state;
     const playhead = Math.round(this.transportSample);
     const isRecording = recordingPhase === "recording";
     this.sync.sendPresence({
@@ -768,7 +1178,17 @@ export class DawController {
       is_recording: isRecording,
       armed_track_id: armedTrackId,
       recording_range: isRecording ? [punchInSample, Math.max(punchInSample, playhead)] : null,
-      cursor: null,
+      cursor: this.localCursor ? { ...this.localCursor } : null,
+      loop: {
+        enabled: loopEnabled,
+        start_sample: loopStartSample,
+        end_sample: loopEndSample,
+      },
+      selected_track_id: selectedTrackId,
+      dock_tab: dockOpen ? dockTab : null,
+      focused_plugin_id: focusedPluginId,
+      viewport: this.localViewport ? { ...this.localViewport } : null,
+      following_actor_id: followingActorId,
     });
   }
 
@@ -888,6 +1308,7 @@ export class DawController {
   // ─── Transport & recording ─────────────────────────────────────────────────
 
   togglePlayStop(): void {
+    if (this.state.followingActorId !== null) this.unfollowPeer();
     if (this.state.recordingPhase === "recording") {
       this.stopRecording();
     } else if (this.state.isPlaying) {
@@ -908,6 +1329,7 @@ export class DawController {
 
   seekToSample(sample: number): void {
     if (this.state.recordingPhase === "recording") return;
+    if (this.state.followingActorId !== null) this.unfollowPeer();
     this.transportSample = Math.min(MAX_SONG_SAMPLES, Math.max(0, Math.round(sample)));
     this.sendTransport({ kind: "seek", sample: this.transportSample });
     this.broadcastPresence();
@@ -942,6 +1364,7 @@ export class DawController {
       endSample: this.state.loopEndSample,
     });
     this.updateState({ loopEnabled: next });
+    if (this.state.booted) this.broadcastPresence();
   }
 
   setLoopRange(startSample: number, endSample: number, enabled = this.state.loopEnabled): void {
@@ -954,6 +1377,7 @@ export class DawController {
       endSample: e,
     });
     this.updateState({ loopEnabled: enabled, loopStartSample: s, loopEndSample: e });
+    if (this.state.booted) this.broadcastPresence();
   }
 
   toggleMetronome(): void {
@@ -995,6 +1419,7 @@ export class DawController {
   }
 
   async toggleRecord(): Promise<void> {
+    if (this.state.followingActorId !== null) this.unfollowPeer();
     if (this.state.recordingPhase === "recording") return this.stopRecording();
     if (this.state.recordingPhase !== "idle" || !this.canRecord()) return;
 
@@ -1279,6 +1704,7 @@ export class DawController {
   selectTrack(trackId: EntityId): void {
     if (trackId === this.state.selectedTrackId) return;
     this.updateState({ selectedTrackId: trackId, selectedNoteIds: new Set() });
+    if (this.state.booted) this.broadcastPresence();
   }
 
   toggleAutomationView(): void {
@@ -2781,7 +3207,9 @@ export class DawController {
   }
 
   focusPlugin(pluginId: EntityId): void {
-    if (this.state.focusedPluginId !== pluginId) this.updateState({ focusedPluginId: pluginId });
+    if (this.state.focusedPluginId === pluginId) return;
+    this.updateState({ focusedPluginId: pluginId });
+    if (this.state.booted) this.broadcastPresence();
   }
 
   /** Loads a preset where `presetTarget` says, in one batch, and puts that plugin in focus. */
@@ -2994,7 +3422,9 @@ export class DawController {
   }
 
   showDockTab(tab: DockTab): void {
+    if (this.state.dockOpen && this.state.dockTab === tab) return;
     this.updateState({ dockOpen: true, dockTab: tab });
+    if (this.state.booted) this.broadcastPresence();
   }
 
   toggleDockTab(tab: DockTab): void {
@@ -3003,6 +3433,7 @@ export class DawController {
     } else {
       this.updateState({ dockOpen: true, dockTab: tab });
     }
+    if (this.state.booted) this.broadcastPresence();
   }
 
   getExportSessionConfig(): { songId: string; apiBaseUrl: string; token: string } {

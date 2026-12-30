@@ -548,17 +548,47 @@ export class SyncClient implements SyncClientPort {
     if (!this.caughtUp) return;
     const editor = this.role === "editor";
     const range = editor ? presence.recording_range : null;
-    this.sendEphemeral({
-      type: "presence",
-      value: {
-        playhead_sample: Math.round(presence.playhead_sample),
-        is_playing: presence.is_playing,
-        is_recording: editor && presence.is_recording,
-        armed_track_id: editor ? presence.armed_track_id : null,
-        recording_range: range && [Math.round(range[0]), Math.round(range[1])],
-        cursor: presence.cursor && { ...presence.cursor, sample: Math.round(presence.cursor.sample) },
-      },
-    });
+    const value: PresenceDto = {
+      playhead_sample: Math.round(presence.playhead_sample),
+      is_playing: presence.is_playing,
+      is_recording: editor && presence.is_recording,
+      armed_track_id: editor ? presence.armed_track_id : null,
+      recording_range: range && [Math.round(range[0]), Math.round(range[1])],
+      cursor: presence.cursor
+        ? {
+            track_id: presence.cursor.track_id,
+            sample: Math.round(presence.cursor.sample),
+            ...(presence.cursor.surface !== undefined ? { surface: presence.cursor.surface } : {}),
+            ...(presence.cursor.pitch !== undefined
+              ? { pitch: Math.max(0, Math.min(127, Math.round(presence.cursor.pitch))) }
+              : {}),
+          }
+        : null,
+    };
+    if (presence.loop) {
+      value.loop = {
+        enabled: presence.loop.enabled,
+        start_sample: Math.max(0, Math.round(presence.loop.start_sample)),
+        end_sample: Math.max(0, Math.round(presence.loop.end_sample)),
+      };
+    }
+    if (presence.selected_track_id) value.selected_track_id = presence.selected_track_id;
+    if (presence.dock_tab) value.dock_tab = presence.dock_tab;
+    if (presence.focused_plugin_id) value.focused_plugin_id = presence.focused_plugin_id;
+    if (presence.viewport && Number.isFinite(presence.viewport.px_per_tick) && presence.viewport.px_per_tick > 0) {
+      value.viewport = {
+        scroll_sample: Math.max(0, Math.round(presence.viewport.scroll_sample)),
+        px_per_tick: Math.round(presence.viewport.px_per_tick * 10_000) / 10_000,
+      };
+    }
+    if (presence.following_actor_id) value.following_actor_id = presence.following_actor_id;
+
+    // Stay within MAX_EPHEMERAL_FRAME_BYTES by dropping lower-priority hints only if needed.
+    const msg: ClientMessageDto = { type: "presence", value };
+    if (JSON.stringify(msg).length > MAX_EPHEMERAL_FRAME_BYTES) delete value.viewport;
+    if (JSON.stringify(msg).length > MAX_EPHEMERAL_FRAME_BYTES) delete value.focused_plugin_id;
+    if (JSON.stringify(msg).length > MAX_EPHEMERAL_FRAME_BYTES) value.cursor = null;
+    this.sendEphemeral(msg);
   }
 
   sendLivePreview(preview: LivePreviewDto): void {

@@ -432,8 +432,17 @@ export function parsePresence(raw: unknown): Presence {
       track_id: c.track_id == null ? null : asId(c.track_id, "cursor.track_id"),
       sample: asInt(c.sample, "cursor.sample"),
     };
+    if (c.surface !== undefined) {
+      if (c.surface !== "timeline" && c.surface !== "piano_roll") {
+        invalid("cursor.surface must be timeline or piano_roll");
+      }
+      cursor.surface = c.surface;
+    }
+    if (c.pitch !== undefined) {
+      cursor.pitch = asUint(c.pitch, L.MAX_MIDI_VALUE, "cursor.pitch");
+    }
   }
-  return {
+  const presence: Presence = {
     playhead_sample: asInt(p.playhead_sample, "playhead_sample"),
     is_playing: asBool(p.is_playing, "is_playing"),
     is_recording: asBool(p.is_recording, "is_recording"),
@@ -441,6 +450,53 @@ export function parsePresence(raw: unknown): Presence {
     recording_range: recordingRange,
     cursor,
   };
+  if (p.loop !== undefined) {
+    if (p.loop === null) {
+      presence.loop = null;
+    } else {
+      const l = asObject(p.loop, "loop");
+      presence.loop = {
+        enabled: asBool(l.enabled, "loop.enabled"),
+        start_sample: asUint(l.start_sample, L.MAX_SONG_SAMPLES, "loop.start_sample"),
+        end_sample: asUint(l.end_sample, L.MAX_SONG_SAMPLES, "loop.end_sample"),
+      };
+    }
+  }
+  if (p.selected_track_id !== undefined) {
+    presence.selected_track_id =
+      p.selected_track_id === null ? null : asId(p.selected_track_id, "selected_track_id");
+  }
+  if (p.dock_tab !== undefined) {
+    if (p.dock_tab === null) {
+      presence.dock_tab = null;
+    } else if (p.dock_tab === "mixer" || p.dock_tab === "fx" || p.dock_tab === "notes") {
+      presence.dock_tab = p.dock_tab;
+    } else {
+      invalid("dock_tab must be mixer, fx, or notes");
+    }
+  }
+  if (p.focused_plugin_id !== undefined) {
+    presence.focused_plugin_id =
+      p.focused_plugin_id === null ? null : asId(p.focused_plugin_id, "focused_plugin_id");
+  }
+  if (p.viewport !== undefined) {
+    if (p.viewport === null) {
+      presence.viewport = null;
+    } else {
+      const v = asObject(p.viewport, "viewport");
+      const pxPerTick = asFiniteF32(v.px_per_tick, "viewport.px_per_tick");
+      if (pxPerTick <= 0) invalid("viewport.px_per_tick must be positive");
+      presence.viewport = {
+        scroll_sample: asUint(v.scroll_sample, L.MAX_SONG_SAMPLES, "viewport.scroll_sample"),
+        px_per_tick: pxPerTick,
+      };
+    }
+  }
+  if (p.following_actor_id !== undefined) {
+    presence.following_actor_id =
+      p.following_actor_id === null ? null : asId(p.following_actor_id, "following_actor_id");
+  }
+  return presence;
 }
 
 function parsePreviewTarget(raw: unknown): PreviewTarget {
