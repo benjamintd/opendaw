@@ -74,7 +74,19 @@ import {
   evalAutomationAt,
   sanitizeAutomationValue,
   type AutomationIndex,
+  trackAutomationTargets,
+  type AutomationLaneMeta,
 } from "./automation";
+import {
+  addLane,
+  automationTrackId,
+  hideLane,
+  replaceLane,
+  resolveOpenLanes,
+  setLanesOpen,
+  type LaneChoices,
+  type OpenLanes,
+} from "./automationLanes";
 import { DRUM_PADS, MAX_PAD_SAMPLES_BYTES, MAX_PAD_SAMPLE_FRAMES } from "../audio/shared/drumPads";
 import { padSampleBytes, padSampleKey, padSampleWrite } from "./padSamples";
 import { clipEndSample, clipStartSample, clipStartTick, notesByClip } from "./clips";
@@ -179,6 +191,12 @@ export interface DawUiSnapshot {
   selectedClipIds: ReadonlySet<EntityId>;
   selectedAutomationIds: ReadonlySet<EntityId>;
   automationViewOpen: boolean;
+  /** Automation lanes under each track that shows them, from the top; other tracks have no entry. */
+  automationLanes: OpenLanes;
+  /** Key of the open lane that was last used. */
+  focusedAutomationLane: string | null;
+  /** The lane to scroll to; a new object for every request. */
+  revealedAutomationLane: { readonly key: string } | null;
   /** Tracks that show a lane per take. */
   takeLaneTrackIds: ReadonlySet<EntityId>;
   /** Per-track selected automation target key (`previewTargetKey`); missing defaults to Gain. */
@@ -389,6 +407,8 @@ export class DawController {
   private captureConfirmed = false;
   private automationIndex: AutomationIndex;
   private lastAutomatedValues = new Map<string, number>();
+  /** `automationLanes` in the snapshot is what these come to in the song as it is. */
+  private laneChoices: LaneChoices = new Map();
   private exportSession = { songId: "", apiBaseUrl: "", token: "" };
   private clipboard:
     | {
@@ -486,6 +506,9 @@ export class DawController {
       selectedClipIds: new Set<EntityId>(),
       selectedAutomationIds: new Set<EntityId>(),
       automationViewOpen: false,
+      automationLanes: new Map(),
+      focusedAutomationLane: null,
+      revealedAutomationLane: null,
       takeLaneTrackIds: new Set(),
       automationLaneByTrack: {},
       armedTrackId: null,
@@ -1727,6 +1750,105 @@ export class DawController {
     });
   }
 
+  /** Shows or hides the automation lanes of one track. */
+  setAutomationLanesOpen(trackId: EntityId, open: boolean): void {
+    if (this.state.automationLanes.has(trackId) === open) return;
+    this.setLaneChoices(setLanesOpen(this.laneChoices, [trackId], open));
+  }
+
+  toggleAutomationLanes(trackId: EntityId): void {
+    this.setAutomationLanesOpen(trackId, !this.state.automationLanes.has(trackId));
+  }
+
+  /** Hides the lanes of every track, or shows them all if none are open. */
+  toggleAllAutomationLanes(): void {
+    const tracks = orderedTracks(this.state.song).map((t) => t.id);
+    this.setLaneChoices(setLanesOpen(this.laneChoices, tracks, this.state.automationLanes.size === 0));
+  }
+
+  /** The lane of any parameter, open or not; `null` if nothing can automate it (any more). */
+  automationLaneOf(target: PreviewTarget): AutomationLaneMeta | null {
+    const { song } = this.state;
+    const trackId = automationTrackId(song, target);
+    if (!trackId) return null;
+    const { automatedKeys } = this.automationIndex;
+    const lanes = trackAutomationTargets(song, trackId, this.crdt.getBuiltinPlugins(), automatedKeys);
+    const key = previewTargetKey(target);
+    return lanes.find((l) => l.key === key) ?? null;
+  }
+
+  /** Opens the lane of a parameter if it is not, selects it and its track, and scrolls to it. */
+  showAutomationLane(target: PreviewTarget): boolean {
+    const lane = this.automationLaneOf(target);
+    if (!lane) return false;
+    const shown = this.state.automationLanes.get(lane.trackId) ?? [];
+    if (!shown.some((l) => l.key === lane.key)) {
+      this.setLaneChoices(addLane(this.laneChoices, lane.trackId, lane.key, shown));
+    }
+    this.selectTrack(lane.trackId);
+    this.updateState({ focusedAutomationLane: lane.key, revealedAutomationLane: { key: lane.key } });
+    return true;
+  }
+
+  focusAutomationLane(key: string): void {
+    if (this.state.focusedAutomationLane !== key) this.updateState({ focusedAutomationLane: key });
+  }
+
+  /** Its points stay, and play. */
+  hideAutomationLane(trackId: EntityId, key: string): void {
+    const shown = this.state.automationLanes.get(trackId);
+    if (shown) this.setLaneChoices(hideLane(this.laneChoices, trackId, key, shown));
+  }
+
+  /** Shows another parameter of the track where the lane `key` is. */
+  replaceAutomationLane(trackId: EntityId, key: string, nextKey: string): void {
+    const shown = this.state.automationLanes.get(trackId);
+    if (!shown || key === nextKey) return;
+    this.setLaneChoices(replaceLane(this.laneChoices, trackId, key, nextKey, shown));
+    this.focusAutomationLane(nextKey);
+  }
+
+  /** Deletes every point of a parameter. The lane stays open. */
+  async clearAutomation(target: PreviewTarget): Promise<void> {
+    if (this.state.role !== "editor") return;
+    const key = previewTargetKey(target);
+    const lane = this.automationLaneOf(target);
+    const shown = lane && this.state.automationLanes.get(lane.trackId);
+    // Shown because it is automated, it would go away with its points.
+    if (lane && shown?.some((l) => l.key === key)) {
+      this.setLaneChoices(addLane(this.laneChoices, lane.trackId, key, shown));
+    }
+    const ids = Object.values(this.crdt.getSongState().automation_points)
+      .filter((p) => !p.deleted && automationTargetKey(p.target) === key)
+      .map((p) => p.id);
+    await this.deleteAutomationPoints(ids, "Clear automation");
+  }
+
+  private setLaneChoices(choices: LaneChoices): void {
+    this.laneChoices = choices;
+    const automationLanes = this.resolveAutomationLanes(this.state.song);
+    const visible = new Set([...automationLanes.values()].flatMap((lanes) => lanes.map((l) => l.key)));
+    const { selectedAutomationIds, song } = this.state;
+    // Delete must not reach points that are out of sight.
+    const kept = [...selectedAutomationIds].filter((id) => {
+      const point = song.automation_points[id];
+      return point && visible.has(automationTargetKey(point.target));
+    });
+    this.updateState({
+      automationLanes,
+      ...(kept.length < selectedAutomationIds.size ? { selectedAutomationIds: new Set(kept) } : {}),
+    });
+  }
+
+  private resolveAutomationLanes(song: SongStateDto): OpenLanes {
+    return resolveOpenLanes(
+      song,
+      this.laneChoices,
+      this.crdt.getBuiltinPlugins(),
+      this.automationIndex.automatedKeys,
+    );
+  }
+
   selectAutomationPoint(pointId: EntityId | null, additive = false): void {
     if (!pointId) {
       if (!additive && this.state.selectedAutomationIds.size > 0) {
@@ -1870,7 +1992,10 @@ export class DawController {
     if (writes.length > 0) await this.commitChunked(`Automation ${curve}`, writes);
   }
 
-  async deleteAutomationPoints(ids: Iterable<EntityId> = this.state.selectedAutomationIds): Promise<void> {
+  async deleteAutomationPoints(
+    ids: Iterable<EntityId> = this.state.selectedAutomationIds,
+    label?: string,
+  ): Promise<void> {
     if (this.state.role !== "editor") return;
     const song = this.crdt.getSongState();
     const writes: CellWriteDto[] = [];
@@ -1882,7 +2007,7 @@ export class DawController {
     if (writes.length === 0) return;
     this.updateState({ selectedAutomationIds: new Set() });
     await this.commitChunked(
-      writes.length === 1 ? "Delete automation point" : "Delete automation points",
+      label ?? (writes.length === 1 ? "Delete automation point" : "Delete automation points"),
       writes,
     );
   }
@@ -3523,6 +3648,7 @@ export class DawController {
     this.keepLoopOnItsBars(song);
     this.updateState({
       song,
+      automationLanes: this.resolveAutomationLanes(song),
       trackSlotById: compiled.trackSlotById,
       diagnostics: compiled.diagnostics,
       selectedTrackId: selected && !selected.deleted ? selectedTrackId : (orderedTracks(song)[0]?.id ?? null),
