@@ -327,6 +327,10 @@ export const CURSOR_PRESENCE_INTERVAL_MS = 67;
 export const FOLLOW_DRIFT_GUARD_SAMPLES = 7_200;
 /** Debounce window for rapid leader scrubs while following (PRD 0023 §3). */
 export const FOLLOW_SCRUB_DEBOUNCE_MS = 60;
+/** How long the playhead stays where a seek put it while the audio thread reports another place. */
+const SEEK_REPORT_TIMEOUT_MS = 250;
+/** How far playback may have gone on from there by the first report: 100 ms at 48 kHz. */
+const SEEK_REPORT_WINDOW_SAMPLES = 4_800;
 /** Commands take a few quanta to reach the worklet; only then can telemetry disagree with us. */
 const TRANSPORT_SETTLE_MS = 300;
 const CAPTURE_START_TIMEOUT_MS = 2_000;
@@ -417,6 +421,8 @@ export class DawController {
   private followLastAppliedPresence: PresenceDto | null = null;
   private followLastLeaderViewportSample: number | null = null;
   private transportSample = 0;
+  /** A seek that the audio thread may not have reported yet. */
+  private pendingSeek: { to: number; untilMs: number } | null = null;
   private lastTransportCommandMs = -Infinity;
   /** The engine has confirmed the start of the current take. */
   private captureConfirmed = false;
@@ -780,9 +786,24 @@ export class DawController {
 
   private applyFollowSeek(sample: number): void {
     const clamped = Math.min(MAX_SONG_SAMPLES, Math.max(0, Math.round(sample)));
-    this.transportSample = clamped;
     this.lastFollowSeekSentMs = performance.now();
-    this.sendTransport({ kind: "seek", sample: clamped });
+    this.moveTransport(clamped);
+  }
+
+  private moveTransport(sample: number): void {
+    this.pendingSeek = { to: sample, untilMs: performance.now() + SEEK_REPORT_TIMEOUT_MS };
+    this.transportSample = sample;
+    this.sendTransport({ kind: "seek", sample });
+  }
+
+  /** Whether the telemetry is still from before the last seek. A paste right after it would go to the old place. */
+  private isBeforeSeek(reported: number): boolean {
+    if (!this.pendingSeek) return false;
+    const { to, untilMs } = this.pendingSeek;
+    const isThere = reported >= to && reported <= to + SEEK_REPORT_WINDOW_SAMPLES;
+    if (!isThere && performance.now() < untilMs) return true;
+    this.pendingSeek = null;
+    return false;
   }
 
   private scheduleFollowSeek(sample: number, viewportMode: FollowViewportRequest["mode"] = "center"): void {
@@ -1160,7 +1181,7 @@ export class DawController {
 
   /** Called from the shared rAF loop. */
   onTelemetrySample(telemetry: TelemetryView): void {
-    this.transportSample = telemetry.transportSample;
+    if (!this.isBeforeSeek(telemetry.transportSample)) this.transportSample = telemetry.transportSample;
     this.liveAutomation.tick(performance.now());
     this.refreshHeldPreviews(performance.now());
     const { xrunCount, nanGuardFaults } = telemetry;
@@ -1489,8 +1510,7 @@ export class DawController {
   seekToSample(sample: number): void {
     if (this.state.recordingPhase === "recording") return;
     if (this.state.followingActorId !== null) this.unfollowPeer();
-    this.transportSample = Math.min(MAX_SONG_SAMPLES, Math.max(0, Math.round(sample)));
-    this.sendTransport({ kind: "seek", sample: this.transportSample });
+    this.moveTransport(Math.min(MAX_SONG_SAMPLES, Math.max(0, Math.round(sample))));
     this.broadcastPresence();
   }
 

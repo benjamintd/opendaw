@@ -122,6 +122,17 @@ describe("clips with notes", () => {
     expect(Object.values(h.crdt.getSongState().notes).filter((n) => !n.deleted)).toHaveLength(4);
   });
 
+  it("splits where the playhead was just put, whatever the audio thread still reports", async () => {
+    const h = await withNotes();
+    h.controller.selectClip("m1");
+    const at = h.crdt.tickToSample(960 + 1_920);
+    h.controller.seekToSample(h.crdt.tickToSample(960 + 960));
+    h.controller.seekToSample(at);
+    h.controller.onTelemetrySample({ ...createTelemetryView(), transportSample: 0 });
+    await h.controller.splitSelectedClipAtPlayhead();
+    expect(riffs(h).map((c) => c.kind === "midi" && c.length_ticks)).toEqual([1_920, 1_920]);
+  });
+
   it("splits into two clips that play the same notes as before", async () => {
     const h = await withNotes();
     h.controller.selectClip("m1");
