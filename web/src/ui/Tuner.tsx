@@ -4,6 +4,7 @@ import React, { useEffect, useRef } from "react";
 import { MAX_TUNER_A4_HZ, MIN_TUNER_A4_HZ, type DawController, type DawUiSnapshot } from "../state/dawStore";
 import { pitchName } from "../state/notes";
 import { Select } from "./controls/Select";
+import { PanelRow, PanelSection } from "./PanelSection";
 
 const A4_PITCH = 69;
 const IN_TUNE_CENTS = 3;
@@ -44,9 +45,9 @@ export const Tuner: React.FC<{ controller: DawController; snapshot: DawUiSnapsho
       const note = hz === null ? null : nearestNote(hz, a4Hz);
       if (!rootRef.current || !noteRef.current || !needleRef.current || !centsRef.current || !hzRef.current) return;
       rootRef.current.dataset.tone = note?.tone ?? "none";
-      noteRef.current.textContent = note?.name ?? "--";
-      centsRef.current.textContent = note ? signed(note.cents) : "--";
-      hzRef.current.textContent = note && hz !== null ? `${hz.toFixed(1)} Hz` : "-- Hz";
+      noteRef.current.textContent = note?.name ?? "";
+      centsRef.current.textContent = note ? signed(note.cents) : "";
+      hzRef.current.textContent = note && hz !== null ? `${hz.toFixed(1)} Hz` : "";
       if (note) needleRef.current.style.left = `${50 + note.cents}%`;
     };
     show(null);
@@ -54,25 +55,24 @@ export const Tuner: React.FC<{ controller: DawController; snapshot: DawUiSnapsho
   }, [controller, a4Hz]);
 
   return (
-    <div ref={rootRef} className="daw-tuner" data-tone="none" data-testid="tuner">
-      <span ref={noteRef} className="daw-tuner__note daw-mono" data-testid="tuner-note" />
-      <div className="daw-tuner__scale">
-        <span ref={needleRef} className="daw-tuner__needle" />
+    <PanelSection title="Tuner">
+      <div ref={rootRef} className="daw-tuner" data-tone="none" data-testid="tuner">
+        <span ref={noteRef} className="daw-tuner__note" data-testid="tuner-note" />
+        <div className="daw-tuner__scale">
+          <span ref={needleRef} className="daw-tuner__needle" />
+        </div>
+        <span ref={centsRef} className="daw-tuner__cents" data-testid="tuner-cents" />
+        <span ref={hzRef} className="daw-tuner__hz" data-testid="tuner-hz" />
+        <span className="daw-tuner__idle">Play a note</span>
       </div>
-      <div className="daw-tuner__readout daw-mono">
-        <span ref={centsRef} data-testid="tuner-cents" />
-        <span ref={hzRef} className="daw-secondary" data-testid="tuner-hz" />
-        <label>
-          A4 ={" "}
-          <Select
-            label="Tuner A4 reference"
-            size="sm"
-            value={a4Hz}
-            onChange={(hz) => controller.setTunerA4Hz(hz)}
-            options={A4_CHOICES.map((hz) => ({ value: hz, label: String(hz) }))}
-          />
-        </label>
-      </div>
-    </div>
+      <PanelRow label="A4">
+        <Select
+          label="Tuner A4 reference"
+          value={a4Hz}
+          onChange={(hz) => controller.setTunerA4Hz(hz)}
+          options={A4_CHOICES.map((hz) => ({ value: hz, label: `${hz} Hz` }))}
+        />
+      </PanelRow>
+    </PanelSection>
   );
 };

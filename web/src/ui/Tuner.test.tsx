@@ -36,14 +36,14 @@ describe("tuner panel", () => {
 
     fireEvent.click(button()!);
     expect(h.audio.tunerListening).toBe(true);
-    expect(screen.getByTestId("tuner-note").textContent).toBe("--");
+    expect(screen.getByTestId("tuner-note").textContent).toBe("");
     act(() => h.audio.emitTunerPitch(82.217));
     expect(screen.getByTestId("tuner-note").textContent).toBe("E2");
     expect(screen.getByTestId("tuner-cents").textContent).toBe("-4¢");
     expect(screen.getByTestId("tuner-hz").textContent).toBe("82.2 Hz");
     expect(screen.getByTestId("tuner").dataset.tone).toBe("near");
     act(() => h.audio.emitTunerPitch(null));
-    expect(screen.getByTestId("tuner-note").textContent).toBe("--");
+    expect(screen.getByTestId("tuner-note").textContent).toBe("");
 
     // Another tab hides it; the button brings it back rather than turning it off.
     act(() => h.controller.toggleRightDrawerTab("activity"));
@@ -63,7 +63,7 @@ describe("tuner panel", () => {
     const h = await open();
     await act(() => h.controller.toggleArmTrack(h.track("Guitar").id));
     fireEvent.click(button()!);
-    chooseOption(screen.getByLabelText("Tuner A4 reference"), "432");
+    chooseOption(screen.getByLabelText("Tuner A4 reference"), "432 Hz");
     act(() => h.audio.emitTunerPitch(432));
     expect(screen.getByTestId("tuner-cents").textContent).toBe("0¢");
     expect(h.controller.getSnapshot().tunerA4Hz).toBe(432);

@@ -1,0 +1,40 @@
+import { expect, test } from "@playwright/test";
+import { addTrack, chooseOption, join, uniqueSong } from "./helpers.ts";
+
+test("the side panels fit together at laptop width", async ({ browser }, info) => {
+  const page = await join(browser, uniqueSong(), "Alice");
+  await page.setViewportSize({ width: 1024, height: 640 });
+  await addTrack(page, "audio track");
+  await page.getByRole("button", { name: "Presets", exact: true }).click();
+  await page.getByLabel("Search presets").fill("bass");
+  await page.getByRole("button", { name: "Right panel" }).click();
+  const panel = page.getByTestId("right-drawer");
+  const checkPanel = async (name: string) => {
+    await page.mouse.move(0, 0);
+    await panel.screenshot({ path: info.outputPath(name + ".png") });
+    expect(await panel.locator(".daw-drawer__body").evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+    await expect(page.getByLabel("Search presets")).toBeInViewport();
+  };
+  await checkPanel("history");
+  await panel.getByRole("button", { name: "Tokens" }).click();
+  await panel.getByLabel("Token label").fill("Studio assistant");
+  await checkPanel("tokens");
+  await panel.getByRole("button", { name: "Audio" }).click();
+  await checkPanel("audio");
+  await panel.getByRole("button", { name: "RTL +16 samples" }).click();
+  await expect(panel.getByTestId("prerecord-input-meter")).toBeInViewport({ ratio: 1 });
+  await checkPanel("recording");
+  await page.locator("[data-testid^=track-header-]").first().getByRole("button", { name: /arm/i }).click();
+  await page.getByRole("button", { name: "Tuner", exact: true }).click();
+  await expect(panel.getByTestId("tuner")).toBeInViewport({ ratio: 1 });
+  await panel.getByRole("button", { name: "Export" }).click();
+  await expect(panel.getByTestId("start-export-btn")).toBeDisabled();
+  await chooseOption(panel.getByLabel("Export range"), "Custom bars");
+  await expect(panel.getByLabel("End bar")).toHaveValue("2");
+  await panel.getByLabel("Start bar").fill("4");
+  await expect(panel.getByLabel("End bar")).toHaveValue("5");
+  await expect(panel.getByTestId("export-range-readout")).toHaveText("Bars 004.1–005.1");
+  await chooseOption(panel.getByLabel("Export source"), "All stems (.zip)");
+  await checkPanel("export");
+  await page.screenshot({ path: info.outputPath("both.png") });
+});

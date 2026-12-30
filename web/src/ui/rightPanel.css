@@ -1,0 +1,337 @@
+/* The right panel: Activity, Export and Audio. All three use the sections and rows of `PanelSection.tsx`. */
+
+.daw-drawer {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  width: var(--layout-right-drawer-w);
+  min-width: var(--layout-right-drawer-w);
+  border-left: 1px solid var(--edge-line);
+  background: var(--surface-panel);
+  color: var(--ink-1);
+  font-size: var(--type-label);
+  line-height: var(--type-label-lh);
+}
+
+.daw-drawer__tabs {
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: 40px;
+  padding: 0 var(--sp-2);
+}
+
+.daw-drawer__body {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: var(--sp-5);
+  min-height: 0;
+  padding: var(--sp-2) var(--sp-3) var(--sp-4);
+  overflow-y: auto;
+}
+
+/* ─── Sections and rows ──────────────────────────────────────────────────── */
+
+.daw-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.daw-section__title {
+  margin: 0;
+  color: var(--ink-1);
+  font-size: var(--type-label);
+  line-height: var(--type-label-lh);
+  font-weight: 600;
+}
+
+.daw-setting {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 176px;
+  align-items: center;
+  column-gap: var(--sp-2);
+  min-height: 24px;
+}
+
+.daw-setting--check {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.daw-setting__label {
+  color: var(--ink-2);
+}
+
+.daw-setting__control {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.daw-setting__control > :is(.ctl-select, .ctl-segments, .ctl-group) {
+  flex: 1 1 0;
+}
+
+.daw-setting__control > .ctl-group > .ctl-btn {
+  flex: 1 1 0;
+  padding: 0;
+  border-radius: 0;
+}
+
+.daw-setting__control > .ctl-group > .ctl-btn:first-child {
+  border-radius: var(--ctl-radius) 0 0 var(--ctl-radius);
+}
+
+.daw-setting__control > .ctl-group > .ctl-btn:last-child {
+  border-radius: 0 var(--ctl-radius) var(--ctl-radius) 0;
+}
+
+.daw-setting__value {
+  font-variant-numeric: tabular-nums;
+}
+
+.daw-setting__note {
+  grid-column: 2;
+  padding-top: 2px;
+  color: var(--ink-3);
+  font-size: var(--type-caption);
+  line-height: var(--type-caption-lh);
+  font-variant-numeric: tabular-nums;
+}
+
+.daw-setting input[type="checkbox"] {
+  color-scheme: dark;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--ink-1);
+  cursor: pointer;
+}
+
+.daw-setting input[type="checkbox"]:disabled {
+  cursor: not-allowed;
+}
+
+/* What a section is for, as wide as the panel. */
+.daw-section__actions {
+  display: flex;
+  gap: 6px;
+}
+
+.daw-section__actions > .ctl-btn {
+  flex: 1 1 0;
+}
+
+.daw-section__actions > .ctl-btn:not(:disabled) {
+  color: var(--ink-1);
+}
+
+.daw-drawer .daw-banner {
+  overflow-wrap: anywhere;
+  border-radius: var(--rad-control-md);
+  font-size: var(--type-caption);
+  line-height: var(--type-caption-lh);
+}
+
+/* ─── Export ─────────────────────────────────────────────────────────────── */
+
+.daw-export-bar-input {
+  text-align: center;
+}
+
+.daw-export-progress {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.daw-export-progress__bar {
+  flex: 1 1 0;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--edge-strong);
+  overflow: hidden;
+}
+
+.daw-export-progress__fill {
+  height: 100%;
+  background: var(--ink-1);
+}
+
+.daw-export-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 6px;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.daw-export-alert {
+  color: var(--role-record);
+  font-weight: 600;
+}
+
+/* ─── Audio setup and tuner ──────────────────────────────────────────────── */
+
+.daw-setup {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-5);
+}
+
+/* Keep the input visible beside the calibration controls on short screens. */
+.daw-setup__meter {
+  position: sticky;
+  top: calc(-1 * var(--sp-2));
+  z-index: 2;
+  margin: calc(-1 * var(--sp-5)) 0 calc(-1 * var(--sp-2));
+  padding: var(--sp-2) 0;
+  background: var(--surface-panel);
+}
+
+.daw-drawer__body:has(.daw-setup) {
+  scroll-padding-top: 40px;
+}
+
+.daw-input-meter {
+  cursor: pointer;
+}
+
+.daw-tuner {
+  --tuner-tone: var(--ink-3);
+  position: relative;
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--sp-1) var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--rad-control-lg);
+  background: var(--surface-canvas);
+}
+
+.daw-tuner[data-tone="in"] {
+  --tuner-tone: var(--role-signal);
+}
+
+.daw-tuner[data-tone="near"] {
+  --tuner-tone: var(--role-solo);
+}
+
+.daw-tuner[data-tone="off"] {
+  --tuner-tone: var(--role-record);
+}
+
+.daw-tuner__note {
+  height: var(--type-position-lh);
+  color: var(--tuner-tone);
+  font-size: var(--type-position);
+  line-height: var(--type-position-lh);
+  font-weight: 600;
+  text-align: center;
+}
+
+/* The line is the scale; its gradient tick marks 0 cents. */
+.daw-tuner__scale {
+  position: relative;
+  height: 16px;
+  background:
+    linear-gradient(var(--ink-2), var(--ink-2)) center / 1px 100% no-repeat,
+    linear-gradient(var(--edge-strong), var(--edge-strong)) center / 100% 1px no-repeat;
+}
+
+.daw-tuner__needle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 4px;
+  margin-left: -2px;
+  border-radius: 2px;
+  background: var(--tuner-tone);
+}
+
+.daw-tuner__cents,
+.daw-tuner__hz {
+  height: var(--type-label-lh);
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+/* The reading keeps its room, so that nothing moves when a note starts. */
+.daw-tuner__idle {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-2);
+}
+
+.daw-tuner[data-tone="none"] > :not(.daw-tuner__idle),
+.daw-tuner:not([data-tone="none"]) > .daw-tuner__idle {
+  visibility: hidden;
+}
+
+/* ─── Activity ───────────────────────────────────────────────────────────── */
+
+.daw-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  /* The names line up with the titles, and the fill of a row under the pointer is wider. */
+  margin: 0 calc(-1 * var(--sp-2));
+}
+
+.daw-list__row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 0 var(--sp-1) 0 var(--sp-2);
+  border-radius: var(--rad-control-md);
+}
+
+.daw-list__row:is(:hover, :focus-within) {
+  background: var(--surface-control);
+}
+
+.daw-list__main {
+  flex: 1 1 0;
+}
+
+.daw-list__meta {
+  color: var(--ink-3);
+  font-size: var(--type-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.daw-list__agent {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--role-agent);
+}
+
+.daw-token-form {
+  display: flex;
+  gap: 6px;
+}
+
+.daw-secret-box {
+  padding: var(--sp-2);
+  border-radius: var(--rad-control-md);
+  background: var(--surface-canvas);
+  color: var(--ink-1);
+  font-family: var(--font-code);
+  font-size: var(--type-caption);
+  line-height: var(--type-caption-lh);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: text;
+}

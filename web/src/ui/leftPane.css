@@ -13,8 +13,7 @@
 
 .daw-presets__search {
   display: flex;
-  padding: var(--sp-1) var(--sp-2);
-  border-bottom: 1px solid var(--border-subtle);
+  padding: var(--sp-2) var(--sp-2) var(--sp-1);
 }
 
 .daw-presets__tree {

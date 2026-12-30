@@ -166,41 +166,9 @@
   cursor: not-allowed;
 }
 
-.daw-btn--icon {
-  width: 24px;
-  padding: 0;
-}
-
-.daw-btn--sm {
-  padding: 0 var(--sp-1);
-}
-
 .daw-btn--xs {
   height: 20px;
   padding: 0 var(--sp-1);
-  font-size: var(--text-xs);
-  line-height: var(--lh-xs);
-}
-
-.daw-btn--play-active {
-  background: var(--sem-healthy);
-  border-color: var(--sem-healthy);
-  color: var(--ink-on-accent);
-}
-
-.daw-btn--tab-active {
-  background: var(--bg-4);
-  border-color: var(--sem-mute);
-  color: var(--ink-bright);
-}
-
-.daw-select {
-  height: 24px;
-  padding: 0 var(--sp-1);
-  background: var(--bg-3);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--rad-sm);
-  color: var(--text-primary);
   font-size: var(--text-xs);
   line-height: var(--lh-xs);
 }
@@ -242,26 +210,6 @@
   line-height: 14px;
   font-weight: 700;
   text-align: center;
-}
-
-.daw-peer-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 20px;
-  padding: 0 var(--sp-1);
-  border-radius: var(--rad-xs);
-  font-size: var(--text-xs);
-  font-weight: 600;
-  background: var(--bg-3);
-  border: 1px solid var(--border-subtle);
-  color: var(--text-primary);
-}
-
-.daw-peer-badge--agent {
-  background: var(--sem-agent);
-  border-color: var(--sem-agent);
-  color: var(--ink-on-accent);
 }
 
 .daw-following-frame {
@@ -764,226 +712,18 @@
   border-radius: var(--rad-xs);
 }
 
-/* Export Panel (PRD 0011 §4) */
-
-.daw-export-bar-input {
-  width: 56px;
-  flex: 0 0 auto;
-  text-align: center;
-}
-
-.daw-export-progress {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-}
-
-.daw-export-progress__bar {
-  flex: 1 1 0;
-  height: 6px;
-  background: var(--bg-0);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--rad-xs);
-  overflow: hidden;
-}
-
-.daw-export-progress__fill {
-  height: 100%;
-  background: var(--sem-mute);
-}
-
-.daw-export-done {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-1);
-  padding: var(--sp-1) var(--sp-2);
-  background: var(--bg-3);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--rad-xs);
-}
-
-.daw-export-metrics {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-1);
-  font-size: var(--text-xs);
-}
-
-.daw-export-alert {
-  color: var(--sem-record);
-  font-weight: 600;
-}
-
-/* ─── Right Drawer (280 px) ──────────────────────────────────────────────── */
-
-.daw-drawer {
-  width: var(--layout-right-drawer-w);
-  min-width: var(--layout-right-drawer-w);
-  display: flex;
-  flex-direction: column;
-  background: var(--bg-2);
-  border-left: 1px solid var(--border-subtle);
-  flex-shrink: 0;
-}
-
-.daw-drawer__tabs {
-  height: var(--layout-ruler-h);
-  min-height: var(--layout-ruler-h);
-  display: flex;
-  align-items: center;
-  gap: var(--sp-1);
-  padding: 0 var(--sp-2);
-  border-bottom: 1px solid var(--border-subtle);
-}
-
-.daw-drawer__body {
-  flex: 1 1 0;
-  min-height: 0;
-  overflow-y: auto;
-  padding: var(--sp-2);
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-2);
-}
-
-.daw-setup,
-.daw-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-1);
-  font-size: var(--text-sm);
-}
-
-.daw-setup {
-  gap: var(--sp-2);
-}
-
-.daw-device-select {
-  flex: 1 1 0;
-  min-width: 0;
-  max-width: 212px;
-}
-
-.daw-list__row {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-1);
-  padding: var(--sp-0-5) var(--sp-1);
-  background: var(--bg-3);
-  border-radius: var(--rad-xs);
-  font-size: var(--text-xs);
-}
-
-.daw-list__row--agent {
-  border-left: 2px solid var(--sem-agent);
-}
-
-.daw-list__main {
-  flex: 1 1 0;
-}
-
 .daw-input {
   height: 24px;
   padding: 0 var(--sp-2);
-  background: var(--bg-0);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--rad-sm);
-  color: var(--text-primary);
-  font-size: var(--text-sm);
+  background: var(--surface-canvas);
+  border: 0;
+  border-radius: var(--rad-control-md);
+  color: var(--ink-1);
+  font-size: var(--type-label);
   min-width: 0;
   flex: 1 1 0;
 }
 
-.daw-input-meter {
-  cursor: pointer;
-}
-
-.daw-tuner {
-  --tuner-tone: var(--text-muted);
-  display: grid;
-  grid-template-columns: 44px 1fr;
-  align-items: center;
-  gap: var(--sp-1) var(--sp-2);
-  padding: var(--sp-2);
-  background: var(--bg-0);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--rad-sm);
-}
-
-.daw-tuner[data-tone="in"] {
-  --tuner-tone: var(--sem-healthy);
-}
-
-.daw-tuner[data-tone="near"] {
-  --tuner-tone: var(--sem-solo);
-}
-
-.daw-tuner[data-tone="off"] {
-  --tuner-tone: var(--sem-record);
-}
-
-.daw-tuner__note {
-  height: 24px;
-  line-height: 22px;
-  text-align: center;
-  font-size: var(--text-lcd);
-  border: 1px solid var(--tuner-tone);
-  border-radius: var(--rad-sm);
-  color: var(--tuner-tone);
-}
-
-/* The line is the scale; its gradient tick marks 0 cents. */
-.daw-tuner__scale {
-  position: relative;
-  height: 16px;
-  background:
-    linear-gradient(var(--text-secondary), var(--text-secondary)) center / 1px 100% no-repeat,
-    linear-gradient(var(--border-strong), var(--border-strong)) center / 100% 1px no-repeat;
-}
-
-.daw-tuner__needle {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 4px;
-  margin-left: -2px;
-  border-radius: var(--rad-xs);
-  background: var(--tuner-tone);
-}
-
-.daw-tuner[data-tone="none"] .daw-tuner__needle {
-  display: none;
-}
-
-.daw-tuner__readout {
-  grid-column: 1 / -1;
-  display: grid;
-  grid-template-columns: 44px 1fr auto;
-  align-items: center;
-  column-gap: var(--sp-2);
-  font-size: var(--text-sm);
-}
-
-.daw-tuner__readout > :first-child {
-  text-align: center;
-}
-
-.daw-secret-box {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-1);
-  user-select: text;
-  padding: var(--sp-1) var(--sp-2);
-  background: var(--bg-0);
-  border: 1px solid var(--sem-agent);
-  border-radius: var(--rad-sm);
-  font-family: var(--font-code);
-  font-size: var(--text-xs);
-  overflow-wrap: anywhere;
-  color: var(--ink-bright);
-}
-
-.daw-secret-box__invite {
-  white-space: pre-wrap;
+.daw-input::placeholder {
+  color: var(--ink-3);
 }
