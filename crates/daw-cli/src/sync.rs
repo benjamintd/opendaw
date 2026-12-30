@@ -8,6 +8,7 @@ use crate::fsio;
 use crate::http::{ApiError, Client, Fail, SyncResponse, normalize_server, validate_song_id};
 use crate::output::{Output, safe};
 use crate::project;
+use crate::summary;
 use crate::workspace::{
     Config, DEFAULT_TOKEN_ENV, StoreFile, Workspace, daw_dir, discover, read_files, require_root,
 };
@@ -325,7 +326,8 @@ fn all_chunks(state: &SongState) -> Result<BTreeSet<ChunkNeed>> {
     Ok(needs)
 }
 
-pub fn show_diff(start: &Path) -> Result<Output> {
+/// `all_cells` lists every cell write in the text, however many there are.
+pub fn show_diff(start: &Path, all_cells: bool) -> Result<Output> {
     let root = require_root(start)?;
     let _lock = Workspace::lock(&root, false)?;
     let ws = Workspace::load(&root)?;
@@ -336,23 +338,30 @@ pub fn show_diff(start: &Path) -> Result<Output> {
         .iter()
         .map(|w| diff::describe_write(&plan, base, w))
         .collect();
-    let mut lines: Vec<String> = writes
-        .iter()
-        .map(|w| {
-            let text = |k: &str| w[k].as_str().map(safe).unwrap_or_default();
-            format!(
-                "{} {} \"{}\" {}: {} -> {}",
-                text("table"),
-                text("entity_id"),
-                text("entity_name"),
-                text("field"),
-                safe(&w["before"].to_string()),
-                safe(&w["after"].to_string()),
-            )
-        })
-        .collect();
+    let summary = summary::summary(&plan);
+    let mut lines = summary::lines(&summary);
+    let listed = match all_cells || writes.len() <= summary::MAX_LISTED_WRITES {
+        true => writes.len(),
+        false => 0,
+    };
+    lines.extend(writes[..listed].iter().map(|w| {
+        let text = |k: &str| w[k].as_str().map(safe).unwrap_or_default();
+        format!(
+            "{} {} \"{}\" {}: {} -> {}",
+            text("table"),
+            text("entity_id"),
+            text("entity_name"),
+            text("field"),
+            safe(&w["before"].to_string()),
+            safe(&w["after"].to_string()),
+        )
+    }));
     lines.push(match writes.len() {
         0 => "No local changes".to_string(),
+        n if listed == 0 => format!(
+            "{n} cell writes (`daw diff --cells` lists them), {} new assets",
+            plan.assets.len()
+        ),
         n => format!("{n} cell writes, {} new assets", plan.assets.len()),
     });
     if ws.store.pending_push.is_some() {
@@ -360,6 +369,7 @@ pub fn show_diff(start: &Path) -> Result<Output> {
     }
     lines.extend(new_diagnostics(&plan));
     let data = json!({
+        "summary": summary,
         "write_count": writes.len(),
         "writes": writes,
         "assets": plan.assets.iter().map(|a| a.hash).collect::<Vec<_>>(),

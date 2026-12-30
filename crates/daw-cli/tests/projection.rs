@@ -982,3 +982,149 @@ fn slot_ranks_follow_any_order_and_keep_the_most_existing_ranks() {
         }
     }
 }
+
+/// Bars, beats, names and BPM go in, the exact form comes out, and it means the same.
+#[test]
+fn musical_words_are_read_and_the_exact_form_is_written() {
+    let mut s = demo();
+    s.meta.time_sig_num = 6;
+    s.meta.time_sig_den = 8;
+    let store = store_of(&s);
+    let mut files = project(&s);
+    // The bar length comes from the time signature of the same edit: 7/8 is 3,360 ticks.
+    replace(
+        &mut files,
+        "song.toml",
+        "time_sig_num = 6",
+        "time_sig_num = 7",
+    );
+    file(&mut files, "song.toml").push_str("\n[[tempo_events]]\nbar = 3\nbpm = 92.5\n");
+    replace(
+        &mut files,
+        "tracks/a-",
+        "start_ticks = 960",
+        "start_bar = 2.5",
+    );
+    let point = file(&mut files, "automation/a-");
+    *point = point.replacen("tick = 0", "bar = 2", 1);
+    files.insert(
+        "tracks/drums.toml".into(),
+        r#"name = "Drums"
+kind = "midi"
+
+[[plugins]]
+plugin_uri = "daw://builtin/drums"
+
+[[clips]]
+name = "Beat"
+start_bar = 3
+length_bars = 2
+notes = [
+  { start_beat = 0, length_beats = 0.25, pitch = "kick", velocity = 110 },
+  { start_beat = 1.3333, length_beats = 0.5, pitch = "hat_open", velocity = 90 },
+  { start_beat = 2, length_beats = 1, pitch = "D4", velocity = 90 },
+]
+"#
+        .into(),
+    );
+    let p = plan(&store, &[], &files).unwrap();
+    let v = view(&p.desired);
+    assert!(
+        v.tempo_events
+            .values()
+            .any(|t| (t.tick, t.bpm_milli) == (6_720, 92_500))
+    );
+    assert_eq!(v.clips[&eid(20)].start, TimelinePos::Ticks(5_040));
+    assert_eq!(v.automation_points[&eid(50)].tick, 3_360);
+    let (_, beat) = v.clips.iter().find(|(_, c)| c.name == "Beat").unwrap();
+    assert_eq!(beat.start, TimelinePos::Ticks(6_720));
+    assert!(matches!(
+        beat.kind,
+        ClipKind::Midi {
+            length_ticks: 6_720,
+            ..
+        }
+    ));
+    let mut notes: Vec<_> = v
+        .notes
+        .values()
+        .map(|n| (n.start_tick, n.length_ticks, n.pitch))
+        .collect();
+    notes.sort_unstable();
+    assert_eq!(notes, [(0, 240, 36), (1_280, 480, 46), (1_920, 960, 62)]);
+
+    // What is written has none of the words, and reads back as the same song.
+    let written = project(&v);
+    let all: String = written.values().map(String::as_str).collect();
+    for word in ["bar", "beat", "bpm = ", "\"kick\""] {
+        assert!(!all.contains(word), "{word} in\n{all}");
+    }
+    let again = plan(&p.desired_store, &[], &written).unwrap();
+    assert_eq!(again.writes, []);
+}
+
+#[test]
+fn musical_words_that_make_no_sense_name_the_entity() {
+    let s = demo();
+    let store = store_of(&s);
+    let clip = |start: &str, length: &str, note: &str| {
+        format!(
+            "name = \"Keys\"\nkind = \"midi\"\n[[clips]]\nname = \"Riff\"\n{start}\n{length}\nnotes = [{{ {note}, velocity = 90 }}]\n"
+        )
+    };
+    let note = "start_beat = 0, length_beats = 1, pitch = 60";
+    let cases = [
+        (
+            clip("start_bar = 1\nstart_ticks = 0", "length_bars = 1", note),
+            "set start_ticks or start_bar, not both for \"Riff\"",
+        ),
+        (
+            clip("start_bar = 1\nstart_samples = 0", "length_bars = 1", note),
+            "set start_bar or start_samples, not both",
+        ),
+        (
+            clip("start_bar = 1", "length_bars = 1\nlength_ticks = 1", note),
+            "set length_ticks or length_bars, not both",
+        ),
+        (
+            clip("start_bar = 0", "length_bars = 1", note),
+            "numbered from 1",
+        ),
+        (clip("start_bar = nan", "length_bars = 1", note), "finite"),
+        (clip("start_bar = 1", "length_bars = -1", note), "negative"),
+        (
+            clip("start_bar = 1e9", "length_bars = 1", note),
+            "maximum song length",
+        ),
+        (
+            clip(
+                "start_bar = 1",
+                "length_bars = 1",
+                "start_beat = 0, start_tick = 0, length_beats = 1, pitch = 60",
+            ),
+            "clips[0].notes[0]",
+        ),
+        (
+            clip(
+                "start_bar = 1",
+                "length_bars = 1",
+                "start_beat = 0, length_beats = 1, pitch = \"H4\"",
+            ),
+            "\"C4\" is 60",
+        ),
+        (
+            clip(
+                "start_bar = 1",
+                "length_bars = 1",
+                "start_beat = 0, length_beats = 1, pitch = \"kick\"",
+            ),
+            "is a drum",
+        ),
+    ];
+    for (text, expected) in cases {
+        let mut files = project(&s);
+        files.insert("tracks/keys.toml".into(), text);
+        let e = plan(&store, &[], &files).expect_err(expected);
+        assert!(e.to_string().contains(expected), "{expected:?} not in {e}");
+    }
+}

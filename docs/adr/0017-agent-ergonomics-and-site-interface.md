@@ -1,6 +1,6 @@
 # PRD 0017: Agent Ergonomics — the Site Helps Like `daw` Does
 
-- **Status:** Phase 1 is implemented. Phases 2 to 4 are proposed
+- **Status:** Phase 1 is implemented, and §3.5 of phase 2 in `daw` (shorthand, `duplicate`, a catalog that explains itself), with the `diff` summary and the history labels. Phases 3 and 4 are proposed
 - **Date:** 2026-12-29
 - **Builds on:** ADR 0002 (cells, batches, `server_seq`), ADR 0005 (`daw`, TOML projection, telemetry), PRD 0015 (`daw mcp`, batch diffs), PRD 0016 (`ParamUnit::Enum`, presets)
 - **Changes:** PRD 0015 §2.1 gives MCP to agents that have the CLI. This PRD gives the same tools to agents that have only the URL
@@ -128,17 +128,19 @@ One Rust crate, `daw-ops`, holds what is now in `daw-cli` and doesn't touch disk
 | `pitch = 62` | `pitch = "D4"`, or `"kick"` on a drum track. C4 is 60, as in the UI |
 | `bpm_milli = 92000` | `bpm = 92` |
 
-Giving both forms is an error. Beats are rounded to the nearest tick, so triplets are exact at 960 PPQ. New entities still need no `id`.
+`bar` (1-based) also works for automation points and tempo events. Bars follow the time signature of the same edit, and fractions are allowed. Giving both forms is an error. Beats are rounded to the nearest tick, so triplets are exact at 960 PPQ. New entities still need no `id`.
 
-**Copying sections:** `daw duplicate --bars 33..49 --to 65 [--transpose 2] [--track <name>]…`, also on the site. It copies clips with their notes, and automation in the range. Transposing skips drum tracks. The trial's second chorus was exactly this.
+**Copying sections:** `daw duplicate --bars 33..49 --to 65 [--transpose 2] [--track <name>]…`, also on the site. It copies clips with their notes, and automation in the range. Transposing skips drum tracks and audio. Clips that cross an edge of the range are cut in the copy. If a clip or automation of a copied track is in the way, nothing is copied. Automation gets extra points at the edges, so that nothing outside the copy changes. Tempo events are not copied. The trial's second chorus was exactly this.
 
 **A catalog that explains itself.** `inspect plugins` gains, from `daw-model` as the single source:
 
-- Engine names, through PRD 0016's `ParamUnit::Enum`. There are four: Analog, FM, Waveshaper, Strings. PRD 0016 lists three others (`Poly`, `Mono`, `Bass`) and has to be corrected, and the UI calls the third one "Wave".
-- The 16 drum names, which now live in `web/src/state/notes.ts`.
+- Engine names, through PRD 0016's `ParamUnit::Enum`, with what the three tone controls do in each. There are six: Analog, FM, Waveshaper, Strings, Noise, Supersaw. The UI shortens two of them to "Wave" and "Super".
+- The 16 drum names, from `drum_kit.rs`.
 - One line per parameter on what it does to the sound, written where it isn't obvious. FM's `harmonics_pct` sets the frequency ratio, and most positions are inharmonic.
 - Instance limits, such as 16 synths and 8 drum machines per song.
-- PRD 0016's presets, once they exist, as the recommended starting point.
+- PRD 0016's presets, as the recommended starting point.
+
+The texts are in `daw-model/src/catalog.rs` and not in the descriptors, so they are not part of `catalog_hash` (§3.7): a better sentence must not tell every older `daw` that the plugins changed.
 
 ### 3.6 Warnings instead of silence
 

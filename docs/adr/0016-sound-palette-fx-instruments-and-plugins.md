@@ -30,7 +30,7 @@ Musicians tracking guitars, vocals, and beats—and mixing a full song to releas
 
 - **First-class `ParamUnit::Enum` (Phase 1 prerequisite):**
   - Add `ParamUnit::Enum` and `enum_labels: Cow<'static, [Cow<'static, str>]>` (owned labels, so that descriptors still deserialize) to `ParamDescriptor` in `daw-model` (validated: `min == 0.0`, `step == Some(1.0)`, `enum_labels.len() == (max - min + 1) as usize`).
-  - Retroactively migrate `synth.engine` (`["Analog", "FM", "Waveshaper", "Strings"]`), regenerate `builtin_plugins_v1.json`, and update `BottomDock.tsx`, `tapers.ts`, `meters.ts`, and `daw-cli` TOML formatting.
+  - Retroactively migrate `synth.engine` (`["Analog", "FM", "Waveshaper", "Strings"]`, and since PRD 0024 also `"Noise"` and `"Supersaw"`), regenerate `builtin_plugins_v1.json`, and update `BottomDock.tsx`, `tapers.ts`, `meters.ts`, and `daw-cli` TOML formatting.
 - **Five new pure-Rust `libm` built-ins (`PLUGIN_KINDS: 8 → 13`, `CompiledGraph` `FORMAT_VERSION: 2 → 3`):**
 
 | URI | Name | Category | Latency | Pool & RAM Budget | Key Parameters |
@@ -109,7 +109,7 @@ Musicians tracking guitars, vocals, and beats—and mixing a full song to releas
 
 - **Factory Preset Catalog & Collapsible Left Pane Preset Browser (Ableton Live Operator–Style):**
   - **Collapsible `220 px` Left Pane** (toggled from the top bar or `Cmd/Ctrl+Opt+B`, aligned with ADR 0008 §2.2) hosting a searchable category tree:
-    - **`Synth` (24 Operator-style factory patches across the 4 Plaits engines + SVF + Ensemble chorus):**
+    - **`Synth` (24 Operator-style factory patches across the 4 Plaits engines Analog, FM, Waveshaper and Strings + SVF + Ensemble chorus):**
       - *Bass:* `Sub Sine`, `FM Donk Bass`, `Reese Growl`, `Acid Pluck`, `West Coast Sub`
       - *Keys & Bells:* `FM E-Piano`, `Glass Marimba`, `DX Tine Bell`, `Wurlitzer Bite`, `Toy Celeste`
       - *Lead:* `Sync Screamer`, `Square Fifth Lead`, `Folded Mono Lead`, `FM Metallic Lead`

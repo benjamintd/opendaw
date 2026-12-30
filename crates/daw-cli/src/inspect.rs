@@ -9,9 +9,13 @@ use crate::preset;
 use crate::project::{self, kind_name, param_key, target_track, unit_label};
 use crate::workspace::{Workspace, require_root};
 use daw_crdt::{MaterializeDiagnostic, materialize};
+use daw_model::catalog::{SYNTH_ENGINES, max_instances, param_help};
 use daw_model::drum_kit::DRUM_PADS;
 use daw_model::limits::CANONICAL_SAMPLE_RATE_HZ;
-use daw_model::{BUILTIN_PLUGINS, ClipKind, EntityId, SongState, factory_presets};
+use daw_model::plugins::{URI_BUILTIN_DRUMS, URI_BUILTIN_SYNTH, drum_pad, synth_params};
+use daw_model::{
+    BUILTIN_PLUGINS, ClipKind, EntityId, PluginDescriptor, SongState, factory_presets,
+};
 use serde_json::{Map, Value, json};
 use std::path::Path;
 
@@ -230,10 +234,38 @@ fn track(v: &SongState, id: EntityId) -> Value {
 }
 
 /// Changes when a built-in plugin or one of its parameters does. The site reports its own, so
-/// that an outdated `daw` notices (PRD 0017 §3.7).
+/// that an outdated `daw` notices (PRD 0017 §3.7). The texts of `daw_model::catalog` are not in
+/// it: they change nothing about what a program can play.
 pub fn catalog_hash() -> String {
     let catalog = serde_json::to_vec(BUILTIN_PLUGINS).expect("descriptors always serialize");
     blake3::hash(&catalog).to_hex().to_string()
+}
+
+/// The engines of the synth, by the names that `engine` takes.
+fn engines(synth: &PluginDescriptor) -> Vec<Value> {
+    let engine = synth.param_by_id(synth_params::ENGINE);
+    let names = engine.map_or(&[][..], |p| &p.enum_labels);
+    names
+        .iter()
+        .zip(SYNTH_ENGINES)
+        .map(|(name, e)| {
+            json!({
+                "name": name,
+                "about": e.about,
+                "harmonics_pct": e.harmonics,
+                "timbre_pct": e.timbre,
+                "morph_pct": e.morph,
+            })
+        })
+        .collect()
+}
+
+/// The drums, by the names that `pitch` takes on a track with a drum machine.
+fn pads() -> Vec<Value> {
+    (drum_pad::FIRST_PITCH..)
+        .zip(DRUM_PADS)
+        .map(|(pitch, pad)| json!({ "name": pad.key, "pitch": pitch }))
+        .collect()
 }
 
 fn descriptors() -> Vec<Value> {
@@ -257,6 +289,9 @@ fn descriptors() -> Vec<Value> {
                     if !p.enum_labels.is_empty() {
                         param["enum_labels"] = json!(p.enum_labels);
                     }
+                    if let Some(help) = param_help(&d.uri, p.param_id) {
+                        param["help"] = json!(help);
+                    }
                     param
                 })
                 .collect();
@@ -265,7 +300,20 @@ fn descriptors() -> Vec<Value> {
                 .filter(|p| p.plugin_uri == d.uri)
                 .map(preset::describe)
                 .collect();
-            json!({ "plugin_uri": d.uri, "name": d.name, "params": params, "presets": presets })
+            let mut plugin = json!({
+                "plugin_uri": d.uri,
+                "name": d.name,
+                "max_instances": max_instances(&d.uri),
+                "params": params,
+                "presets": presets,
+            });
+            if d.uri == URI_BUILTIN_SYNTH {
+                plugin["engines"] = json!(engines(d));
+            }
+            if d.uri == URI_BUILTIN_DRUMS {
+                plugin["pads"] = json!(pads());
+            }
+            plugin
         })
         .collect()
 }

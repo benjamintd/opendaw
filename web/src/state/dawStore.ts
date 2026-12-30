@@ -100,6 +100,7 @@ import {
   siblingId,
   truncateUtf8,
 } from "./id";
+import { historyLabel } from "./historyLabel";
 import { audioTakeWrites, droppedNotice, heardTick, takeLoopAt, type TakeLoop } from "./loopTakes";
 import { NoteEditor } from "./noteEditor";
 import { ALL_MIDI_INPUTS, DEFAULT_KEYS_OCTAVE, NoteInput, type MidiInputInfo, type MidiStatus } from "./noteInput";
@@ -1255,7 +1256,7 @@ export class DawController {
       if (drag && drag.value !== null) moved.push({ target, value: drag.value });
     }
     if (moved.length === 0) return; // already ended, or never moved
-    const label = moved.map(({ target }) => this.describeTarget(target)).join(", ");
+    const label = this.describeEdits(moved);
     const writes = moved.map(({ target, value }) => this.paramWrite(target, value));
     if (this.state.role === "editor" && (await this.commit(label, writes))) return;
     for (const { target } of moved) {
@@ -1308,19 +1309,17 @@ export class DawController {
       ?.params.find((p) => p.param_id === target.paramId);
   }
 
-  /** History label for a parameter edit. */
-  private describeTarget(target: PreviewTarget): string {
-    const { tracks, routes } = this.state.song;
-    switch (target.kind) {
-      case "track_gain":
-        return `${tracks[target.trackId]?.name ?? ""} Gain`;
-      case "track_pan":
-        return `${tracks[target.trackId]?.name ?? ""} Pan`;
-      case "route_gain":
-        return `${tracks[routes[target.routeId]?.src_track_id ?? ""]?.name ?? ""} Send`;
-      case "plugin_param":
-        return this.describeParam(target)?.name ?? "Param";
-    }
+  /** History label for edits that are not committed yet. */
+  private describeEdits(edits: ReadonlyArray<{ target: PreviewTarget; value: number }>): string {
+    return historyLabel(
+      this.crdt.getSongState(),
+      edits.map(({ target, value }) => ({
+        target,
+        from: this.durableValue(target),
+        to: value,
+        param: target.kind === "plugin_param" ? this.describeParam(target) : undefined,
+      })),
+    );
   }
 
   // ─── Transport & recording ─────────────────────────────────────────────────
@@ -3284,7 +3283,7 @@ export class DawController {
   /** For toggles, which have no drag to preview. */
   async setPluginParam(pluginId: EntityId, paramId: number, value: number): Promise<void> {
     const target = { kind: "plugin_param" as const, pluginId, paramId };
-    await this.commit(this.describeTarget(target), [this.paramWrite(target, value)]);
+    await this.commit(this.describeEdits([{ target, value }]), [this.paramWrite(target, value)]);
   }
 
   /** Sets every parameter in one batch: those that the preset leaves out go to their defaults. */

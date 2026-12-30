@@ -2,10 +2,12 @@
 //!
 //! Identity is the `id` inside each table, never the filename. Entities unknown to the base
 //! state may omit fields that have a sensible default; existing entities must spell out every
-//! field, so a deleted line is an error instead of a silent reset.
+//! field, so a deleted line is an error instead of a silent reset. Positions, lengths, tempos and
+//! pitches may be given in musical words, see `shorthand`.
 
 use crate::error::{CliError, Result};
 use crate::project::{Files, SONG_FILE, curve_name, kind_name, pad_keys};
+use crate::shorthand;
 use daw_model::drum_kit::pad_by_key;
 use daw_model::limits::MAX_COLOR_RGB;
 use daw_model::{
@@ -96,6 +98,35 @@ impl<'a> Tbl<'a> {
             .transpose()
     }
 
+    /// An exact number under `exact`, or its musical form under `short` (PRD 0017 §3.5).
+    fn uint_or<T: TryFrom<i64> + TryFrom<u64>>(
+        &self,
+        exact: &'static str,
+        short: &'static str,
+        read: impl Fn(&Value) -> shorthand::Parsed<u64>,
+    ) -> Result<Option<T>> {
+        let value = self.uint(exact)?;
+        let Some(musical) = self.get(short) else {
+            return Ok(value);
+        };
+        if value.is_some() {
+            return Err(self.both(&[exact, short]));
+        }
+        let number = read(musical).map_err(|e| self.err(short, e))?;
+        let number = T::try_from(number).map_err(|_| self.err(short, "is out of range"))?;
+        Ok(Some(number))
+    }
+
+    /// Two forms of one thing: which entity, and which keys.
+    fn both(&self, keys: &[&str]) -> CliError {
+        let name = ["name", "id"]
+            .iter()
+            .find_map(|key| self.table.get(*key)?.as_str())
+            .map(|name| format!(" for {name:?}"))
+            .unwrap_or_default();
+        self.err("", format!("set {}, not both{name}", keys.join(" or ")))
+    }
+
     fn float(&self, key: &'static str) -> Result<Option<FiniteF32>> {
         self.get(key)
             .map(|v| finite(v).ok_or_else(|| self.err(key, "must be a finite number")))
@@ -137,7 +168,11 @@ impl<'a> Tbl<'a> {
             .enumerate()
             .map(|(i, v)| {
                 let table = v.as_table().ok_or_else(shape)?;
-                Ok(Tbl::new(self.file, format!("{key}[{i}]"), table))
+                let path = match self.path.as_str() {
+                    "" => format!("{key}[{i}]"),
+                    parent => format!("{parent}.{key}[{i}]"),
+                };
+                Ok(Tbl::new(self.file, path, table))
             })
             .collect()
     }
@@ -267,9 +302,16 @@ impl<'a> Parser<'a> {
         };
         for e in t.tables("tempo_events")? {
             let (id, _) = self.id(&e)?;
+            let tick = e.uint_or("tick", "bar", |v| {
+                shorthand::bar_position(&self.view.meta, v)
+            })?;
             let event = TempoEvent {
-                tick: e.or("tick", e.uint("tick")?, None)?,
-                bpm_milli: e.or("bpm_milli", e.uint("bpm_milli")?, None)?,
+                tick: e.or("tick", tick, None)?,
+                bpm_milli: e.or(
+                    "bpm_milli",
+                    e.uint_or("bpm_milli", "bpm", shorthand::bpm_milli)?,
+                    None,
+                )?,
                 // Left out, it is what it was, or a step.
                 curve: curve(&e)?.unwrap_or_else(|| {
                     let old = self.base.tempo_events.get(&id);
@@ -285,20 +327,38 @@ impl<'a> Parser<'a> {
         t.finish()
     }
 
-    fn clip(&mut self, t: &Tbl<'_>, track_id: EntityId) -> Result<()> {
+    fn clip(&mut self, t: &Tbl<'_>, track_id: EntityId, drums: bool) -> Result<()> {
         let (id, _) = self.id(t)?;
         let new = !self.base.clips.contains_key(&id);
-        let start = match (t.uint("start_ticks")?, t.uint("start_samples")?) {
+        let start_ticks = t.uint_or("start_ticks", "start_bar", |v| {
+            shorthand::bar_position(&self.view.meta, v)
+        })?;
+        let start = match (start_ticks, t.uint("start_samples")?) {
             (Some(ticks), None) => TimelinePos::Ticks(ticks),
             (None, Some(samples)) => TimelinePos::Samples(samples),
             (Some(_), Some(_)) => {
-                return Err(t.err("", "set start_ticks or start_samples, not both"));
+                let ticks = match t.table.contains_key("start_bar") {
+                    true => "start_bar",
+                    false => "start_ticks",
+                };
+                return Err(t.both(&[ticks, "start_samples"]));
             }
-            (None, None) => return Err(t.err("", "needs start_ticks or start_samples")),
+            (None, None) => {
+                return Err(t.err("", "needs start_bar, start_ticks or start_samples"));
+            }
         };
         // The length tells the kinds apart; a clip cannot have the fields of both.
-        let kind = match t.uint("length_ticks")? {
-            Some(length_ticks) => self.midi_clip(t, id, new, length_ticks)?,
+        let length_ticks = t.uint_or("length_ticks", "length_bars", |v| {
+            shorthand::bar_length(&self.view.meta, v)
+        })?;
+        if t.table.contains_key("length_bars") && t.table.contains_key("asset_hash") {
+            return Err(t.err(
+                "length_bars",
+                "only clips with notes have it; set length_samples",
+            ));
+        }
+        let kind = match length_ticks {
+            Some(length_ticks) => self.midi_clip(t, id, new, length_ticks, drums)?,
             None => self.audio_clip(t, new)?,
         };
         let clip = Clip {
@@ -360,14 +420,24 @@ impl<'a> Parser<'a> {
         clip_id: EntityId,
         new: bool,
         length_ticks: u64,
+        drums: bool,
     ) -> Result<ClipKind> {
         for n in t.tables("notes")? {
             let (id, _) = self.id(&n)?;
+            let beats = |v: &Value| shorthand::beats(&self.view.meta, v);
+            let start_tick = n.uint_or("start_tick", "start_beat", beats)?;
+            let length_ticks = n.uint_or("length_ticks", "length_beats", beats)?;
+            let pitch = match n.get("pitch") {
+                Some(Value::String(name)) => {
+                    Some(shorthand::pitch(name, drums).map_err(|e| n.err("pitch", e))?)
+                }
+                _ => n.uint("pitch")?,
+            };
             let note = Note {
                 clip_id,
-                start_tick: n.or("start_tick", n.uint("start_tick")?, None)?,
-                length_ticks: n.or("length_ticks", n.uint("length_ticks")?, None)?,
-                pitch: n.or("pitch", n.uint("pitch")?, None)?,
+                start_tick: n.or("start_tick", start_tick, None)?,
+                length_ticks: n.or("length_ticks", length_ticks, None)?,
+                pitch: n.or("pitch", pitch, None)?,
                 velocity: n.or("velocity", n.uint("velocity")?, None)?,
                 deleted: false,
             };
@@ -507,8 +577,9 @@ impl<'a> Parser<'a> {
             deleted: false,
         };
         let output = Self::track_ref(&t, "output_track_id", "output_track")?;
+        let drums = shorthand::plays_drums(t.table);
         for clip in t.tables("clips")? {
-            self.clip(&clip, id)?;
+            self.clip(&clip, id, drums)?;
         }
         let mut plugin_order = Vec::new();
         let mut sidechains = Vec::new();
@@ -562,9 +633,12 @@ impl<'a> Parser<'a> {
             let new = !self.base.automation_points.contains_key(&id);
             let target = self.target(&p, track_id)?;
             let curve = curve(&p)?;
+            let tick = p.uint_or("tick", "bar", |v| {
+                shorthand::bar_position(&self.view.meta, v)
+            })?;
             let point = AutomationPoint {
                 target,
-                tick: p.or("tick", p.uint("tick")?, None)?,
+                tick: p.or("tick", tick, None)?,
                 value: p.or("value", p.float("value")?, None)?,
                 curve: p.or("curve", curve, new.then_some(AutomationCurve::Linear))?,
                 deleted: false,
