@@ -3,6 +3,7 @@
 import {
   ClipField,
   MAX_NOTES_PER_CLIP,
+  MAX_WRITES_PER_BATCH,
   PPQ,
   TableId,
   type CellWriteDto,
@@ -41,6 +42,14 @@ export interface NoteEditorHost {
 /** Used where a length is needed but snap is off. */
 export const DEFAULT_GRID_TICKS = PPQ / 4;
 const DEFAULT_VELOCITY = 100;
+const WRITES_PER_MIDI_CLIP = 8;
+
+export interface PaintedNote {
+  readonly startTick: number;
+  readonly lengthTicks: number;
+  readonly pitch: number;
+  readonly velocity: number;
+}
 
 export class NoteEditor {
   constructor(private readonly host: NoteEditorHost) {}
@@ -165,6 +174,113 @@ export class NoteEditor {
     this.select([id]);
     await committed;
     return id;
+  }
+
+  /**
+   * Paints one or more notes from a draw-mode stroke in ONE atomic `ChangeBatch` (and ONE undo
+   * step), creating MIDI clip(s) for any uncovered gaps while staying within `MAX_WRITES_PER_BATCH`.
+   */
+  async paintNotes(trackId: EntityId, rawNotes: readonly PaintedNote[]): Promise<EntityId[]> {
+    const song = this.songNow();
+    if (!this.canEdit || rawNotes.length === 0 || song.tracks[trackId]?.kind !== "midi") return [];
+    const sorted = [...rawNotes].sort((a, b) => a.startTick - b.startTick);
+    const existingClips = trackNotes(song, trackId, this.host.crdt).clips;
+    const noteCounts = new Map<EntityId, number>();
+    for (const [clipId, list] of notesByClip(song)) noteCounts.set(clipId, list.length);
+    const createdClips: Array<{ id: EntityId; startTick: number; endTick: number }> = [];
+    const writes: CellWriteDto[] = [];
+    const ids: EntityId[] = [];
+    const bar = ticksPerBar(song);
+    let clipFullNotified = false;
+
+    const findOrCreateClip = (
+      noteIdx: number,
+      startTick: number,
+    ): { id: EntityId; startTick: number; offsetTicks: number } | null => {
+      const existing = existingClips.filter((c) => startTick >= c.startTick && startTick < c.endTick).at(-1);
+      if (existing) {
+        return { id: existing.clip.id, startTick: existing.startTick, offsetTicks: existing.clip.offset_ticks };
+      }
+      // A clip that starts off the grid, inside this step: the note starts with it.
+      const later = existingClips.find((c) => c.startTick > startTick && c.startTick < startTick + sorted[noteIdx].lengthTicks);
+      if (later) return { id: later.clip.id, startTick: later.startTick, offsetTicks: later.clip.offset_ticks };
+      const created = createdClips.find((c) => startTick >= c.startTick && startTick < c.endTick);
+      if (created) return { id: created.id, startTick: created.startTick, offsetTicks: 0 };
+
+      // Span all contiguous uncovered painted notes before the next existing clip, aligned to bars.
+      let gapStart = Math.floor(startTick / bar) * bar;
+      let maxEnd = startTick + Math.max(1, sorted[noteIdx].lengthTicks);
+      let nextClipStart = Infinity;
+      for (const c of existingClips) {
+        if (c.endTick <= startTick) gapStart = Math.max(gapStart, c.endTick);
+        if (c.startTick > startTick) nextClipStart = Math.min(nextClipStart, c.startTick);
+      }
+      for (const c of createdClips) {
+        if (c.endTick <= startTick) gapStart = Math.max(gapStart, c.endTick);
+        if (c.startTick > startTick) nextClipStart = Math.min(nextClipStart, c.startTick);
+      }
+      for (let j = noteIdx + 1; j < sorted.length; j += 1) {
+        const n = sorted[j];
+        if (n.startTick >= nextClipStart) break;
+        maxEnd = Math.max(maxEnd, n.startTick + Math.max(1, n.lengthTicks));
+      }
+      let gapEnd = Math.max(gapStart + bar, Math.ceil(maxEnd / bar) * bar);
+      if (nextClipStart < Infinity) gapEnd = Math.min(gapEnd, nextClipStart);
+      if (gapEnd <= startTick) gapEnd = startTick + Math.max(1, sorted[noteIdx].lengthTicks);
+
+      if (writes.length + WRITES_PER_MIDI_CLIP + 1 > MAX_WRITES_PER_BATCH) return null;
+      const clipId = generateUuidV7();
+      writes.push(
+        ...newMidiClipWrites(clipId, {
+          trackId,
+          name: song.tracks[trackId].name,
+          startTick: gapStart,
+          lengthTicks: gapEnd - gapStart,
+        }),
+      );
+      createdClips.push({ id: clipId, startTick: gapStart, endTick: gapEnd });
+      noteCounts.set(clipId, 0);
+      return { id: clipId, startTick: gapStart, offsetTicks: 0 };
+    };
+
+    for (let i = 0; i < sorted.length; i += 1) {
+      if (writes.length + 1 > MAX_WRITES_PER_BATCH) break;
+      const n = sorted[i];
+      const startTick = Math.max(0, Math.round(n.startTick));
+      const lengthTicks = Math.max(1, Math.round(n.lengthTicks));
+      const pitch = Math.max(0, Math.min(127, Math.round(n.pitch)));
+      const velocity = Math.max(1, Math.min(127, Math.round(n.velocity)));
+      const home = findOrCreateClip(i, startTick);
+      if (!home) break;
+      const count = noteCounts.get(home.id) ?? 0;
+      if (count >= MAX_NOTES_PER_CLIP) {
+        if (!clipFullNotified) {
+          this.host.notify("error", "Clip is full");
+          clipFullNotified = true;
+        }
+        continue;
+      }
+      const id = generateUuidV7();
+      const at = Math.max(startTick, home.startTick);
+      writes.push(
+        noteWrite(id, {
+          clip_id: home.id,
+          start_tick: at - home.startTick + home.offsetTicks,
+          length_ticks: startTick + lengthTicks - at,
+          pitch,
+          velocity,
+          deleted: false,
+        }),
+      );
+      noteCounts.set(home.id, count + 1);
+      ids.push(id);
+    }
+
+    if (ids.length === 0) return [];
+    const committed = this.host.commit(ids.length === 1 ? "Draw note" : "Draw notes", writes);
+    this.select(ids);
+    await committed;
+    return ids;
   }
 
   /** Moves notes as one block, or copies them there. */

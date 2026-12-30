@@ -26,15 +26,34 @@ const VELOCITY_HEAD_RADIUS_PX = 3;
 const BLACK_KEY_W_PX = 34;
 const KEY_LABEL_PAD_PX = 3;
 
+export interface VelocityReadout {
+  readonly x: number;
+  readonly y: number;
+  readonly velocity: number;
+}
+
 /** Uncommitted edits shown while a pointer is down. */
 export interface RollDraft {
   shapes: ReadonlyMap<EntityId, NoteShape>;
+  /** Notes being painted during a draw-mode stroke (not yet committed). */
+  painted: readonly NoteShape[];
+  /** Existing notes being erased during a draw-mode stroke. */
+  erasedIds: ReadonlySet<EntityId>;
+  /** Floating velocity readout next to the pointer while drawing. */
+  velocityReadout: VelocityReadout | null;
   /** The originals stay while copies are dragged away from them. */
   copying: boolean;
   marquee: { x1: number; y1: number; x2: number; y2: number } | null;
 }
 
-export const EMPTY_ROLL_DRAFT: RollDraft = { shapes: new Map(), copying: false, marquee: null };
+export const EMPTY_ROLL_DRAFT: RollDraft = {
+  shapes: new Map(),
+  painted: [],
+  erasedIds: new Set(),
+  velocityReadout: null,
+  copying: false,
+  marquee: null,
+};
 
 export interface RollScene {
   view: RollView;
@@ -88,10 +107,14 @@ export function drawPianoRoll(ctx: CanvasRenderingContext2D, scene: RollScene): 
 
   const shapes: Array<{ shape: NoteShape; isSelected: boolean }> = [];
   for (const placed of content.notes) {
+    if (draft.erasedIds.has(placed.note.id)) continue;
     const moved = draft.shapes.get(placed.note.id);
     const isSelected = selected.has(placed.note.id);
     if (!moved || draft.copying) shapes.push({ shape: shapeOf(placed), isSelected: isSelected && !moved });
     if (moved) shapes.push({ shape: moved, isSelected: true });
+  }
+  for (const shape of draft.painted) {
+    shapes.push({ shape, isSelected: true });
   }
   shapes.sort((a, b) => Number(a.isSelected) - Number(b.isSelected));
 
@@ -133,10 +156,33 @@ export function drawPianoRoll(ctx: CanvasRenderingContext2D, scene: RollScene): 
   }
   ctx.fillStyle = COLORS.sem.playhead;
   ctx.fillRect(Math.floor(tickToX(view, scene.playheadTick)), 0, 1, h);
+  if (draft.velocityReadout) {
+    drawVelocityReadout(ctx, view, draft.velocityReadout);
+  }
   drawRollPeerCursors(ctx, scene);
   ctx.restore();
 
   drawKeys(ctx, scene);
+}
+
+function drawVelocityReadout(ctx: CanvasRenderingContext2D, view: RollView, readout: VelocityReadout): void {
+  const text = `Vel ${readout.velocity}`;
+  ctx.font = FONT;
+  const bw = Math.ceil(ctx.measureText(text).width) + 10;
+  const bh = 18;
+  const bx = Math.min(view.widthPx - bw - 2, Math.max(KEYS_W_PX + 2, Math.round(readout.x + 12)));
+  const by = Math.min(view.heightPx - bh - 2, Math.max(2, Math.round(readout.y - bh - 6)));
+  ctx.fillStyle = COLORS.surface.popover;
+  ctx.beginPath();
+  ctx.roundRect(bx, by, bw, bh, NOTE_RADIUS_PX);
+  ctx.fill();
+  ctx.strokeStyle = COLORS.edge.strong;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.fillStyle = COLORS.text.primary;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(text, bx + bw / 2, by + bh / 2 + 0.5);
 }
 
 function drawRollPeerCursors(ctx: CanvasRenderingContext2D, scene: RollScene): void {

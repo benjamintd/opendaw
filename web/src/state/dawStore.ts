@@ -17,6 +17,7 @@ import {
   MAX_PLUGINS_PER_TRACK,
   MAX_RTL_SAMPLES,
   MAX_SONG_SAMPLES,
+  MAX_SONG_TICKS,
   MAX_TEMPO_EVENTS,
   MAX_TRACKS,
   MAX_WRITES_PER_BATCH,
@@ -71,6 +72,7 @@ import { LAYOUT, TRACK_PALETTE } from "../ui/tokens";
 import {
   automationTargetBounds,
   automationTargetKey,
+  automationTargetToPreview,
   buildAutomationIndex,
   clampAutomationTick,
   evalAutomationAt,
@@ -80,7 +82,8 @@ import {
   type AutomationLaneMeta,
 } from "./automation";
 import { copyAutomationPoints, pasteAutomationWrites, type AutomationClipboard } from "./automationClipboard";
-import type { RangeContext } from "./automationRange";
+import { automationLaneSpec, rangeEditWrites, type CurvePoint, type RangeContext } from "./automationRange";
+import { DrawKeyHold, capSteppedPoints } from "../ui/drawMode";
 import type { AutomationMode, Ride } from "./automationRecorder";
 import { LiveAutomation } from "./liveAutomation";
 import {
@@ -215,6 +218,8 @@ export interface DawUiSnapshot {
   metronomeEnabled: boolean;
   metronomeGain: number;
   snapGrid: SnapGrid;
+  /** Ableton-style Draw Mode (`B`): paints/erases notes and draws stepped/freehand automation. */
+  drawMode: boolean;
 
   // Selection & Overdubbing local state
   selectedTrackId: EntityId | null;
@@ -423,6 +428,7 @@ export class DawController {
   readonly noteEditor: NoteEditor;
   readonly audioQuantizer: AudioQuantizer;
   private readonly liveAutomation: LiveAutomation;
+  private readonly drawKeyHold = new DrawKeyHold();
   readonly presetStore: PresetStore;
   private readonly loadedPresets: LoadedPresets;
 
@@ -658,6 +664,7 @@ export class DawController {
       metronomeEnabled: false,
       metronomeGain: 0.5,
       snapGrid: "1/16",
+      drawMode: false,
 
       selectedTrackId: orderedTracks(song)[0]?.id ?? null,
       selectedClipIds: new Set<EntityId>(),
@@ -1260,12 +1267,15 @@ export class DawController {
   private handleSyncStatus(): void {
     const role = this.sync.getRole();
     const connectionStatus = this.sync.getConnectionStatus();
-    if (role !== "editor") this.midiMapper.cancelLearning();
+    if (role !== "editor") {
+      this.midiMapper.cancelLearning();
+      this.drawKeyHold.cancel();
+    }
     this.updateState({
       connectionStatus,
       role,
       assignedActorId: this.sync.getAssignedActorId(),
-      ...(role !== "editor" ? { midiMapMode: false, midiLearnTarget: null, midiSelectedTargetKey: null } : {}),
+      ...(role !== "editor" ? { drawMode: false, midiMapMode: false, midiLearnTarget: null, midiSelectedTargetKey: null } : {}),
     });
     if (connectionStatus === "synced" && !this.historyLoaded) {
       this.historyLoaded = true;
@@ -1912,10 +1922,48 @@ export class DawController {
     return [this.crdt.tickToSample(step * grid), this.crdt.tickToSample((step + 1) * grid)];
   }
 
-  private gridTicks(): number | null {
+  gridTicks(): number | null {
     const { snapGrid, song } = this.state;
     if (snapGrid === "off") return null;
     return snapGrid === "1bar" ? ticksPerBar(song) : SNAP_TICKS[snapGrid];
+  }
+
+  toggleDrawMode(): void {
+    this.setDrawMode(!this.state.drawMode);
+  }
+
+  setDrawMode(on: boolean): void {
+    this.drawKeyHold.cancel();
+    if (on && this.state.role !== "editor") return;
+    if (this.state.drawMode !== on) this.updateState({ drawMode: on });
+  }
+
+  /** Handles bare `B` keydown (tap toggles; hold activates temporarily until keyup). */
+  drawModeKeyDown(nowMs = performance.now()): void {
+    if (this.state.role !== "editor") return;
+    const next = this.drawKeyHold.keyDown(this.state.drawMode, nowMs);
+    if (this.state.drawMode !== next) this.updateState({ drawMode: next });
+  }
+
+  /** Handles `B` keyup, distinguishing tap from momentary hold. */
+  drawModeKeyUp(nowMs = performance.now()): void {
+    const next = this.drawKeyHold.keyUp(nowMs);
+    if (next === null) return;
+    const clamped = this.state.role === "editor" && next;
+    if (this.state.drawMode !== clamped) this.updateState({ drawMode: clamped });
+  }
+
+  /** Restores prior draw mode if window focus is lost while `B` is held. */
+  drawModeKeyBlur(): void {
+    const next = this.drawKeyHold.blur();
+    if (next === null) return;
+    const clamped = this.state.role === "editor" && next;
+    if (this.state.drawMode !== clamped) this.updateState({ drawMode: clamped });
+  }
+
+  /** Marks that a draw stroke began while `B` was held down. */
+  markDrawModeUsed(): void {
+    this.drawKeyHold.markUsed();
   }
 
   toggleLoop(): void {
@@ -2575,6 +2623,62 @@ export class DawController {
       label ?? (writes.length === 1 ? "Delete automation point" : "Delete automation points"),
       writes,
     );
+  }
+
+  /**
+   * Commits a stepped or freehand draw-mode automation stroke in ONE atomic `ChangeBatch`
+   * (and ONE undo step), replacing only `[startTick, endTick)` and leaving outside untouched.
+   */
+  async drawAutomationStroke(
+    target: AutomationTargetDto,
+    stroke: {
+      startTick: number;
+      endTick: number;
+      points: readonly CurvePoint[];
+      thinTo?: number;
+    },
+  ): Promise<boolean> {
+    if (this.state.role !== "editor" || stroke.points.length === 0) return false;
+    const song = this.crdt.getSongState();
+    const lane = automationLaneSpec(song, automationTargetToPreview(target), this.crdt.getBuiltinPlugins());
+    if (!lane) return false;
+
+    const startTick = clampAutomationTick(stroke.startTick);
+    const endTick = Math.min(MAX_SONG_TICKS + 1, Math.max(startTick + 1, Math.round(stroke.endTick)));
+    let points: CurvePoint[] = stroke.points.map((pt) => ({
+      tick: clampAutomationTick(pt.tick),
+      value: sanitizeAutomationValue(pt.value, lane.bounds),
+      curve: lane.stepped ? "step" : pt.curve,
+    }));
+
+    // Enforce single-batch budget (`<= MAX_WRITES_PER_BATCH`) for non-thinned (stepped) strokes.
+    const thinTo = lane.stepped ? undefined : stroke.thinTo;
+    if (thinTo === undefined) {
+      let tombstones = 0;
+      for (const pt of Object.values(song.automation_points)) {
+        if (pt.deleted) continue;
+        const tick = clampAutomationTick(pt.tick);
+        if (automationTargetKey(pt.target) === lane.key && tick >= startTick && tick < endTick) {
+          tombstones += 1;
+        }
+      }
+      // Reserve headroom for up to 2 boundary anchor points (10 writes) + curve rewrite.
+      const maxPoints = Math.max(1, Math.floor((MAX_WRITES_PER_BATCH - tombstones - 16) / 5));
+      points = capSteppedPoints(points, maxPoints);
+    }
+
+    const writes = rangeEditWrites([{ lane, startTick, endTick, points, thinTo }], {
+      song,
+      index: this.automationIndex,
+      tickToSample: (tick) => this.crdt.tickToSample(tick),
+    });
+    if (writes.length === 0) return false;
+    // More old points than one batch can replace. Several batches would take several undos.
+    if (writes.length > MAX_WRITES_PER_BATCH) {
+      this.notify("error", "Too many points, draw shorter");
+      return false;
+    }
+    return this.commit("Draw automation", writes);
   }
 
   selectClip(clipId: EntityId | null, additive = false): void {

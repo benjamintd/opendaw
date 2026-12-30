@@ -81,6 +81,7 @@ export const DawApp: React.FC<DawAppProps> = ({ controller, session }) => {
       nudge: (direction) => void controller.noteEditor.nudge(direction),
       selectAllNotes: () => controller.noteEditor.selectAll(),
       toggleKeys: () => controller.noteInput.toggleKeys(),
+      toggleDrawMode: () => controller.drawModeKeyDown(),
       toggleMidiMapMode: () => controller.toggleMidiMapMode(),
       zoomIn: () => controller.zoomIn(),
       zoomOut: () => controller.zoomOut(),
@@ -151,9 +152,16 @@ export const DawApp: React.FC<DawAppProps> = ({ controller, session }) => {
         handlers,
       );
     };
-    const onKeyUp = (e: KeyboardEvent) => controller.noteInput.keyUp(e);
+    const onKeyUp = (e: KeyboardEvent) => {
+      // macOS sends no keyup for a letter released while Cmd is down, so Cmd ends a hold as well.
+      if (e.key.toLowerCase() === "b" || e.code === "KeyB" || e.key === "Meta") controller.drawModeKeyUp();
+      controller.noteInput.keyUp(e);
+    };
     // Key releases go to whichever window has the focus.
-    const onBlur = () => controller.noteInput.releaseAll();
+    const onBlur = () => {
+      controller.drawModeKeyBlur();
+      controller.noteInput.releaseAll();
+    };
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
     window.addEventListener("blur", onBlur);

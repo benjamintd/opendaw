@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createTelemetryView, type SongStateDto, type TelemetryView } from "../contracts";
 import type { DawUiSnapshot } from "../state/dawStore";
+import { evalAutomationAt } from "../state/automation";
 import { createDemoSongState } from "../state/demoSong";
 import { tempoChanges } from "../state/tempoChanges";
 import { TEST_SESSION, bootHarness, createHarness } from "../state/testHarness";
@@ -9,6 +10,7 @@ import { canvasCalls, type RecordedCall } from "../../vitest.setup";
 import { generateUuidV7 } from "../state/id";
 import { valueToLaneY, visibleAutomationLanes } from "./automationLane";
 import { chooseOption } from "./controls/testing";
+import { PENCIL_CURSOR } from "./drawMode";
 import { DawApp } from "./DawApp";
 import { LiveWaveform } from "./liveWaveform";
 import { drawTempoLane, isTempoLaneOpen } from "./tempoLane";
@@ -648,6 +650,210 @@ describe("timeline interaction", () => {
     expect(ticks()).toEqual([0, 2260]);
     await m.controller.undo();
     expect(ticks()).toEqual([0, 1920]);
+  });
+
+  it("draws stepped automation in draw mode (snap ON), replaces only covered range, and undoes in 1 step", async () => {
+    const m = await mount();
+    act(() => {
+      m.controller.setSnapGrid("1/4");
+      m.controller.setDrawMode(true);
+    });
+    const drums = m.track("Drums");
+    fireEvent.click(screen.getByTestId(`toggle-auto-lanes-${drums.id}`));
+    const [lane] = visibleAutomationLanes(m.view(), m.controller.getAutomationIndex(), null);
+    const yAt = (db: number) => valueToLaneY(lane.topPx, AUTO_PX, lane.meta.taper, db);
+
+    // Seed existing points outside and inside the stroke range: ticks 0 (-6 dB), 1440 (+6 dB), 4800 (-3 dB)
+    await m.controller.addAutomationPoint(lane.meta.target, 0, -6);
+    await m.controller.addAutomationPoint(lane.meta.target, 1440, 6);
+    await m.controller.addAutomationPoint(lane.meta.target, 4800, -3);
+    const batchesBefore = m.sync.appliedBatches.length;
+
+    // Hovering automation lane in draw mode shows the pencil
+    fireEvent.pointerMove(m.canvas, { pointerId: 1, clientX: m.beat() * 1.5, clientY: yAt(-12) });
+    expect(m.canvas.style.cursor).toBe(PENCIL_CURSOR);
+
+    // Draw stepped automation across beats 1..3 (ticks 960..2880 -> range [960, 3840))
+    fireEvent.pointerDown(m.canvas, { pointerId: 1, button: 0, clientX: m.beat() * 1 + 4, clientY: yAt(-18) });
+    fireEvent.pointerMove(m.canvas, { pointerId: 1, clientX: m.beat() * 2 + 4, clientY: yAt(-6) });
+    fireEvent.pointerMove(m.canvas, { pointerId: 1, clientX: m.beat() * 3 + 4, clientY: yAt(0) });
+    fireEvent.pointerUp(m.canvas, { pointerId: 1, clientX: m.beat() * 3 + 4, clientY: yAt(0) });
+    await vi.waitFor(() => expect(m.sync.appliedBatches).toHaveLength(batchesBefore + 1));
+
+    const pts = () =>
+      Object.values(m.crdt.getSongState().automation_points)
+        .filter((p) => !p.deleted)
+        .sort((a, b) => a.tick - b.tick);
+
+    // Old point at 1440 inside [960, 3840) was replaced; outer points at 0 and 4800 remain untouched!
+    expect(pts().some((p) => p.tick === 1440)).toBe(false);
+    expect(pts().find((p) => p.tick === 0)?.value).toBeCloseTo(-6, 1);
+    expect(pts().find((p) => p.tick === 4800)?.value).toBeCloseTo(-3, 1);
+
+    // Stepped points at 960, 1920, 2880 all use curve === "step"
+    for (const tick of [960, 1920, 2880]) {
+      expect(pts().find((p) => p.tick === tick)?.curve).toBe("step");
+    }
+
+    // 1-step undo restores exact prior curve
+    await m.controller.undo();
+    expect(pts().map((p) => p.tick)).toEqual([0, 1440, 4800]);
+  });
+
+  it("draws RDP-thinned freehand automation when snap is OFF or Cmd is held, and enforces legal bool/enum values", async () => {
+    const m = await mount();
+    act(() => {
+      m.controller.setSnapGrid("1/4");
+      m.controller.setDrawMode(true);
+    });
+    const drums = m.track("Drums");
+    fireEvent.click(screen.getByTestId(`toggle-auto-lanes-${drums.id}`));
+    const [lane] = visibleAutomationLanes(m.view(), m.controller.getAutomationIndex(), null);
+    const yAt = (db: number) => valueToLaneY(lane.topPx, AUTO_PX, lane.meta.taper, db);
+
+    // Hold Cmd with snap ON -> freehand straight ramp of 25 pointer moves thinned by RDP to very few points!
+    const batchesBefore = m.sync.appliedBatches.length;
+    fireEvent.pointerDown(m.canvas, { pointerId: 1, button: 0, clientX: 0, clientY: yAt(-24), metaKey: true });
+    for (let i = 1; i <= 24; i += 1) {
+      const frac = i / 24;
+      fireEvent.pointerMove(m.canvas, {
+        pointerId: 1,
+        clientX: Math.round(frac * m.beat() * 4),
+        clientY: yAt(-24 + 24 * frac),
+        metaKey: true,
+      });
+    }
+    fireEvent.pointerUp(m.canvas, { pointerId: 1, clientX: m.beat() * 4, clientY: yAt(0), metaKey: true });
+    await vi.waitFor(() => expect(m.sync.appliedBatches).toHaveLength(batchesBefore + 1));
+
+    const freePts = Object.values(m.crdt.getSongState().automation_points)
+      .filter((p) => !p.deleted)
+      .sort((a, b) => a.tick - b.tick);
+    // Thinned well below the 25 raw samples, using linear segments
+    expect(freePts.length).toBeLessThan(15);
+    expect(freePts[0].curve).toBe("linear");
+
+    await m.controller.undo();
+    expect(Object.values(m.crdt.getSongState().automation_points).filter((p) => !p.deleted)).toHaveLength(0);
+
+    // Snap OFF also draws freehand
+    act(() => m.controller.setSnapGrid("off"));
+    fireEvent.pointerDown(m.canvas, { pointerId: 2, button: 0, clientX: 10, clientY: yAt(-12) });
+    fireEvent.pointerMove(m.canvas, { pointerId: 2, clientX: 60, clientY: yAt(-6) });
+    fireEvent.pointerMove(m.canvas, { pointerId: 2, clientX: 110, clientY: yAt(0) });
+    fireEvent.pointerUp(m.canvas, { pointerId: 2, clientX: 110, clientY: yAt(0) });
+    await vi.waitFor(() => expect(m.sync.appliedBatches).toHaveLength(batchesBefore + 3));
+    const snapOffPts = Object.values(m.crdt.getSongState().automation_points).filter((p) => !p.deleted);
+    expect(snapOffPts.some((p) => p.curve === "linear")).toBe(true);
+
+    // Boolean plugin param (`hpf_enabled` on eq4) only ever commits legal {0, 1} values with "step" curve
+    const eqPlugin = Object.values(m.crdt.getSongState().plugins).find(
+      (p) => !p.deleted && p.plugin_uri === "daw://builtin/eq4",
+    );
+    if (eqPlugin) {
+      const boolTarget = {
+        type: "plugin_param" as const,
+        value: { plugin_id: eqPlugin.id, param_id: 1 },
+      };
+      await m.controller.drawAutomationStroke(boolTarget, {
+        startTick: 0,
+        endTick: 1920,
+        points: [
+          { tick: 0, value: 0.2, curve: "linear" },
+          { tick: 480, value: 0.73, curve: "linear" },
+          { tick: 960, value: 0.49, curve: "linear" },
+          { tick: 1440, value: 0.99, curve: "linear" },
+        ],
+        thinTo: 16,
+      });
+      const boolPts = Object.values(m.crdt.getSongState().automation_points).filter(
+        (p) => !p.deleted && p.target.type === "plugin_param" && p.target.value.plugin_id === eqPlugin.id,
+      );
+      expect(boolPts.length).toBeGreaterThan(0);
+      expect(boolPts.every((p) => (p.value === 0 || p.value === 1) && p.curve === "step")).toBe(true);
+    }
+  });
+
+  it("plays back what was drawn, keeps the curve outside, and goes on freehand when Cmd is pressed mid-stroke", async () => {
+    const m = await mount();
+    act(() => {
+      m.controller.setSnapGrid("1/4");
+      m.controller.setDrawMode(true);
+    });
+    const drums = m.track("Drums");
+    fireEvent.click(screen.getByTestId(`toggle-auto-lanes-${drums.id}`));
+    const [lane] = visibleAutomationLanes(m.view(), m.controller.getAutomationIndex(), null);
+    const yAt = (db: number) => valueToLaneY(lane.topPx, AUTO_PX, lane.meta.taper, db);
+    const x = (tick: number) => (m.beat() * tick) / 960;
+    const heard = (tick: number) =>
+      evalAutomationAt(m.controller.getAutomationIndex().lanesByKey.get(lane.meta.key) ?? [], m.crdt.tickToSample(tick))!;
+    await m.controller.addAutomationPoint(lane.meta.target, 0, 0);
+    await m.controller.addAutomationPoint(lane.meta.target, 7680, -12);
+    const outside = [heard(400), heard(6000)];
+    const stroke = async (points: Array<[number, number, boolean?]>) => {
+      const batches = m.sync.appliedBatches.length;
+      points.forEach(([tick, db, metaKey], i) => {
+        const at = { pointerId: 1, button: 0, clientX: x(tick), clientY: yAt(db), metaKey };
+        if (i === 0) fireEvent.pointerDown(m.canvas, at);
+        else fireEvent.pointerMove(m.canvas, at);
+      });
+      fireEvent.pointerUp(m.canvas, { pointerId: 1 });
+      await vi.waitFor(() => expect(m.sync.appliedBatches).toHaveLength(batches + 1));
+    };
+
+    await stroke([[1000, -3], [2000, -20], [3000, -6]]);
+    expect(heard(960)).toBeCloseTo(heard(1919), 3);
+    expect(Math.abs(heard(1500) - -3)).toBeLessThan(0.5);
+    expect(Math.abs(heard(2500) - -20)).toBeLessThan(2);
+    expect(Math.abs(heard(3800) - -6)).toBeLessThan(0.5);
+    expect(heard(400)).toBeCloseTo(outside[0], 1);
+    expect(heard(6000)).toBeCloseTo(outside[1], 1);
+    await m.controller.undo();
+
+    // Leftwards, two flat steps, then Cmd and a ramp down to the left.
+    await stroke([[3000, -6], [2000, -3], [1900, -3, true], [1000, -20, true]]);
+    expect(Math.abs(heard(3500) - -6)).toBeLessThan(0.5);
+    expect(Math.abs(heard(2500) - -3)).toBeLessThan(0.5);
+    expect(heard(1010)).toBeLessThan(heard(1450));
+    expect(heard(1450)).toBeLessThan(heard(1880));
+    await m.controller.undo();
+
+    // A freehand click draws nothing.
+    const batches = m.sync.appliedBatches.length;
+    fireEvent.pointerDown(m.canvas, { pointerId: 1, button: 0, clientX: x(2000), clientY: yAt(-20), metaKey: true });
+    fireEvent.pointerUp(m.canvas, { pointerId: 1, clientX: x(2000), clientY: yAt(-20), metaKey: true });
+    expect(m.sync.appliedBatches).toHaveLength(batches);
+  });
+
+  it("keeps a stroke in one batch, or refuses it whole", async () => {
+    const m = await mount();
+    const target = { type: "track_gain" as const, value: m.track("Drums").id };
+    const steps = (count: number, from: number) =>
+      Array.from({ length: count }, (_, i) => ({ tick: from + i * 60, value: i % 2 ? -6 : -12, curve: "step" as const }));
+    for (let i = 0; i < 6; i += 1) {
+      const from = i * 12_000;
+      const stroke = { startTick: from, endTick: from + 12_000, points: steps(200, from) };
+      expect(await m.controller.drawAutomationStroke(target, stroke)).toBe(true);
+    }
+    expect(m.sync.appliedBatches).toHaveLength(6);
+    expect(Math.max(...m.sync.appliedBatches.map((b) => b.writes.length))).toBeLessThanOrEqual(1_024);
+    const whole = { startTick: 0, endTick: 72_000, points: steps(10, 0) };
+    expect(await m.controller.drawAutomationStroke(target, whole)).toBe(false);
+    expect(m.sync.appliedBatches).toHaveLength(6);
+    expect(m.controller.getSnapshot().notice?.level).toBe("error");
+  });
+
+  it("prevents viewers from drawing automation", async () => {
+    const m = await mount("viewer");
+    const drums = m.track("Drums");
+    fireEvent.click(screen.getByTestId(`toggle-auto-lanes-${drums.id}`));
+    fireEvent.keyDown(window, { key: "b", code: "KeyB" });
+    expect(m.controller.getSnapshot().drawMode).toBe(false);
+    const [lane] = visibleAutomationLanes(m.view(), m.controller.getAutomationIndex(), null);
+    fireEvent.pointerDown(m.canvas, { pointerId: 1, button: 0, clientX: 20, clientY: lane.topPx + 20 });
+    fireEvent.pointerMove(m.canvas, { pointerId: 1, clientX: 120, clientY: lane.topPx + 35 });
+    fireEvent.pointerUp(m.canvas, { pointerId: 1, clientX: 120, clientY: lane.topPx + 35 });
+    expect(m.sync.appliedBatches).toHaveLength(0);
   });
 });
 

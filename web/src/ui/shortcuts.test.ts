@@ -28,6 +28,7 @@ function makeHandlers(): ShortcutHandlers {
     nudge: vi.fn(),
     selectAllNotes: vi.fn(),
     toggleKeys: vi.fn(),
+    toggleDrawMode: vi.fn(),
     toggleMidiMapMode: vi.fn(),
     zoomIn: vi.fn(),
     zoomOut: vi.fn(),
@@ -223,5 +224,33 @@ describe("Keyboard Shortcuts Dispatcher (ADR 0008 §2.5)", () => {
       dispatchDawShortcut(makeKey({ key: "M", shiftKey: true }), { ...EDITOR_CTX, role: "viewer" }, handlers),
     ).toBeNull();
     expect(handlers.addMarker).toHaveBeenCalledTimes(1);
+  });
+
+  it("toggles Draw Mode on bare B for editors only, suppresses repeats and modifiers, and keeps Cmd+Opt+B for browser", () => {
+    const handlers = { ...makeHandlers(), toggleBrowser: vi.fn() };
+    expect(dispatchDawShortcut(makeKey({ key: "b", code: "KeyB" }), EDITOR_CTX, handlers)).toBe("toggle_draw_mode");
+    expect(handlers.toggleDrawMode).toHaveBeenCalledTimes(1);
+
+    // Auto-repeat while held must not re-fire
+    expect(dispatchDawShortcut(makeKey({ key: "b", code: "KeyB", repeat: true }), EDITOR_CTX, handlers)).toBeNull();
+    // Modifiers & Shift suppressed
+    expect(dispatchDawShortcut(makeKey({ key: "B", code: "KeyB", shiftKey: true }), EDITOR_CTX, handlers)).toBeNull();
+    expect(dispatchDawShortcut(makeKey({ key: "b", code: "KeyB", metaKey: true }), EDITOR_CTX, handlers)).toBeNull();
+    expect(dispatchDawShortcut(makeKey({ key: "b", code: "KeyB", ctrlKey: true }), EDITOR_CTX, handlers)).toBeNull();
+    expect(dispatchDawShortcut(makeKey({ key: "b", code: "KeyB", altKey: true }), EDITOR_CTX, handlers)).toBeNull();
+    // Viewer cannot draw
+    expect(
+      dispatchDawShortcut(makeKey({ key: "b", code: "KeyB" }), { ...EDITOR_CTX, role: "viewer" }, handlers),
+    ).toBeNull();
+    // Text inputs suppress B
+    const input = document.createElement("input");
+    expect(dispatchDawShortcut(makeKey({ key: "b", code: "KeyB", target: input }), EDITOR_CTX, handlers)).toBeNull();
+    expect(handlers.toggleDrawMode).toHaveBeenCalledTimes(1);
+
+    // Cmd+Opt+B still toggles the preset browser
+    expect(
+      dispatchDawShortcut(makeKey({ key: "∫", code: "KeyB", metaKey: true, altKey: true }), EDITOR_CTX, handlers),
+    ).toBe("toggle_browser");
+    expect(handlers.toggleBrowser).toHaveBeenCalledTimes(1);
   });
 });

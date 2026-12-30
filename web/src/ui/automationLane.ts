@@ -4,6 +4,7 @@
  */
 
 import type { EntityId, TrackDto } from "../contracts";
+import type { CurvePoint } from "../state/automationRange";
 import { curveShape } from "../state/curves";
 import {
   evalAutomationAt,
@@ -32,12 +33,25 @@ export interface AutomationPointDraft {
   readonly value: number;
 }
 
+export interface AutomationStrokeDraft {
+  readonly startTick: number;
+  readonly endTick: number;
+  readonly points: readonly CurvePoint[];
+  readonly pointerX: number;
+  readonly pointerY: number;
+  readonly value: number;
+  /** What the lane plays where it has no points. */
+  readonly staticValue: number;
+}
+
 export interface AutomationDraft {
   readonly trackId: EntityId;
   readonly targetKey: string;
   readonly points: ReadonlyMap<EntityId, AutomationPointDraft>;
   /** Point being hovered or dragged, for live value tooltip rendering. */
   readonly activePointId: EntityId | null;
+  /** Live preview of a draw-mode stroke replacing `[startTick, endTick)`. */
+  readonly stroke?: AutomationStrokeDraft | null;
 }
 
 export interface AutomationLaneLayout {
@@ -84,7 +98,29 @@ export function effectiveLanePoints(
   targetKey: string,
   view: TimelineView,
 ): readonly CompiledAutomationPoint[] {
-  if (!draft || draft.targetKey !== targetKey || draft.points.size === 0) return points;
+  if (!draft || draft.targetKey !== targetKey) return points;
+  if (draft.stroke && draft.stroke.points.length > 0) {
+    const { startTick, endTick, points: strokePoints, staticValue } = draft.stroke;
+    const kept = points.filter((pt) => pt.tick < startTick || pt.tick >= endTick);
+    // As `rangeEditWrites` does, hold the old curve at both edges.
+    const oldAt = (tick: number): CurvePoint[] => {
+      if (tick < 0 || kept.some((pt) => pt.tick === tick)) return [];
+      const value = evalAutomationAt(points, view.tempo.tickToSample(tick)) ?? staticValue;
+      return [{ tick, value, curve: points.filter((pt) => pt.tick <= tick).at(-1)?.curve ?? "linear" }];
+    };
+    const drawn = [...oldAt(startTick - 1), ...strokePoints, ...oldAt(endTick)];
+    const preview: CompiledAutomationPoint[] = drawn.map((pt, i) => ({
+      id: `draw-preview-${i}`,
+      tick: pt.tick,
+      sample: view.tempo.tickToSample(pt.tick),
+      value: pt.value,
+      curve: pt.curve,
+    }));
+    const merged = [...kept, ...preview];
+    merged.sort((a, b) => (a.tick !== b.tick ? a.tick - b.tick : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    return merged;
+  }
+  if (draft.points.size === 0) return points;
   const merged = points.map((pt) => {
     const d = draft.points.get(pt.id);
     if (!d) return pt;
@@ -325,6 +361,14 @@ function drawSingleAutomationLane(
     if (isActiveDraft || isHovered) {
       badgePoint = { x: px, y: py, text: meta.formatValue(pt.value) };
     }
+  }
+
+  if (draft?.targetKey === meta.key && draft.stroke) {
+    badgePoint = {
+      x: draft.stroke.pointerX,
+      y: draft.stroke.pointerY,
+      text: meta.formatValue(draft.stroke.value),
+    };
   }
 
   if (badgePoint) {

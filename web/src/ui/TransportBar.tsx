@@ -251,6 +251,17 @@ export const TransportBar: React.FC<TransportBarProps> = ({ controller, snapshot
         >
           MIDI
         </Button>
+        <IconButton
+          size="lg"
+          on={snapshot.drawMode}
+          disabled={snapshot.role !== "editor"}
+          label="Draw mode"
+          tip="Draw Mode (B)"
+          testId="transport-draw-mode-btn"
+          onClick={() => controller.toggleDrawMode()}
+        >
+          <TransportIcon name="pencil" />
+        </IconButton>
         <Select<SnapGrid>
           size="lg"
           label="Snap grid"

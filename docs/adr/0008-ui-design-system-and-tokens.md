@@ -254,6 +254,7 @@ Every control exports both `uToValue(u)` and exact inverse `valueToU(v)` in `web
 | `Shift+K` | Toggle the computer keyboard as an instrument; while on, `A W S E D F T G Y H U J K O L P` play, `Z X` change octave and `C V` velocity |
 | `Cmd/Ctrl+M` | Toggle MIDI Map Mode (`editor` only; `Backspace`/`Delete` clears selected mapping, `Escape` exits) |
 | `Q` | Quantize the selected notes, else the selected clips (`editor` only) |
+| `B` | Draw mode for notes and automation — tap to toggle, hold to draw (`editor` only) |
 | Arrows | Selected notes: up/down a semitone (`Shift`: an octave), left/right one grid step (`editor` only) |
 | `Cmd/Ctrl+A` | Select all notes, when the `Notes` tab is open |
 | `Cmd/Ctrl+Wheel` or `=` / `+` / `-` | Horizontal timeline zoom anchored at playhead/cursor |

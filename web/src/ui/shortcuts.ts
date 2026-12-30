@@ -41,6 +41,7 @@ export interface ShortcutHandlers {
   nudge(direction: -1 | 1): void;
   selectAllNotes(): void;
   toggleKeys(): void;
+  toggleDrawMode?(): void;
   toggleMidiMapMode?(): void;
   zoomIn(): void;
   zoomOut(): void;
@@ -74,6 +75,7 @@ export type ShortcutAction =
   | "nudge"
   | "select_all_notes"
   | "toggle_keys"
+  | "toggle_draw_mode"
   | "toggle_midi_map_mode"
   | "zoom_in"
   | "zoom_out"
@@ -280,6 +282,13 @@ export function dispatchDawShortcut(
     e.preventDefault();
     handlers.toggleAutomation();
     return "toggle_automation";
+  }
+
+  if (keyLower === "b" && !e.shiftKey) {
+    if (ctx.role !== "editor" || !handlers.toggleDrawMode) return null;
+    e.preventDefault();
+    handlers.toggleDrawMode();
+    return "toggle_draw_mode";
   }
 
   if (keyLower === "l" && !e.shiftKey) {

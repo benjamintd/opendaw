@@ -39,6 +39,13 @@ import type { MeterRegistry } from "./meterRegistry";
 import { takesInRow, type TakeRow } from "./rowLayout";
 import { formatAudioLoad, formatPosition } from "./meters";
 import { clampTempoTick, tempoChangeAt, tempoMapOf } from "../state/tempoChanges";
+import {
+  PENCIL_CURSOR,
+  buildFreehandAutomationStroke,
+  buildSteppedAutomationStroke,
+  insertFreehandSample,
+  type FreehandSample,
+} from "./drawMode";
 import { isMacContextClick, isSnapBypassed, resolveDragTick } from "./snapBypass";
 import { stepDragNorm } from "./tapers";
 import { draggedBpmMilli } from "./tempoLane";
@@ -125,6 +132,7 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
   const hoveredMarkerIdRef = useRef<EntityId | null>(null);
   const hoveredTempoTickRef = useRef<number | null>(null);
   const hoveredAutoPointIdRef = useRef<EntityId | null>(null);
+  const lastPointerRef = useRef<[number, number] | null>(null);
   const peerCursorStatesRef = useRef(new Map<ActorId, SmoothedCursor>());
   const lastReportedScrollXRef = useRef<number | null>(null);
   const lastReportedZoomRef = useRef<number | null>(null);
@@ -271,6 +279,15 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
     rafId = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(rafId);
   }, [controller, meterRegistry, trackHeadersScrollRef, lcdTimeRef, audioLoadRef, timeline]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const pt = lastPointerRef.current;
+    if (!canvas || !pt || dragRef.current) return;
+    const [x, y] = pt;
+    const editor = snapshot.role === "editor";
+    canvas.style.cursor = cursorFor(hitAt(currentView(), x, y), editor, snapshot.drawMode && editor);
+  }, [snapshot.drawMode, snapshot.role]);
 
   // React's wheel listeners are passive, and this one must stop the browser's own zoom.
   useEffect(() => {
@@ -816,6 +833,110 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
     return { move: () => undefined, end };
   };
 
+  /**
+   * Draw-mode automation stroke (BEN-90):
+   * - Snap ON (and Cmd/Ctrl not held): one flat `step` per grid step.
+   * - Snap OFF or Cmd/Ctrl held: freehand curve thinned via perceptual-space RDP on commit.
+   * Replaces only the tick range covered by the stroke in ONE undo step.
+   */
+  const beginAutoDraw = (lane: AutomationLaneLayout, startX: number, startY: number, bypassAtDown: boolean) => {
+    controller.markDrawModeUsed();
+    const gridTicks = controller.gridTicks();
+    const isDiscrete = lane.meta.defaultCurve === "step";
+    let freehand = gridTicks === null || bypassAtDown;
+    const stepsByIndex = new Map<number, number>();
+    const samples: FreehandSample[] = [];
+    const valueAtY = (py: number) => laneYToValue(lane.topPx, lane.heightPx, lane.meta.taper, py, lane.meta.step);
+    const tickAtX = (px: number) => clampAutomationTick(xToTick(currentView(), px));
+
+    const startTick0 = tickAtX(startX);
+    const startVal0 = valueAtY(startY);
+    let prevStep = gridTicks !== null ? Math.floor(startTick0 / gridTicks) : 0;
+    let prevTick = startTick0;
+    let prevY = startY;
+
+    const currentPlan = () =>
+      freehand
+        ? buildFreehandAutomationStroke(samples, isDiscrete)
+        : buildSteppedAutomationStroke(stepsByIndex, gridTicks!);
+
+    const syncDraft = (px: number, py: number, val: number) => {
+      const plan = currentPlan();
+      if (!plan) return;
+      setDraft({
+        automation: {
+          trackId: lane.track.id,
+          targetKey: lane.meta.key,
+          points: new Map(),
+          activePointId: null,
+          stroke: {
+            startTick: plan.startTick,
+            endTick: plan.endTick,
+            points: plan.points,
+            pointerX: px,
+            pointerY: py,
+            value: val,
+            staticValue: lane.meta.defaultValue,
+          },
+        },
+      });
+    };
+
+    if (freehand) {
+      samples.push({ tick: startTick0, value: startVal0 });
+    } else {
+      stepsByIndex.set(prevStep, startVal0);
+    }
+    syncDraft(startX, startY, startVal0);
+
+    const move = (x: number, y: number, mods: TimelineDragMods) => {
+      const tick = tickAtX(x);
+      const val = valueAtY(y);
+      if (!freehand && mods.bypassSnap) {
+        // The steps drawn so far stay flat, and the curve goes on from the pointer.
+        freehand = true;
+        const sorted = [...stepsByIndex.entries()].sort((a, b) => a[0] - b[0]);
+        for (const [stepIdx, v] of sorted) {
+          samples.push({ tick: clampAutomationTick(stepIdx * gridTicks!), value: v });
+          const last = clampAutomationTick((stepIdx + 1) * gridTicks! - 1);
+          if (last > samples[samples.length - 1].tick) samples.push({ tick: last, value: v });
+        }
+      }
+
+      if (freehand) {
+        insertFreehandSample(samples, prevTick, tick, val);
+      } else {
+        const targetStep = Math.floor(tick / gridTicks!);
+        if (targetStep === prevStep) {
+          stepsByIndex.set(targetStep, val);
+        } else {
+          const dir = targetStep > prevStep ? 1 : -1;
+          const total = Math.abs(targetStep - prevStep);
+          for (let i = 1; i <= total; i += 1) {
+            const step = prevStep + dir * i;
+            const interpY = prevY + ((y - prevY) * i) / total;
+            stepsByIndex.set(step, valueAtY(interpY));
+          }
+          prevStep = targetStep;
+        }
+      }
+      prevTick = tick;
+      prevY = y;
+      syncDraft(x, y, val);
+    };
+
+    const end = (moved: boolean) => {
+      // One freehand sample would be a spike one tick wide.
+      if (freehand && !moved) return;
+      const plan = currentPlan();
+      if (plan && plan.points.length > 0) {
+        void controller.drawAutomationStroke(lane.meta.target, plan);
+      }
+    };
+
+    return { move, end };
+  };
+
   const beginAutoMarquee = (startX: number, startY: number, additive: boolean) => {
     const before = additive ? [...snapshotRef.current.selectedAutomationIds] : [];
     if (!additive) controller.selectAutomationPoint(null);
@@ -986,12 +1107,24 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
       case "tempo":
         return beginTempoDrag(hit.tick, x, y, bypassSnap);
       case "auto-point":
+        if (snapshotRef.current.drawMode && snapshotRef.current.role === "editor") {
+          return beginAutoDraw(hit.lane, x, y, bypassSnap);
+        }
         return beginAutoPointDrag(hit.lane, hit.point, x, y, shiftKey);
       case "auto-segment":
+        if (snapshotRef.current.drawMode && snapshotRef.current.role === "editor") {
+          return beginAutoDraw(hit.lane, x, y, bypassSnap);
+        }
         return beginAutoSegmentDrag(hit.lane, hit.left, hit.right, x, y, bypassSnap);
       case "auto-baseline":
+        if (snapshotRef.current.drawMode && snapshotRef.current.role === "editor") {
+          return beginAutoDraw(hit.lane, x, y, bypassSnap);
+        }
         return beginAutoBaselineClick(hit.lane, x, y, bypassSnap);
       case "auto-lane":
+        if (snapshotRef.current.drawMode && snapshotRef.current.role === "editor") {
+          return beginAutoDraw(hit.lane, x, y, bypassSnap);
+        }
         return beginAutoMarquee(x, y, shiftKey);
       case "fade":
         if (snapshotRef.current.role === "editor") return beginFadeDrag(hit.box, hit.edge);
@@ -1045,6 +1178,7 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const [x, y] = localPoint(e);
+    lastPointerRef.current = [x, y];
     const view = currentView();
     const pointerTrack = trackAtY(view, y);
     controller.setLocalCursor({
@@ -1059,7 +1193,8 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
       hoveredMarkerIdRef.current = hit.kind === "marker" ? (hit.marker?.id ?? null) : null;
       hoveredTempoTickRef.current = hit.kind === "tempo" ? hit.tick : null;
       hoveredAutoPointIdRef.current = hit.kind === "auto-point" ? hit.point.id : null;
-      e.currentTarget.style.cursor = cursorFor(hit, snapshotRef.current.role === "editor");
+      const isEditor = snapshotRef.current.role === "editor";
+      e.currentTarget.style.cursor = cursorFor(hit, isEditor, snapshotRef.current.drawMode && isEditor);
       return;
     }
     if (e.pointerId !== drag.pointerId) return;
@@ -1106,7 +1241,7 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
         onDoubleClick={(e) => {
           const [x, y] = localPoint(e);
           const hit = hitAt(currentView(), x, y);
-          if (hit.kind === "auto-point" && snapshot.role === "editor") {
+          if (hit.kind === "auto-point" && snapshot.role === "editor" && !snapshot.drawMode) {
             void controller.deleteAutomationPoints([hit.point.id]);
           } else if (hit.kind === "clip-gain" && snapshot.role === "editor") {
             void controller.setClipGain(hit.box.clip.id, 0);
@@ -1132,6 +1267,7 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
         onPointerCancel={(e) => finishDrag(e, false)}
         onLostPointerCapture={(e) => finishDrag(e, false)}
         onPointerLeave={() => {
+          lastPointerRef.current = null;
           hoveredClipIdRef.current = null;
           hoveredMarkerIdRef.current = null;
           hoveredTempoTickRef.current = null;
@@ -1188,12 +1324,21 @@ export const TimelineCanvas: React.FC<TimelineCanvasProps> = ({
   );
 };
 
-function cursorFor(hit: CanvasHit, isEditor: boolean): string {
+function cursorFor(hit: CanvasHit, isEditor: boolean, drawMode: boolean): string {
   if (hit.kind === "loop") return hit.part === "start" || hit.part === "end" ? "ew-resize" : "pointer";
   if (hit.kind === "marker") return hit.marker ? (isEditor ? "grab" : "pointer") : "default";
   if (hit.kind === "takes") return "pointer";
   if (hit.kind === "take-lane") return isEditor ? "crosshair" : "default";
   if (hit.kind === "tempo" && isEditor) return hit.tick === null ? "copy" : "ns-resize";
+  if (
+    drawMode &&
+    (hit.kind === "auto-point" ||
+      hit.kind === "auto-segment" ||
+      hit.kind === "auto-baseline" ||
+      hit.kind === "auto-lane")
+  ) {
+    return PENCIL_CURSOR;
+  }
   if (hit.kind === "auto-point" && isEditor) return "grab";
   if (hit.kind === "auto-segment" && isEditor) return "ns-resize";
   if (hit.kind === "auto-baseline" && isEditor) return "copy";

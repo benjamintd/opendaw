@@ -27,6 +27,7 @@ const PATHS = {
     </>
   ),
   grid: <path d="M4 3v10M8 3v10M12 3v10" />,
+  pencil: <path d="M11.2 2.8a1.4 1.4 0 0 1 2 2L5.5 12.5 2.5 13.5l1-3zM9.8 4.2l2 2" />,
   tuner: <path d="M5 2v4.5a3 3 0 0 0 6 0V2M8 9.5V14" />,
   export: <path d="M8 10V2.5M5 5l3-3 3 3M3 9.5v3a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-3" />,
   plus: <path d="M8 3.5v9M3.5 8h9" />,

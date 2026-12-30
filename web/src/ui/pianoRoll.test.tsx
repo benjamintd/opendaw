@@ -4,6 +4,7 @@ import { PPQ } from "../contracts";
 import { trackNotes } from "../state/notes";
 import { TEST_SESSION, createHarness } from "../state/testHarness";
 import { canvasCalls } from "../../vitest.setup";
+import { PENCIL_CURSOR } from "./drawMode";
 import { DawApp } from "./DawApp";
 import { KEYS_W_PX, createRollView, noteBox, pitchToY, scrollYFor, tickToX, velocityToY } from "./pianoRollView";
 
@@ -515,5 +516,283 @@ describe("piano roll", () => {
     const empty = r.point(PPQ, 64);
     fireEvent.pointerDown(r.canvas, { pointerId: 1, button: 0, clientX: empty[0], clientY: empty[1], metaKey: true });
     expect(r.played()).toEqual([]);
+  });
+
+  it("paints a full bar of 1/16 hi-hats in one stroke, erases in one stroke, and undoes each in 1 step", async () => {
+    const r = await openRoll("drums");
+    // Toggle draw mode via tap B
+    fireEvent.keyDown(window, { key: "b", code: "KeyB" });
+    fireEvent.keyUp(window, { key: "b", code: "KeyB" });
+    expect(r.controller.getSnapshot().drawMode).toBe(true);
+    expect(screen.getByTestId("transport-draw-mode-btn").getAttribute("aria-pressed")).toBe("true");
+
+    // Hovering note grid shows the pencil
+    const startPt = r.point(0, 42); // Closed hat (pitch 42)
+    const endPt = r.point(15 * 240, 42); // 16th step of bar 1
+    fireEvent.pointerMove(r.canvas, { pointerId: 1, clientX: startPt[0], clientY: startPt[1] });
+    expect(r.canvas.style.cursor).toBe(PENCIL_CURSOR);
+
+    // Paint all 16 1/16th notes in a single stroke
+    const batchesBefore = r.sync.appliedBatches.length;
+    r.drag(startPt, endPt);
+    expect(r.sync.appliedBatches).toHaveLength(batchesBefore + 1);
+    expect(r.shape()).toEqual(Array.from({ length: 16 }, (_, i) => [i * 240, 240, 42, 100]));
+
+    // 1-step undo removes all 16 notes and the created clip cleanly
+    await r.controller.undo();
+    expect(r.shape()).toEqual([]);
+    await r.controller.redo();
+    expect(r.shape()).toHaveLength(16);
+
+    // Erase the entire bar in a single stroke starting on the first note
+    const batchesBeforeErase = r.sync.appliedBatches.length;
+    r.drag(startPt, endPt);
+    expect(r.sync.appliedBatches).toHaveLength(batchesBeforeErase + 1);
+    expect(r.shape()).toEqual([]);
+
+    // 1-step undo restores all 16 notes
+    await r.controller.undo();
+    expect(r.shape()).toHaveLength(16);
+
+    // Plain click on a single note in draw mode deletes just that note
+    const clickPt = r.point(0, 42);
+    fireEvent.pointerDown(r.canvas, { pointerId: 2, button: 0, clientX: clickPt[0], clientY: clickPt[1] });
+    fireEvent.pointerUp(r.canvas, { pointerId: 2, clientX: clickPt[0], clientY: clickPt[1] });
+    expect(r.shape()).toHaveLength(15);
+  });
+
+  it("locks pitch during paint stroke, adjusts velocity vertically for crescendo, shows readout, and auditions cleanly", async () => {
+    const r = await openRoll();
+    vi.useFakeTimers();
+    act(() => r.controller.setDrawMode(true));
+    r.audio.commands.length = 0;
+
+    const p0 = r.point(0, 60);
+    const x1 = r.point(240, 60)[0];
+    const x2 = r.point(480, 60)[0];
+    const x3 = r.point(720, 60)[0];
+
+    // Step 0 at startY (vel 100) -> move down 50px on step 0 (vel 50) -> move right & up for crescendo!
+    fireEvent.pointerDown(r.canvas, { pointerId: 1, button: 0, clientX: p0[0], clientY: p0[1] });
+    act(() => {
+      vi.advanceTimersByTime(80);
+    });
+    fireEvent.pointerMove(r.canvas, { pointerId: 1, clientX: p0[0], clientY: p0[1] + 50 });
+    act(() => {
+      vi.advanceTimersByTime(80);
+    });
+    fireEvent.pointerMove(r.canvas, { pointerId: 1, clientX: x1, clientY: p0[1] + 20 });
+    act(() => {
+      vi.advanceTimersByTime(80);
+    });
+    fireEvent.pointerMove(r.canvas, { pointerId: 1, clientX: x2, clientY: p0[1] - 10 });
+    act(() => {
+      vi.advanceTimersByTime(80);
+    });
+    fireEvent.pointerMove(r.canvas, { pointerId: 1, clientX: x3, clientY: p0[1] - 40 });
+    fireEvent.pointerUp(r.canvas, { pointerId: 1, clientX: x3, clientY: p0[1] - 40 });
+
+    // All 4 notes stay locked on pitch 60, with monotonically increasing velocities clamped to 127!
+    expect(r.shape()).toEqual([
+      [0, 240, 60, 50],
+      [240, 240, 60, 80],
+      [480, 240, 60, 110],
+      [720, 240, 60, 127],
+    ]);
+
+    // Auditioned pitch 60 at varying velocities, the last one in full, and left zero hanging notes
+    const ons = r.played().filter(([, v]) => v > 0);
+    expect(ons.at(-1)).toEqual([60, 127]);
+    act(() => {
+      vi.advanceTimersByTime(250);
+    });
+    expect(ons.every(([pitch]) => pitch === 60)).toBe(true);
+    expect(new Set(ons.map(([, v]) => v)).size).toBeGreaterThanOrEqual(3);
+    expect(r.controller.noteInput.heldPitches(r.trackId).size).toBe(0);
+
+    // Rate-limiting: rapid vertical jiggles within < 70ms do not spam noteOn
+    r.audio.commands.length = 0;
+    const pNew = r.point(PPQ, 64);
+    fireEvent.pointerDown(r.canvas, { pointerId: 2, button: 0, clientX: pNew[0], clientY: pNew[1] });
+    for (let dy = 5; dy <= 50; dy += 5) {
+      fireEvent.pointerMove(r.canvas, { pointerId: 2, clientX: pNew[0], clientY: pNew[1] + dy });
+    }
+    expect(r.played().filter(([, v]) => v > 0)).toHaveLength(1);
+    // Pointer cancel releases audition and does not commit the note
+    fireEvent.pointerCancel(r.canvas, { pointerId: 2 });
+    expect(r.controller.noteInput.heldPitches(r.trackId).size).toBe(0);
+    expect(r.shape()).toHaveLength(4);
+  });
+
+  it("sweeps velocity lane in draw mode and auditions velocity drags with draw mode both ON and OFF", async () => {
+    const r = await openRoll();
+    vi.useFakeTimers();
+
+    // Seed 3 notes at ticks 0, 240, 480 (pitches 60, 62, 64)
+    r.doubleClick(r.point(0, 60));
+    r.doubleClick(r.point(240, 62));
+    r.doubleClick(r.point(480, 64));
+
+    // 1. Draw mode OFF: dragging a velocity stem now auditions the note at its new velocity and releases cleanly
+    r.audio.commands.length = 0;
+    const x0 = tickToX(r.view(), 0);
+    fireEvent.pointerDown(r.canvas, { pointerId: 1, button: 0, clientX: x0, clientY: velocityToY(r.view(), 100) });
+    fireEvent.pointerMove(r.canvas, { pointerId: 1, clientX: x0, clientY: velocityToY(r.view(), 45) });
+    expect(r.played().some(([pitch, vel]) => pitch === 60 && vel >= 43 && vel <= 47)).toBe(true);
+    // Within the rate limit, so it is heard on release: a preview never ends on an old velocity.
+    fireEvent.pointerMove(r.canvas, { pointerId: 1, clientX: x0, clientY: velocityToY(r.view(), 80) });
+    fireEvent.pointerUp(r.canvas, { pointerId: 1, clientX: x0, clientY: velocityToY(r.view(), 80) });
+    expect(r.played().filter(([, vel]) => vel > 0).at(-1)).toEqual([60, r.shape()[0][3]]);
+    act(() => {
+      vi.advanceTimersByTime(250);
+    });
+    expect(r.controller.noteInput.heldPitches(r.trackId).size).toBe(0);
+
+    // 2. Draw mode ON: sweeping across the velocity lane ramps all 3 notes in one batch + auditions
+    act(() => r.controller.setDrawMode(true));
+    r.audio.commands.length = 0;
+    const batchesBefore = r.sync.appliedBatches.length;
+    const x2 = tickToX(r.view(), 480);
+    fireEvent.pointerDown(r.canvas, { pointerId: 2, button: 0, clientX: x0, clientY: velocityToY(r.view(), 30) });
+    act(() => {
+      vi.advanceTimersByTime(80);
+    });
+    fireEvent.pointerMove(r.canvas, { pointerId: 2, clientX: x2, clientY: velocityToY(r.view(), 120) });
+    fireEvent.pointerUp(r.canvas, { pointerId: 2, clientX: x2, clientY: velocityToY(r.view(), 120) });
+
+    expect(r.sync.appliedBatches).toHaveLength(batchesBefore + 1);
+    const vels = r.shape().map((n) => n[3]);
+    expect(vels[0]).toBeLessThan(vels[1]);
+    expect(vels[1]).toBeLessThan(vels[2]);
+    expect(r.played().filter(([, vel]) => vel > 0).at(-1)).toEqual([64, vels[2]]);
+    act(() => {
+      vi.advanceTimersByTime(250);
+    });
+    expect(r.controller.noteInput.heldPitches(r.trackId).size).toBe(0);
+
+    await r.controller.undo();
+    expect(r.shape()[2][3]).toBe(100);
+  });
+
+  it("leaves no preview behind on blur or unmount, not even one held back by the rate limit", async () => {
+    const r = await openRoll();
+    vi.useFakeTimers();
+    act(() => r.controller.setDrawMode(true));
+    const held = () => r.controller.noteInput.heldPitches(r.trackId).size;
+    const [x, y] = r.point(0, 60);
+    const press = () => {
+      fireEvent.pointerDown(r.canvas, { pointerId: 1, button: 0, clientX: x, clientY: y });
+      fireEvent.pointerMove(r.canvas, { pointerId: 1, clientX: x, clientY: y + 20 });
+      expect(held()).toBe(1);
+      r.audio.commands.length = 0;
+    };
+    const silent = () => {
+      expect(held()).toBe(0);
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+      expect(r.played().filter(([, velocity]) => velocity > 0)).toEqual([]);
+    };
+    press();
+    fireEvent.blur(window);
+    silent();
+    fireEvent.pointerCancel(r.canvas, { pointerId: 1 });
+    press();
+    cleanup();
+    silent();
+  });
+
+  it("paints around notes in its row, keeps earlier velocities, and starts with a clip that is off the grid", async () => {
+    const r = await openRoll();
+    r.doubleClick(r.point(720, 60));
+    act(() => r.controller.setDrawMode(true));
+    r.drag(r.point(480, 60), r.point(960, 60));
+    expect(r.shape().map((n) => n[0])).toEqual([480, 720, 960]);
+
+    // Right, then back onto the first note and down: it keeps its velocity, the next one is softer.
+    const [x0, y0] = r.point(0, 65);
+    const at = (tick: number, dy: number) =>
+      fireEvent.pointerMove(r.canvas, { pointerId: 1, clientX: r.point(tick, 65)[0], clientY: y0 + dy });
+    fireEvent.pointerDown(r.canvas, { pointerId: 1, button: 0, clientX: x0, clientY: y0 });
+    at(240, 0);
+    at(0, 0);
+    at(0, 30);
+    at(480, 30);
+    fireEvent.pointerUp(r.canvas, { pointerId: 1, clientX: x0, clientY: y0 });
+    expect(r.shape().filter((n) => n[2] === 65)).toEqual([[0, 240, 65, 100], [240, 240, 65, 100], [480, 240, 65, 70]]);
+
+    const { noteEditor } = r.controller;
+    await act(() => noteEditor.addClip(r.trackId, 4 * PPQ));
+    const { clip } = trackNotes(r.crdt.getSongState(), r.trackId, r.crdt).clips.at(-1)!;
+    await act(() =>
+      r.controller.moveClips([{ clipId: clip.id, trackId: r.trackId, start: { type: "ticks", value: 4 * PPQ + 100 } }]),
+    );
+    await noteEditor.paintNotes(r.trackId, [{ startTick: 4 * PPQ, lengthTicks: 240, pitch: 70, velocity: 90 }]);
+    expect(r.shape().find((n) => n[2] === 70)).toEqual([4 * PPQ + 100, 140, 70, 90]);
+    expect(trackNotes(r.crdt.getSongState(), r.trackId, r.crdt).clips).toHaveLength(2);
+  });
+
+  it("supports tap vs hold B (including momentary draw while held) and blocks viewer role", async () => {
+    const r = await openRoll();
+    vi.useFakeTimers();
+
+    // Tap B (< 200ms) -> stays ON
+    fireEvent.keyDown(window, { key: "b", code: "KeyB" });
+    expect(r.controller.getSnapshot().drawMode).toBe(true);
+    act(() => {
+      vi.advanceTimersByTime(80);
+    });
+    fireEvent.keyUp(window, { key: "b", code: "KeyB" });
+    expect(r.controller.getSnapshot().drawMode).toBe(true);
+
+    // Tap B again -> turns OFF
+    fireEvent.keyDown(window, { key: "b", code: "KeyB" });
+    act(() => {
+      vi.advanceTimersByTime(50);
+    });
+    fireEvent.keyUp(window, { key: "b", code: "KeyB" });
+    expect(r.controller.getSnapshot().drawMode).toBe(false);
+
+    // Hold B (>= 200ms) with repeat events -> active while held, reverts to OFF on keyUp
+    fireEvent.keyDown(window, { key: "b", code: "KeyB" });
+    expect(r.controller.getSnapshot().drawMode).toBe(true);
+    fireEvent.keyDown(window, { key: "b", code: "KeyB", repeat: true });
+    expect(r.controller.getSnapshot().drawMode).toBe(true);
+    act(() => {
+      vi.advanceTimersByTime(250);
+    });
+    fireEvent.keyUp(window, { key: "b", code: "KeyB" });
+    expect(r.controller.getSnapshot().drawMode).toBe(false);
+
+    // Hold B + quick paint stroke (< 200ms) -> paints note and reverts to OFF on keyUp!
+    fireEvent.keyDown(window, { key: "b", code: "KeyB" });
+    expect(r.controller.getSnapshot().drawMode).toBe(true);
+    r.drag(r.point(0, 60), r.point(240, 60));
+    expect(r.shape()).toHaveLength(2);
+    act(() => {
+      vi.advanceTimersByTime(50);
+    });
+    fireEvent.keyUp(window, { key: "b", code: "KeyB" });
+    expect(r.controller.getSnapshot().drawMode).toBe(false);
+
+    // macOS never reports B released while Cmd is down; Cmd going up ends the hold.
+    fireEvent.keyDown(window, { key: "b", code: "KeyB" });
+    act(() => {
+      vi.advanceTimersByTime(250);
+    });
+    fireEvent.keyDown(window, { key: "Meta", code: "MetaLeft", metaKey: true });
+    fireEvent.keyUp(window, { key: "Meta", code: "MetaLeft" });
+    expect(r.controller.getSnapshot().drawMode).toBe(false);
+
+    // Viewer role: button disabled, B is no-op
+    const song = r.crdt.getSongState();
+    cleanup();
+    const viewer = createHarness({ song, sync: { role: "viewer" } });
+    render(<DawApp controller={viewer.controller} session={TEST_SESSION} />);
+    await vi.waitFor(() => expect(viewer.controller.getSnapshot().booted).toBe(true));
+    const drawBtn = screen.getByTestId("transport-draw-mode-btn") as HTMLButtonElement;
+    expect(drawBtn.disabled).toBe(true);
+    fireEvent.keyDown(window, { key: "b", code: "KeyB" });
+    expect(viewer.controller.getSnapshot().drawMode).toBe(false);
   });
 });

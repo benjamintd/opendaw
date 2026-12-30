@@ -1,10 +1,12 @@
 /** The `Notes` tab: edits the notes of the selected instrument track (ADR 0009 §2.6). */
 
 import React, { useEffect, useRef } from "react";
-import { PPQ, type ActorId, type EntityId, type TelemetryView, type TrackDto } from "../contracts";
+import { MAX_WRITES_PER_BATCH, PPQ, type ActorId, type EntityId, type TelemetryView, type TrackDto } from "../contracts";
 import type { DawController, DawUiSnapshot } from "../state/dawStore";
+import { DEFAULT_GRID_TICKS, type PaintedNote } from "../state/noteEditor";
 import { clampShift, isDrumTrack, pitchRangeOf, trackNotes, type PlacedNote } from "../state/notes";
 import { useContextMenu } from "./ContextMenu";
+import { AUDITION_THROTTLE_MS, PENCIL_CURSOR, paintVelocityForY, segmentIntersectsRect } from "./drawMode";
 import { noteMenuItems } from "./menus";
 import { formatPercent } from "./meters";
 import { EMPTY_ROLL_DRAFT, drawPianoRoll, type RollDraft } from "./pianoRollRenderer";
@@ -16,9 +18,11 @@ import {
   noteBox,
   scrollYFor,
   shapeOf,
+  tickToX,
   xToTick,
   yToPitch,
   yToVelocity,
+  type NoteShape,
   type RollHit,
   type RollView,
 } from "./pianoRollView";
@@ -36,6 +40,7 @@ const POINTER = "pointer";
 const AUDITION_VELOCITY = 100;
 const AUDITION_GATE_MS = 220;
 const MAX_AUDITION_VOICES = 12;
+const VELOCITY_SWEEP_PAD_PX = 6;
 /** Notes starting within this window of an anchor onset count as part of the same chord. */
 const CHORD_TOLERANCE_TICKS = PPQ / 16;
 const DEFAULT_CENTER_PITCH = 62;
@@ -82,6 +87,8 @@ interface RollDrag {
   startX: number;
   startY: number;
   moved: boolean;
+  /** Previews end by themselves, so the last one is heard in full after the pointer is up. */
+  gatedAudition?: boolean;
   move(x: number, y: number, mods: RollDragMods): void;
   end(moved: boolean, timeMs: number): void;
 }
@@ -106,6 +113,11 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ controller, snapshot, trac
   const pianoKeyActiveRef = useRef(false);
   const auditionKeysRef = useRef<Set<string>>(new Set());
   const auditionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const auditionThrottleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastAuditionMsRef = useRef(-Infinity);
+  const lastAuditionSigRef = useRef("");
+  const pendingAuditionRef = useRef<{ voices: AuditionVoice[]; gateMs: number } | null>(null);
+  const lastPointerRef = useRef<[number, number] | null>(null);
   const peerCursorStatesRef = useRef(new Map<ActorId, SmoothedCursor>());
   const lastFrameMsRef = useRef(performance.now());
 
@@ -119,8 +131,23 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ controller, snapshot, trac
     }
   };
 
+  const clearAuditionThrottle = () => {
+    if (auditionThrottleTimerRef.current !== null) {
+      clearTimeout(auditionThrottleTimerRef.current);
+      auditionThrottleTimerRef.current = null;
+    }
+    pendingAuditionRef.current = null;
+  };
+
+  const resetAuditionThrottle = () => {
+    clearAuditionThrottle();
+    lastAuditionMsRef.current = -Infinity;
+    lastAuditionSigRef.current = "";
+  };
+
   const releaseAudition = (timeMs = performance.now()) => {
     clearAuditionTimer();
+    clearAuditionThrottle();
     if (auditionKeysRef.current.size === 0) return;
     for (const key of auditionKeysRef.current) noteInput.noteOff(key, timeMs);
     auditionKeysRef.current.clear();
@@ -144,6 +171,45 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ controller, snapshot, trac
         releaseAudition(performance.now());
       }, gateMs);
     }
+  };
+
+  /**
+   * Rate-limited audition for continuous drags (painting notes, vertical velocity drags,
+   * velocity lane strokes). Leading + trailing throttle (~70 ms) with fixed gate note-off.
+   */
+  const auditionRateLimited = (
+    voices: readonly AuditionVoice[],
+    opts?: { allowSameValue?: boolean; gateMs?: number },
+  ) => {
+    const timeMs = performance.now();
+    const normalized = normalizeAuditionVoices(voices);
+    if (normalized.length === 0) return;
+    const sig = normalized.map((v) => `${v.pitch}:${v.velocity}`).join(",");
+    if (!opts?.allowSameValue && !pendingAuditionRef.current && sig === lastAuditionSigRef.current) return;
+    const gateMs = opts?.gateMs ?? AUDITION_GATE_MS;
+    const elapsed = timeMs - lastAuditionMsRef.current;
+    if (elapsed >= AUDITION_THROTTLE_MS) {
+      clearAuditionThrottle();
+      lastAuditionMsRef.current = timeMs;
+      lastAuditionSigRef.current = sig;
+      auditionVoices(normalized, timeMs, gateMs);
+      return;
+    }
+    pendingAuditionRef.current = { voices: normalized, gateMs };
+    if (auditionThrottleTimerRef.current === null) {
+      auditionThrottleTimerRef.current = setTimeout(flushAudition, Math.max(1, AUDITION_THROTTLE_MS - elapsed));
+    }
+  };
+
+  /** Plays the preview that the rate limit holds back, if any. */
+  const flushAudition = () => {
+    const pending = pendingAuditionRef.current;
+    clearAuditionThrottle();
+    if (!pending) return;
+    const now = performance.now();
+    lastAuditionMsRef.current = now;
+    lastAuditionSigRef.current = pending.voices.map((v) => `${v.pitch}:${v.velocity}`).join(",");
+    auditionVoices(pending.voices, now, pending.gateMs);
   };
 
   const auditionChord = (
@@ -188,6 +254,21 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ controller, snapshot, trac
   useEffect(() => {
     if (snapshot.recordingPhase !== "idle") releaseAudition(performance.now());
   }, [snapshot.recordingPhase]);
+
+  useEffect(() => {
+    const onBlur = () => releaseAudition(performance.now());
+    window.addEventListener("blur", onBlur);
+    return () => window.removeEventListener("blur", onBlur);
+  }, [noteInput]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const pt = lastPointerRef.current;
+    if (!canvas || !pt || dragRef.current) return;
+    const [x, y] = pt;
+    const editor = snapshot.role === "editor";
+    canvas.style.cursor = cursorFor(hitAt(x, y), editor, snapshot.drawMode && editor, x >= KEYS_W_PX);
+  }, [snapshot.drawMode, snapshot.role]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -286,7 +367,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ controller, snapshot, trac
     draftRef.current = { ...EMPTY_ROLL_DRAFT, ...partial };
   };
 
-  type Gesture = Pick<RollDrag, "move" | "end">;
+  type Gesture = Pick<RollDrag, "move" | "end" | "gatedAudition">;
 
   const beginMove = (grabbed: PlacedNote, notes: PlacedNote[], startX: number, startY: number, copying: boolean): Gesture => {
     let by = { ticks: 0, semitones: 0 };
@@ -340,6 +421,8 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ controller, snapshot, trac
   };
 
   const beginVelocity = (grabbed: PlacedNote, notes: PlacedNote[]): Gesture => {
+    resetAuditionThrottle();
+    const auditionNotes = chordAt(notes, grabbed.startTick);
     let velocities = new Map<EntityId, number>();
     const move = (_x: number, y: number) => {
       const by = yToVelocity(currentView(), y) - grabbed.note.velocity;
@@ -347,8 +430,209 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ controller, snapshot, trac
       setDraft({
         shapes: new Map(notes.map((p) => [p.note.id, { ...shapeOf(p), velocity: velocities.get(p.note.id)! }])),
       });
+      auditionRateLimited(
+        auditionNotes.map((p) => ({ pitch: p.note.pitch, velocity: velocities.get(p.note.id) ?? p.note.velocity })),
+      );
     };
-    return { move, end: (moved) => void (moved && noteEditor.setVelocities(velocities, notes)) };
+    return {
+      gatedAudition: true,
+      move,
+      end: (moved) => void (moved && noteEditor.setVelocities(velocities, notes)),
+    };
+  };
+
+  /**
+   * Draw-mode paint stroke on empty space:
+   * - Paints notes one snap-grid step long (or 1/16 if snap is Off).
+   * - Pitch stays locked on the initial row for the whole stroke.
+   * - Vertical motion adjusts velocity (up louder, down softer, 1..127) for the current
+   *   and subsequent notes while earlier notes keep their velocities.
+   */
+  const beginPaintNotes = (
+    hit: Extract<RollHit, { kind: "empty" }>,
+    startX: number,
+    startY: number,
+  ): Gesture => {
+    controller.markDrawModeUsed();
+    resetAuditionThrottle();
+    const stepTicks = controller.gridTicks() ?? DEFAULT_GRID_TICKS;
+    const lockedPitch = hit.pitch;
+    const inRow = content().notes.filter((n) => n.note.pitch === lockedPitch);
+    const painted = new Map<number, PaintedNote>();
+    let currentStep = Math.floor(Math.max(0, hit.tick) / stepTicks);
+    let lastPainted = currentStep;
+    let currentVelocity = AUDITION_VELOCITY;
+    let prevY = startY;
+
+    const addStep = (step: number, velocity: number): boolean => {
+      if (step < 0 || painted.has(step)) return false;
+      const startTick = step * stepTicks;
+      if (inRow.some((n) => n.startTick <= startTick && startTick < n.endTick)) return false;
+      if (painted.size >= MAX_WRITES_PER_BATCH) return false;
+      painted.set(step, { startTick, lengthTicks: stepTicks, pitch: lockedPitch, velocity });
+      lastPainted = step;
+      return true;
+    };
+
+    const syncDraft = (px: number, py: number) => {
+      const shapes: NoteShape[] = [...painted.values()]
+        .sort((a, b) => a.startTick - b.startTick)
+        .map((n) => ({
+          startTick: n.startTick,
+          endTick: n.startTick + n.lengthTicks,
+          pitch: n.pitch,
+          velocity: n.velocity,
+        }));
+      setDraft({
+        painted: shapes,
+        velocityReadout: { x: px, y: py, velocity: currentVelocity },
+      });
+    };
+
+    addStep(currentStep, currentVelocity);
+    syncDraft(startX, startY);
+    auditionRateLimited([{ pitch: lockedPitch, velocity: currentVelocity }], { allowSameValue: true });
+
+    const move = (x: number, y: number) => {
+      const view = currentView();
+      const targetStep = Math.max(0, Math.floor(xToTick(view, x) / stepTicks));
+      const nextVel = paintVelocityForY(startY, y, AUDITION_VELOCITY);
+      let addedNew = false;
+
+      if (targetStep === currentStep) {
+        currentVelocity = nextVel;
+        // Back on an earlier note, the velocity is only for those to come.
+        const cur = currentStep === lastPainted ? painted.get(currentStep) : undefined;
+        if (cur && cur.velocity !== currentVelocity) {
+          painted.set(currentStep, { ...cur, velocity: currentVelocity });
+          auditionRateLimited([{ pitch: lockedPitch, velocity: currentVelocity }]);
+        }
+      } else {
+        const dir = targetStep > currentStep ? 1 : -1;
+        const total = Math.abs(targetStep - currentStep);
+        for (let i = 1; i <= total; i += 1) {
+          const step = currentStep + dir * i;
+          const interpY = prevY + ((y - prevY) * i) / total;
+          const stepVel = paintVelocityForY(startY, interpY, AUDITION_VELOCITY);
+          if (addStep(step, stepVel)) addedNew = true;
+        }
+        currentStep = targetStep;
+        currentVelocity = nextVel;
+        if (addedNew) {
+          auditionRateLimited([{ pitch: lockedPitch, velocity: currentVelocity }], {
+            allowSameValue: true,
+          });
+        }
+      }
+      prevY = y;
+      syncDraft(x, y);
+    };
+
+    return {
+      gatedAudition: true,
+      move,
+      end: () => {
+        if (painted.size > 0) void noteEditor.paintNotes(track.id, [...painted.values()]);
+      },
+    };
+  };
+
+  /** Draw-mode erase stroke starting on an existing note: deletes every crossed note in one batch. */
+  const beginEraseNotes = (first: PlacedNote, startX: number, startY: number): Gesture => {
+    controller.markDrawModeUsed();
+    releaseAudition(performance.now());
+    const erased = new Map<EntityId, PlacedNote>([[first.note.id, first]]);
+    let prevX = startX;
+    let prevY = startY;
+    setDraft({ erasedIds: new Set(erased.keys()) });
+
+    const move = (x: number, y: number) => {
+      const view = currentView();
+      let changed = false;
+      for (const placed of content().notes) {
+        if (erased.has(placed.note.id)) continue;
+        if (erased.size >= MAX_WRITES_PER_BATCH) break;
+        const box = noteBox(view, shapeOf(placed));
+        // Only what can be seen: not under the keys, nor below the velocity lane.
+        const [left, right] = [Math.max(KEYS_W_PX, box.x), Math.min(view.widthPx, box.x + box.w)];
+        const [top, bottom] = [Math.max(0, box.y), Math.min(view.notesH, box.y + box.h)];
+        if (left >= right || top >= bottom) continue;
+        if (segmentIntersectsRect(prevX, prevY, x, y, left, top, right - left, bottom - top)) {
+          erased.set(placed.note.id, placed);
+          changed = true;
+        }
+      }
+      prevX = x;
+      prevY = y;
+      if (changed) setDraft({ erasedIds: new Set(erased.keys()) });
+    };
+
+    return {
+      move,
+      end: () => {
+        if (erased.size > 0) void noteEditor.delete([...erased.values()]);
+      },
+    };
+  };
+
+  /** Draw-mode velocity sweep across notes in the velocity lane: sets velocities & auditions. */
+  const beginVelocityDraw = (startX: number, startY: number): Gesture => {
+    controller.markDrawModeUsed();
+    resetAuditionThrottle();
+    const updates = new Map<EntityId, { placed: PlacedNote; velocity: number }>();
+    let prevX = startX;
+    let prevY = startY;
+
+    const sweep = (x0: number, y0: number, x1: number, y1: number) => {
+      const view = currentView();
+      const loX = Math.min(x0, x1) - VELOCITY_SWEEP_PAD_PX;
+      const hiX = Math.max(x0, x1) + VELOCITY_SWEEP_PAD_PX;
+      const touched: Array<{ placed: PlacedNote; velocity: number; sx: number }> = [];
+      for (const placed of content().notes) {
+        const sx = tickToX(view, placed.startTick);
+        if (sx < Math.max(loX, KEYS_W_PX) || sx > Math.min(hiX, view.widthPx)) continue;
+        const sy = x1 === x0 ? y1 : y0 + Math.min(1, Math.max(0, (sx - x0) / (x1 - x0))) * (y1 - y0);
+        const velocity = yToVelocity(view, sy);
+        const prev = updates.get(placed.note.id);
+        if (!prev && updates.size >= MAX_WRITES_PER_BATCH) continue;
+        const prevVel = prev ? prev.velocity : placed.note.velocity;
+        updates.set(placed.note.id, { placed, velocity });
+        if (velocity !== prevVel || !prev) touched.push({ placed, velocity, sx });
+      }
+      const cursorVel = yToVelocity(view, y1);
+      setDraft({
+        shapes: new Map([...updates].map(([id, u]) => [id, { ...shapeOf(u.placed), velocity: u.velocity }])),
+        velocityReadout: { x: x1, y: y1, velocity: cursorVel },
+      });
+      if (touched.length > 0) {
+        // Audition the chord at the note nearest to the pointer head.
+        touched.sort((a, b) => Math.abs(a.sx - x1) - Math.abs(b.sx - x1));
+        const anchorTick = touched[0].placed.startTick;
+        const voices = touched
+          .filter((t) => Math.abs(t.placed.startTick - anchorTick) <= CHORD_TOLERANCE_TICKS)
+          .map((t) => ({ pitch: t.placed.note.pitch, velocity: t.velocity }));
+        auditionRateLimited(voices);
+      }
+    };
+
+    sweep(startX, startY, startX, startY);
+
+    const move = (x: number, y: number) => {
+      sweep(prevX, prevY, x, y);
+      prevX = x;
+      prevY = y;
+    };
+
+    return {
+      gatedAudition: true,
+      move,
+      end: () => {
+        if (updates.size === 0) return;
+        const velMap = new Map([...updates].map(([id, u]) => [id, u.velocity]));
+        const notes = [...updates.values()].map((u) => u.placed);
+        void noteEditor.setVelocities(velMap, notes);
+      },
+    };
   };
 
   const beginMarquee = (startX: number, startY: number, additive: boolean): Gesture => {
@@ -446,7 +730,8 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ controller, snapshot, trac
       pianoKeyActiveRef.current = false;
       noteInput.noteOff(POINTER, e.timeStamp);
     }
-    releaseAudition(e.timeStamp);
+    if (commit && drag.gatedAudition) flushAudition();
+    else releaseAudition(e.timeStamp);
     if (commit) drag.end(drag.moved, e.timeStamp);
     draftRef.current = EMPTY_ROLL_DRAFT;
   };
@@ -526,7 +811,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ controller, snapshot, trac
           openMenu(e, noteMenuItems(controller, controller.getSnapshot()));
         }}
         onDoubleClick={(e) => {
-          if (!isEditor || isSnapBypassed(e)) return;
+          if (!isEditor || latest.current.snapshot.drawMode || isSnapBypassed(e)) return;
           const hit = hitAt(...localPoint(e));
           if (hit.kind === "empty") void noteEditor.addNote(track.id, hit.tick, hit.pitch);
           else if (hit.kind === "note") void noteEditor.delete([hit.placed]);
@@ -535,6 +820,32 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ controller, snapshot, trac
           if (e.button !== 0 || isMacContextClick(e) || dragRef.current) return;
           const [x, y] = localPoint(e);
           const hit = hitAt(x, y);
+          const drawMode = latest.current.snapshot.drawMode && isEditor;
+          if (drawMode && hit.kind !== "key") {
+            let gesture: Gesture | null = null;
+            if (hit.kind === "empty") {
+              gesture = beginPaintNotes(hit, x, y);
+            } else if (hit.kind === "note") {
+              gesture = beginEraseNotes(hit.placed, x, y);
+            } else if (hit.kind === "velocity" && x >= KEYS_W_PX) {
+              gesture = beginVelocityDraw(x, y);
+            }
+            if (gesture) {
+              dragRef.current = {
+                pointerId: e.pointerId,
+                startX: x,
+                startY: y,
+                moved: false,
+                ...gesture,
+              };
+              try {
+                e.currentTarget.setPointerCapture(e.pointerId);
+              } catch {
+                // The pointer is already gone; `pointerup` still comes.
+              }
+            }
+            return;
+          }
           const cmd = isSnapBypassed(e);
           if (cmd && hit.kind === "empty") {
             if (!isEditor) return;
@@ -554,6 +865,7 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ controller, snapshot, trac
         }}
         onPointerMove={(e) => {
           const [x, y] = localPoint(e);
+          lastPointerRef.current = [x, y];
           const view = currentView();
           if (x >= KEYS_W_PX && y < view.notesH) {
             const sample = Math.max(0, Math.round(crdt.tickToSample(xToTick(view, x))));
@@ -569,14 +881,18 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ controller, snapshot, trac
           }
           const drag = dragRef.current;
           if (!drag) {
-            e.currentTarget.style.cursor = cursorFor(hitAt(x, y), isEditor);
+            const drawMode = latest.current.snapshot.drawMode && isEditor;
+            e.currentTarget.style.cursor = cursorFor(hitAt(x, y), isEditor, drawMode, x >= KEYS_W_PX);
             return;
           }
           if (e.pointerId !== drag.pointerId) return;
           drag.moved ||= Math.hypot(x - drag.startX, y - drag.startY) >= DRAG_THRESHOLD_PX;
           if (drag.moved) drag.move(x, y, { bypassSnap: isSnapBypassed(e) });
         }}
-        onPointerLeave={() => controller.clearLocalCursor("piano_roll")}
+        onPointerLeave={() => {
+          lastPointerRef.current = null;
+          controller.clearLocalCursor("piano_roll");
+        }}
         onPointerUp={(e) => finishDrag(e, true)}
         onPointerCancel={(e) => finishDrag(e, false)}
         onLostPointerCapture={(e) => finishDrag(e, false)}
@@ -585,9 +901,13 @@ export const PianoRoll: React.FC<PianoRollProps> = ({ controller, snapshot, trac
   );
 };
 
-function cursorFor(hit: RollHit, isEditor: boolean): string {
+function cursorFor(hit: RollHit, isEditor: boolean, drawMode: boolean, inVelocityLane: boolean): string {
   if (hit.kind === "key") return "pointer";
   if (!isEditor) return "default";
+  if (drawMode) {
+    if (hit.kind === "velocity") return inVelocityLane ? PENCIL_CURSOR : "default";
+    return PENCIL_CURSOR;
+  }
   if (hit.kind === "note") return hit.part === "end" ? "ew-resize" : "grab";
   return hit.kind === "velocity" && hit.placed ? "ns-resize" : "default";
 }
