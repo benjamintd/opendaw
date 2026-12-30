@@ -340,3 +340,313 @@ fn audio_that_was_not_loaded_or_dropped_too_early_is_reported() {
     }
     assert!(checked > 0);
 }
+
+#[test]
+fn stem_exporter_matches_plain_master_and_per_track_wavs_bit_for_bit() {
+    use daw_dsp::{TrackTap, plan_stems};
+    use daw_export::{StemExporter, compile_selected_track_graph};
+    use daw_graph::{CompileOptions, compile_into, encode_graph_into, encoded_size};
+    use daw_model::{
+        AudioAsset, AudioCodec, Clip, ClipKind, EntityId, FiniteF32, Rank, SongMeta, SongState,
+        TimelinePos, Track, TrackKind,
+    };
+
+    let id = |n: u8| {
+        let mut b = [0u8; 16];
+        b[15] = n;
+        EntityId::from_bytes(b)
+    };
+    let frames = 4_800u64;
+    let master = id(1);
+    let trk_a = id(2);
+    let trk_b = id(3);
+    let bus = id(4);
+    let mut raw_a = Vec::with_capacity(frames as usize * 8);
+    let mut raw_b = Vec::with_capacity(frames as usize * 8);
+    let mut a_l = Vec::new();
+    let mut a_r = Vec::new();
+    let mut b_l = Vec::new();
+    let mut b_r = Vec::new();
+    for i in 0..frames as usize {
+        let sa = 0.85 * ((i as f32) * 0.03).sin();
+        let sb = 0.40 * ((i as f32) * 0.07).cos();
+        a_l.push(sa);
+        a_r.push(sa * 0.9);
+        b_l.push(sb);
+        b_r.push(sb * 0.8);
+    }
+    for &s in a_l.iter().chain(&a_r) {
+        raw_a.extend_from_slice(&s.to_le_bytes());
+    }
+    for &s in b_l.iter().chain(&b_r) {
+        raw_b.extend_from_slice(&s.to_le_bytes());
+    }
+    let ha = AssetHash::from_bytes(*blake3::hash(&raw_a).as_bytes());
+    let hb = AssetHash::from_bytes(*blake3::hash(&raw_b).as_bytes());
+
+    let mut tracks = BTreeMap::new();
+    tracks.insert(
+        master,
+        Track {
+            name: "Master".into(),
+            kind: TrackKind::Master,
+            rank: Rank::new("z").unwrap(),
+            color_rgb: 0,
+            gain_db: FiniteF32::ZERO,
+            pan: FiniteF32::ZERO,
+            mute: false,
+            solo: false,
+            output_track_id: None,
+            deleted: false,
+        },
+    );
+    tracks.insert(
+        trk_a,
+        Track {
+            name: "Hot Lead".into(),
+            kind: TrackKind::Audio,
+            rank: Rank::new("A").unwrap(),
+            color_rgb: 0,
+            // +6 dB gain makes peak > 1.0 so integer formats clip while wavf32 does not!
+            gain_db: FiniteF32::new(6.0).unwrap(),
+            pan: FiniteF32::ZERO,
+            mute: false,
+            solo: false,
+            output_track_id: Some(master),
+            deleted: false,
+        },
+    );
+    tracks.insert(
+        trk_b,
+        Track {
+            name: "Sub Vocal".into(),
+            kind: TrackKind::Audio,
+            rank: Rank::new("B").unwrap(),
+            color_rgb: 0,
+            gain_db: FiniteF32::new(-3.0).unwrap(),
+            pan: FiniteF32::ZERO,
+            mute: false,
+            solo: false,
+            output_track_id: Some(bus),
+            deleted: false,
+        },
+    );
+    tracks.insert(
+        bus,
+        Track {
+            name: "Vox Bus".into(),
+            kind: TrackKind::Bus,
+            rank: Rank::new("C").unwrap(),
+            color_rgb: 0,
+            gain_db: FiniteF32::ZERO,
+            pan: FiniteF32::ZERO,
+            mute: false,
+            solo: false,
+            output_track_id: Some(master),
+            deleted: false,
+        },
+    );
+
+    let mut audio_assets = BTreeMap::new();
+    for h in [ha, hb] {
+        audio_assets.insert(
+            h,
+            AudioAsset {
+                hash: h,
+                sample_rate_hz: CANONICAL_SAMPLE_RATE_HZ,
+                channels: 2,
+                total_samples: frames,
+                chunk_hashes: vec![h],
+                peaks_hash: h,
+                codec: AudioCodec::PcmF32Le,
+            },
+        );
+    }
+
+    let mut clips = BTreeMap::new();
+    clips.insert(
+        id(10),
+        Clip {
+            track_id: trk_a,
+            name: "A".into(),
+            start: TimelinePos::Samples(0),
+            mute: false,
+            kind: ClipKind::Audio {
+                asset_hash: ha,
+                asset_offset_samples: 0,
+                length_samples: frames,
+                gain_db: FiniteF32::ZERO,
+                fade_in_samples: 0,
+                fade_out_samples: 0,
+            },
+            deleted: false,
+        },
+    );
+    clips.insert(
+        id(11),
+        Clip {
+            track_id: trk_b,
+            name: "B".into(),
+            start: TimelinePos::Samples(0),
+            mute: false,
+            kind: ClipKind::Audio {
+                asset_hash: hb,
+                asset_offset_samples: 0,
+                length_samples: frames,
+                gain_db: FiniteF32::ZERO,
+                fade_in_samples: 0,
+                fade_out_samples: 0,
+            },
+            deleted: false,
+        },
+    );
+
+    let state = SongState {
+        meta: SongMeta {
+            title: "Parity Song".into(),
+            sample_rate_hz: CANONICAL_SAMPLE_RATE_HZ,
+            ppq: 960,
+            time_sig_num: 4,
+            time_sig_den: 4,
+            master_track_id: master,
+        },
+        tempo_events: BTreeMap::new(),
+        tracks,
+        audio_assets,
+        clips,
+        plugins: BTreeMap::new(),
+        plugin_params: BTreeMap::new(),
+        pad_samples: BTreeMap::new(),
+        automation_points: BTreeMap::new(),
+        routes: BTreeMap::new(),
+        notes: BTreeMap::new(),
+    };
+
+    let mut graph = CompiledGraph::new_boxed();
+    compile_into(&state, CompileOptions::default(), &mut graph);
+    let mut graph_bytes = vec![0u8; encoded_size(&graph)];
+    encode_graph_into(&graph, &mut graph_bytes).unwrap();
+
+    let plan = plan_stems(&state, &graph, 0, frames);
+    let stem_ids: Vec<EntityId> = plan.stems.iter().map(|s| s.track_id).collect();
+    assert_eq!(stem_ids, vec![trk_a, trk_b, bus]);
+
+    struct TapMap(BTreeMap<EntityId, (Vec<f32>, Vec<f32>)>);
+    impl TrackTap for TapMap {
+        fn on_track_samples(&mut self, track_id: EntityId, left: &[f32], right: &[f32]) {
+            if let Some((l, r)) = self.0.get_mut(&track_id) {
+                l.extend_from_slice(left);
+                r.extend_from_slice(right);
+            }
+        }
+    }
+
+    let mut ref_assets = FixtureAssetReader {
+        assets: BTreeMap::new(),
+    };
+    ref_assets.assets.insert(ha, (a_l, a_r));
+    ref_assets.assets.insert(hb, (b_l, b_r));
+    let mut tap_map = TapMap(
+        stem_ids
+            .iter()
+            .map(|&tid| (tid, (Vec::new(), Vec::new())))
+            .collect(),
+    );
+    let ref_mix = OfflineRenderer::render_range(
+        &graph,
+        &ref_assets,
+        0,
+        frames,
+        Some(&mut tap_map),
+        EngineConfig {
+            debug_assert_finite: false,
+        },
+    );
+
+    for enc in [
+        WavEncoding::Wav16Tpdf,
+        WavEncoding::Wav24,
+        WavEncoding::WavF32,
+    ] {
+        let mut exporter =
+            StemExporter::from_graph_bytes(&graph_bytes, 0, frames, enc, stem_ids.clone()).unwrap();
+        exporter.register_asset(ha, 2, frames).unwrap();
+        exporter.register_asset(hb, 2, frames).unwrap();
+        exporter.load_chunk(ha, 0, Some(ha), &raw_a).unwrap();
+        exporter.load_chunk(hb, 0, Some(hb), &raw_b).unwrap();
+
+        let mut streams: Vec<Vec<u8>> = (0..exporter.stream_count())
+            .map(|_| exporter.wav_header().to_vec())
+            .collect();
+        loop {
+            let step = exporter.step(5);
+            for (i, dst) in streams.iter_mut().enumerate() {
+                dst.extend_from_slice(exporter.stream_bytes(i));
+            }
+            if step.done {
+                break;
+            }
+        }
+        assert!(!exporter.is_missing_chunk());
+        let metrics = exporter.finish_metrics();
+        assert_eq!(
+            metrics.clipping_stems,
+            if enc == WavEncoding::WavF32 { 0 } else { 1 },
+            "clipping_stems for {enc:?}"
+        );
+
+        // mix.wav matches plain master render bit-for-bit
+        let expected_mix = encode_wav_bytes(enc, CANONICAL_SAMPLE_RATE_HZ, &ref_mix.left, &ref_mix.right);
+        assert_eq!(streams[0], expected_mix, "mix.wav mismatch for {enc:?}");
+
+        // Every stem WAV matches reference tap bit-for-bit
+        for (i, tid) in stem_ids.iter().enumerate() {
+            let (l, r) = &tap_map.0[tid];
+            let expected = encode_wav_bytes(enc, CANONICAL_SAMPLE_RATE_HZ, l, r);
+            assert_eq!(streams[1 + i], expected, "stem {i} mismatch for {enc:?}");
+        }
+    }
+
+    // Verify compile_selected_track_graph forces a muted track audible from SongStateDto JSON.
+    let dto_json = serde_json::json!({
+        "meta": state.meta,
+        "tempo_events": {},
+        "tracks": {
+            master.to_string(): {
+                "id": master, "name": "Master", "kind": "master", "rank": "z",
+                "color_rgb": 0, "gain_db": 0.0, "pan": 0.0, "mute": false, "solo": false,
+                "output_track_id": null, "deleted": false
+            },
+            trk_a.to_string(): {
+                "id": trk_a, "name": "Hot Lead", "kind": "audio", "rank": "A",
+                "color_rgb": 0, "gain_db": 0.0, "pan": 0.0, "mute": true, "solo": false,
+                "output_track_id": master, "deleted": false
+            }
+        },
+        "audio_assets": state.audio_assets,
+        "clips": {
+            id(10).to_string(): {
+                "id": id(10), "track_id": trk_a, "name": "A",
+                "start": { "type": "samples", "value": 0 }, "mute": false,
+                "kind": "audio", "asset_hash": ha, "asset_offset_samples": 0,
+                "length_samples": frames, "gain_db": 0.0, "fade_in_samples": 0,
+                "fade_out_samples": 0, "deleted": false
+            }
+        },
+        "plugins": {},
+        "plugin_params": {},
+        "pad_samples": {},
+        "automation_points": {},
+        "routes": {},
+        "notes": {}
+    })
+    .to_string();
+
+    let forced_graph_bytes = compile_selected_track_graph(&dto_json, trk_a).unwrap();
+    let mut forced_graph = CompiledGraph::new_boxed();
+    decode_graph_into(&forced_graph_bytes, &mut forced_graph).unwrap();
+    assert!(
+        forced_graph.find_track(trk_a).unwrap().audible,
+        "muted selected track must compile audible"
+    );
+}

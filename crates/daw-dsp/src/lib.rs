@@ -23,6 +23,7 @@ pub mod node;
 pub mod offline;
 pub mod pdc;
 pub mod reverb;
+pub mod stems;
 pub mod tape;
 pub mod utility;
 pub mod wav;
@@ -58,6 +59,9 @@ pub use offline::{
 };
 pub use pdc::{PDC_RING_LEN, PdcPool, PdcRingBuffer};
 pub use reverb::ReverbNode;
+pub use stems::{
+    PlannedStem, StemPlan, force_track_audible, format_bpm_milli, plan_stems, sanitize_export_slug,
+};
 pub use tape::TapeNode;
 pub use utility::UtilityNode;
 pub use wav::{TPDF_SEED, WavEncoding, WavStreamEncoder, encode_wav_bytes};

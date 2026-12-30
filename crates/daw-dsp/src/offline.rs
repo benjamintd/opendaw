@@ -134,10 +134,17 @@ impl OfflineSession {
     ) -> Self {
         let requested_len = end_sample.saturating_sub(start_sample);
         let master_pdc = u64::from(graph.pdc_master_latency);
+        let max_track_pdc = graph
+            .tracks()
+            .iter()
+            .map(|t| u64::from(t.cumulative_latency_samples))
+            .max()
+            .unwrap_or(0)
+            .max(master_pdc);
         let total_frames = if requested_len == 0 {
             0
         } else {
-            align_up_128(requested_len.saturating_add(master_pdc))
+            align_up_128(requested_len.saturating_add(max_track_pdc))
         };
 
         let mut engine = AudioEngine::new(config);

@@ -1,13 +1,16 @@
 /**
- * Right Drawer `Export` tab (PRD 0011 Phase 1).
+ * Right Drawer `Export` tab (PRD 0011 Phases 1 & 2a).
  * Zero helper prose, strict ADR 0008 tokens, `tabular-nums` monospace readouts.
  */
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  checkExportStorageSpace,
   computeExportChunkNeeds,
   computeExportWindow,
+  formatByteSize,
   formatExportMetrics,
+  planBrowserStems,
   readPdcMasterLatency,
   sanitizeExportSlug,
   songContentEndSample,
@@ -54,7 +57,8 @@ export const ExportPanel: React.FC<ExportPanelProps> = ({ controller, snapshot }
   const hasLoop = snapshot.loopEndSample > snapshot.loopStartSample;
   const selectedTrack = snapshot.selectedTrackId ? snapshot.song.tracks[snapshot.selectedTrackId] : undefined;
   const canExportTrack = Boolean(selectedTrack && !selectedTrack.deleted && selectedTrack.kind !== "master");
-  const effectiveSource: ExportSourceMode = sourceMode === "track" && canExportTrack ? "track" : "master";
+  const effectiveSource: ExportSourceMode =
+    sourceMode === "track" ? (canExportTrack ? "track" : "master") : sourceMode;
   const effectiveRange: ExportRangeMode = rangeMode === "loop" && !hasLoop ? "entire" : rangeMode;
 
   const contentEnd = useMemo(
@@ -83,6 +87,11 @@ export const ExportPanel: React.FC<ExportPanelProps> = ({ controller, snapshot }
     ],
   );
 
+  const stemsPlan = useMemo(() => {
+    if (effectiveSource !== "stems" || !windowRange) return null;
+    return planBrowserStems(snapshot.song, controller.crdt, windowRange.startSample, windowRange.endSample, format);
+  }, [effectiveSource, windowRange, snapshot.song, controller.crdt, format]);
+
   const rangePreview = useMemo(() => {
     if (!windowRange) return "--";
     const { time_sig_num, time_sig_den } = snapshot.song.meta;
@@ -98,13 +107,22 @@ export const ExportPanel: React.FC<ExportPanelProps> = ({ controller, snapshot }
     return Math.max(2, Math.ceil(endTick / ticksPerBar(snapshot.song)) + 1);
   }, [contentEnd, controller.crdt, snapshot.song]);
 
-  const isEmpty = windowRange === null;
+  const isEmpty = windowRange === null || (effectiveSource === "stems" && (!stemsPlan || stemsPlan.fileCount === 0));
   const isRendering = uiState.status === "rendering";
 
-  const handleStartExport = () => {
+  const handleStartExport = async () => {
     if (!windowRange || isRendering) return;
+    if (effectiveSource === "stems" && (!stemsPlan || stemsPlan.fileCount === 0)) return;
     void lastResultRef.current?.cleanup();
     lastResultRef.current = null;
+
+    if (effectiveSource === "stems" && stemsPlan) {
+      const space = await checkExportStorageSpace(stemsPlan.totalZipBytes);
+      if (!space.ok) {
+        setUiState({ status: "error", message: space.error });
+        return;
+      }
+    }
 
     const compiled = controller.crdt.compileGraph({ lowLatencyArmedTrackId: null });
     const targetTrackId = effectiveSource === "track" && selectedTrack ? selectedTrack.id : null;
@@ -123,16 +141,27 @@ export const ExportPanel: React.FC<ExportPanelProps> = ({ controller, snapshot }
 
     const baseSlug = sanitizeExportSlug(snapshot.song.meta.title, "mix");
     const trackSlug = targetTrackId && selectedTrack ? `-${sanitizeExportSlug(selectedTrack.name, "track")}` : "";
-    const filename = `${baseSlug}${trackSlug}.wav`;
+    const filename =
+      effectiveSource === "stems" && stemsPlan ? stemsPlan.filename : `${baseSlug}${trackSlug}.wav`;
     const session = controller.getExportSessionConfig();
 
     setUiState({ status: "rendering", percent: 0 });
     const job = startBrowserExport({
+      mode: effectiveSource,
       graphBytes: compiled.binaryGraph,
       startSample: windowRange.startSample,
       endSample: windowRange.endSample,
       format,
       selectedTrackId: targetTrackId,
+      songStateJson: effectiveSource === "track" ? JSON.stringify(snapshot.song) : undefined,
+      stems:
+        effectiveSource === "stems" && stemsPlan
+          ? {
+              archiveName: stemsPlan.archiveName,
+              entries: stemsPlan.stems.map((s) => ({ trackId: s.trackId, relativePath: s.relativePath })),
+              sendsToMaster: stemsPlan.sendsToMaster,
+            }
+          : undefined,
       chunkNeeds: needsRes.needs,
       filename,
       apiBaseUrl: session.apiBaseUrl,
@@ -231,8 +260,20 @@ export const ExportPanel: React.FC<ExportPanelProps> = ({ controller, snapshot }
           <option value="track" disabled={!canExportTrack}>
             {selectedTrack && canExportTrack ? `Track: ${selectedTrack.name}` : "Selected track"}
           </option>
+          <option value="stems">All stems (.zip)</option>
         </select>
       </div>
+
+      {effectiveSource === "stems" && (
+        <div className="daw-row">
+          <span />
+          <span className="daw-mono daw-secondary" data-testid="export-stems-summary">
+            {stemsPlan && stemsPlan.fileCount > 0
+              ? `${stemsPlan.fileCount} files · ${formatByteSize(stemsPlan.totalZipBytes)}`
+              : "Nothing to export"}
+          </span>
+        </div>
+      )}
 
       <div className="daw-row">
         <span>Format</span>
@@ -267,9 +308,9 @@ export const ExportPanel: React.FC<ExportPanelProps> = ({ controller, snapshot }
           type="button"
           className="daw-btn daw-btn--tab-active"
           data-testid="start-export-btn"
-          data-tip={isEmpty ? "Nothing to export" : "Render WAV"}
+          data-tip={isEmpty ? "Nothing to export" : effectiveSource === "stems" ? "Render stems ZIP" : "Render WAV"}
           disabled={isEmpty || isRendering}
-          onClick={handleStartExport}
+          onClick={() => void handleStartExport()}
         >
           Export
         </button>
@@ -296,27 +337,39 @@ export const ExportPanel: React.FC<ExportPanelProps> = ({ controller, snapshot }
       )}
 
       {uiState.status === "done" && metricsView && (
-        <div className="daw-export-done" data-testid="export-done">
-          <div className="daw-mono daw-export-metrics">
-            <span>{metricsView.lufsText}</span>
-            <span>·</span>
-            <span className={metricsView.isClipping ? "daw-export-alert" : ""}>{metricsView.dbtpText}</span>
-            {metricsView.faultsText && (
-              <>
-                <span>·</span>
-                <span className="daw-export-alert">{metricsView.faultsText}</span>
-              </>
-            )}
+        <>
+          <div className="daw-export-done" data-testid="export-done">
+            <div className="daw-mono daw-export-metrics">
+              <span>{metricsView.lufsText}</span>
+              <span>·</span>
+              <span className={metricsView.isClipping ? "daw-export-alert" : ""}>{metricsView.dbtpText}</span>
+              {metricsView.faultsText && (
+                <>
+                  <span>·</span>
+                  <span className="daw-export-alert">{metricsView.faultsText}</span>
+                </>
+              )}
+            </div>
+            <button
+              type="button"
+              className="daw-btn daw-btn--xs daw-btn--play-active"
+              data-testid="save-export-btn"
+              onClick={() => void uiState.result.save()}
+            >
+              Save
+            </button>
           </div>
-          <button
-            type="button"
-            className="daw-btn daw-btn--xs daw-btn--play-active"
-            data-testid="save-export-btn"
-            onClick={() => void uiState.result.save()}
-          >
-            Save
-          </button>
-        </div>
+          {metricsView.clippingStemsText && (
+            <div className="daw-banner daw-banner--warn" data-testid="export-clipping-warning">
+              {metricsView.clippingStemsText}
+            </div>
+          )}
+          {metricsView.sendsToMasterText && (
+            <div className="daw-banner daw-banner--warn" data-testid="export-sends-warning">
+              {metricsView.sendsToMasterText}
+            </div>
+          )}
+        </>
       )}
     </div>
   );

@@ -1,6 +1,6 @@
 # PRD 0011: Audio Export, Stems & Bounce-in-Place
 
-- **Status:** In progress. Built: phase 1 (master mix and selected track, WAV 16/24/32). Next: 2a, export all stems (§3.5). Then 2b and 3.
+- **Status:** In progress. Built: phase 1 (master mix and selected track, WAV 16/24/32) and phase 2a (all stems `.zip`, `daw render --stems`, muted selected-track fix). Next: 2b (peak/LUFS normalization & bounce-in-place). Then 3.
 - **Date:** 2026-12-29, stems specified 2026-12-30
 - **Builds on:** ADR 0003 (`OfflineRenderer`, `TrackTap`, `daw-worklet`, OPFS cache), ADR 0005 (`daw render`, `daw-analysis` LUFS/True Peak), ADR 0008 (UI rules & Right Drawer), PRD 0010 (Editor/Owner export permission & 10 GB quota)
 
@@ -48,7 +48,7 @@ Export closes the loop: download a stereo mix (WAV 16/24/32-bit, or FLAC/AAC in 
 
 - **Mute / Solo policy:**
   - `Master mix` & `All tracks (stems .zip)`: export the currently audible mix — if any track is soloed, only soloed non-Master tracks (and active buses feeding them) are active; muted tracks are omitted from `stems .zip` (zero silent waste files). §3.5 says which files the archive holds.
-  - `Selected track` & `Bounce-in-Place`: compile a temporary snapshot forcing the target track audible (clearing `mute` on the target track and clearing `solo` across all tracks) so bouncing or solo-exporting a muted track works predictably. **Not built yet:** phase 1 exports a muted track as silence. Fixed in 2a.
+  - `Selected track` & `Bounce-in-Place`: compile a temporary snapshot forcing the target track audible (clearing `mute` on the target track and Master, and clearing `solo` across all tracks) so bouncing or solo-exporting a muted track works predictably. Built in 2a.
 - **`TrackTap` NaN/Inf sanitization:** Every sample delivered to `TrackTap` passes through the same non-finite flush + `±2.0` (`+6.02 dBFS`) hard safety clamp as the Master output, incrementing `nan_guard_faults` on any fault.
 - **Stem files, archive and null test:** see §3.5.
 
@@ -192,8 +192,8 @@ Export lives in the existing **`280 px` Right Drawer** (`Export` tab, never a `P
 | # | Phase | Result | Done when |
 | :-- | :--- | :--- | :--- |
 | 1 | `OfflineSession::step` + streaming `LufsMeter`/`TruePeakMeter` + shared WAV/TPDF encoder + lazy `crates/daw-wasm/export` + Export Worker + OPFS scratch + Right Drawer `Export` tab (`Master` & `Selected track`, `WAV 16/24/32`, `daw render --format wav16`) | Browser users download bit-exact WAV mixes with honest LUFS/dBTP readouts | Exported WAV SHA-256 matches `daw render` bit-for-bit on all **6** golden fixtures (including `instruments`); 1-hour render stays `< 64 MB` Worker RAM |
-| 2a *(Next)* | Export all stems (§3.5): one-pass archive in the browser, `daw render --stems`, and `Selected track` that works on a muted track | A mixing engineer gets the whole song in one download | See the checks below |
-| 2b | Peak/LUFS normalization (`Off` / `-1 dBTP` / `-14 LUFS`, one gain for the mix and all stems), and Bounce-in-Place (`on_pre_fader` tap + atomic track creation) | Producers match loudness and freeze MIDI/FX parts | Bounce-in-Place undoes in 1 `Cmd+Z` |
+| 2a *(Built)* | Export all stems (§3.5): one-pass archive in the browser, `daw render --stems`, and `Selected track` that works on a muted track | A mixing engineer gets the whole song in one download | See the checks below |
+| 2b *(Next)* | Peak/LUFS normalization (`Off` / `-1 dBTP` / `-14 LUFS`, one gain for the mix and all stems), and Bounce-in-Place (`on_pre_fader` tap + atomic track creation) | Producers match loudness and freeze MIDI/FX parts | Bounce-in-Place undoes in 1 `Cmd+Z` |
 | 3 | Pure-Rust MIT FLAC 24-bit encoder (shared with `daw-cli`) + WebCodecs AAC/Opus (note: avoid LGPL LAME in MIT repo) + 44.1 kHz resample option | Ready-to-share lightweight mixes | Encoded FLAC/AAC play cleanly in Chrome, Safari, and macOS QuickLook |
 
 **2a is done when:**

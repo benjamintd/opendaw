@@ -444,3 +444,259 @@ fn a_pad_whose_sample_the_song_does_not_describe_stops_the_render() {
     let error = sandbox.fails(4, &["render", "--samples", "0..1000", "--offline"]);
     assert_eq!(error["code"], "asset_missing");
 }
+
+#[test]
+fn render_stems_writes_layout_matches_mix_and_passes_null_test() {
+    use daw_dsp::{Sha256, sha256_hex};
+    use daw_model::Route;
+    use daw_model::plugins::{URI_BUILTIN_LIMITER, URI_BUILTIN_REVERB, reverb_params};
+
+    let sandbox = Sandbox::new();
+    let (mut state, _) = noise_song(&sandbox, 24_000, 0);
+    let master = eid(1);
+    let drums = eid(10); // existing track from noise_song
+    let asset_hash = *state.audio_assets.keys().next().unwrap();
+
+    // Name existing track "Drums", add a bus + child track + reverb bus + muted track.
+    let drums_trk = state.tracks.get_mut(&drums).unwrap();
+    drums_trk.name = "Drums".into();
+    drums_trk.rank = Rank::new("A").unwrap();
+    drums_trk.gain_db = FiniteF32::new(-6.0).unwrap();
+
+    let lead = eid(11);
+    let vox_bus = eid(12);
+    let rev_bus = eid(13);
+    let muted_trk = eid(14);
+    state.tracks.insert(
+        lead,
+        Track {
+            name: "Lead Vocal".into(),
+            kind: TrackKind::Audio,
+            rank: Rank::new("B").unwrap(),
+            color_rgb: 0,
+            gain_db: FiniteF32::new(-6.0).unwrap(),
+            pan: FiniteF32::ZERO,
+            mute: false,
+            solo: false,
+            output_track_id: Some(vox_bus),
+            deleted: false,
+        },
+    );
+    state.tracks.insert(
+        vox_bus,
+        Track {
+            name: "Vocal Bus".into(),
+            kind: TrackKind::Bus,
+            rank: Rank::new("C").unwrap(),
+            color_rgb: 0,
+            gain_db: FiniteF32::new(-1.0).unwrap(),
+            pan: FiniteF32::ZERO,
+            mute: false,
+            solo: false,
+            output_track_id: Some(master),
+            deleted: false,
+        },
+    );
+    state.tracks.insert(
+        rev_bus,
+        Track {
+            name: "Reverb Bus".into(),
+            kind: TrackKind::Bus,
+            rank: Rank::new("D").unwrap(),
+            color_rgb: 0,
+            gain_db: FiniteF32::new(-3.0).unwrap(),
+            pan: FiniteF32::ZERO,
+            mute: false,
+            solo: false,
+            output_track_id: Some(master),
+            deleted: false,
+        },
+    );
+    state.tracks.insert(
+        muted_trk,
+        Track {
+            name: "Muted Scratch".into(),
+            kind: TrackKind::Audio,
+            rank: Rank::new("E").unwrap(),
+            color_rgb: 0,
+            gain_db: FiniteF32::ZERO,
+            pan: FiniteF32::ZERO,
+            mute: true,
+            solo: false,
+            output_track_id: Some(master),
+            deleted: false,
+        },
+    );
+
+    // Put clips on Lead Vocal and Muted Scratch.
+    for (cid, tid) in [(eid(21), lead), (eid(22), muted_trk)] {
+        state.clips.insert(
+            cid,
+            Clip {
+                track_id: tid,
+                name: "Take".into(),
+                start: TimelinePos::Samples(0),
+                mute: false,
+                kind: ClipKind::Audio {
+                    asset_hash,
+                    asset_offset_samples: 0,
+                    length_samples: 24_000,
+                    gain_db: FiniteF32::ZERO,
+                    fade_in_samples: 0,
+                    fade_out_samples: 0,
+                },
+                deleted: false,
+            },
+        );
+    }
+
+    // Add Limiter on Drums (64-sample PDC) and Reverb on Reverb Bus.
+    state.plugins.insert(
+        eid(30),
+        PluginInstance {
+            track_id: drums,
+            slot_rank: Rank::first(),
+            plugin_uri: URI_BUILTIN_LIMITER.into(),
+            bypass: false,
+            deleted: false,
+            sidechain_track_id: None,
+            sidechain_pre_fader: false,
+        },
+    );
+    let rev_id = eid(31);
+    state.plugins.insert(
+        rev_id,
+        PluginInstance {
+            track_id: rev_bus,
+            slot_rank: Rank::first(),
+            plugin_uri: URI_BUILTIN_REVERB.into(),
+            bypass: false,
+            deleted: false,
+            sidechain_track_id: None,
+            sidechain_pre_fader: false,
+        },
+    );
+    state
+        .plugin_params
+        .insert((rev_id, reverb_params::MIX_PCT), FiniteF32::new(100.0).unwrap());
+
+    state.routes.insert(
+        eid(40),
+        Route {
+            src_track_id: drums,
+            dst_track_id: rev_bus,
+            gain_db: FiniteF32::new(-9.0).unwrap(),
+            pre_fader: false,
+            mute: false,
+            deleted: false,
+        },
+    );
+
+    offline_workspace(&sandbox, &state);
+
+    let stems_dir = sandbox.dir.path().join("stems-out");
+    let stems_arg = stems_dir.to_str().unwrap();
+
+    // --stems excludes --out and --track.
+    sandbox.fails(2, &["render", "--stems", stems_arg, "--out", "x.wav"]);
+    sandbox.fails(2, &["render", "--stems", stems_arg, "--track", "Drums"]);
+
+    let data = sandbox.ok(&[
+        "render",
+        "--stems",
+        stems_arg,
+        "--format",
+        "wavf32",
+        "--offline",
+    ]);
+    assert_eq!(data["pdc_master_latency"], 64);
+    assert_eq!(data["clipping_stems"], 0);
+    assert_eq!(data["sends_to_master"], false);
+
+    let files = data["files"].as_array().unwrap();
+    let rel_paths: Vec<&str> = files.iter().map(|f| f["path"].as_str().unwrap()).collect();
+    assert_eq!(
+        rel_paths,
+        vec![
+            "mix.wav",
+            "01-drums.wav",
+            "inside-buses/02-lead-vocal.wav",
+            "03-vocal-bus.wav",
+            "04-reverb-bus.wav",
+        ]
+    );
+
+    // Every JSON SHA-256 matches the exact WAV file bytes on disk.
+    for f in files {
+        let p = stems_dir.join(f["path"].as_str().unwrap());
+        let raw = std::fs::read(&p).unwrap();
+        let mut h = Sha256::new();
+        h.update(&raw);
+        assert_eq!(f["sha256"].as_str().unwrap(), sha256_hex(&h.finalize()));
+        assert_eq!(f["bytes"].as_u64().unwrap(), raw.len() as u64);
+    }
+
+    // mix.wav matches plain `daw render --out` byte-for-byte!
+    let plain_out = sandbox.dir.path().join("plain-mix.wav");
+    sandbox.ok(&[
+        "render",
+        "--out",
+        plain_out.to_str().unwrap(),
+        "--format",
+        "wavf32",
+        "--offline",
+    ]);
+    assert_eq!(
+        std::fs::read(stems_dir.join("mix.wav")).unwrap(),
+        std::fs::read(&plain_out).unwrap()
+    );
+
+    // Null test: top-level non-mix stems sum to mix.wav within -120 dBFS.
+    let read_f32 = |rel: &str| -> Vec<f32> {
+        hound::WavReader::open(stems_dir.join(rel))
+            .unwrap()
+            .samples::<f32>()
+            .map(Result::unwrap)
+            .collect()
+    };
+    let mix = read_f32("mix.wav");
+    let mut sum = vec![0.0f64; mix.len()];
+    for f in files.iter().skip(1) {
+        if f["top_level"].as_bool().unwrap() {
+            let s = read_f32(f["path"].as_str().unwrap());
+            assert_eq!(s.len(), mix.len());
+            for (acc, &v) in sum.iter_mut().zip(&s) {
+                *acc += f64::from(v);
+            }
+        }
+    }
+    let max_diff = sum
+        .iter()
+        .zip(&mix)
+        .map(|(a, &b)| (*a - f64::from(b)).abs())
+        .fold(0.0f64, f64::max);
+    assert!(max_diff < 1e-6, "CLI stems null test failed: {max_diff}");
+
+    // Muted track fix: `--track "Muted Scratch"` forces it audible instead of silence!
+    let muted_out = sandbox.dir.path().join("muted-track.wav");
+    sandbox.ok(&[
+        "render",
+        "--track",
+        "Muted Scratch",
+        "--out",
+        muted_out.to_str().unwrap(),
+        "--format",
+        "wavf32",
+        "--offline",
+    ]);
+    let muted_samples: Vec<f32> = hound::WavReader::open(&muted_out)
+        .unwrap()
+        .samples::<f32>()
+        .map(Result::unwrap)
+        .collect();
+    let muted_peak = muted_samples.iter().map(|s| s.abs()).fold(0.0f32, f32::max);
+    assert!(
+        muted_peak > 0.05,
+        "muted --track must export audio, not silence (peak={muted_peak})"
+    );
+}

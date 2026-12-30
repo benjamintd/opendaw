@@ -105,11 +105,14 @@ enum Command {
         #[command(flatten)]
         range: RangeArgs,
         /// Output file; optional with --json
-        #[arg(long, value_name = "PATH")]
+        #[arg(long, value_name = "PATH", conflicts_with = "stems")]
         out: Option<PathBuf>,
         /// Only this track's post-fader stem (name or id)
-        #[arg(long)]
+        #[arg(long, conflicts_with = "stems")]
         track: Option<String>,
+        /// Write mix.wav and every audible track stem into this directory
+        #[arg(long, value_name = "DIR", conflicts_with_all = ["out", "track"])]
+        stems: Option<PathBuf>,
         #[arg(long, value_enum, default_value = "wav24")]
         format: WavFormat,
         #[command(flatten)]
@@ -487,23 +490,38 @@ fn run(cli: &Cli) -> Result<Output> {
             range,
             out,
             track,
+            stems,
             format,
             source,
             cache,
         } => {
-            if out.is_none() && !cli.json {
-                return Err(CliError::invalid("usage", "render needs --out or --json"));
+            if out.is_none() && stems.is_none() && !cli.json {
+                return Err(CliError::invalid(
+                    "usage",
+                    "render needs --out, --stems or --json",
+                ));
             }
             let states = States::load(start)?;
-            render(
-                &states,
-                range.get(),
-                out.as_deref(),
-                track.as_deref(),
-                *format,
-                source,
-                cache.offline,
-            )
+            if let Some(stems_dir) = stems.as_deref() {
+                render_stems(
+                    &states,
+                    range.get(),
+                    stems_dir,
+                    *format,
+                    source,
+                    cache.offline,
+                )
+            } else {
+                render(
+                    &states,
+                    range.get(),
+                    out.as_deref(),
+                    track.as_deref(),
+                    *format,
+                    source,
+                    cache.offline,
+                )
+            }
         }
         Command::Analyze {
             range,
@@ -620,6 +638,14 @@ impl States {
     }
 }
 
+fn format_name(format: WavFormat) -> &'static str {
+    match format {
+        WavFormat::Wav16 => "wav16",
+        WavFormat::Wav24 => "wav24",
+        WavFormat::Wavf32 => "wavf32",
+    }
+}
+
 fn render(
     states: &States,
     range: Option<RangeArg>,
@@ -640,8 +666,12 @@ fn render(
         }),
     };
     let range = audio::resolve_range(state, range, audio::song_end(state))?;
+    let forced_state = stem
+        .as_ref()
+        .map(|s| daw_dsp::force_track_audible(state, s.track_id));
+    let render_state = forced_state.as_ref().unwrap_or(state);
     let tap = stem.as_mut().map(|s| s as &mut dyn TrackTap);
-    let rendered = audio::render(state, Some(&states.synced), range, &store, tap)?;
+    let rendered = audio::render(render_state, Some(&states.synced), range, &store, tap)?;
     let frames = (rendered.end - rendered.start) as usize;
     let track_id = stem.as_ref().map(|s| s.track_id);
     let (left, right) = match stem {
@@ -669,11 +699,7 @@ fn render(
         "chunks_downloaded": rendered.chunks_downloaded,
         "compile_diagnostics": rendered.diagnostics,
         "out": out.map(|p| p.display().to_string()),
-        "format": out.map(|_| match format {
-            WavFormat::Wav16 => "wav16",
-            WavFormat::Wav24 => "wav24",
-            WavFormat::Wavf32 => "wavf32",
-        }),
+        "format": out.map(|_| format_name(format)),
     });
     let mut text = format!(
         "Rendered {:.2} s ({sha256})",
@@ -681,6 +707,54 @@ fn render(
     );
     if let Some(path) = out {
         text.push_str(&format!(" to {}", safe(&path.display().to_string())));
+    }
+    for d in &rendered.diagnostics {
+        text.push_str(&format!("\nwarning: {}", safe(&d.message)));
+    }
+    Ok(Output::new(data, text))
+}
+
+fn render_stems(
+    states: &States,
+    range: Option<RangeArg>,
+    dir: &Path,
+    format: WavFormat,
+    source: &SourceArgs,
+    offline: bool,
+) -> Result<Output> {
+    let store = ChunkStore::new(&states.config, offline)?;
+    let state = states.pick(source);
+    let range = audio::resolve_range(state, range, audio::song_end(state))?;
+    let rendered = audio::render_stems(state, Some(&states.synced), range, dir, format, &store)?;
+    let frames = (rendered.end - rendered.start) as usize;
+    let data = json!({
+        "source": source.name(),
+        "stems_dir": dir.display().to_string(),
+        "format": format_name(format),
+        "start_sample": rendered.start,
+        "end_sample": rendered.end,
+        "sample_rate_hz": CANONICAL_SAMPLE_RATE_HZ,
+        "nan_guard_faults": rendered.nan_guard_faults,
+        "pdc_master_latency": rendered.pdc_master_latency,
+        "chunks_downloaded": rendered.chunks_downloaded,
+        "clipping_stems": rendered.clipping_stems,
+        "sends_to_master": rendered.sends_to_master,
+        "compile_diagnostics": rendered.diagnostics,
+        "files": rendered.files,
+    });
+    let mut text = format!(
+        "Rendered {} files ({:.2} s) to {}",
+        rendered.files.len(),
+        frames as f64 / f64::from(CANONICAL_SAMPLE_RATE_HZ),
+        safe(&dir.display().to_string()),
+    );
+    if rendered.clipping_stems == 1 {
+        text.push_str("\nwarning: 1 stem clips");
+    } else if rendered.clipping_stems > 1 {
+        text.push_str(&format!("\nwarning: {} stems clip", rendered.clipping_stems));
+    }
+    if rendered.sends_to_master {
+        text.push_str("\nwarning: Sends to Master not in stems");
     }
     for d in &rendered.diagnostics {
         text.push_str(&format!("\nwarning: {}", safe(&d.message)));
