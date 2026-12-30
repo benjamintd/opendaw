@@ -1,6 +1,7 @@
 //! `daw-dsp`: Zero-allocation real-time audio engine, pure-Rust `libm` built-in studio
 //! channel strip (`eq4`, `comp`, `delay`, `reverb`, `limiter`, `gate`, `drive`, `mod`, `utility`, `filter`,
-//! `tape`), built-in instruments (`synth`, `drums`), MIDI effects (`arp`), multi-tap PDC pool, sample-accurate
+//! `tape`), built-in instruments (`synth`, `drums`), MIDI effects (`arp`, `chord`, `scale`,
+//! `velocity`, `note_length`), multi-tap PDC pool, sample-accurate
 //! metronome, and deterministic `OfflineRenderer`.
 //!
 //! Frozen contracts: ADR 0001 §2.1/§2.3/§2.5.B.5, ADR 0003 §2.6/§3, ADR 0004 §2.1–2.2,
@@ -8,6 +9,7 @@
 
 pub mod arp;
 pub mod auto_filter;
+pub mod chord;
 pub mod comp;
 pub mod delay;
 mod detector;
@@ -22,16 +24,20 @@ pub mod metronome;
 pub mod midi_fx;
 pub mod modulation;
 pub mod node;
+pub mod note_length;
 pub mod offline;
 pub mod pdc;
 pub mod reverb;
+pub mod scale;
 pub mod stems;
 pub mod tape;
 pub mod utility;
+pub mod velocity;
 pub mod wav;
 
 pub use arp::ArpNode;
 pub use auto_filter::FilterNode;
+pub use chord::ChordNode;
 pub use comp::CompNode;
 pub use delay::DelayNode;
 pub use drive::DriveNode;
@@ -57,14 +63,17 @@ pub use node::test_plugins::{
     DESCRIPTOR_FIXED_LATENCY_64, FIXED_LATENCY_64_SAMPLES, FixedLatency64Node,
 };
 pub use node::{DspNode, SmoothedParam};
+pub use note_length::NoteLengthNode;
 pub use offline::{
     AssetReader, OfflineRenderer, OfflineSession, RenderOutput, StepResult, TrackTap, align_up_128,
 };
 pub use pdc::{PDC_RING_LEN, PdcPool, PdcRingBuffer};
 pub use reverb::ReverbNode;
+pub use scale::ScaleNode;
 pub use stems::{
     PlannedStem, StemPlan, force_track_audible, format_bpm_milli, plan_stems, sanitize_export_slug,
 };
 pub use tape::TapeNode;
 pub use utility::UtilityNode;
+pub use velocity::VelocityNode;
 pub use wav::{TPDF_SEED, WavEncoding, WavStreamEncoder, encode_wav_bytes};

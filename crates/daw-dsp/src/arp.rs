@@ -4,9 +4,11 @@
 //! While it stands still, the grid starts with the first key.
 
 use crate::instruments::NoteEvent;
-use crate::midi_fx::{MidiBlock, MidiCut, MidiEffectNode, MidiEvent, MidiEventBuf};
+use crate::midi_fx::{
+    MidiBlock, MidiCut, MidiEffectNode, MidiEvent, MidiEventBuf, SAMPLES_PER_MINUTE, split_mix_64,
+};
 use crate::node::{DspNode, clamp_param, enum_choice};
-use daw_model::limits::{CANONICAL_SAMPLE_RATE_HZ, MAX_MIDI_VALUE, RENDER_QUANTUM_SAMPLES};
+use daw_model::limits::{MAX_MIDI_VALUE, RENDER_QUANTUM_SAMPLES};
 use daw_model::plugins::{
     ARP_RATE_BEATS, PluginDescriptor, URI_BUILTIN_ARP, arp_params, arp_retrigger, arp_style,
     arp_velocity, find_builtin,
@@ -17,7 +19,6 @@ const MAX_KEYS: usize = 32;
 /// More than `MAX_KEYS`, so that a step can always end an older note to make room.
 const MAX_SOUNDING: usize = 48;
 
-const SAMPLES_PER_MINUTE: f64 = 60.0 * CANONICAL_SAMPLE_RATE_HZ as f64;
 /// In samples: a step this little after a sample still belongs to it.
 const ROUNDING: f64 = 1e-3;
 /// In quarter notes. A bigger step between two quanta is a jump, not a tempo change.
@@ -371,14 +372,6 @@ impl ArpNode {
 fn accented(velocity: u8, accent: bool) -> u8 {
     let velocity = u32::from(velocity) * if accent { 5 } else { 3 } / 4;
     velocity.clamp(1, u32::from(MAX_MIDI_VALUE)) as u8
-}
-
-/// The `index`th number of the SplitMix64 sequence of `seed`.
-fn split_mix_64(seed: u64, index: u64) -> u64 {
-    let mut z = seed.wrapping_add(index.wrapping_add(1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^ (z >> 31)
 }
 
 impl DspNode for ArpNode {

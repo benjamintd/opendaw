@@ -5,6 +5,7 @@
  */
 import { ACOUSTIC, FIRST_PAD_PITCH, KIT_PARAM, kitNotes } from "./drumPads.ts";
 import { bytesToHex, bytesToUuid } from "./ids.ts";
+import { reachedNotes } from "./midiFx.ts";
 import { ACOUSTIC_KIT } from "./packs.ts";
 
 export const GRAPH_MAGIC = "DGRF";
@@ -27,7 +28,8 @@ const SAMPLER_KIND = 13;
 const DRUMS_KIND = 7;
 /** `sampler_params::PACK`. */
 const SAMPLER_PACK_PARAM = 6;
-/** `arp_params` and `arp_velocity`. */
+/** `BuiltinPluginKind::Arp`, `arp_params` and `arp_velocity`. */
+const ARP_KIND = 17;
 const ARP_OCTAVES_PARAM = 4;
 const ARP_VELOCITY_MODE_PARAM = 8;
 const ARP_FIXED_VEL_PARAM = 9;
@@ -176,7 +178,12 @@ export function readGraph(bytes: Uint8Array): GraphView {
     let reached = inputs;
     for (let bit = 0; bit < 8; bit++) {
       if ((bytes[record + TRACK_MIDI_FX_MASK_OFFSET] & (1 << bit)) !== 0) {
-        reached = arpeggiated(reached, firstPlugin + bit, range);
+        const plugin = firstPlugin + bit;
+        const kind = bytes[start(3) + plugin * TABLE_RECORD_BYTES[3] + PLUGIN_KIND_OFFSET];
+        reached =
+          kind === ARP_KIND
+            ? arpeggiated(reached, plugin, range)
+            : reachedNotes(reached.values(), kind, (paramId, fallback) => range(plugin, paramId, fallback));
       }
     }
     for (const note of reached.values()) play(track, note);

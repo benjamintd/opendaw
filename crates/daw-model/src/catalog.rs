@@ -321,6 +321,53 @@ pub fn param_help(uri: &str, param_id: u32) -> Option<&'static str> {
             arp_params::FIXED_VEL => "Only used while velocity_mode is Fixed",
             _ => return None,
         },
+        URI_BUILTIN_CHORD => match param_id {
+            chord_params::SHIFT_1..=chord_params::SHIFT_5 => {
+                "Adds a note this many semitones from each played note. 0 is off"
+            }
+            chord_params::VEL_SCALE_PCT => "Velocity of the added notes, of that of the played one",
+            chord_params::STRUM_MS => {
+                "Each added note starts this long after the one before. Those that have not started when the key goes up do not play"
+            }
+            _ => return None,
+        },
+        URI_BUILTIN_SCALE => match param_id {
+            scale_params::ROOT => "First note of the scale",
+            scale_params::SCALE => "Minor is natural minor, and Pent is pentatonic",
+            scale_params::MODE => {
+                "What happens to a note outside the scale. Snap Down and Snap Up take the next note of the scale that way, Fold takes the nearest and between two equally near ones that towards the root, and Filter drops it"
+            }
+            scale_params::TRANSPOSE_ST => {
+                "Moves the notes before they are put in the scale, so they stay in it"
+            }
+            _ => return None,
+        },
+        URI_BUILTIN_VELOCITY => match param_id {
+            velocity_params::OUT_LOW => {
+                "What velocity 1 becomes. Above out_high it turns the range around"
+            }
+            velocity_params::OUT_HIGH => {
+                "What velocity 127 becomes, and the velocity of every note in fixed_mode"
+            }
+            velocity_params::DRIVE => "Bends the notes in between: above 0 louder, below 0 softer",
+            velocity_params::RANDOM => {
+                "Up to this much louder or softer, also beyond out_low and out_high. The same in every render"
+            }
+            velocity_params::FIXED_MODE => "Gives every note the velocity out_high",
+            _ => return None,
+        },
+        URI_BUILTIN_NOTE_LENGTH => match param_id {
+            note_length_params::SYNC => "On uses length_sync, off uses length_ms",
+            note_length_params::LENGTH_SYNC => {
+                "Length of every note while sync is on. It follows the tempo"
+            }
+            note_length_params::LENGTH_MS => "Length of every note while sync is off",
+            note_length_params::GATE_PCT => "Scales either length",
+            note_length_params::TRIGGER => {
+                "Note Off plays a note when its key goes up instead of when it goes down"
+            }
+            _ => return None,
+        },
         _ => return None,
     };
     Some(help)
@@ -338,7 +385,11 @@ pub fn max_instances(uri: &str) -> usize {
         URI_BUILTIN_LIMITER => MAX_LIMITER_INSTANCES,
         URI_BUILTIN_MOD => MAX_MOD_INSTANCES,
         URI_BUILTIN_TAPE => MAX_TAPE_INSTANCES,
-        URI_BUILTIN_ARP => MAX_MIDI_FX_INSTANCES,
+        URI_BUILTIN_ARP
+        | URI_BUILTIN_CHORD
+        | URI_BUILTIN_SCALE
+        | URI_BUILTIN_VELOCITY
+        | URI_BUILTIN_NOTE_LENGTH => MAX_MIDI_FX_INSTANCES,
         // Only as many as fit on the tracks.
         _ => MAX_TRACKS * MAX_PLUGINS_PER_TRACK,
     }

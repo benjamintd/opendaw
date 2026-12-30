@@ -41,6 +41,10 @@ export const MAX_PLUGIN_INSTANCES: Readonly<Record<string, number>> = {
   "daw://builtin/drums": 8,
   "daw://builtin/sampler": 8,
   "daw://builtin/arp": 64,
+  "daw://builtin/chord": 64,
+  "daw://builtin/scale": 64,
+  "daw://builtin/velocity": 64,
+  "daw://builtin/note_length": 64,
 };
 
 // ADR 0002 (sync protocol)

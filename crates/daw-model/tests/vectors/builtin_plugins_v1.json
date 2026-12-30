@@ -2128,5 +2128,291 @@
         "step": 1.0
       }
     ]
+  },
+  {
+    "uri": "daw://builtin/chord",
+    "name": "Chord",
+    "category": "midi_effect",
+    "latency_samples": 0,
+    "params": [
+      {
+        "param_id": 1,
+        "key": "shift_1",
+        "name": "Voice 1",
+        "unit": "linear",
+        "min": -24.0,
+        "max": 24.0,
+        "default": 4.0,
+        "step": 1.0
+      },
+      {
+        "param_id": 2,
+        "key": "shift_2",
+        "name": "Voice 2",
+        "unit": "linear",
+        "min": -24.0,
+        "max": 24.0,
+        "default": 7.0,
+        "step": 1.0
+      },
+      {
+        "param_id": 3,
+        "key": "shift_3",
+        "name": "Voice 3",
+        "unit": "linear",
+        "min": -24.0,
+        "max": 24.0,
+        "default": 0.0,
+        "step": 1.0
+      },
+      {
+        "param_id": 4,
+        "key": "shift_4",
+        "name": "Voice 4",
+        "unit": "linear",
+        "min": -24.0,
+        "max": 24.0,
+        "default": 0.0,
+        "step": 1.0
+      },
+      {
+        "param_id": 5,
+        "key": "shift_5",
+        "name": "Voice 5",
+        "unit": "linear",
+        "min": -24.0,
+        "max": 24.0,
+        "default": 0.0,
+        "step": 1.0
+      },
+      {
+        "param_id": 6,
+        "key": "vel_scale_pct",
+        "name": "Voice Velocity",
+        "unit": "percent",
+        "min": 1.0,
+        "max": 200.0,
+        "default": 100.0,
+        "step": 1.0
+      },
+      {
+        "param_id": 7,
+        "key": "strum_ms",
+        "name": "Strum",
+        "unit": "ms",
+        "min": 0.0,
+        "max": 80.0,
+        "default": 0.0,
+        "step": null
+      }
+    ]
+  },
+  {
+    "uri": "daw://builtin/scale",
+    "name": "Scale",
+    "category": "midi_effect",
+    "latency_samples": 0,
+    "params": [
+      {
+        "param_id": 1,
+        "key": "root",
+        "name": "Root",
+        "unit": "enum",
+        "min": 0.0,
+        "max": 11.0,
+        "default": 0.0,
+        "step": 1.0,
+        "enum_labels": [
+          "C",
+          "C#",
+          "D",
+          "D#",
+          "E",
+          "F",
+          "F#",
+          "G",
+          "G#",
+          "A",
+          "A#",
+          "B"
+        ]
+      },
+      {
+        "param_id": 2,
+        "key": "scale",
+        "name": "Scale",
+        "unit": "enum",
+        "min": 0.0,
+        "max": 9.0,
+        "default": 0.0,
+        "step": 1.0,
+        "enum_labels": [
+          "Major",
+          "Minor",
+          "Dorian",
+          "Phrygian",
+          "Lydian",
+          "Mixolydian",
+          "Pent Maj",
+          "Pent Min",
+          "Blues",
+          "Harmonic Min"
+        ]
+      },
+      {
+        "param_id": 3,
+        "key": "mode",
+        "name": "Mode",
+        "unit": "enum",
+        "min": 0.0,
+        "max": 3.0,
+        "default": 0.0,
+        "step": 1.0,
+        "enum_labels": [
+          "Snap Down",
+          "Snap Up",
+          "Fold",
+          "Filter"
+        ]
+      },
+      {
+        "param_id": 4,
+        "key": "transpose_st",
+        "name": "Transpose",
+        "unit": "linear",
+        "min": -24.0,
+        "max": 24.0,
+        "default": 0.0,
+        "step": 1.0
+      }
+    ]
+  },
+  {
+    "uri": "daw://builtin/velocity",
+    "name": "Velocity",
+    "category": "midi_effect",
+    "latency_samples": 0,
+    "params": [
+      {
+        "param_id": 1,
+        "key": "out_low",
+        "name": "Lowest Velocity",
+        "unit": "linear",
+        "min": 1.0,
+        "max": 127.0,
+        "default": 1.0,
+        "step": 1.0
+      },
+      {
+        "param_id": 2,
+        "key": "out_high",
+        "name": "Highest Velocity",
+        "unit": "linear",
+        "min": 1.0,
+        "max": 127.0,
+        "default": 127.0,
+        "step": 1.0
+      },
+      {
+        "param_id": 3,
+        "key": "drive",
+        "name": "Drive",
+        "unit": "percent",
+        "min": -100.0,
+        "max": 100.0,
+        "default": 0.0,
+        "step": 1.0
+      },
+      {
+        "param_id": 4,
+        "key": "random",
+        "name": "Random",
+        "unit": "linear",
+        "min": 0.0,
+        "max": 64.0,
+        "default": 0.0,
+        "step": 1.0
+      },
+      {
+        "param_id": 5,
+        "key": "fixed_mode",
+        "name": "Fixed",
+        "unit": "bool",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.0,
+        "step": 1.0
+      }
+    ]
+  },
+  {
+    "uri": "daw://builtin/note_length",
+    "name": "Note Length",
+    "category": "midi_effect",
+    "latency_samples": 0,
+    "params": [
+      {
+        "param_id": 1,
+        "key": "sync",
+        "name": "Sync",
+        "unit": "bool",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 1.0,
+        "step": 1.0
+      },
+      {
+        "param_id": 2,
+        "key": "length_sync",
+        "name": "Synced Length",
+        "unit": "enum",
+        "min": 0.0,
+        "max": 5.0,
+        "default": 2.0,
+        "step": 1.0,
+        "enum_labels": [
+          "1/32",
+          "1/16",
+          "1/8",
+          "1/4",
+          "1/2",
+          "1/1"
+        ]
+      },
+      {
+        "param_id": 3,
+        "key": "length_ms",
+        "name": "Length",
+        "unit": "ms",
+        "min": 10.0,
+        "max": 4000.0,
+        "default": 250.0,
+        "step": null
+      },
+      {
+        "param_id": 4,
+        "key": "gate_pct",
+        "name": "Gate",
+        "unit": "percent",
+        "min": 10.0,
+        "max": 200.0,
+        "default": 100.0,
+        "step": null
+      },
+      {
+        "param_id": 5,
+        "key": "trigger",
+        "name": "Trigger",
+        "unit": "enum",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.0,
+        "step": 1.0,
+        "enum_labels": [
+          "Note On",
+          "Note Off"
+        ]
+      }
+    ]
   }
 ]

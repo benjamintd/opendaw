@@ -155,6 +155,33 @@ describe("sample packs", () => {
     expect(notesFor([{ param: velocityMode, value: 2 }])).toEqual([[60, 100], [60, 60]]);
   });
 
+  it("finds every note that the other MIDI effects can make", () => {
+    const [chord, scale, velocity, noteLength] = [18, 19, 20, 21];
+    const notesFor = (midiFx: { kind: number; params: TestParam[] }[], pitch = 60) => {
+      const graph = readGraph(encodeGraph(TRACKS, [], { midiFx, samplers: [{ track: 0 }], notes: [{ track: 0, pitch, velocity: 80 }] }));
+      return graph.packNotes.get(0)!.map((n) => [n.pitch, n.velocity]);
+    };
+    // The defaults are a major triad.
+    expect(notesFor([{ kind: chord, params: [] }])).toEqual([[60, 80], [64, 80], [67, 80]]);
+    const low = [{ param: 1, value: -12 }, { param: 2, value: 0 }, { param: 6, value: 50 }];
+    expect(notesFor([{ kind: chord, params: low }])).toEqual([[60, 80], [48, 40]]);
+    expect(notesFor([{ kind: chord, params: low }], 5)).toEqual([[5, 80]]);
+
+    expect(notesFor([{ kind: scale, params: [] }], 61)).toEqual([[60, 80]]);
+    expect(notesFor([{ kind: scale, params: [{ param: 3, value: 3 }] }], 61)).toEqual([]);
+    const moving = [{ param: 4, value: 0, automation: [0, 4] }];
+    expect(notesFor([{ kind: scale, params: moving }]).map(([p]) => p)).toEqual([60, 62, 64]);
+
+    expect(notesFor([{ kind: velocity, params: [{ param: 5, value: 1 }, { param: 2, value: 33 }] }])).toEqual([[60, 33]]);
+    const velocities = notesFor([{ kind: velocity, params: [{ param: 4, value: 3 }] }]).map(([, v]) => v);
+    expect(velocities).toEqual([77, 78, 79, 80, 81, 82, 83]);
+
+    expect(notesFor([{ kind: noteLength, params: [] }])).toEqual([[60, 80]]);
+    // One after the other: C sharp becomes C, and then a chord.
+    const chain = [{ kind: scale, params: [] }, { kind: noteLength, params: [] }, { kind: chord, params: [] }];
+    expect(notesFor(chain, 61).map(([p]) => p)).toEqual([60, 64, 67]);
+  });
+
   it("downloads a pack once, and replaces a file that a crash cut short", async () => {
     const fs = new MemoryFs();
     const load = async (server: FakeServer) => {

@@ -116,6 +116,11 @@ pub(crate) fn enum_choice(value: f32) -> u32 {
     (value + 0.5) as u32
 }
 
+/// The whole number that a value with a sign is nearest to.
+pub(crate) fn whole(value: f32) -> i32 {
+    libm::floorf(value + 0.5) as i32
+}
+
 /// Feature-gated exact 64-sample stereo delay plugin (`daw://test/fixed_latency_64`)
 /// used to verify multi-tap PDC alignment in `pdc_parallel_bus` (ADR 0006 Pillar 3.3).
 #[cfg(feature = "test-plugins")]

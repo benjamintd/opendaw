@@ -355,20 +355,29 @@
   flex: 1 1 0;
 }
 
+.daw-graph .daw-midi-note,
 .daw-graph .daw-arp-note {
   fill: var(--plugin-color);
   pointer-events: none;
 }
 
+.daw-graph .daw-midi-note--soft,
 .daw-graph .daw-arp-note--soft {
   opacity: var(--alpha-secondary);
 }
 
+.daw-graph .daw-midi-key {
+  fill: var(--surface-hover);
+  pointer-events: none;
+}
+
+.daw-fx-row,
 .daw-arp-row {
   display: flex;
   gap: var(--sp-2);
 }
 
+.daw-fx-row > .daw-seg-wrap,
 .daw-arp-row > .daw-seg-wrap {
   flex: 1;
 }

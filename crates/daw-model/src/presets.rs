@@ -8,10 +8,11 @@
 
 use crate::packs::SAMPLE_PACKS;
 use crate::plugins::{
-    PluginDescriptor, URI_BUILTIN_ARP, URI_BUILTIN_COMP, URI_BUILTIN_DELAY, URI_BUILTIN_DRIVE,
-    URI_BUILTIN_DRUMS, URI_BUILTIN_EQ4, URI_BUILTIN_FILTER, URI_BUILTIN_GATE, URI_BUILTIN_LIMITER,
-    URI_BUILTIN_MOD, URI_BUILTIN_REVERB, URI_BUILTIN_SAMPLER, URI_BUILTIN_SYNTH, URI_BUILTIN_TAPE,
-    URI_BUILTIN_UTILITY, find_builtin,
+    PluginDescriptor, URI_BUILTIN_ARP, URI_BUILTIN_CHORD, URI_BUILTIN_COMP, URI_BUILTIN_DELAY,
+    URI_BUILTIN_DRIVE, URI_BUILTIN_DRUMS, URI_BUILTIN_EQ4, URI_BUILTIN_FILTER, URI_BUILTIN_GATE,
+    URI_BUILTIN_LIMITER, URI_BUILTIN_MOD, URI_BUILTIN_NOTE_LENGTH, URI_BUILTIN_REVERB,
+    URI_BUILTIN_SAMPLER, URI_BUILTIN_SCALE, URI_BUILTIN_SYNTH, URI_BUILTIN_TAPE,
+    URI_BUILTIN_UTILITY, URI_BUILTIN_VELOCITY, find_builtin,
 };
 use serde::Serialize;
 use serde::ser::{SerializeMap, Serializer};
@@ -129,6 +130,19 @@ const ARP_FREE: f32 = 0.0;
 const ARP_BAR: f32 = 2.0;
 const ARP_FIXED: f32 = 1.0;
 const ARP_ACCENT: f32 = 2.0;
+
+// Values of `scale` and `mode` of the scale, and of `length_sync` and `trigger` of the note length.
+const SCALE_MINOR: f32 = 1.0;
+const SCALE_DORIAN: f32 = 2.0;
+const SCALE_PENT_MAJ: f32 = 6.0;
+const SCALE_PENT_MIN: f32 = 7.0;
+const SCALE_BLUES: f32 = 8.0;
+const SCALE_FOLD: f32 = 2.0;
+const SCALE_FILTER: f32 = 3.0;
+const LENGTH_1_16: f32 = 1.0;
+const LENGTH_1_4: f32 = 3.0;
+const LENGTH_1_1: f32 = 5.0;
+const ON_NOTE_OFF: f32 = 1.0;
 
 /// Levels are matched by loudness: `daw-integration-tests` measures every synth and drum preset.
 #[rustfmt::skip]
@@ -889,4 +903,38 @@ pub const FACTORY_PRESETS: &[FactoryPreset] = &[
         ("style", ARP_RANDOM), ("gate_pct", 120.0), ("octaves", 3.0), ("retrigger", ARP_FREE),
         ("velocity_mode", ARP_FIXED), ("fixed_vel", 84.0),
     ]),
+    // ── Chord ──
+    preset(URI_BUILTIN_CHORD, "", "Major Triad", &[]),
+    preset(URI_BUILTIN_CHORD, "", "Minor 7th", &[("shift_1", 3.0), ("shift_2", 7.0), ("shift_3", 10.0)]),
+    preset(URI_BUILTIN_CHORD, "", "Major 9th", &[
+        ("shift_1", 4.0), ("shift_2", 7.0), ("shift_3", 11.0), ("shift_4", 14.0),
+    ]),
+    preset(URI_BUILTIN_CHORD, "", "Power Fifth", &[("shift_1", 7.0), ("shift_2", 12.0)]),
+    preset(URI_BUILTIN_CHORD, "", "Octave Stack", &[("shift_1", -12.0), ("shift_2", 12.0), ("vel_scale_pct", 80.0)]),
+    preset(URI_BUILTIN_CHORD, "", "Sus2", &[("shift_1", 2.0), ("shift_2", 7.0)]),
+    preset(URI_BUILTIN_CHORD, "", "Strummed Minor 9th", &[
+        ("shift_1", 3.0), ("shift_2", 7.0), ("shift_3", 10.0), ("shift_4", 14.0), ("vel_scale_pct", 85.0), ("strum_ms", 28.0),
+    ]),
+    // ── Scale ──
+    preset(URI_BUILTIN_SCALE, "", "C Major", &[]),
+    preset(URI_BUILTIN_SCALE, "", "A Minor", &[("root", 9.0), ("scale", SCALE_MINOR), ("mode", SCALE_FOLD)]),
+    preset(URI_BUILTIN_SCALE, "", "D Dorian", &[("root", 2.0), ("scale", SCALE_DORIAN), ("mode", SCALE_FOLD)]),
+    preset(URI_BUILTIN_SCALE, "", "C Major Pentatonic", &[("scale", SCALE_PENT_MAJ), ("mode", SCALE_FOLD)]),
+    preset(URI_BUILTIN_SCALE, "", "A Minor Pentatonic", &[("root", 9.0), ("scale", SCALE_PENT_MIN), ("mode", SCALE_FOLD)]),
+    preset(URI_BUILTIN_SCALE, "", "E Blues", &[("root", 4.0), ("scale", SCALE_BLUES), ("mode", SCALE_FOLD)]),
+    preset(URI_BUILTIN_SCALE, "", "Only C Major", &[("mode", SCALE_FILTER)]),
+    // ── Velocity ──
+    preset(URI_BUILTIN_VELOCITY, "", "Humanize", &[("random", 12.0)]),
+    preset(URI_BUILTIN_VELOCITY, "", "Fixed 100", &[("out_high", 100.0), ("fixed_mode", 1.0)]),
+    preset(URI_BUILTIN_VELOCITY, "", "Soft Touch", &[("out_high", 96.0), ("drive", -40.0)]),
+    preset(URI_BUILTIN_VELOCITY, "", "Hard Hitter", &[("out_low", 50.0), ("drive", 50.0)]),
+    preset(URI_BUILTIN_VELOCITY, "", "Even Out", &[("out_low", 72.0), ("out_high", 108.0)]),
+    preset(URI_BUILTIN_VELOCITY, "", "Upside Down", &[("out_low", 127.0), ("out_high", 1.0)]),
+    // ── Note Length ──
+    preset(URI_BUILTIN_NOTE_LENGTH, "", "Even 8ths", &[]),
+    preset(URI_BUILTIN_NOTE_LENGTH, "", "Staccato 16th", &[("length_sync", LENGTH_1_16), ("gate_pct", 50.0)]),
+    preset(URI_BUILTIN_NOTE_LENGTH, "", "Legato Quarter", &[("length_sync", LENGTH_1_4), ("gate_pct", 105.0)]),
+    preset(URI_BUILTIN_NOTE_LENGTH, "", "Whole Bar", &[("length_sync", LENGTH_1_1)]),
+    preset(URI_BUILTIN_NOTE_LENGTH, "", "Trigger 60 ms", &[("sync", 0.0), ("length_ms", 60.0)]),
+    preset(URI_BUILTIN_NOTE_LENGTH, "", "On Release", &[("trigger", ON_NOTE_OFF)]),
 ];

@@ -99,6 +99,14 @@ pub enum BuiltinPluginKind {
     Spectrum = 16,
     /// `daw://builtin/arp` (consumes 1 slot from `MAX_MIDI_FX_INSTANCES`)
     Arp = 17,
+    /// `daw://builtin/chord` (as `Arp`)
+    Chord = 18,
+    /// `daw://builtin/scale` (as `Arp`)
+    Scale = 19,
+    /// `daw://builtin/velocity` (as `Arp`)
+    Velocity = 20,
+    /// `daw://builtin/note_length` (as `Arp`)
+    NoteLength = 21,
 }
 
 impl BuiltinPluginKind {
@@ -123,6 +131,10 @@ impl BuiltinPluginKind {
             15 => Some(Self::Tape),
             16 => Some(Self::Spectrum),
             17 => Some(Self::Arp),
+            18 => Some(Self::Chord),
+            19 => Some(Self::Scale),
+            20 => Some(Self::Velocity),
+            21 => Some(Self::NoteLength),
             _ => None,
         }
     }
@@ -134,7 +146,10 @@ impl BuiltinPluginKind {
 
     /// Whether this plugin changes notes ahead of the instrument, and never touches audio.
     pub const fn is_midi_effect(self) -> bool {
-        matches!(self, Self::Arp)
+        matches!(
+            self,
+            Self::Arp | Self::Chord | Self::Scale | Self::Velocity | Self::NoteLength
+        )
     }
 }
 

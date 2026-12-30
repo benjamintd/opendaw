@@ -1,0 +1,946 @@
+{
+  "meta": {
+    "title": "midi_fx_suite",
+    "sample_rate_hz": 48000,
+    "ppq": 960,
+    "time_sig_num": 4,
+    "time_sig_den": 4,
+    "master_track_id": "01000000-0000-0000-0000-000000000001",
+    "default_groove_id": null,
+    "groove_amount_bp": 10000
+  },
+  "tempo_events": {
+    "01000000-0000-0000-0000-0000000000c8": {
+      "tick": 0,
+      "bpm_milli": 123400,
+      "curve": "step",
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-0000000000c9": {
+      "tick": 1005,
+      "bpm_milli": 98700,
+      "curve": "step",
+      "deleted": false
+    }
+  },
+  "tracks": {
+    "01000000-0000-0000-0000-000000000001": {
+      "name": "Master",
+      "kind": "master",
+      "rank": "V",
+      "color_rgb": 8095636,
+      "gain_db": 0.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "output_track_id": null,
+      "deleted": false,
+      "groove_mode": {
+        "type": "inherit"
+      }
+    },
+    "01000000-0000-0000-0000-000000000002": {
+      "name": "MIDI effects",
+      "kind": "midi",
+      "rank": "A",
+      "color_rgb": 4491519,
+      "gain_db": -14.0,
+      "pan": -0.75,
+      "mute": false,
+      "solo": false,
+      "output_track_id": "01000000-0000-0000-0000-000000000001",
+      "deleted": false,
+      "groove_mode": {
+        "type": "inherit"
+      }
+    },
+    "01000000-0000-0000-0000-000000000003": {
+      "name": "MIDI effects",
+      "kind": "midi",
+      "rank": "B",
+      "color_rgb": 4491519,
+      "gain_db": -14.0,
+      "pan": -0.45,
+      "mute": false,
+      "solo": false,
+      "output_track_id": "01000000-0000-0000-0000-000000000001",
+      "deleted": false,
+      "groove_mode": {
+        "type": "inherit"
+      }
+    },
+    "01000000-0000-0000-0000-000000000004": {
+      "name": "MIDI effects",
+      "kind": "midi",
+      "rank": "C",
+      "color_rgb": 4491519,
+      "gain_db": -14.0,
+      "pan": -0.14999998,
+      "mute": false,
+      "solo": false,
+      "output_track_id": "01000000-0000-0000-0000-000000000001",
+      "deleted": false,
+      "groove_mode": {
+        "type": "inherit"
+      }
+    },
+    "01000000-0000-0000-0000-000000000005": {
+      "name": "MIDI effects",
+      "kind": "midi",
+      "rank": "D",
+      "color_rgb": 4491519,
+      "gain_db": -14.0,
+      "pan": 0.15000004,
+      "mute": false,
+      "solo": false,
+      "output_track_id": "01000000-0000-0000-0000-000000000001",
+      "deleted": false,
+      "groove_mode": {
+        "type": "inherit"
+      }
+    },
+    "01000000-0000-0000-0000-000000000006": {
+      "name": "MIDI effects",
+      "kind": "midi",
+      "rank": "E",
+      "color_rgb": 4491519,
+      "gain_db": -14.0,
+      "pan": 0.45000005,
+      "mute": false,
+      "solo": false,
+      "output_track_id": "01000000-0000-0000-0000-000000000001",
+      "deleted": false,
+      "groove_mode": {
+        "type": "inherit"
+      }
+    },
+    "01000000-0000-0000-0000-000000000007": {
+      "name": "MIDI effects",
+      "kind": "midi",
+      "rank": "F",
+      "color_rgb": 4491519,
+      "gain_db": -14.0,
+      "pan": 0.75,
+      "mute": false,
+      "solo": false,
+      "output_track_id": "01000000-0000-0000-0000-000000000001",
+      "deleted": false,
+      "groove_mode": {
+        "type": "inherit"
+      }
+    }
+  },
+  "audio_assets": {},
+  "clips": {
+    "01000000-0000-0000-0000-000000000028": {
+      "track_id": "01000000-0000-0000-0000-000000000002",
+      "name": "Notes",
+      "start": {
+        "type": "ticks",
+        "value": 0
+      },
+      "mute": false,
+      "kind": {
+        "type": "midi",
+        "value": {
+          "length_ticks": 3840,
+          "offset_ticks": 0
+        }
+      },
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000029": {
+      "track_id": "01000000-0000-0000-0000-000000000003",
+      "name": "Notes",
+      "start": {
+        "type": "ticks",
+        "value": 0
+      },
+      "mute": false,
+      "kind": {
+        "type": "midi",
+        "value": {
+          "length_ticks": 3840,
+          "offset_ticks": 0
+        }
+      },
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-00000000002a": {
+      "track_id": "01000000-0000-0000-0000-000000000004",
+      "name": "Notes",
+      "start": {
+        "type": "ticks",
+        "value": 0
+      },
+      "mute": false,
+      "kind": {
+        "type": "midi",
+        "value": {
+          "length_ticks": 3840,
+          "offset_ticks": 0
+        }
+      },
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-00000000002b": {
+      "track_id": "01000000-0000-0000-0000-000000000005",
+      "name": "Notes",
+      "start": {
+        "type": "ticks",
+        "value": 0
+      },
+      "mute": false,
+      "kind": {
+        "type": "midi",
+        "value": {
+          "length_ticks": 3840,
+          "offset_ticks": 0
+        }
+      },
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-00000000002c": {
+      "track_id": "01000000-0000-0000-0000-000000000006",
+      "name": "Notes",
+      "start": {
+        "type": "ticks",
+        "value": 0
+      },
+      "mute": false,
+      "kind": {
+        "type": "midi",
+        "value": {
+          "length_ticks": 3840,
+          "offset_ticks": 0
+        }
+      },
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-00000000002d": {
+      "track_id": "01000000-0000-0000-0000-000000000007",
+      "name": "Notes",
+      "start": {
+        "type": "ticks",
+        "value": 0
+      },
+      "mute": false,
+      "kind": {
+        "type": "midi",
+        "value": {
+          "length_ticks": 3840,
+          "offset_ticks": 0
+        }
+      },
+      "deleted": false
+    }
+  },
+  "plugins": {
+    "01000000-0000-0000-0000-000000000014": {
+      "track_id": "01000000-0000-0000-0000-000000000002",
+      "slot_rank": "E",
+      "plugin_uri": "daw://builtin/synth",
+      "bypass": false,
+      "deleted": false,
+      "sidechain_track_id": null,
+      "sidechain_pre_fader": false
+    },
+    "01000000-0000-0000-0000-000000000015": {
+      "track_id": "01000000-0000-0000-0000-000000000003",
+      "slot_rank": "D",
+      "plugin_uri": "daw://builtin/synth",
+      "bypass": false,
+      "deleted": false,
+      "sidechain_track_id": null,
+      "sidechain_pre_fader": false
+    },
+    "01000000-0000-0000-0000-000000000016": {
+      "track_id": "01000000-0000-0000-0000-000000000004",
+      "slot_rank": "C",
+      "plugin_uri": "daw://builtin/synth",
+      "bypass": false,
+      "deleted": false,
+      "sidechain_track_id": null,
+      "sidechain_pre_fader": false
+    },
+    "01000000-0000-0000-0000-000000000017": {
+      "track_id": "01000000-0000-0000-0000-000000000005",
+      "slot_rank": "C",
+      "plugin_uri": "daw://builtin/synth",
+      "bypass": false,
+      "deleted": false,
+      "sidechain_track_id": null,
+      "sidechain_pre_fader": false
+    },
+    "01000000-0000-0000-0000-000000000018": {
+      "track_id": "01000000-0000-0000-0000-000000000006",
+      "slot_rank": "D",
+      "plugin_uri": "daw://builtin/synth",
+      "bypass": false,
+      "deleted": false,
+      "sidechain_track_id": null,
+      "sidechain_pre_fader": false
+    },
+    "01000000-0000-0000-0000-000000000019": {
+      "track_id": "01000000-0000-0000-0000-000000000007",
+      "slot_rank": "C",
+      "plugin_uri": "daw://builtin/synth",
+      "bypass": false,
+      "deleted": false,
+      "sidechain_track_id": null,
+      "sidechain_pre_fader": false
+    },
+    "01000000-0000-0000-0000-000000000032": {
+      "track_id": "01000000-0000-0000-0000-000000000002",
+      "slot_rank": "A",
+      "plugin_uri": "daw://builtin/scale",
+      "bypass": false,
+      "deleted": false,
+      "sidechain_track_id": null,
+      "sidechain_pre_fader": false
+    },
+    "01000000-0000-0000-0000-000000000033": {
+      "track_id": "01000000-0000-0000-0000-000000000002",
+      "slot_rank": "B",
+      "plugin_uri": "daw://builtin/chord",
+      "bypass": false,
+      "deleted": false,
+      "sidechain_track_id": null,
+      "sidechain_pre_fader": false
+    },
+    "01000000-0000-0000-0000-000000000034": {
+      "track_id": "01000000-0000-0000-0000-000000000002",
+      "slot_rank": "C",
+      "plugin_uri": "daw://builtin/arp",
+      "bypass": false,
+      "deleted": false,
+      "sidechain_track_id": null,
+      "sidechain_pre_fader": false
+    },
+    "01000000-0000-0000-0000-000000000035": {
+      "track_id": "01000000-0000-0000-0000-000000000002",
+      "slot_rank": "D",
+      "plugin_uri": "daw://builtin/velocity",
+      "bypass": false,
+      "deleted": false,
+      "sidechain_track_id": null,
+      "sidechain_pre_fader": false
+    },
+    "01000000-0000-0000-0000-00000000003a": {
+      "track_id": "01000000-0000-0000-0000-000000000003",
+      "slot_rank": "A",
+      "plugin_uri": "daw://builtin/chord",
+      "bypass": false,
+      "deleted": false,
+      "sidechain_track_id": null,
+      "sidechain_pre_fader": false
+    },
+    "01000000-0000-0000-0000-00000000003b": {
+      "track_id": "01000000-0000-0000-0000-000000000003",
+      "slot_rank": "B",
+      "plugin_uri": "daw://builtin/scale",
+      "bypass": false,
+      "deleted": false,
+      "sidechain_track_id": null,
+      "sidechain_pre_fader": false
+    },
+    "01000000-0000-0000-0000-00000000003c": {
+      "track_id": "01000000-0000-0000-0000-000000000003",
+      "slot_rank": "C",
+      "plugin_uri": "daw://builtin/velocity",
+      "bypass": false,
+      "deleted": false,
+      "sidechain_track_id": null,
+      "sidechain_pre_fader": false
+    },
+    "01000000-0000-0000-0000-000000000042": {
+      "track_id": "01000000-0000-0000-0000-000000000004",
+      "slot_rank": "A",
+      "plugin_uri": "daw://builtin/note_length",
+      "bypass": false,
+      "deleted": false,
+      "sidechain_track_id": null,
+      "sidechain_pre_fader": false
+    },
+    "01000000-0000-0000-0000-000000000043": {
+      "track_id": "01000000-0000-0000-0000-000000000004",
+      "slot_rank": "B",
+      "plugin_uri": "daw://builtin/chord",
+      "bypass": false,
+      "deleted": false,
+      "sidechain_track_id": null,
+      "sidechain_pre_fader": false
+    },
+    "01000000-0000-0000-0000-00000000004a": {
+      "track_id": "01000000-0000-0000-0000-000000000005",
+      "slot_rank": "A",
+      "plugin_uri": "daw://builtin/velocity",
+      "bypass": false,
+      "deleted": false,
+      "sidechain_track_id": null,
+      "sidechain_pre_fader": false
+    },
+    "01000000-0000-0000-0000-00000000004b": {
+      "track_id": "01000000-0000-0000-0000-000000000005",
+      "slot_rank": "B",
+      "plugin_uri": "daw://builtin/scale",
+      "bypass": false,
+      "deleted": false,
+      "sidechain_track_id": null,
+      "sidechain_pre_fader": false
+    },
+    "01000000-0000-0000-0000-000000000052": {
+      "track_id": "01000000-0000-0000-0000-000000000006",
+      "slot_rank": "A",
+      "plugin_uri": "daw://builtin/arp",
+      "bypass": false,
+      "deleted": false,
+      "sidechain_track_id": null,
+      "sidechain_pre_fader": false
+    },
+    "01000000-0000-0000-0000-000000000053": {
+      "track_id": "01000000-0000-0000-0000-000000000006",
+      "slot_rank": "B",
+      "plugin_uri": "daw://builtin/note_length",
+      "bypass": false,
+      "deleted": false,
+      "sidechain_track_id": null,
+      "sidechain_pre_fader": false
+    },
+    "01000000-0000-0000-0000-000000000054": {
+      "track_id": "01000000-0000-0000-0000-000000000006",
+      "slot_rank": "C",
+      "plugin_uri": "daw://builtin/velocity",
+      "bypass": false,
+      "deleted": false,
+      "sidechain_track_id": null,
+      "sidechain_pre_fader": false
+    },
+    "01000000-0000-0000-0000-00000000005a": {
+      "track_id": "01000000-0000-0000-0000-000000000007",
+      "slot_rank": "A",
+      "plugin_uri": "daw://builtin/chord",
+      "bypass": false,
+      "deleted": false,
+      "sidechain_track_id": null,
+      "sidechain_pre_fader": false
+    },
+    "01000000-0000-0000-0000-00000000005b": {
+      "track_id": "01000000-0000-0000-0000-000000000007",
+      "slot_rank": "B",
+      "plugin_uri": "daw://builtin/note_length",
+      "bypass": false,
+      "deleted": false,
+      "sidechain_track_id": null,
+      "sidechain_pre_fader": false
+    }
+  },
+  "plugin_params": {
+    "01000000-0000-0000-0000-000000000014:1": 0.0,
+    "01000000-0000-0000-0000-000000000015:1": 1.0,
+    "01000000-0000-0000-0000-000000000016:1": 2.0,
+    "01000000-0000-0000-0000-000000000017:1": 3.0,
+    "01000000-0000-0000-0000-000000000018:1": 0.0,
+    "01000000-0000-0000-0000-000000000019:1": 1.0,
+    "01000000-0000-0000-0000-000000000032:1": 0.0,
+    "01000000-0000-0000-0000-000000000032:2": 0.0,
+    "01000000-0000-0000-0000-000000000032:3": 0.0,
+    "01000000-0000-0000-0000-000000000032:4": -2.0,
+    "01000000-0000-0000-0000-000000000033:1": 3.0,
+    "01000000-0000-0000-0000-000000000033:2": 7.0,
+    "01000000-0000-0000-0000-000000000033:3": 10.0,
+    "01000000-0000-0000-0000-000000000033:5": -12.0,
+    "01000000-0000-0000-0000-000000000033:6": 60.0,
+    "01000000-0000-0000-0000-000000000033:7": 0.0,
+    "01000000-0000-0000-0000-000000000034:4": 2.0,
+    "01000000-0000-0000-0000-000000000035:1": 20.0,
+    "01000000-0000-0000-0000-000000000035:2": 120.0,
+    "01000000-0000-0000-0000-000000000035:3": -80.0,
+    "01000000-0000-0000-0000-000000000035:4": 10.0,
+    "01000000-0000-0000-0000-00000000003a:1": 3.0,
+    "01000000-0000-0000-0000-00000000003a:2": 7.0,
+    "01000000-0000-0000-0000-00000000003a:3": 11.0,
+    "01000000-0000-0000-0000-00000000003a:5": -12.0,
+    "01000000-0000-0000-0000-00000000003a:6": 70.0,
+    "01000000-0000-0000-0000-00000000003a:7": 8.5,
+    "01000000-0000-0000-0000-00000000003b:1": 2.0,
+    "01000000-0000-0000-0000-00000000003b:2": 3.0,
+    "01000000-0000-0000-0000-00000000003b:3": 1.0,
+    "01000000-0000-0000-0000-00000000003b:4": -1.0,
+    "01000000-0000-0000-0000-00000000003c:1": 20.0,
+    "01000000-0000-0000-0000-00000000003c:2": 115.0,
+    "01000000-0000-0000-0000-00000000003c:3": -40.0,
+    "01000000-0000-0000-0000-00000000003c:4": 15.0,
+    "01000000-0000-0000-0000-000000000042:1": 1.0,
+    "01000000-0000-0000-0000-000000000042:2": 4.0,
+    "01000000-0000-0000-0000-000000000042:3": 90.0,
+    "01000000-0000-0000-0000-000000000042:4": 73.0,
+    "01000000-0000-0000-0000-000000000042:5": 1.0,
+    "01000000-0000-0000-0000-000000000043:1": 3.0,
+    "01000000-0000-0000-0000-000000000043:2": 7.0,
+    "01000000-0000-0000-0000-000000000043:3": 12.0,
+    "01000000-0000-0000-0000-000000000043:5": -12.0,
+    "01000000-0000-0000-0000-000000000043:6": 80.0,
+    "01000000-0000-0000-0000-000000000043:7": 17.0,
+    "01000000-0000-0000-0000-00000000004a:1": 20.0,
+    "01000000-0000-0000-0000-00000000004a:2": 105.0,
+    "01000000-0000-0000-0000-00000000004a:3": 40.0,
+    "01000000-0000-0000-0000-00000000004a:4": 25.0,
+    "01000000-0000-0000-0000-00000000004b:1": 6.0,
+    "01000000-0000-0000-0000-00000000004b:2": 9.0,
+    "01000000-0000-0000-0000-00000000004b:3": 3.0,
+    "01000000-0000-0000-0000-00000000004b:4": 1.0,
+    "01000000-0000-0000-0000-000000000052:4": 2.0,
+    "01000000-0000-0000-0000-000000000053:1": 1.0,
+    "01000000-0000-0000-0000-000000000053:2": 2.0,
+    "01000000-0000-0000-0000-000000000053:3": 90.0,
+    "01000000-0000-0000-0000-000000000053:4": 73.0,
+    "01000000-0000-0000-0000-000000000053:5": 0.0,
+    "01000000-0000-0000-0000-000000000054:1": 20.0,
+    "01000000-0000-0000-0000-000000000054:2": 100.0,
+    "01000000-0000-0000-0000-000000000054:3": 80.0,
+    "01000000-0000-0000-0000-000000000054:4": 30.0,
+    "01000000-0000-0000-0000-00000000005a:1": 3.0,
+    "01000000-0000-0000-0000-00000000005a:2": 7.0,
+    "01000000-0000-0000-0000-00000000005a:3": 15.0,
+    "01000000-0000-0000-0000-00000000005a:5": -12.0,
+    "01000000-0000-0000-0000-00000000005a:6": 110.0,
+    "01000000-0000-0000-0000-00000000005a:7": 42.5,
+    "01000000-0000-0000-0000-00000000005b:1": 0.0,
+    "01000000-0000-0000-0000-00000000005b:2": 1.0,
+    "01000000-0000-0000-0000-00000000005b:3": 90.0,
+    "01000000-0000-0000-0000-00000000005b:4": 73.0,
+    "01000000-0000-0000-0000-00000000005b:5": 0.0
+  },
+  "automation_points": {
+    "01000000-0000-0000-0000-0000000000d2": {
+      "target": {
+        "type": "plugin_param",
+        "value": {
+          "plugin_id": "01000000-0000-0000-0000-00000000003b",
+          "param_id": 4
+        }
+      },
+      "tick": 0,
+      "value": 0.0,
+      "curve": "step",
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-0000000000d3": {
+      "target": {
+        "type": "plugin_param",
+        "value": {
+          "plugin_id": "01000000-0000-0000-0000-00000000003b",
+          "param_id": 4
+        }
+      },
+      "tick": 690,
+      "value": 5.0,
+      "curve": "step",
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-0000000000d4": {
+      "target": {
+        "type": "plugin_param",
+        "value": {
+          "plugin_id": "01000000-0000-0000-0000-00000000003b",
+          "param_id": 4
+        }
+      },
+      "tick": 1333,
+      "value": -7.0,
+      "curve": "step",
+      "deleted": false
+    }
+  },
+  "routes": {},
+  "notes": {
+    "01000000-0000-0000-0000-000000000064": {
+      "clip_id": "01000000-0000-0000-0000-000000000028",
+      "start_tick": 0,
+      "length_ticks": 170,
+      "pitch": 45,
+      "velocity": 30,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000065": {
+      "clip_id": "01000000-0000-0000-0000-000000000028",
+      "start_tick": 230,
+      "length_ticks": 210,
+      "pitch": 52,
+      "velocity": 42,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000066": {
+      "clip_id": "01000000-0000-0000-0000-000000000028",
+      "start_tick": 460,
+      "length_ticks": 250,
+      "pitch": 59,
+      "velocity": 54,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000067": {
+      "clip_id": "01000000-0000-0000-0000-000000000028",
+      "start_tick": 690,
+      "length_ticks": 290,
+      "pitch": 66,
+      "velocity": 66,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000068": {
+      "clip_id": "01000000-0000-0000-0000-000000000028",
+      "start_tick": 920,
+      "length_ticks": 330,
+      "pitch": 48,
+      "velocity": 78,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000069": {
+      "clip_id": "01000000-0000-0000-0000-000000000028",
+      "start_tick": 1150,
+      "length_ticks": 370,
+      "pitch": 55,
+      "velocity": 90,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-00000000006a": {
+      "clip_id": "01000000-0000-0000-0000-000000000028",
+      "start_tick": 1380,
+      "length_ticks": 410,
+      "pitch": 62,
+      "velocity": 102,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-00000000006b": {
+      "clip_id": "01000000-0000-0000-0000-000000000028",
+      "start_tick": 1610,
+      "length_ticks": 450,
+      "pitch": 69,
+      "velocity": 114,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-00000000006c": {
+      "clip_id": "01000000-0000-0000-0000-000000000029",
+      "start_tick": 0,
+      "length_ticks": 170,
+      "pitch": 46,
+      "velocity": 30,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-00000000006d": {
+      "clip_id": "01000000-0000-0000-0000-000000000029",
+      "start_tick": 230,
+      "length_ticks": 210,
+      "pitch": 53,
+      "velocity": 42,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-00000000006e": {
+      "clip_id": "01000000-0000-0000-0000-000000000029",
+      "start_tick": 460,
+      "length_ticks": 250,
+      "pitch": 60,
+      "velocity": 54,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-00000000006f": {
+      "clip_id": "01000000-0000-0000-0000-000000000029",
+      "start_tick": 690,
+      "length_ticks": 290,
+      "pitch": 67,
+      "velocity": 66,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000070": {
+      "clip_id": "01000000-0000-0000-0000-000000000029",
+      "start_tick": 920,
+      "length_ticks": 330,
+      "pitch": 49,
+      "velocity": 78,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000071": {
+      "clip_id": "01000000-0000-0000-0000-000000000029",
+      "start_tick": 1150,
+      "length_ticks": 370,
+      "pitch": 56,
+      "velocity": 90,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000072": {
+      "clip_id": "01000000-0000-0000-0000-000000000029",
+      "start_tick": 1380,
+      "length_ticks": 410,
+      "pitch": 63,
+      "velocity": 102,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000073": {
+      "clip_id": "01000000-0000-0000-0000-000000000029",
+      "start_tick": 1610,
+      "length_ticks": 450,
+      "pitch": 45,
+      "velocity": 114,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000074": {
+      "clip_id": "01000000-0000-0000-0000-00000000002a",
+      "start_tick": 0,
+      "length_ticks": 170,
+      "pitch": 47,
+      "velocity": 30,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000075": {
+      "clip_id": "01000000-0000-0000-0000-00000000002a",
+      "start_tick": 230,
+      "length_ticks": 210,
+      "pitch": 54,
+      "velocity": 42,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000076": {
+      "clip_id": "01000000-0000-0000-0000-00000000002a",
+      "start_tick": 460,
+      "length_ticks": 250,
+      "pitch": 61,
+      "velocity": 54,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000077": {
+      "clip_id": "01000000-0000-0000-0000-00000000002a",
+      "start_tick": 690,
+      "length_ticks": 290,
+      "pitch": 68,
+      "velocity": 66,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000078": {
+      "clip_id": "01000000-0000-0000-0000-00000000002a",
+      "start_tick": 920,
+      "length_ticks": 330,
+      "pitch": 50,
+      "velocity": 78,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000079": {
+      "clip_id": "01000000-0000-0000-0000-00000000002a",
+      "start_tick": 1150,
+      "length_ticks": 370,
+      "pitch": 57,
+      "velocity": 90,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-00000000007a": {
+      "clip_id": "01000000-0000-0000-0000-00000000002a",
+      "start_tick": 1380,
+      "length_ticks": 410,
+      "pitch": 64,
+      "velocity": 102,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-00000000007b": {
+      "clip_id": "01000000-0000-0000-0000-00000000002a",
+      "start_tick": 1610,
+      "length_ticks": 450,
+      "pitch": 46,
+      "velocity": 114,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-00000000007c": {
+      "clip_id": "01000000-0000-0000-0000-00000000002b",
+      "start_tick": 0,
+      "length_ticks": 170,
+      "pitch": 48,
+      "velocity": 30,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-00000000007d": {
+      "clip_id": "01000000-0000-0000-0000-00000000002b",
+      "start_tick": 230,
+      "length_ticks": 210,
+      "pitch": 55,
+      "velocity": 42,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-00000000007e": {
+      "clip_id": "01000000-0000-0000-0000-00000000002b",
+      "start_tick": 460,
+      "length_ticks": 250,
+      "pitch": 62,
+      "velocity": 54,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-00000000007f": {
+      "clip_id": "01000000-0000-0000-0000-00000000002b",
+      "start_tick": 690,
+      "length_ticks": 290,
+      "pitch": 69,
+      "velocity": 66,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000080": {
+      "clip_id": "01000000-0000-0000-0000-00000000002b",
+      "start_tick": 920,
+      "length_ticks": 330,
+      "pitch": 51,
+      "velocity": 78,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000081": {
+      "clip_id": "01000000-0000-0000-0000-00000000002b",
+      "start_tick": 1150,
+      "length_ticks": 370,
+      "pitch": 58,
+      "velocity": 90,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000082": {
+      "clip_id": "01000000-0000-0000-0000-00000000002b",
+      "start_tick": 1380,
+      "length_ticks": 410,
+      "pitch": 65,
+      "velocity": 102,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000083": {
+      "clip_id": "01000000-0000-0000-0000-00000000002b",
+      "start_tick": 1610,
+      "length_ticks": 450,
+      "pitch": 47,
+      "velocity": 114,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000084": {
+      "clip_id": "01000000-0000-0000-0000-00000000002c",
+      "start_tick": 0,
+      "length_ticks": 170,
+      "pitch": 49,
+      "velocity": 30,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000085": {
+      "clip_id": "01000000-0000-0000-0000-00000000002c",
+      "start_tick": 230,
+      "length_ticks": 210,
+      "pitch": 56,
+      "velocity": 42,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000086": {
+      "clip_id": "01000000-0000-0000-0000-00000000002c",
+      "start_tick": 460,
+      "length_ticks": 250,
+      "pitch": 63,
+      "velocity": 54,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000087": {
+      "clip_id": "01000000-0000-0000-0000-00000000002c",
+      "start_tick": 690,
+      "length_ticks": 290,
+      "pitch": 45,
+      "velocity": 66,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000088": {
+      "clip_id": "01000000-0000-0000-0000-00000000002c",
+      "start_tick": 920,
+      "length_ticks": 330,
+      "pitch": 52,
+      "velocity": 78,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000089": {
+      "clip_id": "01000000-0000-0000-0000-00000000002c",
+      "start_tick": 1150,
+      "length_ticks": 370,
+      "pitch": 59,
+      "velocity": 90,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-00000000008a": {
+      "clip_id": "01000000-0000-0000-0000-00000000002c",
+      "start_tick": 1380,
+      "length_ticks": 410,
+      "pitch": 66,
+      "velocity": 102,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-00000000008b": {
+      "clip_id": "01000000-0000-0000-0000-00000000002c",
+      "start_tick": 1610,
+      "length_ticks": 450,
+      "pitch": 48,
+      "velocity": 114,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-00000000008c": {
+      "clip_id": "01000000-0000-0000-0000-00000000002d",
+      "start_tick": 0,
+      "length_ticks": 170,
+      "pitch": 50,
+      "velocity": 30,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-00000000008d": {
+      "clip_id": "01000000-0000-0000-0000-00000000002d",
+      "start_tick": 230,
+      "length_ticks": 210,
+      "pitch": 57,
+      "velocity": 42,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-00000000008e": {
+      "clip_id": "01000000-0000-0000-0000-00000000002d",
+      "start_tick": 460,
+      "length_ticks": 250,
+      "pitch": 64,
+      "velocity": 54,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-00000000008f": {
+      "clip_id": "01000000-0000-0000-0000-00000000002d",
+      "start_tick": 690,
+      "length_ticks": 290,
+      "pitch": 46,
+      "velocity": 66,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000090": {
+      "clip_id": "01000000-0000-0000-0000-00000000002d",
+      "start_tick": 920,
+      "length_ticks": 330,
+      "pitch": 53,
+      "velocity": 78,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000091": {
+      "clip_id": "01000000-0000-0000-0000-00000000002d",
+      "start_tick": 1150,
+      "length_ticks": 370,
+      "pitch": 60,
+      "velocity": 90,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000092": {
+      "clip_id": "01000000-0000-0000-0000-00000000002d",
+      "start_tick": 1380,
+      "length_ticks": 410,
+      "pitch": 67,
+      "velocity": 102,
+      "deleted": false
+    },
+    "01000000-0000-0000-0000-000000000093": {
+      "clip_id": "01000000-0000-0000-0000-00000000002d",
+      "start_tick": 1610,
+      "length_ticks": 450,
+      "pitch": 49,
+      "velocity": 114,
+      "deleted": false
+    }
+  },
+  "pad_samples": {},
+  "markers": {},
+  "grooves": {}
+}

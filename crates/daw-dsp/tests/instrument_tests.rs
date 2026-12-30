@@ -6,12 +6,14 @@ use daw_model::limits::{
     CANONICAL_SAMPLE_RATE_HZ, MAX_INSTRUMENT_VOICES, RENDER_QUANTUM_SAMPLES as Q,
 };
 use daw_model::plugins::{
-    URI_BUILTIN_ARP, URI_BUILTIN_DRUMS, URI_BUILTIN_SYNTH, arp_params, drum_pad, sync_note,
-    synth_engine, synth_params, synth_voice_mode,
+    URI_BUILTIN_ARP, URI_BUILTIN_CHORD, URI_BUILTIN_DRUMS, URI_BUILTIN_NOTE_LENGTH,
+    URI_BUILTIN_SAMPLER, URI_BUILTIN_SCALE, URI_BUILTIN_SYNTH, URI_BUILTIN_VELOCITY, arp_params,
+    chord_params, drum_pad, find_builtin, scale_mode, scale_params, sync_note, synth_engine,
+    synth_params, synth_voice_mode,
 };
 use daw_model::{
-    Clip, ClipKind, EntityId, FiniteF32, Note, PluginInstance, Rank, SongMeta, SongState,
-    TimelinePos, Track, TrackKind,
+    AutomationCurve, AutomationPoint, AutomationTarget, Clip, ClipKind, EntityId, FiniteF32, Note,
+    PluginInstance, Rank, SongMeta, SongState, TimelinePos, Track, TrackKind,
 };
 use std::collections::BTreeMap;
 
@@ -509,16 +511,32 @@ fn a_tap_shorter_than_a_quantum_is_heard() {
     assert!(peak(&player.play(40).left) > 0.005);
 }
 
-/// Parameter, lowest value and number of values.
-const ARP_FUZZ_PARAMS: [(u32, u32, u32); 7] = [
-    (arp_params::STYLE, 0, 7),
-    (arp_params::RATE, 0, 9),
-    (arp_params::GATE_PCT, 5, 196),
-    (arp_params::OCTAVES, 1, 4),
-    (arp_params::SWING_PCT, 50, 26),
-    (arp_params::LATCH, 0, 2),
-    (arp_params::RETRIGGER, 0, 3),
+const MIDI_EFFECTS: [&str; 5] = [
+    URI_BUILTIN_ARP,
+    URI_BUILTIN_CHORD,
+    URI_BUILTIN_SCALE,
+    URI_BUILTIN_VELOCITY,
+    URI_BUILTIN_NOTE_LENGTH,
 ];
+/// The instrument track of each MIDI effect in the fuzz test. Their plugins count from 10.
+const FX_TRACKS: [u32; 8] = [0, 0, 0, 0, 1, 1, 2, 3];
+
+fn set_random(song: &mut SongState, plugin: u32, random: &mut impl FnMut(u32) -> u32) {
+    let descriptor = find_builtin(&song.plugins[&id(3, plugin)].plugin_uri).unwrap();
+    let param = &descriptor.params[random(descriptor.params.len() as u32) as usize];
+    let value = param.min + random((param.max - param.min) as u32 + 1) as f32;
+    set(song, plugin, param.param_id, value);
+}
+
+/// Puts a MIDI effect ahead of the instrument of a track.
+fn add_midi_effect(song: &mut SongState, plugin: u32, track: u32, rank: &str, uri: &str) {
+    let instrument = song.plugins.get_mut(&id(3, track)).unwrap();
+    instrument.slot_rank = Rank::new("k").unwrap();
+    let mut effect = instrument.clone();
+    effect.slot_rank = Rank::new(rank).unwrap();
+    effect.plugin_uri = uri.to_string();
+    song.plugins.insert(id(3, plugin), effect);
+}
 
 /// Random edits, seeks, loops, stops, restarts and live notes. Whatever happens, Stop must end every note.
 #[test]
@@ -539,7 +557,7 @@ fn no_note_ever_hangs() {
             URI_BUILTIN_SYNTH,
             URI_BUILTIN_DRUMS,
             URI_BUILTIN_SYNTH,
-            URI_BUILTIN_DRUMS,
+            URI_BUILTIN_SAMPLER,
         ]);
         for i in [0, 2] {
             set(&mut s, i, synth_params::RELEASE_MS, 100.0);
@@ -553,13 +571,11 @@ fn no_note_ever_hangs() {
                 (random(2) * 50) as f32,
             );
         }
-        for (n, track) in [(10, 0), (11, 0), (12, 1)] {
-            let mut arp = s.plugins[&id(3, track)].clone();
-            arp.plugin_uri = URI_BUILTIN_ARP.into();
-            s.plugins.insert(id(3, n), arp);
-            s.plugins.get_mut(&id(3, track)).unwrap().slot_rank = Rank::new("k").unwrap();
-            for param in ARP_FUZZ_PARAMS {
-                set(&mut s, n, param.0, (param.1 + random(param.2)) as f32);
+        for (n, track) in (10..).zip(FX_TRACKS) {
+            let uri = MIDI_EFFECTS[random(5) as usize];
+            add_midi_effect(&mut s, n, track, ["A", "B", "C"][random(3) as usize], uri);
+            for _ in 0..8 {
+                set_random(&mut s, n, &mut random);
             }
         }
         for i in 0..200 {
@@ -605,18 +621,20 @@ fn no_note_ever_hangs() {
                 }
                 10 => player.engine.reset_for_seek(player.at.unsigned_abs()),
                 15 => {
-                    let plugin = s.plugins.get_mut(&id(3, 10 + random(3))).unwrap();
+                    let n = 10 + random(FX_TRACKS.len() as u32);
+                    let plugin = s.plugins.get_mut(&id(3, n)).unwrap();
                     plugin.bypass ^= true;
                     player.swap(&s);
                 }
                 16 => {
-                    let param = ARP_FUZZ_PARAMS[random(ARP_FUZZ_PARAMS.len() as u32) as usize];
-                    set(
-                        &mut s,
-                        10 + random(3),
-                        param.0,
-                        (param.1 + random(param.2)) as f32,
-                    );
+                    set_random(&mut s, 10 + random(FX_TRACKS.len() as u32), &mut random);
+                    player.swap(&s);
+                }
+                18 => {
+                    // Another order of the chain.
+                    let n = 10 + random(FX_TRACKS.len() as u32);
+                    let rank = Rank::new(["A", "B", "C"][random(3) as usize]).unwrap();
+                    s.plugins.get_mut(&id(3, n)).unwrap().slot_rank = rank;
                     player.swap(&s);
                 }
                 17 => player.engine.release_live_notes(),
@@ -633,6 +651,21 @@ fn no_note_ever_hangs() {
         }
         player.transport.is_playing = false;
         player.play(1);
+        if seed % 16 == 0 {
+            // Without a panic: once every key is up and nothing latches, the last note runs out.
+            for n in (10..).zip(FX_TRACKS).map(|(n, _)| n) {
+                if s.plugins[&id(3, n)].plugin_uri == URI_BUILTIN_ARP {
+                    set(&mut s, n, arp_params::LATCH, 0.0);
+                }
+            }
+            player.swap(&s);
+            for (track, pitch) in (0..5).flat_map(|t| (30..60).map(move |p| (t, p))) {
+                player.engine.live_note(id(2, track), pitch, 0);
+            }
+            // A bar at twice the length, for each effect in a row.
+            player.play(4 * 8 * 188 * 2);
+            assert_eq!(player.engine.generated_note_count(), 0, "seed {seed}");
+        }
         player.engine.release_live_notes();
         assert_eq!(player.engine.held_note_count(), 0, "seed {seed}");
         player.play(1);
@@ -645,6 +678,131 @@ fn no_note_ever_hangs() {
         );
         player.left.clear();
         assert_eq!(peak(&player.play(10).left), 0.0, "seed {seed}");
+    }
+}
+
+/// The five MIDI effects in each of their 120 orders: all play, and all stop.
+#[test]
+fn midi_effects_chain_in_any_order() {
+    let mut rest: Vec<usize> = (0..5).collect();
+    let mut orders = Vec::new();
+    fn permute(rest: &mut Vec<usize>, k: usize, orders: &mut Vec<Vec<usize>>) {
+        if k == rest.len() {
+            orders.push(rest.clone());
+        }
+        for i in k..rest.len() {
+            rest.swap(k, i);
+            permute(rest, k + 1, orders);
+            rest.swap(k, i);
+        }
+    }
+    permute(&mut rest, 0, &mut orders);
+    assert_eq!(orders.len(), 120);
+    let mut player = Player::new(&song(&[URI_BUILTIN_SYNTH]));
+    for order in orders {
+        let mut s = song(&[URI_BUILTIN_SYNTH]);
+        set(&mut s, 0, synth_params::RELEASE_MS, 10.0);
+        for (n, (&effect, rank)) in order.iter().zip(["A", "B", "C", "D", "E"]).enumerate() {
+            add_midi_effect(&mut s, 10 + n as u32, 0, rank, MIDI_EFFECTS[effect]);
+        }
+        note(&mut s, 1, 0, 0, 960, 61);
+        player.swap(&s);
+        player.engine.reset_for_seek(0);
+        player.at = 0;
+        player.transport.is_playing = true;
+        player.left.clear();
+        let mut most = 0;
+        for _ in 0..100 {
+            player.play(1);
+            most = most.max(player.engine.generated_note_count());
+        }
+        assert!(peak(&player.left) > 0.01, "{order:?}");
+        assert!(most > 0, "{order:?}");
+        player.transport.is_playing = false;
+        player.play(2);
+        assert_eq!(player.engine.generated_note_count(), 0, "{order:?}");
+    }
+}
+
+/// A chain that plays the same notes from any sample, also those of an automated transpose.
+#[test]
+fn a_midi_effect_takes_automation_at_the_note() {
+    let mut s = song(&[URI_BUILTIN_SYNTH]);
+    add_midi_effect(&mut s, 10, 0, "A", URI_BUILTIN_SCALE);
+    set(&mut s, 10, scale_params::MODE, scale_mode::FILTER as f32);
+    // At sample 500 the root moves from C to C sharp, and with it the only pitch that passes.
+    for (n, tick, root) in [(1, 0, 0.0), (2, 20, 1.0)] {
+        s.automation_points.insert(
+            id(6, n),
+            AutomationPoint {
+                target: AutomationTarget::PluginParam {
+                    plugin_id: id(3, 10),
+                    param_id: scale_params::ROOT,
+                },
+                tick,
+                value: FiniteF32::new(root).unwrap(),
+                curve: AutomationCurve::Step,
+                deleted: false,
+            },
+        );
+    }
+    note(&mut s, 1, 0, 20, 960, 61);
+    for from in [0, 60, 120, 499, 500] {
+        let mut player = Player::new(&s);
+        player.at = from;
+        player.play(100);
+        assert!(peak(&player.left) > 0.01, "from {from}");
+    }
+    // D is in C major, and not in C sharp major.
+    note(&mut s, 1, 0, 20, 960, 62);
+    for from in [0, 60, 120, 499, 500] {
+        let mut player = Player::new(&s);
+        player.at = from;
+        player.play(100);
+        assert_eq!(peak(&player.left), 0.0, "from {from}");
+    }
+}
+
+/// A chord of the song that a held key joins on one pitch: Stop takes the song's note only.
+#[test]
+fn a_held_key_keeps_its_pitch_when_the_song_stops() {
+    let mut s = song(&[URI_BUILTIN_SYNTH]);
+    add_midi_effect(&mut s, 10, 0, "A", URI_BUILTIN_CHORD);
+    add_midi_effect(&mut s, 11, 0, "B", URI_BUILTIN_SCALE);
+    set(&mut s, 10, chord_params::STRUM_MS, 5.0);
+    note(&mut s, 1, 0, 0, 9_600, 60);
+    let mut player = Player::new(&s);
+    player.play(10);
+    player.engine.live_note(id(2, 0), 61, 100);
+    player.play(10);
+    assert_eq!(player.engine.generated_note_count(), 6);
+    player.transport.is_playing = false;
+    player.play(2);
+    assert_eq!(player.engine.generated_note_count(), 3);
+    player.engine.live_note(id(2, 0), 61, 0);
+    player.play(2);
+    assert_eq!(player.engine.generated_note_count(), 0);
+}
+
+/// An edit elsewhere in the song: the effects of a track go on, and forget no note.
+#[test]
+fn an_edit_leaves_the_notes_of_midi_effects_alone() {
+    for uri in MIDI_EFFECTS {
+        let mut s = song(&[URI_BUILTIN_SYNTH]);
+        add_midi_effect(&mut s, 10, 0, "A", uri);
+        note(&mut s, 1, 0, 0, 480, 60);
+        let mut player = Player::new(&s);
+        // A quarter of a 1/16, so that also the arpeggiator has a note on.
+        player.play(12);
+        let sounding = player.engine.generated_note_count();
+        assert!(sounding > 0, "{uri}");
+        note(&mut s, 2, 0, 50_000, 480, 60);
+        player.swap(&s);
+        player.play(1);
+        assert_eq!(player.engine.generated_note_count(), sounding, "{uri}");
+        // Without a Stop, every note comes to its end.
+        player.play(200);
+        assert_eq!(player.engine.generated_note_count(), 0, "{uri}");
     }
 }
 

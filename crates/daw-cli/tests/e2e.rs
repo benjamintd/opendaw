@@ -694,7 +694,7 @@ fn inspect_topics() {
     let (mock, sandbox) = (Mock::start(), Sandbox::new());
     let plugins = sandbox.ok(&["inspect", "plugins"]);
     let available = plugins["available"].as_array().unwrap();
-    assert_eq!(available.len(), 16);
+    assert_eq!(available.len(), 20);
     let drive = available
         .iter()
         .find(|p| p["plugin_uri"] == "daw://builtin/drive")
@@ -806,6 +806,22 @@ fn presets_are_listed_and_loaded() {
     };
     assert!(at("daw://builtin/arp") < at("daw://builtin/synth"));
     assert!(at("swing_pct = 62") < at("daw://builtin/synth"));
+
+    // So do the other MIDI effects, after those that are there.
+    for name in ["Strummed Minor 9th", "A Minor", "Humanize", "Trigger 60 ms"] {
+        apply(name, "Keys");
+    }
+    let track = sandbox.ok(&["inspect", "track", "Keys"]);
+    let plugins = track["plugins"].as_array().unwrap();
+    let of = |i: usize, uri: &str, param: &str| {
+        assert_eq!(plugins[i]["plugin_uri"], format!("daw://builtin/{uri}"));
+        plugins[i]["params"][param].clone()
+    };
+    assert_eq!(of(1, "chord", "strum_ms"), 28.0);
+    assert_eq!(of(2, "scale", "root"), 9.0);
+    assert_eq!(of(3, "velocity", "random"), 12.0);
+    assert_eq!(of(4, "note_length", "length_ms"), 60.0);
+    assert_eq!(plugins[5]["plugin_uri"], "daw://builtin/synth");
 
     // Then replaces its values, and only those that differ. A push is one undoable step.
     sandbox.ok(&["push", "-m", "Add a synth"]);

@@ -115,7 +115,11 @@ pub fn max_plugin_instances(uri: &str) -> Option<usize> {
         p::URI_BUILTIN_SYNTH => MAX_SYNTH_INSTANCES,
         p::URI_BUILTIN_DRUMS => MAX_DRUM_INSTANCES,
         p::URI_BUILTIN_SAMPLER => MAX_SAMPLER_INSTANCES,
-        p::URI_BUILTIN_ARP => MAX_MIDI_FX_INSTANCES,
+        p::URI_BUILTIN_ARP
+        | p::URI_BUILTIN_CHORD
+        | p::URI_BUILTIN_SCALE
+        | p::URI_BUILTIN_VELOCITY
+        | p::URI_BUILTIN_NOTE_LENGTH => MAX_MIDI_FX_INSTANCES,
         _ => return None,
     })
 }

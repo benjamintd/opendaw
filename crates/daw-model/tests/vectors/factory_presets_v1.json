@@ -2922,6 +2922,239 @@
     }
   },
   {
+    "plugin_uri": "daw://builtin/chord",
+    "category": "",
+    "name": "Major Triad",
+    "params": {}
+  },
+  {
+    "plugin_uri": "daw://builtin/chord",
+    "category": "",
+    "name": "Minor 7th",
+    "params": {
+      "shift_1": 3.0,
+      "shift_2": 7.0,
+      "shift_3": 10.0
+    }
+  },
+  {
+    "plugin_uri": "daw://builtin/chord",
+    "category": "",
+    "name": "Major 9th",
+    "params": {
+      "shift_1": 4.0,
+      "shift_2": 7.0,
+      "shift_3": 11.0,
+      "shift_4": 14.0
+    }
+  },
+  {
+    "plugin_uri": "daw://builtin/chord",
+    "category": "",
+    "name": "Power Fifth",
+    "params": {
+      "shift_1": 7.0,
+      "shift_2": 12.0
+    }
+  },
+  {
+    "plugin_uri": "daw://builtin/chord",
+    "category": "",
+    "name": "Octave Stack",
+    "params": {
+      "shift_1": -12.0,
+      "shift_2": 12.0,
+      "vel_scale_pct": 80.0
+    }
+  },
+  {
+    "plugin_uri": "daw://builtin/chord",
+    "category": "",
+    "name": "Sus2",
+    "params": {
+      "shift_1": 2.0,
+      "shift_2": 7.0
+    }
+  },
+  {
+    "plugin_uri": "daw://builtin/chord",
+    "category": "",
+    "name": "Strummed Minor 9th",
+    "params": {
+      "shift_1": 3.0,
+      "shift_2": 7.0,
+      "shift_3": 10.0,
+      "shift_4": 14.0,
+      "vel_scale_pct": 85.0,
+      "strum_ms": 28.0
+    }
+  },
+  {
+    "plugin_uri": "daw://builtin/scale",
+    "category": "",
+    "name": "C Major",
+    "params": {}
+  },
+  {
+    "plugin_uri": "daw://builtin/scale",
+    "category": "",
+    "name": "A Minor",
+    "params": {
+      "root": 9.0,
+      "scale": 1.0,
+      "mode": 2.0
+    }
+  },
+  {
+    "plugin_uri": "daw://builtin/scale",
+    "category": "",
+    "name": "D Dorian",
+    "params": {
+      "root": 2.0,
+      "scale": 2.0,
+      "mode": 2.0
+    }
+  },
+  {
+    "plugin_uri": "daw://builtin/scale",
+    "category": "",
+    "name": "C Major Pentatonic",
+    "params": {
+      "scale": 6.0,
+      "mode": 2.0
+    }
+  },
+  {
+    "plugin_uri": "daw://builtin/scale",
+    "category": "",
+    "name": "A Minor Pentatonic",
+    "params": {
+      "root": 9.0,
+      "scale": 7.0,
+      "mode": 2.0
+    }
+  },
+  {
+    "plugin_uri": "daw://builtin/scale",
+    "category": "",
+    "name": "E Blues",
+    "params": {
+      "root": 4.0,
+      "scale": 8.0,
+      "mode": 2.0
+    }
+  },
+  {
+    "plugin_uri": "daw://builtin/scale",
+    "category": "",
+    "name": "Only C Major",
+    "params": {
+      "mode": 3.0
+    }
+  },
+  {
+    "plugin_uri": "daw://builtin/velocity",
+    "category": "",
+    "name": "Humanize",
+    "params": {
+      "random": 12.0
+    }
+  },
+  {
+    "plugin_uri": "daw://builtin/velocity",
+    "category": "",
+    "name": "Fixed 100",
+    "params": {
+      "out_high": 100.0,
+      "fixed_mode": 1.0
+    }
+  },
+  {
+    "plugin_uri": "daw://builtin/velocity",
+    "category": "",
+    "name": "Soft Touch",
+    "params": {
+      "out_high": 96.0,
+      "drive": -40.0
+    }
+  },
+  {
+    "plugin_uri": "daw://builtin/velocity",
+    "category": "",
+    "name": "Hard Hitter",
+    "params": {
+      "out_low": 50.0,
+      "drive": 50.0
+    }
+  },
+  {
+    "plugin_uri": "daw://builtin/velocity",
+    "category": "",
+    "name": "Even Out",
+    "params": {
+      "out_low": 72.0,
+      "out_high": 108.0
+    }
+  },
+  {
+    "plugin_uri": "daw://builtin/velocity",
+    "category": "",
+    "name": "Upside Down",
+    "params": {
+      "out_low": 127.0,
+      "out_high": 1.0
+    }
+  },
+  {
+    "plugin_uri": "daw://builtin/note_length",
+    "category": "",
+    "name": "Even 8ths",
+    "params": {}
+  },
+  {
+    "plugin_uri": "daw://builtin/note_length",
+    "category": "",
+    "name": "Staccato 16th",
+    "params": {
+      "length_sync": 1.0,
+      "gate_pct": 50.0
+    }
+  },
+  {
+    "plugin_uri": "daw://builtin/note_length",
+    "category": "",
+    "name": "Legato Quarter",
+    "params": {
+      "length_sync": 3.0,
+      "gate_pct": 105.0
+    }
+  },
+  {
+    "plugin_uri": "daw://builtin/note_length",
+    "category": "",
+    "name": "Whole Bar",
+    "params": {
+      "length_sync": 5.0
+    }
+  },
+  {
+    "plugin_uri": "daw://builtin/note_length",
+    "category": "",
+    "name": "Trigger 60 ms",
+    "params": {
+      "sync": 0.0,
+      "length_ms": 60.0
+    }
+  },
+  {
+    "plugin_uri": "daw://builtin/note_length",
+    "category": "",
+    "name": "On Release",
+    "params": {
+      "trigger": 1.0
+    }
+  },
+  {
     "plugin_uri": "daw://builtin/sampler",
     "category": "",
     "name": "Grand Piano",

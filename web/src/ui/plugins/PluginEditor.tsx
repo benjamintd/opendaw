@@ -5,6 +5,8 @@ import type { TimelineLink } from "../timelineLink";
 import { COLORS, mixRgb24 } from "../tokens";
 import { ArpEditor } from "./ArpEditor";
 import { ARP_GRAPH } from "./arpGraph";
+import { CHORD_GRAPH } from "./chordGraph";
+import { ChordEditor } from "./ChordEditor";
 import { COMP_GRAPH } from "./compGraph";
 import { CompEditor } from "./CompEditor";
 import { DELAY_GRAPH } from "./delayGraph";
@@ -25,15 +27,21 @@ import { LIMITER_GRAPH } from "./limiterGraph";
 import { LimiterEditor } from "./LimiterEditor";
 import { MOD_GRAPH } from "./modGraph";
 import { ModEditor } from "./ModEditor";
+import { NOTE_LENGTH_GRAPH } from "./noteLengthGraph";
+import { NoteLengthEditor } from "./NoteLengthEditor";
 import { PluginGraph } from "./PluginGraph";
 import { REVERB_GRAPH } from "./reverbGraph";
 import { SamplerEditor } from "./SamplerEditor";
+import { SCALE_GRAPH } from "./scaleGraph";
+import { ScaleEditor } from "./ScaleEditor";
 import { SpectrumEditor } from "./SpectrumEditor";
 import { SynthEditor } from "./SynthEditor";
 import { TAPE_GRAPH } from "./tapeGraph";
 import { TapeEditor } from "./TapeEditor";
 import { UTILITY_GRAPH } from "./utilityGraph";
 import { UtilityEditor } from "./UtilityEditor";
+import { VELOCITY_GRAPH } from "./velocityGraph";
+import { VelocityEditor } from "./VelocityEditor";
 import "./plugins.css";
 import "./fxEditors.css";
 
@@ -50,6 +58,10 @@ const GRAPHS: Readonly<Record<string, GraphSpec<string>>> = {
   "daw://builtin/filter": FILTER_GRAPH,
   "daw://builtin/tape": TAPE_GRAPH,
   "daw://builtin/arp": ARP_GRAPH,
+  "daw://builtin/chord": CHORD_GRAPH,
+  "daw://builtin/scale": SCALE_GRAPH,
+  "daw://builtin/velocity": VELOCITY_GRAPH,
+  "daw://builtin/note_length": NOTE_LENGTH_GRAPH,
 };
 
 /** Editors in files of their own. Those with a graph above also need its parameters. */
@@ -66,6 +78,10 @@ const EDITORS: Readonly<Record<string, React.FC<EditorProps>>> = {
   "daw://builtin/filter": FilterEditor,
   "daw://builtin/tape": TapeEditor,
   "daw://builtin/arp": ArpEditor,
+  "daw://builtin/chord": ChordEditor,
+  "daw://builtin/scale": ScaleEditor,
+  "daw://builtin/velocity": VelocityEditor,
+  "daw://builtin/note_length": NoteLengthEditor,
   "daw://builtin/spectrum": SpectrumEditor,
 };
 

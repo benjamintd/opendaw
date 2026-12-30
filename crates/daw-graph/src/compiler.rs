@@ -25,10 +25,11 @@ use daw_model::limits::{
     MIN_ROUTE_GAIN_DB, MIN_TIME_SIG_NUM, MIN_TRACK_GAIN_DB, VALID_TIME_SIG_DENS,
 };
 use daw_model::plugins::{
-    LIMITER_LATENCY_SAMPLES, URI_BUILTIN_ARP, URI_BUILTIN_COMP, URI_BUILTIN_DELAY,
-    URI_BUILTIN_DRIVE, URI_BUILTIN_DRUMS, URI_BUILTIN_EQ4, URI_BUILTIN_FILTER, URI_BUILTIN_GATE,
-    URI_BUILTIN_LIMITER, URI_BUILTIN_MOD, URI_BUILTIN_REVERB, URI_BUILTIN_SAMPLER,
-    URI_BUILTIN_SPECTRUM, URI_BUILTIN_SYNTH, URI_BUILTIN_TAPE, URI_BUILTIN_UTILITY, drum_pad,
+    LIMITER_LATENCY_SAMPLES, URI_BUILTIN_ARP, URI_BUILTIN_CHORD, URI_BUILTIN_COMP,
+    URI_BUILTIN_DELAY, URI_BUILTIN_DRIVE, URI_BUILTIN_DRUMS, URI_BUILTIN_EQ4, URI_BUILTIN_FILTER,
+    URI_BUILTIN_GATE, URI_BUILTIN_LIMITER, URI_BUILTIN_MOD, URI_BUILTIN_NOTE_LENGTH,
+    URI_BUILTIN_REVERB, URI_BUILTIN_SAMPLER, URI_BUILTIN_SCALE, URI_BUILTIN_SPECTRUM,
+    URI_BUILTIN_SYNTH, URI_BUILTIN_TAPE, URI_BUILTIN_UTILITY, URI_BUILTIN_VELOCITY, drum_pad,
     takes_sidechain,
 };
 use daw_model::{
@@ -158,6 +159,10 @@ fn classify_plugin(uri: &str) -> (BuiltinPluginKind, Option<&'static PluginDescr
         URI_BUILTIN_TAPE => (BuiltinPluginKind::Tape, find_builtin(uri), 0),
         URI_BUILTIN_SPECTRUM => (BuiltinPluginKind::Spectrum, find_builtin(uri), 0),
         URI_BUILTIN_ARP => (BuiltinPluginKind::Arp, find_builtin(uri), 0),
+        URI_BUILTIN_CHORD => (BuiltinPluginKind::Chord, find_builtin(uri), 0),
+        URI_BUILTIN_SCALE => (BuiltinPluginKind::Scale, find_builtin(uri), 0),
+        URI_BUILTIN_VELOCITY => (BuiltinPluginKind::Velocity, find_builtin(uri), 0),
+        URI_BUILTIN_NOTE_LENGTH => (BuiltinPluginKind::NoteLength, find_builtin(uri), 0),
         #[cfg(feature = "test-plugins")]
         URI_TEST_FIXED_LATENCY_64 => (BuiltinPluginKind::TestFixedLatency64, None, 64),
         _ => (BuiltinPluginKind::Unavailable, None, 0),
@@ -642,6 +647,10 @@ pub fn compile_into(
                         | BuiltinPluginKind::Sampler
                         | BuiltinPluginKind::Tape
                         | BuiltinPluginKind::Arp
+                        | BuiltinPluginKind::Chord
+                        | BuiltinPluginKind::Scale
+                        | BuiltinPluginKind::Velocity
+                        | BuiltinPluginKind::NoteLength
                 )
             {
                 pool_candidates.push((
@@ -682,7 +691,11 @@ pub fn compile_into(
             BuiltinPluginKind::Mod => (&mut next_mod_slot, MAX_MOD_INSTANCES),
             BuiltinPluginKind::Sampler => (&mut next_sampler_slot, MAX_SAMPLER_INSTANCES),
             BuiltinPluginKind::Tape => (&mut next_tape_slot, MAX_TAPE_INSTANCES),
-            BuiltinPluginKind::Arp => (&mut next_midi_fx_slot, MAX_MIDI_FX_INSTANCES),
+            BuiltinPluginKind::Arp
+            | BuiltinPluginKind::Chord
+            | BuiltinPluginKind::Scale
+            | BuiltinPluginKind::Velocity
+            | BuiltinPluginKind::NoteLength => (&mut next_midi_fx_slot, MAX_MIDI_FX_INSTANCES),
             _ => continue,
         };
         if usize::from(*next_slot) < max {

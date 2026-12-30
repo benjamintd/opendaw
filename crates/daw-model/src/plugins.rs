@@ -108,6 +108,10 @@ pub const URI_BUILTIN_FILTER: &str = "daw://builtin/filter";
 pub const URI_BUILTIN_TAPE: &str = "daw://builtin/tape";
 pub const URI_BUILTIN_SPECTRUM: &str = "daw://builtin/spectrum";
 pub const URI_BUILTIN_ARP: &str = "daw://builtin/arp";
+pub const URI_BUILTIN_CHORD: &str = "daw://builtin/chord";
+pub const URI_BUILTIN_SCALE: &str = "daw://builtin/scale";
+pub const URI_BUILTIN_VELOCITY: &str = "daw://builtin/velocity";
+pub const URI_BUILTIN_NOTE_LENGTH: &str = "daw://builtin/note_length";
 
 /// Exact delay of `daw://builtin/limiter`: its lookahead.
 pub const LIMITER_LATENCY_SAMPLES: u32 = 64;
@@ -393,6 +397,75 @@ pub mod arp_velocity {
     pub const INPUT: u32 = 0;
     pub const FIXED: u32 = 1;
     pub const ACCENT: u32 = 2;
+}
+
+pub mod chord_params {
+    /// The other shifts follow. A shift of 0 is off.
+    pub const SHIFT_1: u32 = 1;
+    pub const SHIFT_2: u32 = 2;
+    pub const SHIFT_3: u32 = 3;
+    pub const SHIFT_4: u32 = 4;
+    pub const SHIFT_5: u32 = 5;
+    pub const VEL_SCALE_PCT: u32 = 6;
+    pub const STRUM_MS: u32 = 7;
+}
+
+/// Notes that a chord adds to each note.
+pub const CHORD_VOICES: usize = 5;
+
+pub mod scale_params {
+    pub const ROOT: u32 = 1;
+    pub const SCALE: u32 = 2;
+    pub const MODE: u32 = 3;
+    pub const TRANSPOSE_ST: u32 = 4;
+}
+
+/// Values of `scale_params::MODE`.
+pub mod scale_mode {
+    pub const SNAP_DOWN: u32 = 0;
+    pub const SNAP_UP: u32 = 1;
+    pub const FOLD: u32 = 2;
+    pub const FILTER: u32 = 3;
+}
+
+/// The notes of each value of `scale_params::SCALE`: bit `i` is `i` semitones above the root.
+/// `web/src/audio/shared/midiFx.ts` has the same table.
+pub const SCALE_MASKS: [u16; 10] = [
+    0b1010_1011_0101, // Major
+    0b0101_1010_1101, // Minor
+    0b0110_1010_1101, // Dorian
+    0b0101_1010_1011, // Phrygian
+    0b1010_1101_0101, // Lydian
+    0b0110_1011_0101, // Mixolydian
+    0b0010_1001_0101, // Major pentatonic
+    0b0100_1010_1001, // Minor pentatonic
+    0b0100_1110_1001, // Blues
+    0b1001_1010_1101, // Harmonic minor
+];
+
+pub mod velocity_params {
+    pub const OUT_LOW: u32 = 1;
+    pub const OUT_HIGH: u32 = 2;
+    pub const DRIVE: u32 = 3;
+    pub const RANDOM: u32 = 4;
+    pub const FIXED_MODE: u32 = 5;
+}
+
+pub mod note_length_params {
+    pub const SYNC: u32 = 1;
+    pub const LENGTH_SYNC: u32 = 2;
+    pub const LENGTH_MS: u32 = 3;
+    pub const GATE_PCT: u32 = 4;
+    pub const TRIGGER: u32 = 5;
+}
+
+/// Length of each value of `note_length_params::LENGTH_SYNC` in quarter notes.
+pub const NOTE_LENGTH_BEATS: [f64; 6] = [0.125, 0.25, 0.5, 1.0, 2.0, 4.0];
+
+/// Values of `note_length_params::TRIGGER`.
+pub mod note_trigger {
+    pub const NOTE_ON: u32 = 0;
+    pub const NOTE_OFF: u32 = 1;
 }
 
 pub mod tape_params {
@@ -1703,6 +1776,247 @@ const ARP_PARAMS: &[ParamDescriptor] = &[
     ),
 ];
 
+const PITCH_CLASSES: &[Cow<'static, str>] = &[
+    Cow::Borrowed("C"),
+    Cow::Borrowed("C#"),
+    Cow::Borrowed("D"),
+    Cow::Borrowed("D#"),
+    Cow::Borrowed("E"),
+    Cow::Borrowed("F"),
+    Cow::Borrowed("F#"),
+    Cow::Borrowed("G"),
+    Cow::Borrowed("G#"),
+    Cow::Borrowed("A"),
+    Cow::Borrowed("A#"),
+    Cow::Borrowed("B"),
+];
+
+const SCALES: &[Cow<'static, str>] = &[
+    Cow::Borrowed("Major"),
+    Cow::Borrowed("Minor"),
+    Cow::Borrowed("Dorian"),
+    Cow::Borrowed("Phrygian"),
+    Cow::Borrowed("Lydian"),
+    Cow::Borrowed("Mixolydian"),
+    Cow::Borrowed("Pent Maj"),
+    Cow::Borrowed("Pent Min"),
+    Cow::Borrowed("Blues"),
+    Cow::Borrowed("Harmonic Min"),
+];
+
+const SCALE_MODES: &[Cow<'static, str>] = &[
+    Cow::Borrowed("Snap Down"),
+    Cow::Borrowed("Snap Up"),
+    Cow::Borrowed("Fold"),
+    Cow::Borrowed("Filter"),
+];
+
+const NOTE_LENGTHS: &[Cow<'static, str>] = &[
+    Cow::Borrowed("1/32"),
+    Cow::Borrowed("1/16"),
+    Cow::Borrowed("1/8"),
+    Cow::Borrowed("1/4"),
+    Cow::Borrowed("1/2"),
+    Cow::Borrowed("1/1"),
+];
+
+const NOTE_TRIGGERS: &[Cow<'static, str>] = &[Cow::Borrowed("Note On"), Cow::Borrowed("Note Off")];
+
+const CHORD_PARAMS: &[ParamDescriptor] = &[
+    param(
+        chord_params::SHIFT_1,
+        "shift_1",
+        "Voice 1",
+        ParamUnit::Linear,
+        -24.0,
+        24.0,
+        4.0,
+        Some(1.0),
+    ),
+    param(
+        chord_params::SHIFT_2,
+        "shift_2",
+        "Voice 2",
+        ParamUnit::Linear,
+        -24.0,
+        24.0,
+        7.0,
+        Some(1.0),
+    ),
+    param(
+        chord_params::SHIFT_3,
+        "shift_3",
+        "Voice 3",
+        ParamUnit::Linear,
+        -24.0,
+        24.0,
+        0.0,
+        Some(1.0),
+    ),
+    param(
+        chord_params::SHIFT_4,
+        "shift_4",
+        "Voice 4",
+        ParamUnit::Linear,
+        -24.0,
+        24.0,
+        0.0,
+        Some(1.0),
+    ),
+    param(
+        chord_params::SHIFT_5,
+        "shift_5",
+        "Voice 5",
+        ParamUnit::Linear,
+        -24.0,
+        24.0,
+        0.0,
+        Some(1.0),
+    ),
+    param(
+        chord_params::VEL_SCALE_PCT,
+        "vel_scale_pct",
+        "Voice Velocity",
+        ParamUnit::Percent,
+        1.0,
+        200.0,
+        100.0,
+        Some(1.0),
+    ),
+    param(
+        chord_params::STRUM_MS,
+        "strum_ms",
+        "Strum",
+        ParamUnit::Ms,
+        0.0,
+        80.0,
+        0.0,
+        None,
+    ),
+];
+
+const SCALE_PARAMS: &[ParamDescriptor] = &[
+    enum_param(scale_params::ROOT, "root", "Root", PITCH_CLASSES, 0),
+    enum_param(scale_params::SCALE, "scale", "Scale", SCALES, 0),
+    enum_param(
+        scale_params::MODE,
+        "mode",
+        "Mode",
+        SCALE_MODES,
+        scale_mode::SNAP_DOWN,
+    ),
+    param(
+        scale_params::TRANSPOSE_ST,
+        "transpose_st",
+        "Transpose",
+        ParamUnit::Linear,
+        -24.0,
+        24.0,
+        0.0,
+        Some(1.0),
+    ),
+];
+
+const VELOCITY_PARAMS: &[ParamDescriptor] = &[
+    param(
+        velocity_params::OUT_LOW,
+        "out_low",
+        "Lowest Velocity",
+        ParamUnit::Linear,
+        1.0,
+        127.0,
+        1.0,
+        Some(1.0),
+    ),
+    param(
+        velocity_params::OUT_HIGH,
+        "out_high",
+        "Highest Velocity",
+        ParamUnit::Linear,
+        1.0,
+        127.0,
+        127.0,
+        Some(1.0),
+    ),
+    param(
+        velocity_params::DRIVE,
+        "drive",
+        "Drive",
+        ParamUnit::Percent,
+        -100.0,
+        100.0,
+        0.0,
+        Some(1.0),
+    ),
+    param(
+        velocity_params::RANDOM,
+        "random",
+        "Random",
+        ParamUnit::Linear,
+        0.0,
+        64.0,
+        0.0,
+        Some(1.0),
+    ),
+    param(
+        velocity_params::FIXED_MODE,
+        "fixed_mode",
+        "Fixed",
+        ParamUnit::Bool,
+        0.0,
+        1.0,
+        0.0,
+        Some(1.0),
+    ),
+];
+
+const NOTE_LENGTH_PARAMS: &[ParamDescriptor] = &[
+    param(
+        note_length_params::SYNC,
+        "sync",
+        "Sync",
+        ParamUnit::Bool,
+        0.0,
+        1.0,
+        1.0,
+        Some(1.0),
+    ),
+    enum_param(
+        note_length_params::LENGTH_SYNC,
+        "length_sync",
+        "Synced Length",
+        NOTE_LENGTHS,
+        2,
+    ),
+    param(
+        note_length_params::LENGTH_MS,
+        "length_ms",
+        "Length",
+        ParamUnit::Ms,
+        10.0,
+        4000.0,
+        250.0,
+        None,
+    ),
+    param(
+        note_length_params::GATE_PCT,
+        "gate_pct",
+        "Gate",
+        ParamUnit::Percent,
+        10.0,
+        200.0,
+        100.0,
+        None,
+    ),
+    enum_param(
+        note_length_params::TRIGGER,
+        "trigger",
+        "Trigger",
+        NOTE_TRIGGERS,
+        note_trigger::NOTE_ON,
+    ),
+];
+
 /// Canonical v0.1 built-in studio plugin registry (single source of truth across all crates).
 pub const BUILTIN_PLUGINS: &[PluginDescriptor] = &[
     PluginDescriptor {
@@ -1816,6 +2130,34 @@ pub const BUILTIN_PLUGINS: &[PluginDescriptor] = &[
         category: PluginCategory::MidiEffect,
         latency_samples: 0,
         params: Cow::Borrowed(ARP_PARAMS),
+    },
+    PluginDescriptor {
+        uri: Cow::Borrowed(URI_BUILTIN_CHORD),
+        name: Cow::Borrowed("Chord"),
+        category: PluginCategory::MidiEffect,
+        latency_samples: 0,
+        params: Cow::Borrowed(CHORD_PARAMS),
+    },
+    PluginDescriptor {
+        uri: Cow::Borrowed(URI_BUILTIN_SCALE),
+        name: Cow::Borrowed("Scale"),
+        category: PluginCategory::MidiEffect,
+        latency_samples: 0,
+        params: Cow::Borrowed(SCALE_PARAMS),
+    },
+    PluginDescriptor {
+        uri: Cow::Borrowed(URI_BUILTIN_VELOCITY),
+        name: Cow::Borrowed("Velocity"),
+        category: PluginCategory::MidiEffect,
+        latency_samples: 0,
+        params: Cow::Borrowed(VELOCITY_PARAMS),
+    },
+    PluginDescriptor {
+        uri: Cow::Borrowed(URI_BUILTIN_NOTE_LENGTH),
+        name: Cow::Borrowed("Note Length"),
+        category: PluginCategory::MidiEffect,
+        latency_samples: 0,
+        params: Cow::Borrowed(NOTE_LENGTH_PARAMS),
     },
 ];
 

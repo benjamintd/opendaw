@@ -38,6 +38,8 @@ export interface TestParam {
 export interface TestInstrument {
   /** The parameters of an arpeggiator ahead of the sampler of track 0. */
   arp?: TestParam[];
+  /** The MIDI effects ahead of the sampler of track 0, by `BuiltinPluginKind`. */
+  midiFx?: { kind: number; params: TestParam[] }[];
   samplers?: { track: number; pack?: number; automatedPacks?: number[] }[];
   drums?: { kit: number; pads: { pad: number; asset: string; frames: number; channels: 1 | 2 }[] };
   notes: { track: number; pitch: number; velocity: number }[];
@@ -59,7 +61,8 @@ export function encodeGraph(
         kind: 13, // `Sampler`, `sampler_params::PACK`
         params: [{ param: 6, value: s.pack ?? 0, automation: s.automatedPacks }],
       }));
-  if (instrument?.arp) plugins.unshift({ track: 0, kind: ARP_KIND, params: instrument.arp });
+  const midiFx = instrument?.midiFx ?? (instrument?.arp ? [{ kind: ARP_KIND, params: instrument.arp }] : []);
+  plugins.unshift(...midiFx.map((fx) => ({ track: 0, ...fx })));
   const params = plugins.flatMap((p) => p.params);
   const lanes = plugins.flatMap((p, plugin) =>
     p.params.flatMap(({ automation, param }) => (automation ? [{ plugin, param, values: automation }] : [])),
@@ -94,7 +97,7 @@ export function encodeGraph(
     v.setUint16(at + 64, i, true);
     out[at + 66] = master ? 2 : 0;
     out[at + 67] = 1;
-    out[at + 68] = plugins[plugin]?.kind === ARP_KIND ? 1 : 0;
+    out[at + 68] = i === 0 ? (1 << midiFx.length) - 1 : 0;
     at += TRACK_BYTES;
   });
   for (const c of sorted) {

@@ -269,6 +269,21 @@
       "sha256": "c73cd093346f3f527e8647c2bb8e74b6e92a009054e8ac700d4fb4512a05dc4f",
       "song_state_file": "midi_fx.song.json",
       "start_sample": 0
+    },
+    {
+      "assets": [],
+      "compiled_graph_file": "midi_fx_suite.dgrf",
+      "debug_assert_finite": true,
+      "description": "Chord, scale, velocity and note length in chains (ADR 0019, phase 2)",
+      "end_sample": 72000,
+      "expected_nan_guard_faults": 0,
+      "layout": "planar_stereo_f32_le",
+      "name": "midi_fx_suite",
+      "pdc_master_latency": 0,
+      "requires_test_plugins": false,
+      "sha256": "9f2592b8f193e14d0c9f7b67ecf35b63bab1b44958afe473566c33f68ca5f059",
+      "song_state_file": "midi_fx_suite.song.json",
+      "start_sample": 0
     }
   ],
   "hash_algorithm": "sha256_planar_stereo_f32_le_canonical_zero",

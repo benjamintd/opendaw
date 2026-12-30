@@ -6,6 +6,7 @@
 
 use crate::arp::ArpNode;
 use crate::auto_filter::FilterNode;
+use crate::chord::ChordNode;
 use crate::comp::CompNode;
 use crate::delay::DelayNode;
 use crate::drive::DriveNode;
@@ -28,9 +29,12 @@ use crate::modulation::ModNode;
 use crate::node::DspNode;
 #[cfg(feature = "test-plugins")]
 use crate::node::test_plugins::FixedLatency64Node;
+use crate::note_length::NoteLengthNode;
 use crate::pdc::PdcPool;
+use crate::scale::ScaleNode;
 use crate::tape::TapeNode;
 use crate::utility::UtilityNode;
+use crate::velocity::VelocityNode;
 use daw_graph::{
     AutomationTargetKind, BuiltinPluginKind, CompiledAutomationLane, CompiledClip, CompiledGraph,
     CompiledNote, CompiledPlugin, CompiledRoute, CompiledSidechain, CompiledTrack, GraphCodecError,
@@ -58,7 +62,7 @@ pub const MAX_PARAM_OVERRIDES: usize = 256;
 pub const MAX_NOTE_ONS_PER_QUANTUM: usize = 64;
 
 /// One more than the highest `BuiltinPluginKind`.
-const PLUGIN_KINDS: usize = 18;
+const PLUGIN_KINDS: usize = 22;
 
 /// Notes of all tracks on their way to the first MIDI effect, in one quantum.
 const MAX_QUEUED_MIDI_EVENTS: usize = 2 * MAX_MIDI_EVENTS_PER_QUANTUM;
@@ -282,10 +286,39 @@ struct HeldNote {
 struct MidiChain {
     track_id: EntityId,
     track_idx: usize,
-    effects: [Option<EntityId>; MAX_PLUGINS_PER_TRACK],
+    effects: [Option<(EntityId, BuiltinPluginKind)>; MAX_PLUGINS_PER_TRACK],
     instrument_id: EntityId,
     instrument_kind: BuiltinPluginKind,
     sounding: DownstreamNoteTracker,
+}
+
+/// Runs `$body` with the DSP pool of a MIDI effect. Other kinds are skipped.
+macro_rules! with_midi_pool {
+    ($engine:expr, $kind:expr, $pool:ident => $body:expr) => {
+        match $kind {
+            BuiltinPluginKind::Arp => {
+                let $pool = &mut *$engine.arp_pool;
+                $body
+            }
+            BuiltinPluginKind::Chord => {
+                let $pool = &mut *$engine.chord_pool;
+                $body
+            }
+            BuiltinPluginKind::Scale => {
+                let $pool = &mut *$engine.scale_pool;
+                $body
+            }
+            BuiltinPluginKind::Velocity => {
+                let $pool = &mut *$engine.velocity_pool;
+                $body
+            }
+            BuiltinPluginKind::NoteLength => {
+                let $pool = &mut *$engine.note_length_pool;
+                $body
+            }
+            _ => {}
+        }
+    };
 }
 
 /// Runs `$body` with the DSP pool of a plugin kind, or yields `$unavailable`.
@@ -350,6 +383,22 @@ macro_rules! with_pool {
             }
             BuiltinPluginKind::Arp => {
                 let $pool = &mut *$engine.arp_pool;
+                $body
+            }
+            BuiltinPluginKind::Chord => {
+                let $pool = &mut *$engine.chord_pool;
+                $body
+            }
+            BuiltinPluginKind::Scale => {
+                let $pool = &mut *$engine.scale_pool;
+                $body
+            }
+            BuiltinPluginKind::Velocity => {
+                let $pool = &mut *$engine.velocity_pool;
+                $body
+            }
+            BuiltinPluginKind::NoteLength => {
+                let $pool = &mut *$engine.note_length_pool;
                 $body
             }
             #[cfg(feature = "test-plugins")]
@@ -513,6 +562,10 @@ pub struct AudioEngine {
     filter_pool: Box<EntityPool<FilterNode, MAX_TOTAL_PLUGINS>>,
     tape_pool: Box<EntityPool<TapeNode, MAX_TAPE_INSTANCES>>,
     arp_pool: Box<EntityPool<ArpNode, MAX_MIDI_FX_INSTANCES>>,
+    chord_pool: Box<EntityPool<ChordNode, MAX_MIDI_FX_INSTANCES>>,
+    scale_pool: Box<EntityPool<ScaleNode, MAX_MIDI_FX_INSTANCES>>,
+    velocity_pool: Box<EntityPool<VelocityNode, MAX_MIDI_FX_INSTANCES>>,
+    note_length_pool: Box<EntityPool<NoteLengthNode, MAX_MIDI_FX_INSTANCES>>,
     #[cfg(feature = "test-plugins")]
     fixed_lat64_pool: Box<EntityPool<FixedLatency64Node, MAX_TEST_FIXED_LATENCY_INSTANCES>>,
 
@@ -597,6 +650,10 @@ impl AudioEngine {
         let filter_pool = EntityPool::new_boxed_with(init_default_in_place::<FilterNode>);
         let tape_pool = EntityPool::new_boxed_with(init_default_in_place::<TapeNode>);
         let arp_pool = EntityPool::new_boxed_with(init_default_in_place::<ArpNode>);
+        let chord_pool = EntityPool::new_boxed_with(init_default_in_place::<ChordNode>);
+        let scale_pool = EntityPool::new_boxed_with(init_default_in_place::<ScaleNode>);
+        let velocity_pool = EntityPool::new_boxed_with(init_default_in_place::<VelocityNode>);
+        let note_length_pool = EntityPool::new_boxed_with(init_default_in_place::<NoteLengthNode>);
         #[cfg(feature = "test-plugins")]
         let fixed_lat64_pool = EntityPool::new_boxed_with(init_fixed_lat64_in_place);
 
@@ -635,6 +692,10 @@ impl AudioEngine {
             ptr::addr_of_mut!((*dst).filter_pool).write(filter_pool);
             ptr::addr_of_mut!((*dst).tape_pool).write(tape_pool);
             ptr::addr_of_mut!((*dst).arp_pool).write(arp_pool);
+            ptr::addr_of_mut!((*dst).chord_pool).write(chord_pool);
+            ptr::addr_of_mut!((*dst).scale_pool).write(scale_pool);
+            ptr::addr_of_mut!((*dst).velocity_pool).write(velocity_pool);
+            ptr::addr_of_mut!((*dst).note_length_pool).write(note_length_pool);
             #[cfg(feature = "test-plugins")]
             ptr::addr_of_mut!((*dst).fixed_lat64_pool).write(fixed_lat64_pool);
             ptr::addr_of_mut!((*dst).plugin_pool_slot).write([None; MAX_TOTAL_PLUGINS]);
@@ -817,6 +878,10 @@ impl AudioEngine {
         self.filter_pool.reset_all();
         self.tape_pool.reset_all();
         self.arp_pool.reset_all();
+        self.chord_pool.reset_all();
+        self.scale_pool.reset_all();
+        self.velocity_pool.reset_all();
+        self.note_length_pool.reset_all();
         self.held_notes.fill(None);
         self.midi_chains.fill(None);
         self.midi_queue_len = 0;
@@ -849,6 +914,10 @@ impl AudioEngine {
         self.filter_pool.reset_all();
         self.tape_pool.reset_all();
         self.arp_pool.reset_all();
+        self.chord_pool.reset_all();
+        self.scale_pool.reset_all();
+        self.velocity_pool.reset_all();
+        self.note_length_pool.reset_all();
         self.held_notes.fill(None);
         self.midi_chains.fill(None);
         self.midi_queue_len = 0;
@@ -1081,8 +1150,11 @@ impl AudioEngine {
                 .map(|s| s.was_active);
 
             let is_active = !plugin.effective_bypass;
-            // Nothing to fade: `reconcile_midi_chains` ends the notes of a MIDI effect.
-            let immediate_hydrate = immediate_hydrate || plugin.builtin_kind.is_midi_effect();
+            // Nothing to fade, and it must not forget its notes: `reconcile_midi_chains` ends
+            // those, and `run_midi_effects` sets the parameters.
+            let is_midi_effect = plugin.builtin_kind.is_midi_effect();
+            let hydrate_existing = immediate_hydrate && !is_midi_effect;
+            let immediate_hydrate = immediate_hydrate || is_midi_effect;
 
             let existing_slot: Option<usize> = with_pool!(
                 self, plugin.builtin_kind, pool => pool.find_slot(plugin.plugin_id), None
@@ -1097,7 +1169,7 @@ impl AudioEngine {
                         needs_immediate_hydrate[p_idx] = true;
                     } else {
                         self.plugin_transitions[p_idx] = PluginTransition::SteadyActive;
-                        if immediate_hydrate {
+                        if hydrate_existing {
                             needs_immediate_hydrate[p_idx] = true;
                         }
                     }
@@ -1847,10 +1919,12 @@ impl AudioEngine {
             let Some(chain) = self.compiled_midi_chain(g_idx, t_idx) else {
                 continue;
             };
-            for id in chain.effects.iter().flatten() {
-                if let Some(slot) = self.arp_pool.find_slot(*id) {
-                    self.arp_pool.items[slot].reset();
-                }
+            for &(id, kind) in chain.effects.iter().flatten() {
+                with_midi_pool!(self, kind, pool => {
+                    if let Some(slot) = pool.find_slot(id) {
+                        pool.items[slot].reset();
+                    }
+                });
             }
             if let Some(free) = self.midi_chains.iter_mut().find(|c| c.is_none()) {
                 *free = Some(chain);
@@ -1864,7 +1938,8 @@ impl AudioEngine {
         let instrument = &graph.plugins[graph.track_instrument(track)?];
         let mut effects = [None; MAX_PLUGINS_PER_TRACK];
         for (effect, p_idx) in effects.iter_mut().zip(graph.track_midi_fx(track)) {
-            *effect = Some(graph.plugins[p_idx].plugin_id);
+            let plugin = &graph.plugins[p_idx];
+            *effect = Some((plugin.plugin_id, plugin.builtin_kind));
         }
         effects[0]?;
         Some(MidiChain {
@@ -1888,9 +1963,6 @@ impl AudioEngine {
         auto_sample: u64,
     ) {
         let first_cut = core::mem::take(&mut self.midi_cut);
-        let graph = &self.graphs[g_idx];
-        let beats_per_bar =
-            4.0 * f64::from(graph.time_sig_num.max(1)) / f64::from(graph.time_sig_den.max(1));
         for i in 0..self.midi_chains.len() {
             let Some(mut chain) = self.midi_chains[i] else {
                 continue;
@@ -1920,78 +1992,135 @@ impl AudioEngine {
                 cut.latched |= is_muted;
                 self.end_generated_notes(&mut chain, seg.offset as u8, cut.song, cut.live);
 
-                let [input, _] = &mut *self.midi_bufs;
-                input.clear();
-                for (track_id, event) in &self.midi_queue[..self.midi_queue_len] {
-                    let offset = usize::from(event.offset);
-                    if *track_id == chain.track_id
-                        && (seg.offset..seg.offset + seg.len).contains(&offset)
-                    {
-                        input.push(*event);
-                    }
-                }
-
-                let (bpm, beat) = tempo_at(self.graphs[g_idx].tempo_segments(), seg.start_sample);
-                for p_idx in effects.clone() {
-                    let Some(slot) = self.plugin_pool_slot[p_idx] else {
-                        continue;
-                    };
-                    let block = MidiBlock {
-                        offset: seg.offset as u8,
-                        len: seg.len as u8,
-                        bpm,
-                        beat: is_playing.then_some(beat),
-                        beats_per_bar,
-                        cut,
-                        seed: seed_of(self.graphs[g_idx].plugins[p_idx].plugin_id),
-                    };
-                    let [input, output] = &mut *self.midi_bufs;
-                    output.clear();
-                    self.arp_pool.items[usize::from(slot)].process_midi(
-                        &block,
-                        input.as_slice(),
-                        output,
-                        &mut self.next_note_id,
-                    );
-                    self.midi_bufs.swap(0, 1);
-                }
-
-                for e in 0..self.midi_bufs[0].as_slice().len() {
-                    let event = self.midi_bufs[0].as_slice()[e];
-                    self.play_generated_note(&mut chain, event);
-                }
+                self.run_midi_segment(g_idx, &mut chain, effects.clone(), *seg, is_playing, cut);
             }
             self.midi_chains[i] = Some(chain);
         }
         self.midi_queue_len = 0;
     }
 
+    fn run_midi_segment(
+        &mut self,
+        g_idx: usize,
+        chain: &mut MidiChain,
+        effects: impl Iterator<Item = usize>,
+        seg: PlaybackSegment,
+        is_playing: bool,
+        cut: MidiCut,
+    ) {
+        let [input, _] = &mut *self.midi_bufs;
+        input.clear();
+        for (track_id, event) in &self.midi_queue[..self.midi_queue_len] {
+            let offset = usize::from(event.offset);
+            if *track_id == chain.track_id && (seg.offset..seg.offset + seg.len).contains(&offset) {
+                input.push(*event);
+            }
+        }
+
+        let graph = &self.graphs[g_idx];
+        let beats_per_bar =
+            4.0 * f64::from(graph.time_sig_num.max(1)) / f64::from(graph.time_sig_den.max(1));
+        for p_idx in effects {
+            let Some(slot) = self.plugin_pool_slot[p_idx].map(usize::from) else {
+                continue;
+            };
+            let plugin = self.graphs[g_idx].plugins[p_idx];
+            // The arpeggiator takes the tempo and the parameters at the start of the quantum, as
+            // its renders always did. For the others it does not matter where the quanta begin.
+            let is_exact = is_playing && plugin.builtin_kind != BuiltinPluginKind::Arp;
+            let is_moving = is_exact && self.has_moving_params(g_idx, p_idx, plugin.plugin_id);
+            self.midi_bufs[1].clear();
+            let mut first = 0;
+            let mut rest = seg;
+            let mut cut = cut;
+            while rest.len > 0 {
+                if is_moving {
+                    let at = rest.start_sample.clamp(0, MAX_SONG_SAMPLES as i64) as u64;
+                    self.push_plugin_params(g_idx, p_idx, slot, at, true);
+                }
+                let tempo_segments = self.graphs[g_idx].tempo_segments();
+                let events = &self.midi_bufs[0].as_slice()[first..];
+                let mut len = rest.len;
+                if is_exact {
+                    let next = tempo_segments
+                        .partition_point(|s| s.start_sample as i64 <= rest.start_sample);
+                    if let Some(next) = tempo_segments.get(next) {
+                        let until = next.start_sample as i64 - rest.start_sample;
+                        len = until.min(len as i64) as usize;
+                    }
+                }
+                if is_moving {
+                    let mut offsets = events.iter().map(|e| usize::from(e.offset));
+                    if let Some(next) = offsets.find(|&o| o > rest.offset) {
+                        len = len.min(next - rest.offset);
+                    }
+                }
+                let end = rest.offset + len;
+                let last = first + events.partition_point(|e| usize::from(e.offset) < end);
+                let (bpm, beat) = tempo_at(tempo_segments, rest.start_sample);
+                let block = MidiBlock {
+                    offset: rest.offset as u8,
+                    len: len as u8,
+                    bpm,
+                    beat: is_playing.then_some(beat),
+                    song_sample: is_playing.then_some(rest.start_sample),
+                    beats_per_bar,
+                    cut: core::mem::take(&mut cut),
+                    seed: seed_of(plugin.plugin_id),
+                };
+                let [input, output] = &mut *self.midi_bufs;
+                with_midi_pool!(self, plugin.builtin_kind, pool => {
+                    pool.items[slot].process_midi(
+                        &block,
+                        &input.as_slice()[first..last],
+                        output,
+                        &mut self.next_note_id,
+                    );
+                });
+                first = last;
+                rest.offset = end;
+                rest.start_sample += len as i64;
+                rest.len -= len;
+            }
+            self.midi_bufs.swap(0, 1);
+        }
+
+        for e in 0..self.midi_bufs[0].as_slice().len() {
+            let event = self.midi_bufs[0].as_slice()[e];
+            self.play_generated_note(chain, event);
+        }
+    }
+
     /// Sends what comes out of the last MIDI effect to the instrument.
     fn play_generated_note(&mut self, chain: &mut MidiChain, event: MidiEvent) {
         match event.kind {
-            NoteEvent::On { note_id, .. } => {
+            NoteEvent::On { note_id, pitch, .. } => {
                 if chain.sounding.is_full()
                     && let Some(oldest) = chain.sounding.oldest()
                 {
-                    chain.sounding.end(oldest);
-                    self.send_generated(chain, event.offset, NoteEvent::Off { note_id: oldest });
+                    self.end_generated_note(chain, oldest, event.offset);
                 }
                 self.make_room_for_voice();
-                chain.sounding.start(note_id, event.live);
+                let restrikes = chain.instrument_kind == BuiltinPluginKind::Sampler;
+                chain.sounding.start(note_id, pitch, event.live, restrikes);
+                self.send_generated(chain, event.offset, event.kind);
             }
-            NoteEvent::Off { note_id } => {
-                if !chain.sounding.end(note_id) {
-                    return;
-                }
-            }
+            NoteEvent::Off { note_id } => self.end_generated_note(chain, note_id, event.offset),
         }
-        self.send_generated(chain, event.offset, event.kind);
+    }
+
+    fn end_generated_note(&mut self, chain: &mut MidiChain, note_id: u32, offset: u8) {
+        if let Some(voice) = chain.sounding.end(note_id) {
+            self.send_generated(chain, offset, NoteEvent::Off { note_id: voice });
+        }
     }
 
     fn end_generated_notes(&mut self, chain: &mut MidiChain, offset: u8, song: bool, live: bool) {
-        while let Some(note_id) = chain.sounding.take(song, live) {
+        let mut sounding = chain.sounding;
+        sounding.end_all(song, live, |note_id| {
             self.send_generated(chain, offset, NoteEvent::Off { note_id });
-        }
+        });
+        chain.sounding = sounding;
     }
 
     fn send_generated(&mut self, chain: &MidiChain, offset: u8, event: NoteEvent) {

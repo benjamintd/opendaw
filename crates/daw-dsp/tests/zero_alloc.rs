@@ -11,11 +11,13 @@ use daw_dsp::{AudioEngine, EngineConfig, ParamOverrideTarget, QuantumTransport, 
 use daw_graph::{CompileOptions, CompiledClip, CompiledGraph, compile_into, encode_graph_into};
 use daw_model::limits::{CANONICAL_SAMPLE_RATE_HZ, RENDER_QUANTUM_SAMPLES};
 use daw_model::plugins::{
-    URI_BUILTIN_ARP, URI_BUILTIN_COMP, URI_BUILTIN_DELAY, URI_BUILTIN_DRIVE, URI_BUILTIN_DRUMS,
-    URI_BUILTIN_EQ4, URI_BUILTIN_FILTER, URI_BUILTIN_GATE, URI_BUILTIN_LIMITER, URI_BUILTIN_MOD,
-    URI_BUILTIN_REVERB, URI_BUILTIN_SAMPLER, URI_BUILTIN_SPECTRUM, URI_BUILTIN_SYNTH,
-    URI_BUILTIN_TAPE, URI_BUILTIN_UTILITY, arp_params, delay_params, drive_params, drum_params,
-    eq4_params, filter_params, mod_params, tape_params, utility_params,
+    URI_BUILTIN_ARP, URI_BUILTIN_CHORD, URI_BUILTIN_COMP, URI_BUILTIN_DELAY, URI_BUILTIN_DRIVE,
+    URI_BUILTIN_DRUMS, URI_BUILTIN_EQ4, URI_BUILTIN_FILTER, URI_BUILTIN_GATE, URI_BUILTIN_LIMITER,
+    URI_BUILTIN_MOD, URI_BUILTIN_NOTE_LENGTH, URI_BUILTIN_REVERB, URI_BUILTIN_SAMPLER,
+    URI_BUILTIN_SCALE, URI_BUILTIN_SPECTRUM, URI_BUILTIN_SYNTH, URI_BUILTIN_TAPE,
+    URI_BUILTIN_UTILITY, URI_BUILTIN_VELOCITY, arp_params, chord_params, delay_params,
+    drive_params, drum_params, eq4_params, filter_params, mod_params, tape_params, utility_params,
+    velocity_params,
 };
 use daw_model::{
     AssetHash, AudioAsset, AudioCodec, AutomationCurve, AutomationPoint, AutomationTarget, Clip,
@@ -516,6 +518,34 @@ fn build_rich_song(alt_topology: bool) -> (SongState, EntityId, EntityId, Entity
         }
     }
 
+    // The other MIDI effects around the first one, in another order after a swap.
+    for (n, (uri, rank, other_rank)) in (92u8..).zip([
+        (URI_BUILTIN_SCALE, "9", "B"),
+        (URI_BUILTIN_CHORD, "9k", "8"),
+        (URI_BUILTIN_VELOCITY, "B", "9"),
+        (URI_BUILTIN_NOTE_LENGTH, "C", "7"),
+    ]) {
+        plugins.insert(
+            id(n),
+            PluginInstance {
+                track_id: id(50),
+                slot_rank: Rank::new(if alt_topology { other_rank } else { rank }).unwrap(),
+                plugin_uri: uri.into(),
+                bypass: false,
+                deleted: false,
+                sidechain_track_id: None,
+                sidechain_pre_fader: false,
+            },
+        );
+    }
+    for (n, param, value) in [
+        (93, chord_params::STRUM_MS, 7.0),
+        (93, chord_params::SHIFT_3, 12.0),
+        (94, velocity_params::RANDOM, 30.0),
+    ] {
+        plugin_params.insert((id(n), param), FiniteF32::new(value).unwrap());
+    }
+
     let kit = id(73 + if alt_topology { 5 } else { 0 });
     plugin_params.insert((kit, drum_params::KIT), FiniteF32::new(1.0).unwrap());
     let sample = asset_hash(90);
@@ -694,7 +724,7 @@ fn main() {
     assert!(most_voices >= 20, "the gate must play notes: {most_voices}");
     assert!(
         most_generated >= 20,
-        "the arpeggiators must play: {most_generated}"
+        "the MIDI effects must play: {most_generated}"
     );
     assert!(
         checksum.is_finite(),

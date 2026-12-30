@@ -13,17 +13,19 @@ use daw_graph::{CompileOptions, CompiledGraph, compile_into, encode_graph_into};
 use daw_model::drum_kit::{pad_param, pad_setting};
 use daw_model::limits::CANONICAL_SAMPLE_RATE_HZ;
 use daw_model::plugins::{
-    URI_BUILTIN_ARP, URI_BUILTIN_COMP, URI_BUILTIN_DELAY, URI_BUILTIN_DRIVE, URI_BUILTIN_DRUMS,
-    URI_BUILTIN_EQ4, URI_BUILTIN_FILTER, URI_BUILTIN_GATE, URI_BUILTIN_LIMITER, URI_BUILTIN_MOD,
-    URI_BUILTIN_REVERB, URI_BUILTIN_SAMPLER, URI_BUILTIN_SYNTH, URI_BUILTIN_TAPE,
-    URI_BUILTIN_UTILITY, arp_params, comp_params, delay_params, drive_params, drum_params,
-    eq4_params, filter_params, gate_params, limiter_params, mod_params, reverb_params,
-    sampler_params, synth_params, tape_params, utility_params,
+    URI_BUILTIN_ARP, URI_BUILTIN_CHORD, URI_BUILTIN_COMP, URI_BUILTIN_DELAY, URI_BUILTIN_DRIVE,
+    URI_BUILTIN_DRUMS, URI_BUILTIN_EQ4, URI_BUILTIN_FILTER, URI_BUILTIN_GATE, URI_BUILTIN_LIMITER,
+    URI_BUILTIN_MOD, URI_BUILTIN_NOTE_LENGTH, URI_BUILTIN_REVERB, URI_BUILTIN_SAMPLER,
+    URI_BUILTIN_SCALE, URI_BUILTIN_SYNTH, URI_BUILTIN_TAPE, URI_BUILTIN_UTILITY,
+    URI_BUILTIN_VELOCITY, arp_params, chord_params, comp_params, delay_params, drive_params,
+    drum_params, eq4_params, filter_params, gate_params, limiter_params, mod_params,
+    note_length_params, reverb_params, sampler_params, scale_params, synth_params, tape_params,
+    utility_params, velocity_params,
 };
 use daw_model::{
     AssetHash, AudioAsset, AudioCodec, AutomationCurve, AutomationPoint, AutomationTarget, Clip,
-    ClipKind, EntityId, FiniteF32, Groove, GrooveMode, GrooveStep, Note, PluginInstance, Rank, SongMeta, SongState, TempoEvent,
-    TimelinePos, Track, TrackKind,
+    ClipKind, EntityId, FiniteF32, Groove, GrooveMode, GrooveStep, Note, PluginInstance, Rank,
+    SongMeta, SongState, TempoEvent, TimelinePos, Track, TrackKind,
 };
 use serde_json::Value;
 #[cfg(feature = "test-plugins")]
@@ -1735,6 +1737,168 @@ fn build_midi_fx() -> GoldenCase {
     }
 }
 
+/// Six tracks with the chord, scale, velocity and note length effects in different orders, once
+/// around an arpeggiator, over a tempo change between two quanta, with an automated transpose.
+fn build_midi_fx_suite() -> GoldenCase {
+    const ORDERS: [&[&str]; 6] = [
+        &[
+            URI_BUILTIN_SCALE,
+            URI_BUILTIN_CHORD,
+            URI_BUILTIN_ARP,
+            URI_BUILTIN_VELOCITY,
+        ],
+        &[URI_BUILTIN_CHORD, URI_BUILTIN_SCALE, URI_BUILTIN_VELOCITY],
+        &[URI_BUILTIN_NOTE_LENGTH, URI_BUILTIN_CHORD],
+        &[URI_BUILTIN_VELOCITY, URI_BUILTIN_SCALE],
+        &[
+            URI_BUILTIN_ARP,
+            URI_BUILTIN_NOTE_LENGTH,
+            URI_BUILTIN_VELOCITY,
+        ],
+        &[URI_BUILTIN_CHORD, URI_BUILTIN_NOTE_LENGTH],
+    ];
+    let (mut song, master_id) = base_song("midi_fx_suite");
+    for (n, tick, bpm_milli) in [(200u8, 0, 123_400), (201, 1_005, 98_700)] {
+        song.tempo_events.insert(
+            id(n),
+            TempoEvent {
+                tick,
+                bpm_milli,
+                curve: AutomationCurve::Step,
+                deleted: false,
+            },
+        );
+    }
+    for (n, uris) in (0u8..).zip(ORDERS) {
+        let (track, synth, clip) = (id(2 + n), id(20 + n), id(40 + n));
+        song.tracks.insert(
+            track,
+            Track {
+                name: "MIDI effects".into(),
+                kind: TrackKind::Midi,
+                rank: Rank::new(["A", "B", "C", "D", "E", "F"][usize::from(n)]).unwrap(),
+                color_rgb: 0x0044_88FF,
+                gain_db: FiniteF32::new(-14.0).unwrap(),
+                pan: FiniteF32::new(f32::from(n) * 0.3 - 0.75).unwrap(),
+                mute: false,
+                solo: false,
+                output_track_id: Some(master_id),
+                groove_mode: GrooveMode::Inherit,
+                deleted: false,
+            },
+        );
+        let chain = uris.iter().copied().chain([URI_BUILTIN_SYNTH]);
+        for (k, uri) in (0u8..).zip(chain) {
+            let plugin = if uri == URI_BUILTIN_SYNTH {
+                synth
+            } else {
+                id(50 + 8 * n + k)
+            };
+            song.plugins.insert(
+                plugin,
+                PluginInstance {
+                    track_id: track,
+                    slot_rank: Rank::new(["A", "B", "C", "D", "E"][usize::from(k)]).unwrap(),
+                    plugin_uri: uri.into(),
+                    bypass: false,
+                    deleted: false,
+                    sidechain_track_id: None,
+                    sidechain_pre_fader: false,
+                },
+            );
+            let n = f32::from(n);
+            let params: &[(u32, f32)] = match uri {
+                URI_BUILTIN_SCALE => &[
+                    (scale_params::ROOT, 2.0 * n),
+                    (scale_params::SCALE, 3.0 * n),
+                    (scale_params::MODE, n % 4.0),
+                    (scale_params::TRANSPOSE_ST, n - 2.0),
+                ],
+                URI_BUILTIN_CHORD => &[
+                    (chord_params::SHIFT_1, 3.0),
+                    (chord_params::SHIFT_2, 7.0),
+                    (chord_params::SHIFT_3, 10.0 + n),
+                    (chord_params::SHIFT_5, -12.0),
+                    (chord_params::VEL_SCALE_PCT, 60.0 + 10.0 * n),
+                    (chord_params::STRUM_MS, 8.5 * n),
+                ],
+                URI_BUILTIN_VELOCITY => &[
+                    (velocity_params::OUT_LOW, 20.0),
+                    (velocity_params::OUT_HIGH, 120.0 - 5.0 * n),
+                    (velocity_params::DRIVE, 40.0 * n - 80.0),
+                    (velocity_params::RANDOM, 10.0 + 5.0 * n),
+                ],
+                URI_BUILTIN_NOTE_LENGTH => &[
+                    (note_length_params::SYNC, f32::from(n < 5.0)),
+                    (note_length_params::LENGTH_SYNC, 6.0 - n),
+                    (note_length_params::LENGTH_MS, 90.0),
+                    (note_length_params::GATE_PCT, 73.0),
+                    (note_length_params::TRIGGER, f32::from(n == 2.0)),
+                ],
+                URI_BUILTIN_ARP => &[(arp_params::OCTAVES, 2.0)],
+                _ => &[(synth_params::ENGINE, n % 4.0)],
+            };
+            for &(param, value) in params {
+                song.plugin_params
+                    .insert((plugin, param), FiniteF32::new(value).unwrap());
+            }
+        }
+        song.clips.insert(
+            clip,
+            Clip {
+                track_id: track,
+                name: "Notes".into(),
+                start: TimelinePos::Ticks(0),
+                mute: false,
+                kind: ClipKind::Midi {
+                    length_ticks: 3840,
+                    offset_ticks: 0,
+                },
+                deleted: false,
+            },
+        );
+        for k in 0..8u8 {
+            song.notes.insert(
+                id(100 + 8 * n + k),
+                Note {
+                    clip_id: clip,
+                    start_tick: 230 * u32::from(k),
+                    length_ticks: 170 + 40 * u32::from(k),
+                    pitch: 45 + (7 * k + n) % 25,
+                    velocity: 30 + 12 * k,
+                    deleted: false,
+                },
+            );
+        }
+    }
+    // The scale of the second track moves in steps, one of them right at a note.
+    for (n, tick, value) in [(210u8, 0, 0.0f32), (211, 690, 5.0), (212, 1_333, -7.0)] {
+        song.automation_points.insert(
+            id(n),
+            AutomationPoint {
+                target: AutomationTarget::PluginParam {
+                    plugin_id: id(59),
+                    param_id: scale_params::TRANSPOSE_ST,
+                },
+                tick,
+                value: FiniteF32::new(value).unwrap(),
+                curve: AutomationCurve::Step,
+                deleted: false,
+            },
+        );
+    }
+    GoldenCase {
+        name: "midi_fx_suite",
+        description: "Chord, scale, velocity and note length in chains (ADR 0019, phase 2)",
+        requires_test_plugins: false,
+        debug_assert_finite: true,
+        start_sample: 0,
+        end_sample: 72_000,
+        song,
+        assets: GoldenAssetStore::new(),
+    }
+}
+
 fn fixtures_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -1807,6 +1971,7 @@ fn golden_audio_hashes_match_manifest_v1() {
         build_drum_kit(),
         build_grooves(),
         build_midi_fx(),
+        build_midi_fx_suite(),
     ];
 
     if update {

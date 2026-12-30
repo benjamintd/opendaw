@@ -1,6 +1,6 @@
 # PRD 0019: MIDI Effects & Arpeggiator
 
-- **Status:** Phase 1 implemented (§2.5 has what was built differently); phases 2–3 proposed
+- **Status:** Phases 1 and 2 implemented (§2.5 and §2.6 have what was built differently); phase 3 proposed
 - **Date:** 2026-12-30
 - **Builds on:** ADR 0001 (`TrackKind::Midi`, `MAX_PLUGINS_PER_TRACK = 8`, `MAX_NOTES = 16_384`), ADR 0003 (zero-alloc audio thread, `daw-worklet` memory gate), ADR 0004 (`PluginDescriptor`, `DspNode`), ADR 0008 (dark-studio hardware editors), ADR 0009 (MIDI clips, live Web MIDI/keyboard input, `NoteEvent`), PRD 0016 (`ParamUnit::Enum`, `set_tempo(bpm, beat)`, `LeftPane` browser), PRD 0018 (drag-and-drop FX zones), PRD 0020 (groove integration)
 
@@ -113,6 +113,38 @@ MIDI effects MUST run in real time inside `daw-dsp` (rather than only pre-expand
 - A key tapped by hand between two steps still plays the next step. A note of a clip that ends before a step does not.
 - `swing_pct` does not follow the track's groove yet (PRD 0020).
 
+### 2.6 Phase 2 as Built
+
+**Which note ends which.** Every note has an ID, and a note-off names the note it ends, not a pitch. So a change of settings cannot lose a note.
+
+- Scale and Velocity keep no notes. A note passes with its ID, and so does its note-off. The note-off of a note that Filter dropped finds nothing.
+- Chord and Note Length list the notes they started for each key, 64 at most. When there are more, the oldest ends. A note keeps the pitch, velocity, strum and length it got at the start.
+- Two notes on one pitch are two notes, each with its own end, so the pitch sounds until the last one ends. The sampler restrikes a pitch, as a piano does, and has one voice for both. There `DownstreamNoteTracker` ends that voice with the last of its notes.
+- A note-on is sent only if its note-off, and those of all notes that sound, still fit in the 128 events. A full buffer drops new notes.
+
+**What the settings mean.**
+
+- Chord: the played note always sounds, on time and at its own velocity. The added ones follow in the order of their voices, `strum_ms` apart, so the last of five starts up to 400 ms late. Equal pitches sound once. A new Chord is a major triad.
+- Scale: `transpose_st` comes first, so what comes out is always in the scale. **Fold** takes the nearest note of the scale. Between two equally near ones it takes the one towards the nearest root: down up to six semitones above the root, else up. It moves no note by more than a semitone.
+- Velocity: 1 becomes `out_low` and 127 becomes `out_high`, which may be the lower one. `fixed_mode` gives every note `out_high`. `random` comes last and may leave that range, but not 1 to 127.
+- Note Length: `gate_pct` scales the synced and the ms length.
+- Pitches outside 0 to 127 are dropped, and no velocity is ever 0.
+
+**Notes that are still to come.**
+
+| Event | Strum | Note length |
+| :--- | :--- | :--- |
+| Key up | Voices that have not started never do | The note goes on; with trigger Note Off it starts |
+| Stop, mute | Ends for notes of the song, goes on for a held key | The same, and a live note whose key is up ends too |
+| Seek, loop wrap | Ends for notes of the song | Ends for notes of the song |
+| Bypass, new order, other instrument | Ends | Ends |
+| Other edits | Goes on | Goes on |
+| Tempo change | None: it is in ms | A synced note follows the tempo, one in ms does not |
+
+**The same render from anywhere.** `random` depends on the plugin, the sample of the song and the pitch, not on what played before. While the song stands still it counts notes instead. The four effects see a tempo change at its own sample, and automation at the sample of each note. The arpeggiator still takes both at the start of the 128-sample quantum, because its golden render may not change. So an arpeggio next to a tempo change can still depend on where a render starts.
+
+**Also.** The graph format stays at 5: there are only new plugin kinds. The IO worker works out which pitches and velocities a chain can reach, so that the samples are loaded (`web/src/audio/shared/midiFx.ts`). Phase 1 reset the arpeggiator at every edit of the song, which could leave a note on until Stop; that is fixed. All five kinds share the 64 slots, but each has a pool of its own. Together the pools take about 300 KB, not the 128 KB of §2.2.
+
 ---
 
 ## 3. Edge Cases
@@ -122,7 +154,7 @@ MIDI effects MUST run in real time inside `daw-dsp` (rather than only pre-expand
 | Arpeggiator bypassed mid-chord while a generated note is sounding | `DownstreamNoteTracker` immediately sends `NoteEvent::Off` for every active generated note; zero stuck notes |
 | Seek or loop wrap occurs mid-arpeggio | Arp step phase resets deterministically from the target beat position; all previous timeline generated notes receive `NoteEvent::Off` |
 | `Chord` + `Arp` tries to emit > 128 events in one 128-sample quantum | Fixed `MidiEventBuf` caps cleanly at `MAX_MIDI_EVENTS_PER_QUANTUM = 128` without allocating or panicking |
-| `Chord` transposes a pitch below `0` or above `127` | Pitch clamps or drops cleanly (never wraps `u8` or panics) |
+| `Chord` transposes a pitch below `0` or above `127` | The note is dropped (never wraps `u8` or panics) |
 | `MidiEffect` dropped on an `Audio`, `Bus`, or `Master` track (or via `daw push` after the instrument) | Compiler bypasses it and emits `CompileDiagnostic::UnusedMidiEffect`; UI displays a clear amber diagnostic badge |
 | `Latch` is on and user presses Stop | Live latched notes stop cleanly on Stop/seek or when `Latch` is toggled off; `Panic` (`Cmd+.` / Stop twice) always clears latch memory |
 | `Commit MIDI FX` generates `> 4_096` notes for a single clip | Fails closed with a clear message (`Clip exceeds 4,096 note limit — shorten clip or lower Arp rate`) without mutating CRDT state |

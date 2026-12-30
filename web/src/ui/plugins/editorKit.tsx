@@ -51,9 +51,9 @@ export function editorControls(props: EditorProps) {
       const ruled = ruledBy != null && { disabled: true, formatValue: () => ruledBy };
       return param && <KnobControl key={key} {...shared(param)} shortLabel={shortLabel} {...options} {...ruled} />;
     },
-    segments(key: string) {
+    segments(key: string, options: { columns?: number; choices?: readonly string[] } = {}) {
       const param = byKey.get(key);
-      return param && <SegmentedParam key={key} {...shared(param)} />;
+      return param && <SegmentedParam key={key} {...shared(param)} {...options} />;
     },
     toggle(key: string, label: string) {
       const param = byKey.get(key);
@@ -142,6 +142,8 @@ export const SegmentedParam: React.FC<
     label?: string;
     /** Shorter names of the choices. */
     choices?: readonly string[];
+    /** Buttons in a row. Without it, all of them. */
+    columns?: number;
     /** Test id of a choice. */
     testIdOf?: (index: number) => string;
   }
@@ -154,6 +156,7 @@ export const SegmentedParam: React.FC<
   automatedColor,
   label = param.name,
   choices,
+  columns,
   testIdOf,
 }) => {
   const labels = param.enum_labels?.map((full, i) => choices?.[i] ?? full) ?? [];
@@ -191,7 +194,7 @@ export const SegmentedParam: React.FC<
         role="radiogroup"
         aria-label={label}
         aria-disabled={disabled}
-        style={{ gridTemplateColumns: `repeat(${labels.length}, minmax(0, 1fr))` }}
+        style={{ gridTemplateColumns: `repeat(${columns ?? labels.length}, minmax(0, 1fr))` }}
         onKeyDown={handleKeyDown}
       >
         {labels.map((choice, index) => (

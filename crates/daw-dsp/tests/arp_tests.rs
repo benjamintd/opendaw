@@ -86,6 +86,7 @@ impl Rig {
                 len: Q as u8,
                 bpm: 120.0,
                 beat: self.playing.then_some(start as f64 / BEAT as f64),
+                song_sample: self.playing.then_some(start as i64),
                 beats_per_bar: 4.0,
                 cut,
                 seed: 7,
